@@ -77,11 +77,13 @@ Source precedence, source recording, and value rejection belong to setinka."
                           "a durable change writes a version 8 record"))
            (setf (config :model created) "gpt-5.6-luna"
                  (config :reasoning-effort created) "high"
+                 (config :modeline-title-p created) t
                  (config :permission-mode created) ':ask)
            (let ((reloaded (preferences-tests--create configuration)))
              (test-assert (and (not (config :reasoning-traces-p reloaded))
                                (string= (config :model reloaded) "gpt-5.6-luna")
                                (string= (config :reasoning-effort reloaded) "high")
+                               (config :modeline-title-p reloaded)
                                (eq (config :permission-mode reloaded) ':ask))
                           "durable values survive into a new configuration"))
            (setf (config :permission-mode created) nil)

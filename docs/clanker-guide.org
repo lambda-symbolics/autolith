@@ -916,6 +916,13 @@ agent yourself. That name takes precedence over automatic naming. Inspect or
 change the setting with =(settings :session-title-generation-p)= or
 =(settings :session-title-generation-p nil)=.
 
+The status bar shows the name of the resident agent as =@name= by default.
+If the channel has no resident agent, you see the channel ID. In =(settings)=,
+turn on /Channel title in the status bar/ under /Terminal/ to show the title
+when available. You can also use =(settings :modeline-title-p t)= for the
+same effect or =(settings :modeline-title-p nil)= to switch back to the name.
+You can set this independently of title generation.
+
 - Run =(channel-id)= to find the stable ID of the current channel.
 - Run =(open)= to pick a channel or =(open "ID")= to open it directly.
 - Run =(delete)= to remove the displayed channel, or =(delete "ID")= to choose

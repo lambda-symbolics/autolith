@@ -535,6 +535,7 @@
                                                      (list :status ':fresh :judgments judgments
                                                            :snapshot (list :state (list :terminal-theme "almighty" :compacting-p t
                                                                                           :annealing-progress '(:phase "review" :completed 3 :total 8 :status :running)
+                                                                                        :session-id "status" :modeline-title-p t
                                                                                         :title "Channel" :activities (list job child)
                                                                                         :model "model" :effort "high" :git-branch "main"
                                                                                         :usage                '(:context-used 200 :context-limit 1000 :compaction-limit 800)

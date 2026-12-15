@@ -628,32 +628,33 @@ another world."
 (defun world--transact (configuration update &key on-commit)
   "Apply UPDATE to fresh world state and append the records it returns.
 
-UPDATE receives the world and returns the records to append and a result. The
-records are folded into a private copy and checked before publication, so a
-batch that would leave a dangling reference is refused whole. Call ON-COMMIT
-after publication and before change notifications."
-  (let ((pathname  (configuration-world-path configuration))
-        (changed-p nil))
+UPDATE returns the records to append, a result and optionally the ID of the
+channel affected by the change. Check the records in a private copy before
+publication. Call ON-COMMIT after publication and before change notifications."
+  (let ((pathname   (configuration-world-path configuration))
+        (changed-p  nil)
+        (channel-id nil))
     (multiple-value-prog1
         (with-recursive-lock-held (*world-lock*)
           (handler-case
               (sexp-store:log-follower-transact
                (world--follower configuration)
                (lambda (world)
-                 (multiple-value-bind (records result) (funcall update world)
+                 (multiple-value-bind (records result channel) (funcall update world)
                    (when records
                      (let ((preview (world--copy world)))
                        (dolist (record records)
                          (world--reduce-record pathname preview record))
                        (world--check-integrity pathname preview :operation ':write))
-                     (setf changed-p t))
+                     (setf changed-p t
+                           channel-id channel))
                    (values records result (not (null records))))))
             (sexp-store:store-error (cause)
               (world--store-error cause))))
       (when on-commit
         (funcall on-commit))
       (when changed-p
-        (world-change-notify configuration)))))
+        (world-change-notify configuration :channel-id channel-id)))))
 
 
 ;;;; -- Reading --
@@ -1521,7 +1522,10 @@ return it; a no-op returns the existing participant without appending."
            (let ((updated (apply #'world--copy-participant participant
                                  :updated-at (max now (participant-updated-at participant))
                                  changes)))
-             (values (list (world--participant-record updated)) updated))
+             (values (list (world--participant-record updated)) updated
+                     (when (and (eq (participant-kind updated) ':agent)
+                                (not (equal (participant-name participant) (participant-name updated))))
+                       (participant-residence updated))))
            (values nil participant))))))
 
 (-> world-participant-update

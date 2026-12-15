@@ -275,19 +275,19 @@ letters in order. Without a TOKEN, offer active participants by name."
       (funcall *application-transcript-world-reader*)
       (application--durable-presentation-world application)))
 
+(-> application-resident-agent-name (application) (option string))
+(defun application-resident-agent-name (application)
+  "Return the name of the resident agent if the channel has one."
+  (when-let ((channel (application-world--served-channel application)))
+    (let ((agent (find ':agent (world-channel-residents (application--transcript-world application) channel)
+                       :key #'participant-kind)))
+      (and agent (participant-name agent)))))
+
 (-> application-agent-name (transcript-presenter) string)
 (defun application-agent-name (application)
-  "Return the name of the agent residing in APPLICATION's channel, for the transcript's headers.
-
-Outside a channel, without a resident agent, or when the world cannot be read,
-the name is autolith."
-  (let ((channel (and (typep application 'application) (application-world--served-channel application))))
-    (or (and channel
-             (let ((agent (find ':agent (world-channel-residents
-                                         (application--transcript-world application) channel)
-                                :key #'participant-kind)))
-               (and agent (participant-name agent))))
-        *world-agent-name*)))
+  "Return the resident agent name for transcript headers or the default name."
+  (or (and (typep application 'application) (application-resident-agent-name application))
+      *world-agent-name*))
 
 (-> application--mention-resolver (application) function)
 (defun application--mention-resolver (application)

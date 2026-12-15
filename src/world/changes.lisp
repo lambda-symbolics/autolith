@@ -14,7 +14,7 @@
 (defparameter *world-change-channel-id* nil
   "The identifier of the affected channel, if known, during callbacks for the notification.")
 
-(defparameter *world-change-domains* '(:catalogue :history :inbox :status)
+(defparameter *world-change-domains* '(:catalogue :history :inbox :status :agent-name)
   "The domains invalidated by an unspecified world change.")
 
 (-> world-change-domains (t) list)

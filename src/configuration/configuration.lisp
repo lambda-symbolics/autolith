@@ -507,6 +507,13 @@ exist yet, and is only put in directory form."
   :environment                "AUTOLITH_ONBOARDING"
   :default                    t)
 
+(define-setting :modeline-title-p (boolean-setting)
+  :label                          "Channel title in the status bar"
+  :group                          :terminal
+  :documentation                  "Whether to show the channel title instead of the resident agent name in the status bar."
+  :scope                          :durable
+  :default                        nil)
+
 (define-setting :terminal-theme (choice-setting)
   :label                        "Theme"
   :group                        :terminal

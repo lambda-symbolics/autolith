@@ -1010,6 +1010,22 @@ its agent, serves it again. Nothing is unloaded while a checkpoint runs."
   "Invalidate the catalogue before publishing the corresponding change."
   (world-catalogue-invalidate (world-server-catalogue server) domains :channel-id *world-change-channel-id*)
   (world-change-feed-publish (world-server-change-feed server) domains :channel-id *world-change-channel-id*)
+  (when (and *world-change-channel-id* (member ':agent-name domains))
+    ;; Avoid taking another channel's append lock on the caller's thread.
+    (let ((channel *world-change-channel-id*))
+      (world-server--enqueue server (lambda () (world-server--publish-agent-name server channel)))))
+  nil)
+
+(-> world-server--publish-agent-name (world-server string) null)
+(defun world-server--publish-agent-name (server channel)
+  "Publish the current resident name to attached clients if SERVER hosts CHANNEL."
+  (when-let ((host (world-server--find-host server channel)))
+    (when (world-host-live-p host)
+      (handler-case (application-clients-publish-state (world-host-application host))
+        (error (cause)
+          (warn 'world-session-warning
+                :pathname (configuration-world-path (world-server-configuration server))
+                :cause    cause)))))
   nil)
 
 (-> world-server--request-stop (world-server t) (values (or condition list) boolean))

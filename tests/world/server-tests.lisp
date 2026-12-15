@@ -1172,12 +1172,25 @@ the version the client says it is, when it says one."
           (world-server-tests--call-with-terminal-client
            configuration identifier
            (lambda (type-event await-exit view)
-             (declare (ignore type-event await-exit view))
+             (declare (ignore type-event await-exit))
              (test-assert (world-host-attached-p host) "the view attaches to the host")
              (let* ((other    (world-mux-call connection ':open :fields fields))
                     (other-id (getf other :channel-id)))
                (test-assert (and (getf other :started-p) (not (equal other-id identifier)))
                             "an open in a controlled workspace starts a second channel")
+               (let ((ui (channel-view-ui view)))
+                 (application--builtin-rename-command
+                  (world-host-application (world-server--find-host server other-id))
+                  (with-terminal-ui-locked (ui) (getf (channel-view-state view) :agent-name))
+                  "renamed-agent")
+                 (test-assert
+                  (task-tests--wait-until
+                   (lambda ()
+                     (with-terminal-ui-locked (ui)
+                       (find "@renamed-agent" (terminal-ui-idle-status-details ui)
+                             :key #'terminal-span-text :test #'equal)))
+                   5)
+                  "The attached idle channel shows the name assigned from another channel."))
                (world-mux-call connection ':close :channel-id other-id)
                (test-assert (task-tests--wait-until
                              (lambda () (not (world-server--find-host server other-id))) 20)

@@ -151,8 +151,10 @@ selecting a local file for upload.
 For world events, omit =:channel-id= and =:incarnation= from =:subscribe=.
 Subscribe to =:world-changed= before you read the catalogue. In each event,
 read =:domains= from =:data= to find out what changed. The possible domains
-are =:catalogue=, =:history=, =:inbox= and =:status=. If =:data= contains a
-=:channel-id=, the change concerns that channel.
+are =:catalogue=, =:history=, =:inbox=, =:status= and =:agent-name=. If =:data=
+contains a =:channel-id=, the change concerns that channel. When someone
+renames a resident agent, attached clients also receive the new name in a
+=:state= event for that channel.
 
 For progress during =:open=, subscribe to =:open-progress= and wait for
 =:subscription-ready= before you send =:open=. Match events by the top-level
@@ -222,7 +224,10 @@ Request =:state= for a snapshot of the channel. The result includes:
 
 - =:workspace= and =:title= for the channel header. Check =:inbox-p= to
   distinguish the inbox from other channels.
-- =:session-id=, =:inbox-unread=, =:fast-mode-p= and =:git-branch= for the modeline.
+- =:agent-name=, =:session-id=, =:inbox-unread=, =:fast-mode-p= and =:git-branch=
+  for the modeline. If =:modeline-title-p= is true and the channel has a title,
+  show =:title=. Otherwise show =:agent-name= with a leading =@=. If the name
+  is absent, show =:session-id=.
 - =:provider=, =:model=, =:effort=, =:permission-mode= and =:permission-modes=
   for the current configuration.
 - =:turn-exit-status= gives the last turn result when idle. Zero means success,

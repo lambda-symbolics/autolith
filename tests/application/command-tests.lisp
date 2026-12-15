@@ -974,8 +974,10 @@
                                                           :interactive-p nil :styled-p nil))
          (ui            (terminal-ui-create :terminal terminal))
          (finalize      (symbol-function 'terminal-ui-append-finalized))
+         (conversation  (conversation-create configuration))
          (application   (make-instance 'application
                                        :configuration configuration
+                                       :conversation  conversation
                                        :ui            ui))
          (presented     nil))
     (unwind-protect
@@ -995,6 +997,24 @@
                     (search "transcript" listing)
                     (not (search "provider-endpoint" listing))))
              "the listing shows visible settings with values and sources")
+            (setf (conversation-title conversation) "Status test")
+            (application-refresh-context-meter application)
+            (let ((id (conversation-identifier-display (conversation-identifier conversation))))
+              (flet ((label ()
+                       "Return the channel label on the current modeline."
+                       (terminal-span-text (first (last (terminal-ui-idle-status-details ui))))))
+                (test-assert (equal (label) id) "A channel without a resident shows its ID.")
+                (conversation-append-user-message conversation "Start a channel.")
+                (application--builtin-rename-command application "feature-devel")
+                (test-assert (equal (label) "@feature-devel") "The agent name appears after a rename.")
+                (application--builtin-settings-command application "modeline-title-p" t)
+                (test-assert (equal (label) "Status test") "The title appears after the setting changes.")
+                (setf (conversation-title conversation) nil)
+                (application-refresh-context-meter application)
+                (test-assert (equal (label) "@feature-devel") "An untitled channel shows the agent name.")
+                (setf (conversation-title conversation) "Updated title")
+                (application--builtin-settings-command application "modeline-title-p" nil)
+                (test-assert (equal (label) "@feature-devel") "The agent name appears when title display is off.")))
             (application--builtin-settings-command application "cache-miss-notices-p" t)
             (test-assert
              (application-cache-miss-notices-p application)

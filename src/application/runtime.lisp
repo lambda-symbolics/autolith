@@ -3843,9 +3843,11 @@ remain finalized so later conversation replay cannot duplicate streamed rows."
 (defun application-status-state (application)
   "Return the modeline fields of APPLICATION."
   (let ((conversation (and (slot-boundp application 'conversation) (application-conversation application))))
-    (list* :inbox-unread (application-world-inbox-unread application)
-           :session-id   (and conversation (conversation-identifier conversation))
-           :title        (and conversation (conversation-title conversation))
+    (list* :inbox-unread     (application-world-inbox-unread application)
+           :session-id       (and conversation (conversation-identifier conversation))
+           :agent-name       (application-resident-agent-name application)
+           :title            (and conversation (conversation-title conversation))
+           :modeline-title-p (config :modeline-title-p (application-configuration application))
            (configuration-status-state (application-configuration application)
                                        (and conversation (conversation-inbox-p conversation))))))
 
@@ -3856,8 +3858,12 @@ remain finalized so later conversation replay cannot duplicate streamed rows."
          (inbox-p (getf state :inbox-p))
          (model   (getf state :model))
          (branch  (getf state :git-branch))
-         (title   (getf state :title))
-         (session (or title (when-let ((id (getf state :session-id))) (conversation-identifier-display id)))))
+         (title   (and (getf state :modeline-title-p) (getf state :title)))
+         (session (or title
+                      (when-let ((name (getf state :agent-name)))
+                        (format nil "@~A" name))
+                      (when-let ((id (getf state :session-id)))
+                        (conversation-identifier-display id)))))
     (append
      (when (plusp unread)
        (list (terminal-span ':status-accent (format nil "~D unread" unread)) (terminal-span ':status-dim " · ")))

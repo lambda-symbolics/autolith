@@ -1937,6 +1937,13 @@ Publish the updated state for hosted clients or install the theme locally."
      (terminal-theme-install name)))
   nil)
 
+(-> application--refresh-modeline (application) null)
+(defun application--refresh-modeline (application)
+  "Refresh the status bar for attached clients or the local terminal."
+  (if (application-hosted-p application)
+      (application-clients-publish-state application)
+      (application-refresh-context-meter application)))
+
 (-> application-apply-setting (application keyword t) null)
 (defun application-apply-setting (application name value)
   "Set NAME to VALUE for APPLICATION and apply the runtime side effects.
@@ -1975,6 +1982,9 @@ use the same setters in the settings page and commands."
        ;; The model's resource operations and documentation depend on the
        ;; mode, so the session's tools are rebuilt for the next request.
        (application-reload-mcp application))
+      (:modeline-title-p
+       (setf (config name configuration) value)
+       (application--refresh-modeline application))
       (:terminal-theme
        (application-set-terminal-theme application value))
       (:permission-mode
@@ -2413,8 +2423,11 @@ show."
                                        :message   "This channel has no agent participant yet; it gets one with its first durable message."
                                        :pathname  nil
                                        :operation ':rename-participant))))
-         (before        (participant-name participant)))
-    (world-participant-rename configuration (participant-identifier participant) name)
+         (before        (participant-name participant))
+         (updated       (world-participant-rename configuration (participant-identifier participant) name)))
+    (when (and (not (application-hosted-p application))
+               (equal (participant-residence updated) (application-world--served-channel application)))
+      (application-refresh-context-meter application))
     (application-present application (terminal-notice-line (format nil "@~A is now @~A" before name))))
   ':continue)
 
