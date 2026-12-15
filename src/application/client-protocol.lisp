@@ -286,7 +286,7 @@
         (case method
           (:state
            (application-client-state application :interactions  interactions
-                                                 :pending-input (application-client-pending-input application)))
+                                                 :queue (application-client-pending-input application)))
           (:settings
            (application-client-settings application))
           (:auth-providers

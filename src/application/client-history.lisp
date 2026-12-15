@@ -1106,24 +1106,38 @@ and omit the records. Forward pages omit all volatile records."
             (application-transcript--publish application (list :op ':insert :records (list record)) :sequence sequence)))))))
   nil)
 
+(-> application-transcript--stream-seed (application application-transcript-stream (option world-mux-route)) list)
+(defun application-transcript--stream-seed (application stream route)
+  "Return an active record with either detached text or a fixed prefix of the append-only buffer."
+  (if (and route (> (application-transcript-stream-end stream) (application-transcript-source-window-limit)))
+      (let* ((record (application-transcript--stream-record stream :active-p t :owned-p t))
+             (data   (getf record :data))
+             (scope  (second (getf record :cursor)))
+             (cursor (list :volatile scope (make-identifier))))
+        (setf (getf data :source-reference)
+              (application-transcript-source-own scope cursor (getf data :text)
+                                                 :lock (application-transcript-lock application) :route route)
+              (getf data :text) ""
+              (getf record :data) data)
+        record)
+      (application-transcript--stream-record stream :active-p t)))
+
 (-> application-client-history-snapshot
-    (application &key (:world (option world)) (:frame-function (option function)) (:streams list) (:sources-p boolean))
+    (application &key (:world (option world)) (:frame-function (option function))
+                 (:stream-route (option world-mux-route)) (:sources-p boolean))
     (values list (integer 0)))
-(defun application-client-history-snapshot (application &key world frame-function (streams nil streams-p) sources-p)
+(defun application-client-history-snapshot (application &key world frame-function stream-route sources-p)
   "Return a whole-record snapshot within the complete envelope from FRAME-FUNCTION."
   (let* ((conversation (application-conversation application))
          (scope        (application-client-history--scope conversation))
          (tail         (conversation-transcript-tail conversation))
          (through      (application-transcript--through application))
-         (seeds        (unless streams-p
-                         (sort (loop for (nil stream) on (application-transcript-streams application) by #'cddr
-                                     collect (application-transcript--stream-record stream :active-p t))
-                               #'application-client-history--order< :key (lambda (record) (getf record :order)))))
-         (streams      (if streams-p
-                          streams
-                          (getf (application-transcript--annotate
-                                 (list :records seeds) :world world :channel (conversation-identifier conversation))
-                                :records))))
+         (seeds        (sort (loop for (nil stream) on (application-transcript-streams application) by #'cddr
+                                   collect (application-transcript--stream-seed application stream stream-route))
+                             #'application-client-history--order< :key (lambda (record) (getf record :order))))
+         (streams      (getf (application-transcript--annotate
+                              (list :records seeds) :world world :channel (conversation-identifier conversation))
+                             :records)))
     (multiple-value-bind (locals loss-p) (application-transcript--page-locals application scope)
       (let* ((tail-floor (if (zerop (deque-count tail))
                             (1+ through)

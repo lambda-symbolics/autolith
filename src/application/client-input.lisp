@@ -611,30 +611,20 @@ Include RESULT if supplied and encodable, or a public result delivery error."
                   :cause    cause))))))
   nil)
 
-(-> application-client--check-recall-publication (application t) null)
-(defun application-client--check-recall-publication (application token)
-  "Reject a superseded publication or a supplied stale TOKEN before selecting or removing an input."
-  (let ((publication (client-hub-pending-input-publication (application-client-hub application))))
-    (when (or publication token)
-      (unless (and (application-client--pending-publication-current-p application publication)
-                   (or (null token) (equal token (fourth publication))))
-        (world-mux-reject ':conflict "Pending input publication is stale. Retry the request."))))
-  nil)
-
-(-> application-client-recall (application list t &key (:request-id (option (integer 1 #xffffffffffffffff)))) list)
-(defun application-client-recall (application fields upload-store &key request-id)
-  "Move one owned pending input to the client draft after validating the reply.
+(-> application-client-cancel-input (application list t &key (:request-id (option (integer 1 #xffffffffffffffff)))) list)
+(defun application-client-cancel-input (application fields upload-store &key request-id)
+  "Cancel one queued submission after validating the optional draft reply.
 Use the largest request ID if REQUEST-ID is absent."
-  (application-client--check-fields fields '(:input-id :operation-id :publication))
-  (let* ((identifier (getf fields :input-id))
+  (application-client--check-fields fields '(:submission-id :operation-id :return-draft-p))
+  (let* ((identifier (getf fields :submission-id))
+         (draft-p    (getf fields :return-draft-p))
          (controller (application-client--controller application))
          (channel-id (world-mux-route-channel-id *application-client-route*)))
-    (unless (non-empty-string-p identifier)
-      (world-mux-reject ':invalid-arguments "Recall requires an input identity."))
+    (unless (and (non-empty-string-p identifier) (typep draft-p 'boolean))
+      (world-mux-reject ':invalid-arguments "Expected a submission ID and a boolean draft option."))
     (unless (application-client--owned-submission application :id identifier)
       (world-mux-reject ':not-found "No pending work matches the requested input."))
     (let* ((entry        (with-lock-held ((application-input-controller-lock controller))
-                           (application-client--check-recall-publication application (getf fields :publication))
                            (application-client--queued-submission controller identifier :recall-p t)))
            (input        (getf entry :input))
            (uploads      nil)
@@ -648,19 +638,20 @@ Use the largest request ID if REQUEST-ID is absent."
         (world-mux-reject ':conflict "The submission is no longer recallable."))
       (unwind-protect
            (progn
-             (when-let ((paths (user-message-input-image-pathnames input)))
-               (setf uploads (application-client-upload-reinstate-pathnames
-                              upload-store channel-id paths :configuration (application-configuration application))))
-             (setf reply (list :input-id identifier :status ':recalled
-                               :text (user-message-input-text input) :uploads uploads))
+             (setf reply (list :submission-id identifier :status ':cancelled))
+             (when draft-p
+               (when-let ((paths (user-message-input-image-pathnames input)))
+                 (setf uploads (application-client-upload-reinstate-pathnames
+                                upload-store channel-id paths :configuration (application-configuration application))))
+               (setf (getf reply :text)    (user-message-input-text input)
+                     (getf reply :uploads) uploads))
              (handler-case
                  (world-frame-size (list :reply :id (or request-id #xffffffffffffffff) :result reply))
                (world-frame-error ()
-                 (world-mux-reject ':internal-error "The recalled input could not be encoded.")))
+                 (world-mux-reject ':frame-limit "The withdrawn draft exceeds the frame limits.")))
              ;; Hold both locks through the check and removal of the queued entry.
              (with-lock-held ((application-input-controller-publication-lock controller))
                (with-lock-held ((application-input-controller-lock controller))
-                (application-client--check-recall-publication application (getf fields :publication))
                 (let ((current (application-client--queued-submission controller identifier :recall-p t)))
                   (unless (and current (eq (getf current :item) (getf entry :item)))
                     (world-mux-reject ':conflict "The input moved while it was being recalled."))

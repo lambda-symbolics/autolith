@@ -220,35 +220,20 @@ On unexpected physical loss, call UNEXPECTED-LOSS-FUNCTION before ordinary clean
          nil)))))
 
 (-> world-mux-route-publish (world-mux-route keyword &key (:cursor integer) (:data t)
-                                                        (:operation-id (option string))
-                                                        (:fallback-data-function (option function))) boolean)
-(defun world-mux-route-publish (route topic &key cursor data operation-id fallback-data-function)
+                                                        (:operation-id (option string))) boolean)
+(defun world-mux-route-publish (route topic &key cursor data operation-id)
   "Return true if the event is queued, already seen or unrequested.
 Retire ROUTE if the event cannot be encoded or queued."
   (let* ((connection    (world-mux-route-connection route))
-         (interaction-p (member topic '(:interaction-opened :interaction-updated)))
          (prepared-item nil)
-         (payload       nil)
-         (installed-p   nil)
          (queued-p      nil))
     (unwind-protect
          (progn
-           (if interaction-p
-               (multiple-value-setq (prepared-item payload)
-                 (world-mux-payload-event-item
-                  route (world-mux--route-event route topic :cursor cursor :data data :operation-id operation-id)))
-               (flet ((encode (value)
-                        "Prepare the route event with VALUE outside the connection mutex."
-                        (world-mux-route-output-item
-                         route (world-mux--route-event route topic :cursor cursor :data value :operation-id operation-id))))
-                 (setf prepared-item
-                       (handler-case (encode data)
-                         (world-frame-error (condition)
-                           (when (and fallback-data-function
-                                      (member (world-frame-error-reason condition) '(:size :structure)))
-                             (handler-case (encode (funcall fallback-data-function))
-                               (world-frame-error () nil)
-                               (world-mux-request-error () nil))))))))
+           (setf prepared-item
+                 (handler-case
+                     (world-mux-route-output-item
+                      route (world-mux--route-event route topic :cursor cursor :data data :operation-id operation-id))
+                   (world-frame-error () nil)))
            (with-lock-held ((world-mux-connection-lock connection))
              (cond
                ((or (world-mux-connection-draining-p connection)
@@ -259,17 +244,11 @@ Retire ROUTE if the event cannot be encoded or queued."
                 t)
                (t
                 (let ((item prepared-item))
-                  (when (and item payload)
-                    (handler-case
-                        (progn (world-mux-payload--install-locked route payload) (setf installed-p t))
-                      (world-mux-request-error () (setf item nil))))
                   (if (and item (sb-sys:without-interrupts
                                   (when (world-mux--enqueue-route route (list item))
                                     (setf queued-p t))))
                       (progn (setf (world-mux-route-cursor route) cursor) t)
                       (progn (world-mux--retire-locked route (if item ':slow-consumer ':resync-required)) nil)))))))
-      (when (and payload (not installed-p))
-        (world-mux-payload--release-locked payload))
       (when (and prepared-item (not queued-p) (world-mux-item-after prepared-item))
         (funcall (world-mux-item-after prepared-item))))))
 

@@ -92,7 +92,7 @@
                   for owner = (gethash (getf entry :submission-id) (client-hub-submissions hub))
                   when (equal scope (getf owner :scope))
                     collect entry)))
-    copy))
+    (application-client--compact-pending copy)))
 
 (-> application-client-pending-input (application &key (:recall-route t)) list)
 (defun application-client-pending-input (application &key recall-route)
@@ -106,15 +106,8 @@
     (with-lock-held ((client-hub-lock hub))
       (application-client--route-pending hub recall-route pending))))
 
-(-> application-client--pending-publication-current-p (application list) boolean)
-(defun application-client--pending-publication-current-p (application publication)
-  "Check the controller identity and latest pending generation without acquiring locks."
-  (let ((controller (application-input-controller application)))
-    (and publication controller (eq controller (first publication))
-         (>= (second publication) (application-input-controller-published-pending-generation controller)))))
-
-(-> application-client--compact-pending (list string) list)
-(defun application-client--compact-pending (pending publication)
+(-> application-client--compact-pending (list) list)
+(defun application-client--compact-pending (pending)
   "Return counts, owned lane totals and the first three short previews in each lane."
   (let ((copy           (copy-list pending))
         (entries        nil)
@@ -136,97 +129,8 @@
                         :preview-complete-p (= end (length text)))
                   entries)))))
     (setf (getf copy :entries)        (nreverse entries)
-          (getf copy :publication)    publication
-          (getf copy :entry-counts)   (list :queued queued-count :steering steering-count)
-          (getf copy :entries-more-p) (or (> queued-count 3) (> steering-count 3)))
+          (getf copy :entry-counts) (list :queued queued-count :steering steering-count))
     copy))
-
-(-> application-client--compact-pending-locked (application t) list)
-(defun application-client--compact-pending-locked (application route)
-  "Return compact pending data for ROUTE. Signal :CONFLICT for publication lag."
-  (let* ((hub         (application-client-hub application))
-         (publication (client-hub-pending-input-publication hub)))
-    (unless (and (application-client--pending-publication-current-p application publication)
-                 (stringp (fourth publication)))
-      (world-mux-reject ':conflict "Pending input publication is stale. Retry the request."))
-    (application-client--compact-pending
-     (application-client--route-pending hub route (third publication)) (fourth publication))))
-
-(-> application-client--pending-page-result (list string &key (:input-id (option string))
-                                                            (:offset (integer 0)) (:limit (integer 1))) list)
-(defun application-client--pending-page-result (entries publication &key input-id offset limit)
-  "Return one FIFO metadata page or an exact character range from detached ENTRIES."
-  (if input-id
-      (let* ((entry (find input-id entries :test #'equal :key (lambda (entry) (getf entry :submission-id))))
-             (text  (getf entry :preview)))
-        (unless entry
-          (world-mux-reject ':not-found "No pending work matches the requested input."))
-        (when (> offset (length text))
-          (world-mux-reject ':invalid-arguments "The text offset exceeds the input length."))
-        (let ((end (min (length text) (+ offset limit))))
-          (list :publication publication :input-id input-id :offset offset :end end
-                :characters (length text) :text (subseq text offset end)
-                :next-offset (when (< end (length text)) end))))
-      (let* ((count (length entries))
-             (start (min offset count))
-             (end   (min count (+ start limit))))
-        (list :publication publication :offset start :total count
-              :entries     (loop for entry in (subseq entries start end)
-                                 collect (list :submission-id (getf entry :submission-id)
-                                               :status        (getf entry :status)
-                                               :characters    (length (getf entry :preview))))
-              :next-offset (when (< end count) end)))))
-
-(-> application-client-pending-page (application list &key (:request-id (option (integer 1 #xffffffffffffffff)))) list)
-(defun application-client-pending-page (application fields &key request-id)
-  "Read owned pending metadata or text from one accepted publication without changing a queue."
-  (application-client--check-fields fields '(:publication :input-id :offset :limit))
-  (let* ((publication (getf fields :publication))
-         (input-id    (getf fields :input-id))
-         (offset      (getf fields :offset 0))
-         (limit       (getf fields :limit (if input-id 4096 64)))
-         (route       *application-client-route*)
-         (hub         (application-client-hub application)))
-    (unless (and (non-empty-string-p publication) (<= (length publication) 128)
-                 (or (null input-id) (non-empty-string-p input-id))
-                 (typep offset '(unsigned-byte 64))
-                 (typep limit '(integer 1 #xffffffffffffffff)) (or input-id (<= limit 64)))
-      (world-mux-reject ':invalid-arguments "Supply a publication, a nonnegative offset and a bounded positive limit."))
-    (let ((entries
-            (with-lock-held ((client-hub-lock hub))
-              (unless (and route (not (world-mux-route-watches-p route))
-                           (application-client--route-scope route)
-                           (member route (client-hub-routes hub))
-                           (not (world-mux-route-close-reason route)))
-                (world-mux-reject ':permission-denied "Attach an input-capable subscription first."))
-              (let ((accepted (client-hub-pending-input-publication hub)))
-                (unless (and (application-client--pending-publication-current-p application accepted)
-                             (equal publication (fourth accepted)))
-                  (world-mux-reject ':conflict "Pending input publication is stale. Retry the request."))
-                (if input-id
-                    (progn
-                      (unless (equal (application-client--route-scope route)
-                                     (getf (gethash input-id (client-hub-submissions hub)) :scope))
-                        (world-mux-reject ':not-found "No pending work matches the requested input."))
-                      (getf (third accepted) :entries))
-                    (getf (application-client--route-pending hub route (third accepted)) :entries))))))
-      (when input-id
-        ;; Ownership was checked under the hub lock. Search the detached publication outside it.
-        (setf entries (list (or (find input-id entries :test #'equal
-                                      :key                   (lambda (entry) (getf entry :submission-id)))
-                               (world-mux-reject ':not-found "No pending work matches the requested input.")))
-              limit   (min limit (max 1 (world-frame--octet-limit)))))
-      (loop
-        (let ((result (application-client--pending-page-result
-                       entries publication :input-id input-id :offset offset :limit limit)))
-          (handler-case
-              (progn
-                (world-frame-size (list :reply :id (or request-id #xffffffffffffffff) :result result))
-                (return result))
-            (world-frame-error (condition)
-              (unless (and (> limit 1) (member (world-frame-error-reason condition) '(:size :structure)))
-                (world-mux-reject ':frame-limit "The pending input page exceeds the physical frame limits."))
-              (setf limit (max 1 (floor limit 2))))))))))
 
 (-> application-client--activity-label ((option string) &optional string) (option string))
 (defun application-client--activity-label (text &optional fallback)
@@ -338,8 +242,8 @@
     (format nil "~D~:[-~;+~]" *extension-registry-generation*
             (and provider (provider-standalone-web-search-endpoint provider)))))
 
-(-> application-client-state (application &key (:interactions list) (:usage list) (:pending-input list)) list)
-(defun application-client-state (application &key interactions pending-input
+(-> application-client-state (application &key (:interactions list) (:usage list) (:queue list)) list)
+(defun application-client-state (application &key interactions queue
                                                 (usage (client-hub-usage (application-client-hub application))))
   "Return channel state fields. Include :PENDING-INPUT if PENDING-INPUT is non-NIL."
   (let ((configuration (application-configuration application))
@@ -370,6 +274,6 @@
                           :interactions       interactions
                           (application-status-state application))))
         (setf (getf state :completion-revision) (application-client--completion-revision application))
-        (when pending-input
-          (setf (getf state :pending-input) pending-input))
+        (when queue
+          (setf (getf state :queue) queue))
         state))))

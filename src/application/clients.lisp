@@ -51,9 +51,9 @@
     :initform      nil
     :accessor      client-hub-change-function
     :documentation "World semantic-state invalidation callback, if hosted.")
-   (pending-input-publication
+   (queue-state
     :initform      nil
-    :accessor      client-hub-pending-input-publication
+    :accessor      client-hub-queue-state
     :documentation "The latest controller, generation and private input snapshot under the hub lock.")
    (activity-publication
     :initform      nil
@@ -180,10 +180,9 @@
 
 (-> client-hub--publish-locked
     (client-hub keyword t &key (:operation-id (option string)) (:operation-scope (option string)) (:audience t)
-                (:retain-p boolean) (:protected-p boolean) (:route-data (option function))
-                (:route-fallback (option function))) null)
+                (:retain-p boolean) (:protected-p boolean) (:route-data (option function))) null)
 (defun client-hub--publish-locked (hub topic data &key operation-id operation-scope (audience t) (retain-p t)
-                                                     protected-p route-data route-fallback)
+                                                     protected-p route-data)
   "Allocate one cursor and enqueue authorized delivery while holding HUB's lock."
   (unless (client-hub-closed-p hub)
     (let ((cursor      (incf (client-hub-cursor hub)))
@@ -200,8 +199,6 @@
           (world-mux-route-publish
            route topic :cursor                 cursor
                        :data                   (if route-data (funcall route-data route) data)
-                       :fallback-data-function (when route-fallback
-                                                 (lambda () (funcall route-fallback route)))
                        :operation-id           (when (or (null operation-scope)
                                                          (equal operation-scope (application-client--route-scope route)))
                                                  operation-id))))))
@@ -341,22 +338,19 @@
 
 (-> application-client-note-pending-input (application-input-controller (integer 0) list) null)
 (defun application-client-note-pending-input (controller generation pending)
-  "Publish private previews to writable subscribers. Retain only the counts for replay."
+  "Publish private previews to writable subscribers. Include current entries in each new cut."
   (let* ((application (application-input-controller-application controller))
          (hub         (application-client-hub application)))
     (with-lock-held ((client-hub-lock hub))
-      (let ((prior (client-hub-pending-input-publication hub)))
+      (let ((prior (client-hub-queue-state hub)))
         (when (and (eq controller (application-input-controller application))
                    (>= generation (application-input-controller-published-pending-generation controller))
                    (or (not (eq controller (first prior))) (> generation (second prior))))
-          (setf (client-hub-pending-input-publication hub) (list controller generation pending (make-identifier)))
-          (let ((counts (copy-list pending)))
-            (remf counts :entries)
-            (remf counts :active-submission-id)
-            (client-hub--publish-locked
-             hub ':pending-input counts
-             :route-data     (lambda (route) (application-client--route-pending hub route pending))
-             :route-fallback (lambda (route) (application-client--compact-pending-locked application route))))))))
+          (setf (client-hub-queue-state hub) (list controller generation pending))
+          (client-hub--publish-locked
+           hub ':state (list :queue (application-client--route-pending hub nil pending))
+           :retain-p nil
+           :route-data (lambda (route) (list :queue (application-client--route-pending hub route pending))))))))
   nil)
 
 (-> application-client-publish-attributed-transcript
@@ -566,15 +560,15 @@
     (application-interactions-snapshot-locked application (world-mux-route-principal route) :route route)))
 
 (-> application-client--route-state-locked (application t list) list)
-(defun application-client--route-state-locked (application route pending-input)
+(defun application-client--route-state-locked (application route queue)
   "Project state with the interaction descriptors authorized for ROUTE."
-  (application-client-state application :pending-input pending-input
+  (application-client-state application :queue queue
                                         :interactions  (application-client--route-interactions-locked application route)))
 
 (-> application-client--subscribe-locked
-    (application &key (:route t) (:epoch t) (:cursor t) (:pending-input list) (:world (option world))
+    (application &key (:route t) (:epoch t) (:cursor t) (:queue list) (:world (option world))
                       (:commit-function function)) boolean)
-(defun application-client--subscribe-locked (application &key route epoch cursor pending-input world commit-function)
+(defun application-client--subscribe-locked (application &key route epoch cursor queue world commit-function)
   "Admit ROUTE after enqueuing the subscription reply, optional replay, and ready event."
   (let ((hub (application-client-hub application)))
     (when (client-hub-closed-p hub)
@@ -591,10 +585,8 @@
                          ':fresh)))
            ;; Read replay under the hub lock used to capture WATERMARK.
            (replay    (when resumed-p (client-hub--replay hub route cursor)))
-           (state     (application-client--route-state-locked application route pending-input)))
-      (let ((cut         nil)
-            (reference   nil)
-            (committed-p nil))
+           (state     (application-client--route-state-locked application route queue)))
+      (let ((cut nil))
         (labels ((make-cut (history record-sequence)
                    "Construct the cut from the captured state and selected history."
                    (append (list :status          status
@@ -606,8 +598,7 @@
                            (when resumed-p
                              (let ((resume-state (copy-list state)))
                                (remf resume-state :interactions)
-                               (list :state resume-state :interactions (getf state :interactions))))
-                           (when reference (list :payload-reference reference))))
+                             (list :state resume-state :interactions (getf state :interactions))))))
 
                  (frame (snapshot through)
                    "Construct the complete reply envelope for the selected snapshot."
@@ -620,48 +611,29 @@
                        (progn
                          (setf cut (make-cut nil (application-transcript--through application)))
                          (world-frame-size (list :reply :id (world-mux-route-request-id route) :result cut)))
-                       (apply #'application-client-history-snapshot application :world world :frame-function #'frame
-                              :sources-p (getf (world-mux-route-fields route) :sources-p)
-                              (when reference '(:streams nil))))))
-          (unwind-protect
-               (progn
-                 (handler-case
-                     (handler-case (select-cut)
-                       (world-frame-error (condition)
-                         (unless (and cut (getf pending-input :entries) (client-hub-pending-input-publication hub)
-                                      (member (world-frame-error-reason condition) '(:size :structure)))
-                           (error condition))
-                         (setf (getf state :pending-input) (application-client--compact-pending-locked application route))
-                         (select-cut)))
-                   (world-frame-error (condition)
-                     (let ((streams      (getf (getf cut :snapshot) :streams))
-                           (interactions (getf state :interactions)))
-                       (unless (and cut (or streams interactions)
-                                    (member ':payload-hydration
-                                            (world-mux-connection-capabilities (world-mux-route-connection route)))
-                                    (member (world-frame-error-reason condition) '(:size :structure)))
-                         (error condition))
-                       (setf reference (world-mux-payload-capture route (list :streams streams :interactions interactions))
-                             (getf state :interactions) nil)
-                       (select-cut))))
-                 (unless (funcall commit-function
-                                  (lambda ()
-                                    (world-mux-route-commit
-                                     route cut :replay                   replay
-                                               :ready-cursor             watermark
-                                               :unexpected-loss-function (lambda ()
-                                                                           (application-client-cancel-route-submissions
-                                                                            application route))
-                                               :cleanup-function         (lambda (reason)
-                                                                           (client-hub--route-cleanup application route reason)))))
-                   (return-from application-client--subscribe-locked nil))
-                 (setf committed-p t)
-                 (client-hub--note-state-activities-locked hub state)
-                 (push route (client-hub-routes hub))
-                 (application-interactions-admission-changed-locked application)
-                 t)
-            (when (and reference (not committed-p))
-              (world-mux-payload-discard route :identifier (getf reference :payload-id)))))))))
+                       (application-client-history-snapshot
+                        application :world world :frame-function #'frame
+                                    :stream-route (when (member ':transcript-sources
+                                                                (world-mux-connection-capabilities
+                                                                 (world-mux-route-connection route)))
+                                                    route)
+                                    :sources-p (getf (world-mux-route-fields route) :sources-p)))))
+          (select-cut)
+          (unless (funcall commit-function
+                           (lambda ()
+                             (world-mux-route-commit
+                              route cut :replay                   replay
+                                        :ready-cursor             watermark
+                                        :unexpected-loss-function (lambda ()
+                                                                    (application-client-cancel-route-submissions
+                                                                     application route))
+                                        :cleanup-function         (lambda (reason)
+                                                                    (client-hub--route-cleanup application route reason)))))
+            (return-from application-client--subscribe-locked nil))
+          (client-hub--note-state-activities-locked hub state)
+          (push route (client-hub-routes hub))
+          (application-interactions-admission-changed-locked application)
+          t)))))
 
 (-> application-client-subscribe
     (application &key (:route t) (:epoch t) (:cursor t) (:commit-function function)) boolean)
@@ -675,7 +647,7 @@
                (with-recursive-lock-held ((application-transcript-lock application))
                  (with-lock-held ((client-hub-lock hub))
                    (application-clients--follow-conversation application)
-                   (let* ((published (client-hub-pending-input-publication hub))
+                   (let* ((published (client-hub-queue-state hub))
                           (pending   (if (and published (eq (first published) (application-input-controller application)))
                                          (application-client--route-pending hub route (third published))
                                          (list :queued 0 :steering 0 :applying 0))))
@@ -683,7 +655,7 @@
                                                                      :epoch           epoch
                                                                      :cursor          cursor
                                                                      :world           world
-                                                                     :pending-input   pending
+                                                                     :queue   pending
                                                                      :commit-function commit-function))))))))
     (when committed-p
       (client-hub-note-change hub))

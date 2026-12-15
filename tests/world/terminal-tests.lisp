@@ -527,16 +527,15 @@
                          (ecase method
                            (:state
                             (incf state-reads)
-                            '(:pending-input (:queued 2 :steering 1 :publication "pending-publication"
+                            '(:queue (:queued 2 :steering 1
                                               :active-submission-id "active"
                                               :entries              ((:submission-id "steer" :status :steering)
                                                                      (:submission-id "next" :status :queued)))))
-                           (:recall-input
-                            (test-assert (and (equal (getf fields :input-id) "next")
-                                              (equal (getf fields :publication) "pending-publication"))
-                                         "Recall uses the queued entry and publication from the fresh route state.")
+                           (:cancel-input
+                            (test-assert (and (equal (getf fields :submission-id) "next") (getf fields :return-draft-p))
+                                         "Recall requests the queued draft from the fresh route state.")
                             (incf recalls)
-                            '(:input-id "next" :status :recalled :text "second" :uploads ("image-b"))))))
+                            '(:submission-id "next" :status :cancelled :text "second" :uploads ("image-b"))))))
                 (list 'channel-subscription-submit
                       (lambda (subscription text &key uploads source steer-p &allow-other-keys)
                         (declare (ignore subscription))
@@ -546,29 +545,28 @@
                         '(:status :queued))))
           (lambda ()
             (channel-subscription-present-event
-             view '(:event :topic :pending-input :data
-                    (:queued 2 :steering 1 :entries ((:submission-id "steer" :status :steering :preview "change course")))))
+             view '(:event :topic :state :data (:queue
+                    (:queued 2 :steering 1 :entries ((:submission-id "steer" :status :steering :preview "change course"))))))
             (channel-subscription-present-event view '(:event :topic :state :data (:turn-state :running)))
             (test-assert (and (equal (terminal-ui-steering-input-previews ui) '("change course"))
                               (null (terminal-ui-queued-input-previews ui)))
                          "Only the owned steering input appears, even with other work queued.")
             (channel-subscription-present-event
-             view '(:event :topic :pending-input :data
+             view '(:event :topic :state :data (:queue
                     (:queued 120 :steering 0 :entry-counts (:queued 20 :steering 0)
-                     :publication "pending-publication" :entries-more-p t
                      :entries ((:submission-id "one" :status :queued :preview "one")
                                (:submission-id "two" :status :queued :preview "two")
-                               (:submission-id "three" :status :queued :preview "three")))))
+                               (:submission-id "three" :status :queued :preview "three"))))))
             (test-assert (and (= 20 (terminal-ui-queued-input-count ui))
                               (equal (terminal-ui-queued-input-previews ui) '("one" "two" "three")))
                          "Compact previews use the owned total rather than the public queue count.")
-            (channel-subscription-present-event view '(:event :topic :pending-input :data (:queued 2 :steering 0)))
+            (channel-subscription-present-event view '(:event :topic :state :data (:queue (:queued 2 :steering 0))))
             (test-assert (and (null (terminal-ui-steering-input-previews ui))
-                              (null (getf (getf (channel-view-state view) :pending-input) :entries)))
+                              (null (getf (getf (channel-view-state view) :queue) :entries)))
                          "A replacement without previews clears the consumed input.")
             (channel-subscription-present-event
-             view '(:event :topic :pending-input :data
-                    (:queued 2 :steering 0 :entries ((:submission-id "old" :status :queued :preview "follow up")))))
+             view '(:event :topic :state :data (:queue
+                    (:queued 2 :steering 0 :entries ((:submission-id "old" :status :queued :preview "follow up"))))))
             (test-assert (equal (terminal-ui-queued-input-previews ui) '("follow up")) "Show the queued draft.")
             (channel-view--show-recalled view '(:text "first" :uploads ("image-a")))
             (terminal-ui-set-input ui "edited first")

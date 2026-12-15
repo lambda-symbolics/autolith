@@ -14,6 +14,7 @@
 (-> world-mux--interrupt (world-mux-connection world-mux-ticket &key (:possibly-executed-p boolean)) nil)
 (defun world-mux--interrupt (connection ticket &key (possibly-executed-p t))
   "Report an interrupted request without retrying it."
+  (declare (ignore connection))
   (error 'world-mux-interrupted
          :message             "The world connection closed before replying."
          :identifier          (world-mux-ticket-identifier ticket)
@@ -86,26 +87,12 @@ The connection mutex must be held."
                                                                 (world-mux-connection-scope connection))))
              (setf (world-mux-connection-operation-counter connection)
                    (max counter (world-mux-connection-operation-counter connection)))))))
-      (let ((ticket (world-mux--submit-locked connection method :fields arguments)))
-        (when (eq method ':state)
-          (let ((matches (loop for candidate being the hash-values of (world-mux-connection-routes connection)
-                               when (and (equal (getf arguments :channel-id) (world-mux-route-channel-id candidate))
-                                         (or (not (getf arguments :subscription-id))
-                                             (equal (getf arguments :subscription-id) (world-mux-route-identifier candidate)))
-                                         (world-mux-route-ready-p candidate)
-                                         (not (world-mux-route-close-reason candidate)))
-                                 collect candidate)))
-            (when (and matches (null (rest matches)))
-              (setf (world-mux-ticket-payload-route ticket) (first matches)))))
-        ticket))))
+      (world-mux--submit-locked connection method :fields arguments))))
 
 (-> world-mux-await-call (world-mux-connection world-mux-ticket) t)
 (defun world-mux-await-call (connection ticket)
   "Wait for an enqueued call after registering any frontend correlation."
-  (let ((result (world-mux--ticket-result connection ticket)))
-    (if (eq (world-mux-ticket-method ticket) ':state)
-        (world-mux-payload-hydrate connection result :route (world-mux-ticket-payload-route ticket))
-        result)))
+  (world-mux--ticket-result connection ticket))
 
 (-> world-mux-call (world-mux-connection keyword &key (:channel-id (option string)) (:fields list)
                                                      (:route (option world-mux-route))
@@ -262,21 +249,50 @@ The connection mutex must be held."
     (error () (world-mux--stop connection ':disconnected)))
   (world-mux--stop connection ':disconnected))
 
+(-> world-mux--read-stream-prefix (world-mux-route list) list)
+(defun world-mux--read-stream-prefix (route data)
+  "Restore the active prefix in DATA before processing later appends for ROUTE."
+  (when-let ((reference (getf data :source-reference)))
+    (let ((length (getf reference :length))
+          (cursor (getf reference :cursor))
+          (source (getf reference :source-id)))
+      (unless (and (eql 0 (getf data :start)) (eql length (getf data :end)))
+        (world-frame--fail ':syntax))
+      (setf (getf data :text)
+            (with-output-to-string (output)
+              (loop with offset = 0
+                    while (< offset length)
+                    do (let* ((page (world-mux-call (world-mux-route-connection route) ':source-read
+                                                    :channel-id (world-mux-route-channel-id route)
+                                                    :fields (list :source-id source :record-cursor cursor :after offset)))
+                              (end  (getf page :end))
+                              (text (getf page :text)))
+                         (unless (and (equal source (getf page :source-id)) (equal cursor (getf page :cursor))
+                                      (equal (getf reference :revision) (getf page :revision))
+                                      (eql length (getf page :length)) (eql offset (getf page :start))
+                                      (< offset end) (<= end length) (= (- end offset) (length text)))
+                           (world-frame--fail ':syntax))
+                         (write-string text output)
+                         (setf offset end)))))
+      (remf data :source-reference)))
+  data)
+
 (-> world-mux--deliver (world-mux-route list) null)
 (defun world-mux--deliver (route packet)
   "Apply one delivery in order and advance the applied cut only after its callback returns."
   (let ((connection (world-mux-route-connection route)))
     (ecase (first packet)
       (:prepare
-       (let ((cut (world-mux-payload-hydrate connection (second packet) :route route :cut-p t)))
+       (let ((cut (second packet)))
+         (dolist (stream (getf (getf cut :snapshot) :streams))
+           (setf (getf stream :data) (world-mux--read-stream-prefix route (getf stream :data))))
          (when-let ((prepare (world-mux-route-prepare-function route)))
            (funcall prepare cut))
          (with-lock-held ((world-mux-connection-lock connection))
            (setf (world-mux-route-epoch route) (getf cut :epoch)
                  (world-mux-route-cursor route) (getf cut :cursor)))))
       (:event
-       (let* ((packet (world-mux-payload-hydrate-event route packet))
-              (fields (rest packet))
+       (let* ((fields (rest packet))
               (topic  (getf fields :topic)))
          (case topic
            (:subscription-ready
@@ -532,7 +548,7 @@ on successive connections. Compare the returned scope with the old one before qu
     (unless (and (stringp host) (typep port '(integer 1 65535)))
       (world-mux-reject ':invalid-arguments "Invalid world endpoint."))
     (let ((connection (make-world-mux-connection :endpoint   (copy-list endpoint)
-                                               :capabilities (adjoin ':payload-events (adjoin ':payload-hydration capabilities))))
+                                               :capabilities (adjoin ':transcript-sources capabilities)))
           (socket     nil))
       (unwind-protect
            (with-lock-held ((world-mux-connection-lock connection))

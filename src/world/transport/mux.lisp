@@ -37,7 +37,6 @@
   method
   operation-id
   route
-  payload-route
   outcome)
 
 (defstruct world-mux-route
@@ -56,7 +55,6 @@
   (received-cursor 0)
   (queue (make-world-mux-queue))
   cut
-  payloads
   ready-p
   received-ready-p
   received-closed-p
@@ -359,7 +357,6 @@
 (defun world-mux--finish-route-locked (route reason)
   "Record one retirement reason and wake the route owner under the connection mutex."
   (unless (world-mux-route-close-reason route)
-    (world-mux-payload--discard-locked route)
     (setf (world-mux-route-close-reason route) reason)
     (world-mux--wake (world-mux-route-connection route)))
   nil)

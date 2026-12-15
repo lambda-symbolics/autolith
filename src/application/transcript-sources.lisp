@@ -51,7 +51,7 @@
   "The weak index of volatile bodies owned by retained local transcript records.")
 
 (defvar *application-transcript-source-owners* (make-hash-table :test 'eq :weakness ':key)
-  "The source ownership tables of resident applications.")
+  "The source ownership tables of resident applications and subscriptions.")
 
 (defvar *application-transcript-pending-source* nil
   "The single unresolved snapshot body above the region-cache budget.")
@@ -183,15 +183,16 @@
         :length    (application-transcript-source-length source)))
 
 (-> application-transcript-source-own
-    (string list string &key (:lock t) (:application (option application))) list)
-(defun application-transcript-source-own (scope cursor text &key lock application)
-  "Transfer the volatile body TEXT into scoped local ownership."
-  (unless (and application (eq (first cursor) ':volatile) (equal (second cursor) scope))
+    (string list string &key (:lock t) (:application (option application)) (:route (option world-mux-route))) list)
+(defun application-transcript-source-own (scope cursor text &key lock application route)
+  "Retain TEXT for the lifetime of a volatile record or a subscription prefix."
+  (unless (and (or application route) (eq (first cursor) ':volatile) (equal (second cursor) scope))
     (world-mux-reject ':invalid-arguments "Volatile source ownership requires a scoped volatile cursor."))
   (with-lock-held (*application-transcript-source-lock*)
     (let* ((key    (list scope cursor))
-           (owners (or (gethash application *application-transcript-source-owners*)
-                       (setf (gethash application *application-transcript-source-owners*) (make-hash-table :test 'equal))))
+           (owner  (or route application))
+           (owners (or (gethash owner *application-transcript-source-owners*)
+                       (setf (gethash owner *application-transcript-source-owners*) (make-hash-table :test 'equal))))
            (prior  (gethash key *application-transcript-owned-sources*))
            (source (if (and prior (eq text (application-transcript-source-text prior)))
                        prior

@@ -269,7 +269,7 @@ The caller must hold the presentation lock of UI."
                                   :identifier  identifier
                                   :screen      screen
                                   :read-only-p read-only-p
-                                   :topics     (append '(:state :transcript :pending-input :activities)
+                                   :topics     (append '(:state :transcript :activities)
                                                        (unless read-only-p
                                                          '(:navigate :detach :prefill :interaction-opened :interaction-updated
                                                            :interaction-settled :evaluation :evaluation-cancelled :judgments)))
@@ -516,7 +516,7 @@ Clear the notice if the cancelling turn ended. Hold the UI lock."
         (setf (channel-view-completion-refresh-p view) t)))
     (setf (channel-view-state view)
           (loop with merged = (copy-list state)
-                  for key in '(:pending-input :terminal-theme :compacting-p :annealing-progress :activities :live-job-count)
+                  for key in '(:queue :terminal-theme :compacting-p :annealing-progress :activities :live-job-count)
                 when (and (not (get-properties state (list key))) (get-properties old (list key)))
                   do (setf merged (list* key (getf old key) merged))
                 finally (return merged)))
@@ -547,8 +547,8 @@ Clear the notice if the cancelling turn ended. Hold the UI lock."
                                       :window           (and used (getf usage :context-limit))
                                       :compaction-limit (and used (getf usage :compaction-limit))
                                       :estimated-p      (and used (not (getf usage :context-measured-p))))
-    (when (get-properties state '(:pending-input))
-      (channel-view--show-pending-input view (getf state :pending-input)))
+    (when (get-properties state '(:queue))
+      (channel-view--show-pending-input view (getf state :queue)))
     (when (and keybinds-changed-p (terminal-ui-started-p ui) (not (terminal-ui-live-output-suspended-p ui)))
       (channel-view--paint view)))
   nil)
@@ -620,15 +620,16 @@ Clear the notice if the cancelling turn ended. Hold the UI lock."
                      (setf (channel-view-resync-p view) t)
                      (channel-view--refresh-history-bound view))))
               (:state
-               (channel-view--set-state view data))
+               (if (and (eq (first data) ':queue) (null (cddr data)))
+                   (progn
+                     (setf (getf (channel-view-state view) :queue) (getf data :queue))
+                     (channel-view--show-pending-input view (getf data :queue)))
+                   (channel-view--set-state view data)))
               (:activities
                (channel-view--update-activities view data))
               (:judgments
                (when (channel-view-interaction-connection-id view)
                  (channel-view--set-judgments view data)))
-              (:pending-input
-               (setf (getf (channel-view-state view) :pending-input) data)
-               (channel-view--show-pending-input view data))
               ((:interaction-opened :interaction-updated :interaction-settled)
                (when (channel-view-interaction-connection-id view)
                  (channel-view-interactions-apply (channel-view-interactions view) topic data)))
@@ -989,17 +990,15 @@ REQUESTS replaces the initial requests for mentions and paths."
   (let* ((entry    (or (channel-view-held-input view)
                        (let* ((connection-id (channel-view--physical-id view))
                               (pending       (getf (channel-view--physical-call view ':state :connection-id connection-id)
-                                                   :pending-input))
+                                                   :queue))
                               (queued        (find ':queued (getf pending :entries)
                                                    :key (lambda (input) (getf input :status))))
                               (id            (getf queued :submission-id)))
                          (when id
                            (list* :connection-id connection-id
                                   (channel-view--physical-call
-                                   view ':recall-input :connection-id connection-id
-                                                      :fields         (append (list :input-id id)
-                                                                              (when (getf pending :publication)
-                                                                                (list :publication (getf pending :publication))))))))))
+                                   view ':cancel-input :connection-id connection-id
+                                                       :fields (list :submission-id id :return-draft-p t)))))))
          (retained (channel-view-recalled-input view)))
     (when entry
       (setf (channel-view-held-input view) entry)

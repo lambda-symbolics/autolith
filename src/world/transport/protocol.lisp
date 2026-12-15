@@ -85,11 +85,8 @@ optional policy plist. Policies are independent of mutation and table membership
     (:cancel () (:submission-id :target-operation-id :subscription-id) t
      (:lane :control :server-control-p t :ledger-control-p t))
     (:interrupt-turn (:turn-token :subscription-id) () t (:lane :control :server-control-p t :ledger-control-p t))
-    (:recall-input (:input-id) (:subscription-id :publication) t (:lane :control :sensitive-p t))
+    (:cancel-input (:submission-id) (:subscription-id :return-draft-p) t (:lane :control :sensitive-p t))
     (:input-history (:subscription-id) (:start :before :limit))
-    (:pending-input (:publication :subscription-id) (:input-id :offset :limit) nil (:lane :query :sensitive-p t))
-    (:payload-read (:payload-id :offset :subscription-id) (:release-p) nil
-     (:lane :query :input-required-p nil :sensitive-p t))
     (:auth-providers (:subscription-id) () nil (:lane :query))
     (:auth-set-key (:subscription-id :provider :key) () t (:sensitive-p t))
     (:auth-start (:subscription-id :provider :method) () t (:sensitive-p t))
@@ -105,7 +102,7 @@ optional policy plist. Policies are independent of mutation and table membership
 
 (defparameter *world-mux-capabilities*
   '(:evaluation :evaluation-cancel :interactions :approvals :protected-interactions
-     :payload-hydration :payload-events :transcript-sources :transcript-source-events)
+     :transcript-sources :transcript-source-events)
   "Optional capabilities negotiated in hello.")
 
 (-> world-mux--method-row (keyword) list)

@@ -745,7 +745,7 @@
 (define-test-suite client-protocol
   test-client-operation-admission
   test-client-queue-removal-publication
-  test-client-pending-publication
+  test-client-cancel-input
   test-client-pending-pressure
   test-client-operation-catalog-authority
   test-client-upload-scope
@@ -756,8 +756,6 @@
   test-client-subscription-closure-wakes-waiter
   test-client-protocol-frames
   test-client-protocol-mux
-  test-client-payload-lifecycle
-  test-client-payload-duplex
   test-client-protocol-reserves
   test-client-protocol-skew
   test-independent-client-loopback)

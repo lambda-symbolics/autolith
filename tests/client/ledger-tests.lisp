@@ -241,7 +241,7 @@
         (test-assert (= 1 (world-operation-ledger-active-count ledger))
                      "The first ordinary operation is pending in the ledger.")
         (queue ':close 2 '(:channel-id "channel"))
-        (queue ':recall-input 3 '(:channel-id "channel" :input-id "input"))
+        (queue ':cancel-input 3 '(:channel-id "channel" :submission-id "input"))
         (queue ':stop 4))
       (let* ((item    (world-mux--queue-pop (world-mux-connection-control connection)))
              (request (when item (world-mux-item-payload item))))
@@ -256,7 +256,7 @@
                     while item
                     for fields = (rest (world-frame-decode (world-mux-item-payload item)))
                     collect (list (getf fields :id) (getf (getf fields :error) :code))))
-       "Ordinary work and recall-input cannot use the ledger reserve.")))
+       "Ordinary work and cancel-input cannot use the ledger reserve.")))
   nil)
 
 (-> test-client-ledger-receipt-limits () null)
