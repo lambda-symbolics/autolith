@@ -5,18 +5,20 @@
 (defclass fact-manager ()
   ((ui :initarg :ui :reader fact-manager-ui
        :documentation "The terminal UI used to present the manager.")
-   (descriptor :initarg :descriptor :accessor fact-manager-descriptor
-               :documentation "The current server revision and its advertised actions.")
-   (pending-action :initform nil :accessor fact-manager-pending-action
-                   :documentation "The submitted action awaiting a server revision.")
-   (window-rejected-size :initform nil :accessor fact-manager-window-rejected-size
-                         :documentation "The terminal size at a rejected automatic window request.")
+   (request-function :initarg :request-function :reader fact-manager-request-function
+                     :documentation "The function used for fact data requests.")
+   (inventory :initform nil :accessor fact-manager-inventory
+              :documentation "All visible summaries in server order.")
+   (record :initform nil :accessor fact-manager-record
+           :documentation "The full record of the selected fact.")
+   (closed-p :initform nil :accessor fact-manager-closed-p
+             :documentation "Whether the user closed the manager.")
    (items :initform nil :accessor fact-manager-items
-          :documentation "The filtered rows in the current server window.")
+          :documentation "The locally filtered summaries.")
    (session :initarg :session :reader fact-manager-session
             :documentation "The stable selection state for the current window.")
    (query :initform "" :accessor fact-manager-query
-          :documentation "The query sent to the server for filtering.")
+          :documentation "The query used to filter the local inventory.")
    (scope :initform ':all :accessor fact-manager-scope
           :documentation "The selected fact scope, or all visible scopes.")
    (focus :initform ':list :accessor fact-manager-focus
@@ -49,7 +51,7 @@
                :documentation "The persistence scope selected in the form.")
    (initial-form :initform nil :accessor fact-manager-initial-form
                  :documentation "The initial form values used to detect unsaved changes."))
-  (:documentation "The local fact workspace for one revisioned interaction."))
+  (:documentation "The local fact workspace for one channel view."))
 
 (-> fact-manager--selected (fact-manager) list)
 (defun fact-manager--selected (manager)
@@ -67,62 +69,80 @@
   "Return the choice following CURRENT, with wraparound."
   (or (second (member current choices)) (first choices)))
 
-(-> fact-manager--update (fact-manager list &key (:initial-p boolean)) null)
-(defun fact-manager--update (manager descriptor &key initial-p)
-  "Apply DESCRIPTOR to MANAGER without replacing local navigation or editor state."
-  (let* ((content       (getf descriptor :content))
-         (mode          (getf content :mode))
-         (previous-mode (fact-manager-mode manager))
-         (detail        (getf content :detail))
-         (selected      (getf content :default-id)))
-    (unless (eql (getf descriptor :revision) (getf (fact-manager-descriptor manager) :revision))
-      (setf (fact-manager-window-rejected-size manager) nil))
-    (setf (fact-manager-descriptor manager) descriptor
-          (fact-manager-message manager) (application-spans-decode (getf content :message)))
-    (case mode
-      (:browse
-       (setf (fact-manager-items manager) (getf content :choices)
-             (fact-manager-query manager) (getf content :query)
-             (fact-manager-scope manager) (getf content :scope)
-             (fact-manager-mode manager) ':browse)
-       (clinedi:selection-session-replace-items (fact-manager-session manager) (fact-manager-items manager)
-                                                :selected-id selected)
-       (reinitialize-instance (clinedi:selection-session-selector (fact-manager-session manager))
-                              :visible-count (fact-manager--visible-count manager))
-       (unless (and (equal (getf detail :id) (fact-manager-detail-item manager))
-                    (not (member (fact-manager-pending-action manager) '(:refresh :save))))
-         (setf (fact-manager-scroll manager) 0))
-       (setf (fact-manager-detail-item manager) (getf detail :id)
-             (fact-manager-detail manager) (application-spans-decode (getf detail :spans)))
-       (when (or initial-p (and (member previous-mode '(:edit :confirm-discard))
-                                (eq (fact-manager-pending-action manager) ':save)))
-         (setf (fact-manager-focus manager) (if initial-p (getf content :focus ':list) ':list))))
-      (:edit
-       (unless (member previous-mode '(:edit :confirm-discard))
-         (let ((fields (getf content :fields)))
-           (flet ((value (id)
-                    "Return the advertised initial field value."
-                    (getf (find id fields :test #'equal :key (lambda (field) (getf field :id))) :initial-value)))
-             (setf (fact-manager-edit-item manager) (and (getf content :default-id) (fact-manager--selected manager))
-                   (fact-manager-editors manager) (mapcar (lambda (text) (line-editor-create :text text))
-                                                         (list (value "title") (value "tags") (value "content")))
-                   (fact-manager-edit-scope manager) (find (value "scope") '(:workspace :global :personal)
-                                                          :test #'string-equal :key #'symbol-name)
-                   (fact-manager-field manager) 0
-                   (fact-manager-initial-form manager) (fact-manager--form-values manager)))))
-       (unless (eq previous-mode ':confirm-discard) (setf (fact-manager-mode manager) ':edit)))
-      (:forget
-       (setf (fact-manager-mode manager) ':confirm-delete))))
+(-> fact-manager--filter (fact-manager &optional (option string)) null)
+(defun fact-manager--filter (manager &optional selected)
+  "Filter the inventory and retain the selected identity if it is visible."
+  (let ((terms (when (non-empty-string-p (fact-manager-query manager))
+                 (fact--search-terms (fact-manager-query manager)))))
+    (setf (fact-manager-items manager)
+          (remove-if-not (lambda (item)
+                           (and (or (eq (fact-manager-scope manager) ':all)
+                                    (eq (fact-manager-scope manager) (getf item :scope)))
+                                (every (lambda (term) (search term (getf item :search-text) :test #'char-equal)) terms)))
+                         (fact-manager-inventory manager)))
+    (clinedi:selection-session-replace-items (fact-manager-session manager) (fact-manager-items manager)
+                                             :selected-id selected))
   nil)
 
-(-> fact-manager-create (terminal-ui list) fact-manager)
-(defun fact-manager-create (ui descriptor)
-  "Create the local manager for DESCRIPTOR."
-  (let ((manager (make-instance 'fact-manager :ui ui :descriptor descriptor
+(-> fact-manager--inspect (fact-manager) null)
+(defun fact-manager--inspect (manager)
+  "Fetch the selected fact and render the detail locally."
+  (let* ((ui (fact-manager-ui manager))
+         (id (with-terminal-ui-locked (ui) (getf (fact-manager--selected manager) :id)))
+         (record (when id (funcall (fact-manager-request-function manager) ':fact-get :fact-id id))))
+    (with-terminal-ui-locked (ui)
+      (unless (equal id (fact-manager-detail-item manager)) (setf (fact-manager-scroll manager) 0))
+      (setf (fact-manager-detail-item manager) id
+            (fact-manager-record manager) record
+            (fact-manager-detail manager) (when record (fact-manager--record-spans record)))))
+  nil)
+
+(-> fact-manager--reload (fact-manager &optional (option string)) null)
+(defun fact-manager--reload (manager &optional selected)
+  "Fetch the complete summary inventory and retain SELECTED."
+  (let ((items nil) (offset 0) (ui (fact-manager-ui manager)))
+    (loop for page = (funcall (fact-manager-request-function manager) ':facts :offset offset)
+          do (dolist (item (getf page :items))
+               (let ((row (copy-list item)))
+                 (setf (getf row :fact-id) (getf item :id)
+                       (getf row :id) (getf item :uri)
+                       (getf row :label) (getf item :title))
+                 (push row items)))
+             (setf offset (getf page :next-offset))
+          while offset)
+    (with-terminal-ui-locked (ui)
+      (setf (fact-manager-inventory manager) (nreverse items))
+      (fact-manager--filter manager selected))
+    (fact-manager--inspect manager))
+  nil)
+
+(-> fact-manager-create
+    (terminal-ui function &key (:query (option string)) (:identifier (option string))) fact-manager)
+(defun fact-manager-create (ui request-function &key query identifier)
+  "Create a local fact manager and fetch the visible inventory through REQUEST-FUNCTION."
+  (let ((manager (make-instance 'fact-manager :ui ui :request-function request-function
                                 :session (clinedi:make-selection-session
                                           :identity-key (lambda (row) (getf row :id)) :identity-test #'equal
                                           :visible-count 8))))
-    (fact-manager--update manager descriptor :initial-p t)
+    (setf (fact-manager-query manager) (or query ""))
+    (fact-manager--reload manager)
+    (when identifier
+      (let* ((exact (find-if (lambda (row) (or (equal identifier (getf row :id))
+                                              (equal identifier (getf row :fact-id))))
+                             (fact-manager-inventory manager)))
+             (matches (if exact (list exact)
+                          (remove-if-not (lambda (row) (uiop:string-prefix-p identifier (getf row :fact-id)))
+                                         (fact-manager-inventory manager)))))
+        (if (= (length matches) 1)
+            (progn
+              (clinedi:selection-session-select-id (fact-manager-session manager) (getf (first matches) :id))
+              (setf (fact-manager-focus manager) ':detail))
+            (progn
+              (setf (fact-manager-query manager) identifier)
+              (fact-manager--filter manager)
+              (fact-manager--notice manager ':notice
+                                    (if matches "Ambiguous ID. Use / to enter more characters." "No fact matches this ID."))))
+        (fact-manager--inspect manager)))
     manager))
 
 
@@ -221,15 +241,15 @@ Use / to search, Tab to change scope, or n to create a fact."))) width))
 (defun fact-manager--list-rows (manager terminal &key width height)
   "Render a window of compact two-row items."
   (let* ((selector (clinedi:selection-session-selector (fact-manager-session manager)))
-         (content  (getf (fact-manager-descriptor manager) :content))
          (visible  (max 1 (floor (1- height) 2))))
     (unless (= visible (selector-visible-count selector)) (reinitialize-instance selector :visible-count visible))
     (multiple-value-bind (items start selected) (clinedi:selector-window selector)
       (declare (ignore start))
       (append
        (list (fact-manager--line terminal
-                                 (format nil "~D~:[~;/~D~] matching" (getf content :count)
-                                         (/= (getf content :count) (getf content :total)) (getf content :total))
+                                 (format nil "~D~:[~;/~D~] matching" (length (fact-manager-items manager))
+                                         (/= (length (fact-manager-items manager)) (length (fact-manager-inventory manager)))
+                                         (length (fact-manager-inventory manager)))
                                  width :style ':brand))
        (if items
            (loop for item in items for index from 0
@@ -252,7 +272,7 @@ Use / to search, Tab to change scope, or n to create a fact."))) width))
   (let* ((legend      (fact-manager--legend manager terminal width))
          (header      (list (fact-manager--line terminal
                                                 (format nil "FACT MANAGER  ~D fact~:P"
-                                                        (getf (getf (fact-manager-descriptor manager) :content) :total))
+                                                        (length (fact-manager-inventory manager)))
                                                 width :style ':brand)
                             (fact-manager--line terminal (format nil "Scope  ~A" (string-downcase (symbol-name (fact-manager-scope manager))))
                                                 width :style ':dim)
@@ -354,45 +374,24 @@ Use / to search, Tab to change scope, or n to create a fact."))) width))
                (eq (fact-manager-focus manager) ':search))))))
 
 
-;;;; -- Input and Revision Requests --
+;;;; -- Local Input --
 
 (-> fact-manager--answer (fact-manager keyword &optional t) list)
-(defun fact-manager--answer (manager action &optional (value ':null))
-  "Return an identified answer for an advertised ACTION."
-  (let ((descriptor (fact-manager-descriptor manager)))
-    (when (find action (getf descriptor :actions) :key (lambda (item) (getf item :id)))
-      (list (getf descriptor :id) (getf descriptor :revision) action value))))
-
-(-> fact-manager--visible-count (fact-manager) (integer 1))
-(defun fact-manager--visible-count (manager)
-  "Return the list capacity for the current terminal size and legend."
-  (let* ((terminal    (terminal-ui-terminal (fact-manager-ui manager)))
-         (width       (max 1 (terminal-columns terminal)))
-         (height      (max 1 (terminal-rows terminal)))
-         (legend      (fact-manager--legend manager terminal width))
-         (body-height (max 1 (- height 3 (length legend) 1))))
-    (max 1 (floor (1- body-height) 2))))
+(defun fact-manager--answer (manager action &optional value)
+  "Return a local action if the selected fact permits it."
+  (unless (and (member action '(:edit :forget))
+               (not (getf (fact-manager-record manager) :editable-p)))
+    (list action value)))
 
 (-> fact-manager--move (fact-manager integer) list)
 (defun fact-manager--move (manager delta)
-  "Move by DELTA in the global filtered order and retain the visible anchor."
-  (let* ((content  (getf (fact-manager-descriptor manager) :content))
-         (count    (getf content :count))
-         (offset   (getf content :offset))
-         (visible  (fact-manager--visible-count manager))
+  "Move through the locally filtered order and request the selected detail."
+  (let* ((items (fact-manager-items manager))
          (selector (clinedi:selection-session-selector (fact-manager-session manager))))
-    (unless (= visible (selector-visible-count selector))
-      (reinitialize-instance selector :visible-count visible))
-    (when (plusp count)
-      (let* ((index (mod (+ offset (clinedi:selector-selection selector) delta) count))
-             (top   (max 0 (- (1+ index) visible)))
-             (row   (when (>= index offset) (nth (- index offset) (fact-manager-items manager)))))
-        (if (and row (>= top offset) (<= (min count (+ top visible)) (+ offset (length (fact-manager-items manager)))))
-            (unless (equal (getf row :id) (getf (fact-manager--selected manager) :id))
-              (fact-manager--answer manager ':inspect (getf row :id)))
-            (fact-manager--answer manager ':window
-                                  (json-object "index" index "top" (max 0 (- top visible))
-                                               "limit" (max *fact-manager-page-size* (* 3 visible)))))))))
+    (when items
+      (let ((index (mod (+ (clinedi:selector-selection selector) delta) (length items))))
+        (clinedi:selection-session-select-id (fact-manager-session manager) (getf (nth index items) :id))
+        (fact-manager--answer manager ':inspect)))))
 
 (-> fact-manager--scroll (fact-manager t) null)
 (defun fact-manager--scroll (manager event)
@@ -426,8 +425,7 @@ Use / to search, Tab to change scope, or n to create a fact."))) width))
      nil)
     ((eq event ':submit)
      (destructuring-bind (title tags content scope) (fact-manager--form-values manager)
-       (fact-manager--answer manager ':save
-                             (json-object "title" title "tags" tags "scope" (string-downcase (symbol-name scope)) "content" content))))
+        (fact-manager--answer manager ':save (list title tags content scope))))
     ((= (fact-manager-field manager) 2)
      (when (and (not (eq (fact-manager-edit-scope manager) ':personal))
                 (or (member event '(:left :right)) (equal event '(:insert " "))))
@@ -474,7 +472,9 @@ Use / to search, Tab to change scope, or n to create a fact."))) width))
       ((and (eq focus ':search) (member event '(:complete :complete-previous)))
        (fact-manager--move manager (if (eq event ':complete) 1 -1)))
       ((member event '(:complete :complete-previous))
-       (let* ((scopes  (getf (getf (fact-manager-descriptor manager) :content) :scopes))
+       (let* ((scopes (if (find ':personal (fact-manager-inventory manager)
+                                :key (lambda (item) (getf item :scope)))
+                          '(:all :workspace :global :personal) '(:all :workspace :global)))
               (choices (if (eq event ':complete) scopes (reverse scopes))))
          (fact-manager--answer manager (fact-manager--cycle (fact-manager-scope manager) choices))))
       ((eq event ':submit)
@@ -504,16 +504,6 @@ Use / to search, Tab to change scope, or n to create a fact."))) width))
       ((member event '(:up :down :history-previous :history-next))
        (fact-manager--move manager (if (member event '(:up :history-previous)) -1 1))))))
 
-(-> fact-manager--window-request (fact-manager) list)
-(defun fact-manager--window-request (manager)
-  "Return a capacity request if the visible global range is incomplete."
-  (let ((terminal (terminal-ui-terminal (fact-manager-ui manager))))
-    (when (and (>= (terminal-columns terminal) 24) (>= (terminal-rows terminal) 12)
-               (eq (fact-manager-mode manager) ':browse)
-               (not (equal (fact-manager-window-rejected-size manager)
-                           (list (terminal-columns terminal) (terminal-rows terminal)))))
-      (fact-manager--move manager 0))))
-
 (-> fact-manager--event (fact-manager t) list)
 (defun fact-manager--event (manager event)
   "Handle one event and return an identified semantic answer, if needed."
@@ -521,8 +511,6 @@ Use / to search, Tab to change scope, or n to create a fact."))) width))
     (if (member (fact-manager-mode manager) '(:edit :confirm-discard))
         (setf event ':escape)
         (return-from fact-manager--event (fact-manager--answer manager ':cancel))))
-  (when (eq event ':poll)
-    (return-from fact-manager--event (fact-manager--window-request manager)))
   (case (fact-manager-mode manager)
     (:edit
      (fact-manager--edit-event manager event))
@@ -540,3 +528,86 @@ Use / to search, Tab to change scope, or n to create a fact."))) width))
              (progn (incf (fact-manager-scroll manager) (* 3 (second event))) nil)
              (fact-manager--move manager (* 3 (second event))))
          (fact-manager--browse-event manager event)))))
+
+
+;;;; -- Local Actions and Data Requests --
+
+(-> fact-manager--edit (fact-manager boolean) null)
+(defun fact-manager--edit (manager new-p)
+  "Open a local draft for a new fact or the selected record."
+  (let ((record (unless new-p (fact-manager-record manager))))
+    (setf (fact-manager-edit-item manager) record
+          (fact-manager-editors manager) (mapcar (lambda (text) (line-editor-create :text text))
+                                                (list (or (getf record :title) "")
+                                                      (format nil "~{~A~^, ~}" (getf record :tags))
+                                                      (or (getf record :content) "")))
+          (fact-manager-edit-scope manager) (getf record :scope ':workspace)
+          (fact-manager-field manager) 0
+          (fact-manager-mode manager) ':edit
+          (fact-manager-initial-form manager) (fact-manager--form-values manager)))
+  nil)
+
+(-> fact-manager--perform (fact-manager keyword t) null)
+(defun fact-manager--perform (manager action value)
+  "Apply a local ACTION and issue any fact data requests outside the UI lock."
+  (let ((ui (fact-manager-ui manager))
+        (request (fact-manager-request-function manager))
+        (inspect-p nil))
+    (case action
+      (:refresh
+       (fact-manager--reload manager (getf (fact-manager--selected manager) :id)))
+      (:save
+       (destructuring-bind (title tags content scope) value
+         (let* ((item (fact-manager-edit-item manager))
+                (arguments (append (when item (list :fact-id (getf item :id) :revision (getf item :revision)))
+                                   (list :title title :content content :scope scope
+                                         :tags (remove "" (mapcar (lambda (tag) (string-trim '(#\Space #\Tab) tag))
+                                                                  (uiop:split-string tags :separator '(#\,))) :test #'equal))))
+                (saved (apply request ':fact-save arguments)))
+           (with-terminal-ui-locked (ui)
+             (setf (fact-manager-mode manager) ':browse (fact-manager-focus manager) ':list)
+             (fact-manager--notice manager ':success (format nil "✓ saved  ~A" (getf saved :title))))
+           (fact-manager--reload manager (getf saved :uri)))))
+      (:confirm
+       (let* ((item (fact-manager-edit-item manager))
+              (result (funcall request ':fact-forget :fact-id (getf item :id) :revision (getf item :revision))))
+         (with-terminal-ui-locked (ui)
+           (setf (fact-manager-mode manager) ':browse
+                 (fact-manager-message manager) (fact-manager--retraction-spans result)))
+         (fact-manager--reload manager)))
+      (otherwise
+       (with-terminal-ui-locked (ui)
+         (case action
+           (:cancel
+            (setf (fact-manager-closed-p manager) t))
+           (:new
+            (fact-manager--edit manager t))
+           (:edit
+            (fact-manager--edit manager nil))
+           (:forget
+            (setf (fact-manager-edit-item manager) (fact-manager-record manager)
+                  (fact-manager-mode manager) ':confirm-delete))
+           (:back
+            (setf (fact-manager-mode manager) ':browse))
+           (:inspect
+            (setf inspect-p t))
+           (:search
+            (setf (fact-manager-query manager) value inspect-p t)
+            (fact-manager--filter manager (getf (fact-manager--selected manager) :id)))
+           ((:all :workspace :global :personal)
+            (setf (fact-manager-scope manager) action inspect-p t)
+            (fact-manager--filter manager (getf (fact-manager--selected manager) :id)))))
+       (when inspect-p (fact-manager--inspect manager)))))
+  nil)
+
+(-> fact-manager-dispatch (fact-manager t) null)
+(defun fact-manager-dispatch (manager event)
+  "Handle EVENT locally and perform data requests outside the UI lock."
+  (let* ((ui (fact-manager-ui manager))
+         (answer (with-terminal-ui-locked (ui) (fact-manager--event manager event))))
+    (when answer
+      (handler-case (fact-manager--perform manager (first answer) (second answer))
+        (autolith-error (condition)
+          (with-terminal-ui-locked (ui)
+            (fact-manager--notice manager ':failure (autolith-error-message condition)))))))
+  nil)

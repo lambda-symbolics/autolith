@@ -939,7 +939,7 @@ REQUESTS replaces the initial requests for mentions and paths."
           (typep (second form) '(or null string)) (typep (third form) '(or null keyword)))
      (channel-view-sign-in view :provider (second form) :method (third form)))
     (t
-     (return-from channel-view--local-command nil)))
+     (return-from channel-view--local-command (channel-view--local-fact-command view form))))
   t)
 (-> channel-view--submit (channel-view (or string user-message-input) &key (:steer-p boolean) (:retained list)) list)
 (defun channel-view--submit (view payload &key steer-p retained)
@@ -1042,6 +1042,39 @@ REQUESTS replaces the initial requests for mentions and paths."
         (world-mux-interrupted () nil))
       t)))
 
+(-> channel-view-facts (channel-view &key (:query (option string)) (:identifier (option string))) null)
+(defun channel-view-facts (view &key query identifier)
+  "Browse facts locally while remote interactions retain input priority."
+  (let* ((ui (channel-view-ui view))
+         (dialogs (channel-view-interactions view))
+         (manager (fact-manager-create ui (lambda (method &rest fields)
+                                             (apply #'channel-subscription-call view method fields))
+                                       :query query :identifier identifier)))
+    (unwind-protect
+         (progn
+           (with-terminal-ui-locked (ui)
+             (setf (channel-view-interactions-local-fact-manager dialogs) manager)
+             (channel-view--paint view))
+           (loop until (with-terminal-ui-locked (ui) (or (channel-view-exit view) (fact-manager-closed-p manager)))
+                 do (channel-view--step view)))
+      (with-terminal-ui-locked (ui)
+        (setf (channel-view-interactions-local-fact-manager dialogs) nil)
+        (channel-view-interactions-paint dialogs))))
+  nil)
+
+(-> channel-view--local-fact-command (channel-view t) boolean)
+(defun channel-view--local-fact-command (view form)
+  "Handle literal fact commands and return true if FORM was handled."
+  (cond
+    ((equal form '(facts))
+     (channel-view-facts view)
+     t)
+    ((and (proper-list-p form) (= (length form) 2) (member (first form) '(fact why)) (stringp (second form)))
+     (channel-view-facts view :identifier (second form))
+     t)
+    (t
+     nil)))
+
 (defmethod input-port-apply ((view channel-view) action &optional payload)
   "Translate ACTION to a semantic channel method or handle it locally."
   (let ((ui (channel-view-ui view)))
@@ -1058,7 +1091,7 @@ REQUESTS replaces the initial requests for mentions and paths."
           (case action
             ((:submit :queue)
              (channel-view--submit view payload :steer-p (eq action ':submit)
-                                   :retained             (channel-view-recalled-input view))
+                                   :retained (channel-view-recalled-input view))
              (channel-view--finish-draft view)
              t)
             (:command
@@ -1156,16 +1189,6 @@ During submission, leave composer input queued and never start a nested submissi
   (let* ((ui      (channel-view-ui view))
          (pane    (terminal-ui-terminal ui))
          (dialogs (channel-view-interactions view)))
-    (when (with-terminal-ui-locked (ui)
-            (let* ((entry   (first (channel-view-interactions-entries dialogs)))
-                   (manager (and entry (channel-view-interaction-fact-manager entry))))
-              (and manager (not (terminal-ui-boot-waiting-p ui))
-                   (not (channel-view-interaction-waiting-p entry))
-                   (fact-manager--window-request manager))))
-      (let ((*channel-view-answer-connection-id*
-              (with-terminal-ui-locked (ui) (channel-view-interaction-connection-id view))))
-        (channel-view-interactions-dispatch dialogs ':poll))
-      (return-from channel-view--read-input t))
     (unless (and (with-terminal-ui-locked (ui)
                    (and (or (not dialog-only-p) (channel-view-interactions-entries dialogs))
                         (not (channel-view-interactions-waiting-p dialogs))))

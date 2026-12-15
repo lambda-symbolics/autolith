@@ -113,11 +113,6 @@
                 (t
                  (string< (fact-manager-item-identifier left) (fact-manager-item-identifier right)))))))))
 
-(-> application-fact-manager-detail (application fact-manager-item) list)
-(defun application-fact-manager-detail (application item)
-  "Inspect ITEM by its exact URI."
-  (application-fact-entry application (fact-manager-item-key item)))
-
 (-> application-fact-manager-editable-p (fact-manager-item) boolean)
 (defun application-fact-manager-editable-p (item)
   "Return true when ITEM has a stored assertion to annotate or edit."
@@ -169,5 +164,5 @@
   "Retract ITEM at its observed version and report the dependent impact."
   (unless (application-fact-manager-deletable-p item)
     (error 'fact-manager-conflict :key (fact-manager-item-key item)))
-  (application-fact-forget-entry application (fact-manager-item-key item)
-                                 :guard (application-fact-manager--guard application item)))
+  (application-fact-retract application (fact-manager-item-data item)
+                            :guard (application-fact-manager--guard application item)))

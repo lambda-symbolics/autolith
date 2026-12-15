@@ -279,6 +279,24 @@
                                                (sanitize-text (or (getf change :from) (getf change :text))
                                                               :single-line-p t)))))))
 
+(-> application-fact-retract (application fact &key (:guard (option function))) list)
+(defun application-fact-retract (application fact &key guard)
+  "Retract FACT and return the affected dependents and derived claims."
+  (let* ((configuration (application-configuration application))
+         (id            (node-identifier fact))
+         (assessor      (fact-assessor-create configuration))
+         (before        (knowledge-view-snapshot (fact-assessor-view assessor)))
+         (dependents    (fact-assessor-dependents assessor id)))
+    (fact-forget configuration id :guard guard :reason "Forgotten with (forget)."
+                 :source-conversation (conversation-identifier (application-conversation application)))
+    (list :id id :title (application-fact--title fact) :retracted-p t
+          :dependents (loop for dependent in dependents
+                            collect (list :id (node-identifier dependent) :title (application-fact--title dependent)))
+          :changes (remove-if (lambda (change)
+                                (or (equal id (getf change :claim))
+                                    (not (member (getf change :kind) '(:withdrawn :changed)))))
+                              (knowledge-view-changes before (knowledge-view-current configuration))))))
+
 (-> application-fact-forget-entry (application string &key (:guard (option function))) list)
 (defun application-fact-forget-entry (application reference &key guard)
   "Retract one fact and show what relied on it. GUARD binds a manager write to its snapshot."
@@ -291,27 +309,18 @@
              (error 'fact-manager-conflict :key reference))
            (return-from application-fact-forget-entry
              (terminal-failure-line "You cannot retract a derived fact. Use (why \"ID\") to inspect the supporting facts.")))
-         (let* ((id         (node-identifier fact))
-                (assessor   (fact-assessor-create configuration))
-                (before     (knowledge-view-snapshot (fact-assessor-view assessor)))
-                (dependents (fact-assessor-dependents assessor id)))
-           (fact-forget configuration id :guard guard :reason "Forgotten with (forget)."
-                        :source-conversation (conversation-identifier (application-conversation application)))
-           (let* ((after (knowledge-view-current configuration))
-                  (lost  (remove-if (lambda (change)
-                                     (or (equal id (getf change :claim))
-                                         (not (member (getf change :kind) '(:withdrawn :changed)))))
-                                   (knowledge-view-changes before after))))
-             (append
-              (list (terminal-span ':success (format nil "✓ forgot  ~A~%" (application-fact--title fact))))
-              (when dependents
-                (cons (terminal-span ':notice (format nil "  Dependent facts may now be stale:~%"))
-                      (loop for dependent in dependents
-                            collect (terminal-span ':plain
-                                                   (format nil "    ~A · ~A~%"
-                                                           (application-fact--title dependent)
-                                                           (resource-item-uri "fact" (node-identifier dependent)))))))
-              (application-fact--withdrawn-rows lost)))))
+         (let* ((result (application-fact-retract application fact :guard guard))
+                (dependents (getf result :dependents)))
+           (append
+            (list (terminal-span ':success (format nil "✓ forgot  ~A~%" (getf result :title))))
+            (when dependents
+              (cons (terminal-span ':notice (format nil "  Dependent facts may now be stale:~%"))
+                    (loop for dependent in dependents
+                          collect (terminal-span ':plain
+                                                 (format nil "    ~A · ~A~%"
+                                                         (getf dependent :title)
+                                                         (resource-item-uri "fact" (getf dependent :id)))))))
+            (application-fact--withdrawn-rows (getf result :changes)))))
         (otherwise
          (when guard
            (error 'fact-manager-conflict :key reference))
@@ -329,9 +338,7 @@
      :busy-behavior     :apply
      :terminal-behavior :exclusive)
     (application &optional query)
-  (if (application-interaction-available-p application ':fact-manager)
-      (application-fact-manager application :query query)
-      (application-present application (application-facts-entry application :query query)))
+  (application-present application (application-facts-entry application :query query))
   ':continue)
 
 (define-application-command application--builtin-fact-command
@@ -344,8 +351,6 @@
      :terminal-behavior :exclusive)
     (application &optional identifier)
   (cond
-    ((application-interaction-available-p application ':fact-manager)
-     (application-fact-manager application :identifier identifier))
     (identifier
      (application-present application (application-fact-entry application identifier)))
     (t

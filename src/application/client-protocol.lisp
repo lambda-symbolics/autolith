@@ -4,6 +4,10 @@
   '((:state () () nil (:lane :query :input-required-p nil))
     (:settings () () nil (:lane :query :input-required-p nil))
     (:models () () nil (:lane :query :input-required-p nil))
+    (:facts () (:scope :query :offset :limit) nil (:lane :query :input-required-p nil))
+    (:fact-get (:fact-id) () nil (:lane :query :input-required-p nil))
+    (:fact-save () (:fact-id :revision :scope :title :tags :content) t)
+    (:fact-forget (:fact-id :revision) () t)
     (:set-setting (:name :value) (:revision) t)
     (:operations () (:topic) nil (:lane :query :input-required-p nil))
     (:complete (:kind :query) (:limit) nil (:lane :query :input-required-p nil))
@@ -93,32 +97,43 @@
 
 (-> application-client--validate-fields (keyword list) null)
 (defun application-client--validate-fields (method fields)
-  "Check the types of known fields in FIELDS."
-  (loop for (name value) on fields by #'cddr
-        for type = (case name
-                     ((:operation :job-id :uri :name :operation-id :subscription-id :resource-id)
-                      'non-empty-string)
-                     ((:input :content :query :topic)
-                      'string)
-                     (:revision
-                      '(option string))
-                     (:mime
-                      '(option non-empty-string))
-                     ((:cursor :limit :offset :start-line :line-count :byte-offset :byte-count)
-                      '(option integer))
-                     ((:arguments :before)
-                      '(satisfies proper-list-p))
-                     (:kind
-                      'keyword)
-                     (:more-p
-                      'boolean)
-                     (:output
-                      '(member :text :structured))
-                     (otherwise
-                      t))
-        unless (typep value type)
-          do (world-mux-reject ':invalid-arguments
-                               (format nil "Invalid ~A field for ~A." name method)))
+  "Check the declared fields of METHOD and common routing metadata in FIELDS."
+  (let* ((declaration  (assoc method *application-client-methods*))
+         (known-fields (append '(:operation-id :subscription-id)
+                               (second declaration) (third declaration))))
+    (loop for (name value) on fields by #'cddr
+          for type = (case name
+                       ((:operation :job-id :uri :name :operation-id :subscription-id :resource-id :fact-id)
+                        'non-empty-string)
+                       (:title
+                        '(option string))
+                       (:scope
+                        (if (eq method ':facts) '(member :all :workspace :global :personal) 'fact-scope))
+                       (:tags
+                        '(satisfies proper-list-p))
+                       ((:input :query :topic)
+                        'string)
+                       (:content
+                        (if (eq method ':fact-save) '(option string) 'string))
+                       (:revision
+                        '(option string))
+                       (:mime
+                        '(option non-empty-string))
+                       ((:cursor :limit :offset :start-line :line-count :byte-offset :byte-count)
+                        (if (eq method ':facts) 'integer '(option integer)))
+                       ((:arguments :before)
+                        '(satisfies proper-list-p))
+                       (:kind
+                        'keyword)
+                       (:more-p
+                        'boolean)
+                       (:output
+                        '(member :text :structured))
+                       (otherwise
+                        t))
+          when (and (member name known-fields) (not (typep value type)))
+            do (world-mux-reject ':invalid-arguments
+                                 (format nil "Invalid ~A field for ~A." name method))))
   nil)
 
 (-> application-client-auth-providers (application) list)
@@ -301,6 +316,14 @@
            (application-client-models application))
           (:set-setting
            (apply #'application-client-set-setting application arguments))
+          (:facts
+           (apply #'application-client-facts application arguments))
+          (:fact-get
+           (apply #'application-client-fact-get application arguments))
+          (:fact-save
+           (apply #'application-client-fact-save application arguments))
+          (:fact-forget
+           (apply #'application-client-fact-forget application arguments))
           (:operations
            (let ((topic (getf arguments :topic)))
              (append (when topic

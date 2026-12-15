@@ -2,12 +2,12 @@
 
 (defstruct (channel-view-interaction (:constructor channel-view-interaction--make))
   "The client state for one semantic interaction across revisions."
-  descriptor hidden-input (top 0) anchor notice waiting-p picker revising-p fact-manager onboarding
+  descriptor hidden-input (top 0) anchor notice waiting-p picker revising-p onboarding
   ui composer-p composer-active-p saved-input saved-lisp-input-p)
 
 (defstruct (channel-view-interactions (:constructor channel-view-interactions-create (ui answer-function)))
   "The terminal dialogs for one channel view. ANSWER-FUNCTION takes ID, REVISION, ACTION and VALUE."
-  ui answer-function entries local-picker selection tour
+  ui answer-function entries local-picker selection tour local-fact-manager
   owns-display-p saved-cursor-visible-p showing-picker-p saved-program-status)
 
 (-> channel-view-interactions-open-p (channel-view-interactions) boolean)
@@ -15,6 +15,7 @@
   "Return true if CONTROLLER has an open dialog."
   (not (null (or (channel-view-interactions-entries controller)
                  (channel-view-interactions-local-picker controller)
+                 (channel-view-interactions-local-fact-manager controller)
                  (channel-view-interactions-tour controller)))))
 
 (-> channel-view-interaction--action-schema (list (option keyword)) list)
@@ -53,9 +54,6 @@
     (list &optional (option terminal-ui) (option channel-view-interaction)) channel-view-interaction)
 (defun channel-view-interaction--create (descriptor &optional ui previous)
   "Create the client state for DESCRIPTOR. Restore the selected picker identity from PREVIOUS if present."
-  (when (eq (getf descriptor :kind) ':fact-manager)
-    (return-from channel-view-interaction--create
-      (channel-view-interaction--make :descriptor descriptor :fact-manager (fact-manager-create ui descriptor))))
   (when (and (eq (getf descriptor :kind) ':restart)
              (channel-view-interaction--action-schema descriptor ':submit))
     (return-from channel-view-interaction--create
@@ -83,17 +81,6 @@
    :descriptor descriptor :ui ui
    :hidden-input (if (eq (getf descriptor :kind) ':form)
                      (make-array 64 :element-type 'character :initial-element #\Null :fill-pointer 0))))
-
-(-> channel-view-interaction--update (channel-view-interaction list) null)
-(defun channel-view-interaction--update (entry descriptor)
-  "Update the specialized client state of ENTRY from DESCRIPTOR."
-  (when-let ((manager (channel-view-interaction-fact-manager entry)))
-    (fact-manager--update manager descriptor))
-  (setf (channel-view-interaction-descriptor entry) descriptor
-        (channel-view-interaction-waiting-p entry) nil
-        (channel-view-interaction-revising-p entry) nil
-        (channel-view-interaction-notice entry) nil)
-  nil)
 
 (-> channel-view-interaction--clear-buffer (string) null)
 (defun channel-view-interaction--clear-buffer (buffer)
@@ -133,16 +120,12 @@
                 when (channel-view-interaction--supported-p descriptor)
                   collect (let ((entry (find (getf descriptor :id) previous :test #'equal
                                             :key                                  (lambda (item) (getf (channel-view-interaction-descriptor item) :id)))))
-                            (if (and entry (or (channel-view-interaction-fact-manager entry)
-                                               (and (or (channel-view-interaction-picker entry)
-                                                        (channel-view-interaction-composer-p entry))
-                                                    (eql (getf descriptor :revision)
-                                                         (getf (channel-view-interaction-descriptor entry) :revision)))))
-                                (progn
-                                  (when (> (getf descriptor :revision)
-                                           (getf (channel-view-interaction-descriptor entry) :revision))
-                                    (channel-view-interaction--update entry descriptor))
-                                  entry)
+                            (if (and entry
+                                     (or (channel-view-interaction-picker entry)
+                                         (channel-view-interaction-composer-p entry))
+                                     (eql (getf descriptor :revision)
+                                          (getf (channel-view-interaction-descriptor entry) :revision)))
+                                entry
                                 (channel-view-interaction--create descriptor (channel-view-interactions-ui controller) entry)))))
     (dolist (entry previous)
       (unless (member entry (channel-view-interactions-entries controller)) (channel-view-interaction--clear entry))))
@@ -152,7 +135,7 @@
 (defun channel-view-interaction--supported-p (descriptor)
   "Return true if the terminal can render the kind and actions in DESCRIPTOR."
   (not (null (and (getf descriptor :actions)
-                  (or (member (getf descriptor :kind) '(:picker :approval :restart :fact-manager))
+                  (or (member (getf descriptor :kind) '(:picker :approval :restart))
                       (and (getf descriptor :protected-p)
                            (member (getf descriptor :kind) '(:form :page))))))))
 
@@ -168,15 +151,11 @@
     (case topic
       ((:interaction-opened :interaction-updated)
        (when (and (channel-view-interaction--supported-p data) (or (null previous) (> revision previous)))
-         (if (and entry (channel-view-interaction-fact-manager entry) (eq (getf data :kind) ':fact-manager))
-             (channel-view-interaction--update entry data)
-            (progn
-              (when entry (channel-view-interaction--clear entry))
-             (let ((next (channel-view-interaction--create data (channel-view-interactions-ui controller) entry)))
-               (if (and entry (channel-view-interaction-revising-p entry))
-                   ;; Leave nested approvals above an updated picker.
-                   (setf (first (member entry entries)) next)
-                   (setf (channel-view-interactions-entries controller) (cons next (remove entry entries)))))))))
+         (when entry (channel-view-interaction--clear entry))
+         (let ((next (channel-view-interaction--create data (channel-view-interactions-ui controller) entry)))
+           (if (and entry (channel-view-interaction-revising-p entry))
+               (setf (first (member entry entries)) next)
+               (setf (channel-view-interactions-entries controller) (cons next (remove entry entries)))))))
       (:interaction-settled
        ;; The acceptance of a page request precedes the new revision.
        (when (and entry (eql revision previous)
@@ -191,8 +170,6 @@
     (values list integer integer boolean))
 (defun channel-view-interaction--frame (entry columns height)
   "Lay out ENTRY at COLUMNS by HEIGHT. Return rows, cursor row and column, and cursor visibility."
-  (when (channel-view-interaction-fact-manager entry)
-    (return-from channel-view-interaction--frame (fact-manager--frame (channel-view-interaction-fact-manager entry))))
   (when (channel-view-interaction-onboarding entry)
     (return-from channel-view-interaction--frame
       (onboarding-client--frame (channel-view-interaction-onboarding entry)
@@ -268,6 +245,7 @@
          (entry        (or (first (channel-view-interactions-entries controller))
                            (channel-view-interactions-local-picker controller)
                            (channel-view-interactions-tour controller)))
+         (manager      (unless entry (channel-view-interactions-local-fact-manager controller)))
          (picker       (and entry (channel-view-interaction-picker entry)))
          (restore      (channel-view-interactions-showing-picker-p controller))
          (previous     (channel-view-interactions-saved-program-status controller))
@@ -289,22 +267,20 @@
         (terminal-ui--hide-picker ui)
         (setf (channel-view-interactions-showing-picker-p controller) nil))
       (cond
-        ((and entry (not picker) (not (channel-view-interaction-composer-p entry)))
+        ((or manager (and entry (not picker) (not (channel-view-interaction-composer-p entry))))
          (unless (channel-view-interactions-owns-display-p controller)
            (unless (terminal-ui-live-output-suspended-p ui)
              (setf (channel-view-interactions-saved-cursor-visible-p controller)
                    (fullscreen-terminal-ui-cursor-visible-p ui)
                    (channel-view-interactions-owns-display-p controller) t
                    (terminal-ui-live-output-suspended-p ui) t)))
-         (when-let ((manager (channel-view-interaction-fact-manager entry)))
-           (when (and (null (channel-view-interaction-notice entry))
-                      (or (channel-view-interaction-waiting-p entry)
-                          (fact-manager--window-request manager)))
-             (return-from channel-view-interactions-paint nil)))
          (when (channel-view-interactions-owns-display-p controller)
            (let ((terminal (terminal-ui-terminal ui)))
              (multiple-value-bind (rows row column visible-p)
-                 (channel-view-interaction--frame entry (max 1 (terminal-columns terminal)) (max 1 (terminal-rows terminal)))
+                   (if manager
+                       (fact-manager--frame manager)
+                       (channel-view-interaction--frame entry (max 1 (terminal-columns terminal))
+                                                              (max 1 (terminal-rows terminal))))
                (setf (fullscreen-terminal-ui-cursor-visible-p ui) visible-p)
                (terminal-ui-fullscreen-paint ui :rows rows :cursor-row row :cursor-column column)))))
         (t
@@ -426,8 +402,6 @@
       (return-from channel-view-interaction--event nil))
     (setf (channel-view-interaction-notice entry) nil)
     (cond
-      ((channel-view-interaction-fact-manager entry)
-       (fact-manager--event (channel-view-interaction-fact-manager entry) event))
       ((channel-view-interaction-picker entry)
        (channel-view-interaction--picker-event entry event))
       ((member event '(:escape :interrupt :end-of-input))
@@ -481,6 +455,15 @@
 (-> channel-view-interactions-dispatch (channel-view-interactions t) boolean)
 (defun channel-view-interactions-dispatch (controller event)
   "Handle EVENT if a dialog owns input. Send an answer without the UI lock."
+  (let* ((ui (channel-view-interactions-ui controller))
+         (manager (with-terminal-ui-locked (ui)
+                    (and (not (terminal-ui-boot-waiting-p ui))
+                         (null (channel-view-interactions-entries controller))
+                         (channel-view-interactions-local-fact-manager controller)))))
+    (when (and manager (not (member event '(:stream-end :resize))))
+      (fact-manager-dispatch manager event)
+      (with-terminal-ui-locked (ui) (channel-view-interactions-paint controller))
+      (return-from channel-view-interactions-dispatch t)))
   (let* ((ui       (channel-view-interactions-ui controller))
          (terminal (terminal-ui-terminal ui))
          (entry    nil)
@@ -523,8 +506,6 @@
              (when native-p
                (setf answer (channel-view-interaction--composer-answer entry action payload)))
              (when answer
-               (when-let ((manager (channel-view-interaction-fact-manager entry)))
-                 (setf (fact-manager-pending-action manager) (third answer)))
                (channel-view-interaction--clear entry :release-p nil)
                (setf (channel-view-interaction-waiting-p entry) t
                      (channel-view-interaction-revising-p entry)
@@ -547,14 +528,6 @@
                        (setf (channel-view-interaction-revising-p entry) nil
                              (channel-view-interaction-picker entry)
                              (channel-view-interaction--picker (channel-view-interaction-descriptor entry))))
-                     (when-let ((manager (channel-view-interaction-fact-manager entry)))
-                       (unless uncertain-p
-                         (fact-manager--update manager (channel-view-interaction-descriptor entry))
-                         (setf (channel-view-interaction-revising-p entry) nil))
-                       (when (and (not uncertain-p) (eq (third answer) ':window))
-                         (setf (fact-manager-window-rejected-size manager)
-                               (list (terminal-columns terminal) (terminal-rows terminal))))
-                       (fact-manager--notice manager ':failure notice))
                      (setf (channel-view-interaction-waiting-p entry) uncertain-p
                            (channel-view-interaction-notice entry) notice)
                      (channel-view-interactions-paint controller))))))
