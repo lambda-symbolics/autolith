@@ -233,7 +233,6 @@ presents the warning in the first channel it opens only."
 
 (-> application-serve
     (application &key (:initial-command (option string))
-                      (:initial-input (option user-message-input))
                       (:adaptation-offer-p boolean)
                       (:quiescer (option function))
                       (:ready-function (option function))
@@ -241,7 +240,7 @@ presents the warning in the first channel it opens only."
                       (:notice (or null string list)))
     (option keyword))
 (defun application-serve
-    (application &key initial-command initial-input
+    (application &key initial-command
                       adaptation-offer-p quiescer ready-function
                       resume-p notice)
   "Serve APPLICATION's world-owned channel on this thread until it exits.
@@ -255,9 +254,6 @@ exit reason of the controller."
   (let* ((ui               (application-ui application))
          (input-controller nil)
          (exit-reason      nil))
-    (setf (terminal-ui-fullscreen-welcome-p ui) t)
-    (unless resume-p
-      (setf (terminal-ui-live-output-suspended-p ui) t))
     (labels ((pause-resources ()
                "Stop only the session's own threads, keeping APPLICATION ready to serve again."
                (application-conversation-maintenance-stop application)
@@ -313,8 +309,6 @@ exit reason of the controller."
                                           (rest failure)))))
                       (when-let ((skips (application-replay-skips-entry application)))
                         (application-present application skips)))
-                    (when initial-input
-                      (terminal-ui-set-input ui initial-input))
                     (setf input-controller
                           (application-input-controller-create
                            application
@@ -338,10 +332,6 @@ exit reason of the controller."
                       (when (non-empty-string-p selection-notice)
                         (configuration-unset configuration :saved-model-selection-notice)
                         (application-present application (terminal-notice-line selection-notice))))
-                    (unless resume-p
-                      (with-terminal-ui-locked (ui)
-                        (setf (terminal-ui-live-output-suspended-p ui) nil)
-                        (terminal-ui--paint-live ui)))
                     (application-conversation-maintenance-start application :resume-p resume-p)
                     ;; A channel served for a message, or opened while
                     ;; messages waited, reads them now.
