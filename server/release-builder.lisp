@@ -9,13 +9,6 @@
   "https://github.com/lambda-symbolics/autolith.git"
   "The public source repository inspected for release tags.")
 
-(defparameter *release-builder-container-image*
-  "autolith-release-builder:ubuntu-22.04"
-  "The local container image used for portable release builds.")
-
-(defparameter *release-builder-default-container-timeout-seconds* 1800
-  "The maximum runtime of one isolated release build and check.")
-
 (defvar *release-builder-command-function* #'uiop:run-program
   "The command runner used by the release builder and replaced by tests.")
 
@@ -44,17 +37,7 @@
     :initarg       :poll-seconds
     :reader        release-builder-configuration-poll-seconds
     :type          (integer 1)
-    :documentation "The delay after each remote-tag scan.")
-   (container-command
-    :initarg       :container-command
-    :reader        release-builder-configuration-container-command
-    :type          string
-    :documentation "The container engine executable used for isolated builds.")
-   (container-timeout-seconds
-    :initarg       :container-timeout-seconds
-    :reader        release-builder-configuration-container-timeout-seconds
-    :type          (integer 1)
-    :documentation "The maximum seconds allowed for one container build and check."))
+    :documentation "The delay after each remote-tag scan."))
   (:documentation "Private settings for the automatic release builder."))
 
 (defclass release-source-tag ()
@@ -124,13 +107,10 @@
           (:state-root (option pathname))
           (:public-root (option pathname))
           (:repository (option string))
-          (:poll-seconds (option integer))
-          (:container-command (option string))
-          (:container-timeout-seconds (option integer)))
+          (:poll-seconds (option integer)))
     release-builder-configuration)
 (defun release-builder-configuration-create
-    (&key source-root state-root public-root repository poll-seconds
-          container-command container-timeout-seconds)
+    (&key source-root state-root public-root repository poll-seconds)
   "Create automatic release builder settings from arguments and environment."
   (make-instance
    'release-builder-configuration
@@ -157,16 +137,7 @@
        (release-builder--positive-integer
         (uiop:getenv "AUTOLITH_RELEASE_POLL_SECONDS")
         *release-builder-default-poll-seconds*
-        "release poll interval"))
-   :container-command (or container-command
-                          (uiop:getenv "AUTOLITH_RELEASE_CONTAINER_COMMAND")
-                          "docker")
-   :container-timeout-seconds
-   (or container-timeout-seconds
-       (release-builder--positive-integer
-        (uiop:getenv "AUTOLITH_RELEASE_CONTAINER_TIMEOUT_SECONDS")
-        *release-builder-default-container-timeout-seconds*
-        "release container timeout"))))
+        "release poll interval"))))
 
 
 ;;;; -- Remote Tags --
@@ -290,7 +261,7 @@ its definition outside this image preserves the running server's system registry
              :cause condition))))
 
 
-;;;; -- Container Build --
+;;;; -- Staging --
 
 (-> release-builder--staging-path
     (release-builder-configuration release-source-tag)
@@ -300,113 +271,6 @@ its definition outside this image preserves the running server's system registry
   (merge-pathnames
    (format nil "staging/~A/" (release-source-tag-name source-tag))
    (release-builder-configuration-state-root configuration)))
-
-(-> release-builder--container-volume (pathname string) string)
-(defun release-builder--container-volume (pathname target)
-  "Return one Docker bind-mount argument from PATHNAME to TARGET."
-  (format nil "~A:~A" (namestring (truename pathname)) target))
-
-(-> release-builder--clear-shared-source-fasl-cache (pathname) null)
-(defun release-builder--clear-shared-source-fasl-cache (state-root)
-  "Delete cached ASDF FASLs shared by release builds at /source.
-Every checkout uses the same container path and cache, so stale FASLs could
-otherwise be reused for a different release tag."
-  (let ((cache-root (merge-pathnames "cache/common-lisp/" state-root)))
-    (when (uiop:directory-exists-p cache-root)
-      (dolist (implementation (uiop:subdirectories cache-root))
-        (let ((source-cache (merge-pathnames "source/" implementation)))
-          (when (uiop:directory-exists-p source-cache)
-            (uiop:delete-directory-tree source-cache
-                                        :validate          t
-                                        :if-does-not-exist ':ignore)
-            (format t "~&Cleared shared source fasl cache at ~A.~%"
-                    source-cache)
-            (finish-output))))))
-  nil)
-
-(-> release-builder--container-name (release-source-tag) string)
-(defun release-builder--container-name (source-tag)
-  "Return a unique managed container name for SOURCE-TAG."
-  (format nil "autolith-release-builder-~A-~D"
-          (release-source-tag-name source-tag)
-          (sb-posix:getpid)))
-
-(-> release-builder--container-diagnostics
-    (release-builder-configuration string)
-    null)
-(defun release-builder--container-diagnostics (configuration container-name)
-  "Print bounded process and log diagnostics for managed CONTAINER-NAME."
-  (dolist (arguments
-           (list (list "top" container-name
-                       "-eo" "pid,ppid,pgid,sid,user,stat,wchan:32,etime,cmd")
-                 (list "logs" "--tail" "200" container-name)))
-    ;; mallet:suppress no-ignore-errors -- diagnostics must never mask the build failure
-    (ignore-errors
-      (funcall *release-builder-command-function*
-               (cons
-                (release-builder-configuration-container-command configuration)
-                arguments)
-               :output       ':interactive
-               :error-output ':interactive)))
-  nil)
-
-(-> release-builder--remove-container
-    (release-builder-configuration string)
-    null)
-(defun release-builder--remove-container (configuration container-name)
-  "Force-remove managed CONTAINER-NAME after a failed or timed-out build."
-  ;; mallet:suppress no-ignore-errors -- best-effort cleanup after a build that already failed
-  (ignore-errors
-    (funcall *release-builder-command-function*
-             (list (release-builder-configuration-container-command configuration)
-                   "rm" "--force" container-name)
-             :output       ':interactive
-             :error-output ':interactive))
-  nil)
-
-(-> release-builder--run-container
-    (release-builder-configuration release-source-tag pathname)
-    pathname)
-(defun release-builder--run-container (configuration source-tag checkout)
-  "Build and check SOURCE-TAG in the pinned container, returning its output."
-  (let* ((state          (merge-pathnames "container/"
-                                          (release-builder-configuration-state-root
-                                           configuration)))
-         (staging        (release-builder--staging-path configuration source-tag))
-         (container-name (release-builder--container-name source-tag))
-         (container-command
-           (release-builder-configuration-container-command configuration)))
-    (when (uiop:directory-exists-p staging)
-      (uiop:delete-directory-tree staging
-                                  :validate          t
-                                  :if-does-not-exist ':ignore))
-    (uiop:ensure-all-directories-exist (list state staging))
-    (release-builder--clear-shared-source-fasl-cache state)
-    (handler-case
-        (funcall
-         *release-builder-command-function*
-         (list "timeout"
-               "--signal=TERM"
-               "--kill-after=30"
-               (princ-to-string
-                (release-builder-configuration-container-timeout-seconds
-                 configuration))
-               container-command
-               "run" "--name" container-name "--rm" "--privileged"
-               "--volume" (release-builder--container-volume checkout "/source")
-               "--volume" (release-builder--container-volume state "/state")
-               "--volume" (release-builder--container-volume staging "/output")
-               *release-builder-container-image*)
-         :output       ':interactive
-         :error-output ':interactive)
-      (error (cause)
-        (release-builder--container-diagnostics configuration container-name)
-        (release-builder--remove-container configuration container-name)
-        (error 'release-builder-error
-               :stage ':container-build
-               :tag   (release-source-tag-name source-tag)
-               :cause cause)))
-    staging))
 
 
 ;;;; -- GitHub Release Mirror --
