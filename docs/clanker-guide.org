@@ -1480,7 +1480,9 @@ adding conversation messages. For example, register advice for release requests:
 Inspect contributions with =(context)=. They apply only to provider requests;
 they do not count as conversation turns or attach to your messages. In Lisp,
 =(context-status)= returns the registered contributors and the last delivered
-contributions as a string.
+contributions as a string. Remove a contributor with
+=(unregister-context-contributor "release-advice")=. The identifier is the
+lowercase name of the definition.
 
 The status bar shows the used token count and the full context window, even
 when idle. The used count first changes from gray at 25% of the automatic
@@ -1746,7 +1748,8 @@ to request it.
 
 For a different wire protocol, use the Lisp extension point =register-provider=
 with a factory that returns a =model-provider=. The Chat Completions helper
-always uses Chat Completions.
+always uses Chat Completions. Remove a registered provider with
+=(unregister-provider "NAME")=.
 
 Select a model with =(model "glm-5.3-flash" :provider "neuralwatt")= or
 =(model "neuralwatt/glm-5.3-flash")=. Use =(models :provider "neuralwatt")=
@@ -2045,6 +2048,8 @@ register the command and set its help, completion and dispatch policies.
 - *Fixed options:* Use =:static-options= instead of =:argument= for one
   positional choice. Supply strings, keywords or =(t nil)= for a boolean
   choice. Autolith uses these values in help and completion.
+
+Remove a command with =(unregister-application-command 'my-version-command)=.
 
 ** Live definitions
 
