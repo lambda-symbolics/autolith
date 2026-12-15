@@ -506,10 +506,7 @@ A server runs while a process holds the lease of the world."
 (-> world-server-mux-identity (world-server) list)
 (defun world-server-mux-identity (server)
   "Return the process and the identity of SERVER for the mux greeting."
-  (let ((identity (world-server-identity server)))
-    (list :pid        (current-process-id)
-          :server-id  identity
-          :generation identity)))
+  (list :pid (current-process-id) :server-id (world-server-identity server)))
 
 (-> world-server-locator (world-server) list)
 (defun world-server-locator (server)

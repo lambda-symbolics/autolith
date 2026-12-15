@@ -317,18 +317,13 @@ The connection mutex must be held."
                                             (world-mux-queue-head (world-mux-route-queue route)))
                                   do (world-mux--wait connection))
                             (unless (world-mux-route-close-reason route)
-                              (setf (world-mux-route-delivering-p route) t)
                               (world-mux--queue-pop (world-mux-route-queue route))))
                while item
-               do (unwind-protect
-                       (handler-case (world-mux--deliver route (world-mux-item-payload item))
-                         (error (condition)
-                           (world-mux--report-failure "delivery callback" condition)
-                           (with-lock-held ((world-mux-connection-lock connection))
-                             (world-mux--forget-client-route route ':callback-failed))))
-                    (with-lock-held ((world-mux-connection-lock connection))
-                      (setf (world-mux-route-delivering-p route) nil)
-                      (world-mux--wake connection))))
+               do (handler-case (world-mux--deliver route (world-mux-item-payload item))
+                    (error (condition)
+                      (world-mux--report-failure "delivery callback" condition)
+                      (with-lock-held ((world-mux-connection-lock connection))
+                        (world-mux--forget-client-route route ':callback-failed)))))
       (world-mux--release-route route (world-mux-route-close-function route))))
   nil)
 

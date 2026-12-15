@@ -60,7 +60,6 @@
   ready-p
   received-ready-p
   received-closed-p
-  delivering-p
   (outstanding-frames 0)
   (outstanding-octets 0)
   close-reason

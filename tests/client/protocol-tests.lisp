@@ -326,7 +326,7 @@
       (world-mux--delivery-loop route)
       (test-assert (and (eq closed ':callback-failed)
                         (not (gethash (world-mux-route-identifier route) (world-mux-connection-routes connection)))
-                        (not (world-mux-route-delivering-p route)) (zerop (world-mux-route-cursor route)))
+                        (zerop (world-mux-route-cursor route)))
                    "Retire the failed callback without advancing its cursor even if diagnostics fail.")
       (unless broken-output-p
         (let ((output (get-output-stream-string *error-output*)))
