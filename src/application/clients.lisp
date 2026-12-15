@@ -67,6 +67,10 @@
     :initform      0
     :accessor      client-hub-activity-published-at
     :documentation "Monotonic time of the last activity publication, guarded by the hub lock.")
+   (sign-ins
+    :initform      (make-hash-table :test #'equal)
+    :reader        client-hub-sign-ins
+    :documentation "Private sign-in attempts by identifier under the hub lock.")
    (judgments
     :initform      (make-hash-table :test #'eq)
     :reader        client-hub-judgments
@@ -423,6 +427,30 @@
               (application-transcript-record application record)))))
   nil)
 
+(defstruct client-sign-in
+  "A sign-in belongs to one physical route. Only the provider wait can be interrupted."
+  route
+  (ready (make-condition-variable :name "Autolith sign-in"))
+  challenge
+  result
+  cancel)
+
+(-> client-sign-in--cancel-locked (client-sign-in) null)
+(defun client-sign-in--cancel-locked (attempt)
+  "Cancel an outstanding provider wait under the hub lock."
+  (when-let ((cancel (shiftf (client-sign-in-cancel attempt) nil)))
+    (setf (client-sign-in-result attempt) (list :status ':cancelled))
+    (funcall cancel))
+  nil)
+
+(-> client-sign-in--forget-locked (client-hub t) null)
+(defun client-sign-in--forget-locked (hub route)
+  "Cancel and remove the sign-ins of ROUTE under the hub lock."
+  (loop for identifier being the hash-keys of (client-hub-sign-ins hub) using (hash-value attempt)
+        when (eq route (client-sign-in-route attempt))
+          do (client-sign-in--cancel-locked attempt)
+             (remhash identifier (client-hub-sign-ins hub)))
+  nil)
 (-> application-client-hub-close (application keyword &key (:data list)) null)
 (defun application-client-hub-close (application reason &key data)
   "Retire this channel's routes without closing their physical connections."
@@ -432,6 +460,7 @@
         (setf (client-hub-closed-p hub) t)
         (clrhash (client-hub-judgments hub))
         (dolist (route (shiftf (client-hub-routes hub) nil))
+          (client-sign-in--forget-locked hub route)
           (world-mux-route-retire route reason :cursor (client-hub-cursor hub)
                                               :data    data))
         (client-evaluation--cancel-locked hub :reason ':client-left)
@@ -515,6 +544,7 @@
     (with-lock-held ((client-hub-lock hub))
       (setf (client-hub-routes hub) (remove route (client-hub-routes hub)))
       (remhash route (client-hub-judgments hub))
+      (client-sign-in--forget-locked hub route)
       (unless (client-hub-routes hub)
         (setf (client-hub-activity-publication hub) nil))
       (client-evaluation--cancel-locked hub :route route :reason ':client-left)

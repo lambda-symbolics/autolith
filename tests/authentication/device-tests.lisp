@@ -184,24 +184,17 @@
       (let* ((application (make-instance 'application :configuration configuration))
              (provider    (provider-authentication-provider configuration "chatgpt"))
              (source      (credential-manager-primary-source (provider-credential-manager provider)))
-             (await       (symbol-function 'application-interaction-await))
+             (release     (sb-thread:make-semaphore))
+             (worker      nil)
              (hub         (application-client-hub application))
              (principal   "owner")
-             (connection  (make-world-mux-connection :capabilities '(:interactions :protected-interactions)))
-             (route       (make-world-mux-route :connection connection :principal principal
-                                               :topics *application-interaction-topics*))
-             (challenge   nil)
+             (connection  (make-world-mux-connection))
+             (route       (make-world-mux-route :connection connection :principal principal))
+             (other       (make-world-mux-route :connection connection :principal principal))
              (code        "SYNTHETIC-DEVICE-CODE")
              (token       "synthetic-access-token"))
-        (labels ((answer (descriptor &key action (value ':null))
-                   "Answer DESCRIPTOR from the admitted route."
-                   (application-interaction-answer application principal
-                                                   :route          route
-                                                   :interaction-id (getf descriptor :id)
-                                                   :revision       (getf descriptor :revision)
-                                                   :action         action
-                                                   :value          value))
-
+        (labels ((call (method fields)
+                   (application-client-dispatch application method fields))
                  (request (&key method url headers content)
                    "Return synthetic code issuance and token exchange results."
                    (declare (ignore method headers content))
@@ -221,63 +214,53 @@
                  (poll (client authorization)
                    "Simulate approval, cancellation, or disconnection during device polling."
                    (declare (ignore client authorization))
-                   (case expected
-                     (:cancelled
-                      (answer challenge :action ':cancel))
-                     (:disconnected
-                      (client-hub--route-cleanup application route ':test-disconnected)
-                      (sb-sys:with-deadline (:seconds 3) (sleep 10))))
+                   (sb-thread:wait-on-semaphore release)
                    (make-instance 'device-authorization-code
                                   :authorization-code "synthetic-authorization-code"
                                   :code-verifier      "synthetic-verifier")))
           (test-call-with-function-replacements
            (list
-            (list 'world-mux-route-publish
-                  (lambda (target topic &key cursor data operation-id)
-                    (declare (ignore cursor operation-id))
-                    (when (and (eq target route) (eq topic ':interaction-opened) (eq (getf data :kind) ':page))
-                      (setf challenge data))
-                    t))
-            (list 'application-interaction-await
-                  (lambda (interaction)
-                    (let ((descriptor (application-interaction-descriptor interaction)))
-                      (when (eq (getf descriptor :kind) ':picker)
-                        (let ((choice (find-if (lambda (entry)
-                                                (member (getf entry :label) '("chatgpt" "device-code") :test #'equal))
-                                              (getf (getf descriptor :content) :choices))))
-                          (answer descriptor :action ':choose :value (getf choice :id)))))
-                    (funcall await interaction)))
             (list 'provider-device-authentication-client
                   (lambda (target)
                     (declare (ignore target))
+                    (setf worker (current-thread))
                     (device-authentication-client-create
                      :issuer "https://issuer.test" :request-function #'request :poll-function #'poll)))
             (list 'chatgpt-oauth-login
                   (lambda (manager &key stream open-browser-p)
                     (declare (ignore manager stream open-browser-p))
-                    (error "The device method must not start a browser login.")))
-            (list 'application-present
-                  (lambda (target content)
-                    (declare (ignore target content))
-                    nil)))
+                    (error "The device method must not start a browser login."))))
            (lambda ()
-             (let ((*application-client-route*      route)
-                   (*application-interaction-owner* principal))
+             (let ((*application-client-route* route))
                (with-lock-held ((client-hub-lock hub))
-                 (push route (client-hub-routes hub)))
+                 (setf (client-hub-routes hub) (list route other)))
                (unwind-protect
-                    (multiple-value-bind (status name)
-                        (if (eq expected ':authenticated)
-                            (application-authenticate application nil ':onboarding)
-                            (application-authenticate application "chatgpt" ':device-code))
-                      (test-assert (eq status expected) "Device sign-in returns the expected outcome.")
-                      (test-assert (equal name (if (eq expected ':authenticated) "chatgpt"))
-                                   "The provider name is returned after successful sign-in."))
-                 (with-lock-held ((client-hub-lock hub))
-                   (setf (client-hub-routes hub) nil))))))
-          (test-assert (and (getf challenge :protected-p)
-                            (search code (getf (getf challenge :content) :body)))
-                       "The protected page contains the one-time code.")
+                    (let* ((challenge (call ':auth-start '(:provider "chatgpt" :method :device-code)))
+                           (fields    (list :auth-id (getf challenge :auth-id))))
+                      (test-assert (equal (getf challenge :user-code) code) "The client receives the device code.")
+                      (test-assert (eq (getf (call ':auth-status fields) :status) ':pending)
+                                   "The provider awaits approval.")
+                      (let ((*application-client-route* other))
+                        (test-assert (handler-case (progn (call ':auth-cancel fields) nil)
+                                       (world-mux-request-error () t))
+                                     "Another route cannot cancel sign-in for the same principal."))
+                      (ecase expected
+                        (:authenticated
+                         (sb-thread:signal-semaphore release)
+                         (join-thread worker)
+                         (setf worker nil)
+                         (let ((result (call ':auth-status fields)))
+                           (test-assert (and (eq (getf result :status) expected)
+                                             (equal (getf result :provider) "chatgpt"))
+                                        "The client receives the authenticated provider.")))
+                        (:cancelled
+                         (test-assert (eq (getf (call ':auth-cancel fields) :status) expected)
+                                      "The initiating client can cancel sign-in."))
+                        (:disconnected
+                         (client-hub--route-cleanup application route ':test-disconnected))))
+                 (application-client-hub-close application ':test-finished)
+                 (when worker
+                   (join-thread worker))))))
           (let ((saved (credential-source-load source)))
             (if (eq expected ':authenticated)
                 (test-assert (and saved (equal token (oauth-credentials-access-token saved)))

@@ -158,6 +158,97 @@
       (error ()
         (list :status ':failed)))))
 
+(-> client-sign-in--wait (&key (:hub client-hub) (:attempt client-sign-in) (:challenge list)
+                              (:wait function) (:exit symbol)) t)
+(defun client-sign-in--wait (&key hub attempt challenge wait exit)
+  "Publish CHALLENGE privately. Resolve cancellation before returning the values of WAIT."
+  (sb-sys:without-interrupts
+    (let ((target    (current-thread))
+          (waiting-p t))
+      (unwind-protect
+           (progn
+             (with-lock-held ((client-hub-lock hub))
+               (unless (member (client-sign-in-route attempt) (client-hub-routes hub))
+                 (throw exit (list :status ':cancelled)))
+               (setf (client-sign-in-challenge attempt) challenge
+                     (client-sign-in-cancel attempt)
+                     (lambda ()
+                       (interrupt-thread target (lambda ()
+                                                  (when waiting-p
+                                                    (throw exit (list :status ':cancelled)))))))
+               (condition-notify (client-sign-in-ready attempt)))
+             (sb-sys:with-local-interrupts (funcall wait)))
+        (setf waiting-p nil)
+        (with-lock-held ((client-hub-lock hub))
+          (setf (client-sign-in-cancel attempt) nil)
+          (when (client-sign-in-result attempt)
+            (throw exit (client-sign-in-result attempt))))))))
+
+(-> client-sign-in--run (&key (:application application) (:attempt client-sign-in) (:name string)
+                             (:method (option keyword))) null)
+(defun client-sign-in--run (&key application attempt name method)
+  "Authenticate NAME and wake the caller even if the provider fails before a challenge."
+  (let* ((*active-application*        application)
+         (*configuration*             (application-configuration application))
+         (*default-pathname-defaults* (config :working-directory *configuration*))
+         (hub                         (application-client-hub application))
+         (exit                        (gensym))
+         (result                      nil))
+    (unwind-protect
+         (setf result
+               (catch exit
+                 (application-client--authenticate
+                  application name :method method
+                  :challenge (lambda (challenge wait)
+                               (client-sign-in--wait :hub hub :attempt attempt :challenge challenge
+                                                     :wait wait :exit exit)))))
+      (with-lock-held ((client-hub-lock hub))
+        (setf (client-sign-in-result attempt) (or result (list :status ':failed)))
+        (condition-notify (client-sign-in-ready attempt)))))
+  nil)
+
+(-> application-client-auth-start (application t t) list)
+(defun application-client-auth-start (application name method)
+  "Return a private challenge or the immediate result of signing in to NAME."
+  (let* ((registration (and (non-empty-string-p name) (provider-registration-find name)))
+         (hub          (application-client-hub application))
+         (attempt      (make-client-sign-in :route *application-client-route*))
+         (identifier   (make-identifier)))
+    (unless (and registration (not (eq method ':api-key))
+                 (member method (provider-registration-sign-in-methods registration)))
+      (world-mux-reject ':invalid-arguments "Select a supported sign-in method."))
+    (with-lock-held ((client-hub-lock hub))
+      (unless (member *application-client-route* (client-hub-routes hub))
+        (world-mux-reject ':conflict "The sign-in subscription has closed."))
+      (make-thread
+       (lambda ()
+         (client-sign-in--run :application application :attempt attempt
+                              :name (provider-registration-name registration)
+                              :method (when (eq (provider-registration-family registration) ':codex) method)))
+       :name "Autolith provider sign-in")
+      (setf (gethash identifier (client-hub-sign-ins hub)) attempt)
+      (loop until (or (client-sign-in-challenge attempt) (client-sign-in-result attempt))
+            do (condition-wait (client-sign-in-ready attempt) (client-hub-lock hub)))
+      (cond
+        ((client-sign-in-result attempt)
+         (remhash identifier (client-hub-sign-ins hub))
+         (client-sign-in-result attempt))
+        (t
+         (list* :status ':pending :auth-id identifier (client-sign-in-challenge attempt)))))))
+
+(-> application-client-auth-status (application t &key (:cancel-p boolean)) list)
+(defun application-client-auth-status (application identifier &key cancel-p)
+  "Return the status to the initiating subscription and retire a completed attempt."
+  (let ((hub (application-client-hub application)))
+    (with-lock-held ((client-hub-lock hub))
+      (let ((attempt (gethash identifier (client-hub-sign-ins hub))))
+        (unless (and attempt (eq *application-client-route* (client-sign-in-route attempt)))
+          (world-mux-reject ':not-found "No such sign-in on this subscription."))
+        (when cancel-p
+          (client-sign-in--cancel-locked attempt))
+        (when (client-sign-in-result attempt)
+          (remhash identifier (client-hub-sign-ins hub)))
+        (or (client-sign-in-result attempt) (list :status ':pending))))))
 (-> application-client-auth-set-key (application t t) list)
 (defun application-client-auth-set-key (application name key)
   "Supply KEY only to a registered API key provider."
@@ -191,6 +282,10 @@
            (application-client-auth-providers application))
           (:auth-set-key
            (application-client-auth-set-key application (getf arguments :provider) (getf arguments :key)))
+          (:auth-start
+           (application-client-auth-start application (getf arguments :provider) (getf arguments :method)))
+          ((:auth-status :auth-cancel)
+           (application-client-auth-status application (getf arguments :auth-id) :cancel-p (eq method ':auth-cancel)))
           (:models
            (application-client-models application))
           (:set-setting
