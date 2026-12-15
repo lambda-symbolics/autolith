@@ -157,9 +157,10 @@ Discard provider stream output and return the authentication status."
                   (lambda (label note)
                     (application-authentication--read-key application label :note note :exit exit)))
                 (*provider-authentication-challenge-function*
-                  (lambda (title body wait)
-                    (application-authentication--challenge application
-                                                           :title title :body body :wait wait :exit exit)))
+                  (lambda (challenge wait)
+                    (application-authentication--challenge
+                     application :title (getf challenge :title) :body (getf challenge :instructions)
+                     :wait wait :exit exit)))
                 (*standard-input*  input)
                 (*standard-output* output)
                 (*error-output*    output)

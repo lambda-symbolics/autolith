@@ -6,7 +6,7 @@
   "The optional function that reads a private API key given a provider label and note.")
 
 (defparameter *provider-authentication-challenge-function* nil
-  "The optional function that presents a private challenge and calls a wait function.")
+  "The optional function that receives a private challenge plist and a function to await approval.")
 
 (-> jwt-account-id (string) (option string))
 (defun jwt-account-id (token)

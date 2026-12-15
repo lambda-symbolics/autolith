@@ -338,7 +338,14 @@
                :issuer           "https://issuer.test"
                :request-function #'request
                :poll-function    #'poll
-               :sleep-function   #'unexpected-sleep)))
+               :sleep-function   #'unexpected-sleep))
+            (*provider-authentication-challenge-function*
+              (lambda (challenge wait)
+                (test-assert (and (equal (getf challenge :user-code) "INJECTED-CODE")
+                                  (non-empty-string-p (getf challenge :verification-url))
+                                  (plusp (getf challenge :expires-in)))
+                             "The client receives the device code, URL and expiry before polling.")
+                (funcall wait))))
         (with-output-to-string (stream)
           (device-authentication-login
            client

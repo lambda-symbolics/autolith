@@ -34,8 +34,15 @@ The challenge must close successfully before credentials can be saved."
     (let* ((authorization (device-authentication-request-code client))
            (body          (with-output-to-string (output)
                             (device-authentication-display-code client authorization output)))
+           (challenge     (list :title            "Device sign-in"
+                                :instructions     body
+                                :verification-url (device-authorization-verification-url authorization)
+                                :user-code        (device-authorization-user-code authorization)
+                                :expires-in       (if (typep authorization 'rfc8628-device-authorization)
+                                                      (rfc8628-device-authorization-expires-in authorization)
+                                                      (device-authentication-client-poll-timeout client))))
            (*provider-device-authentication-poll-wrapper*
-             (lambda (wait) (funcall present "Device sign-in" body wait))))
+             (lambda (wait) (funcall present challenge wait))))
       (device-authentication-complete client authorization manager))
     (call-next-method)))
 
