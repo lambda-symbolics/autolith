@@ -1105,11 +1105,9 @@ AGENT, when supplied, retains its participant state and execution resources."
 
 (-> application--initialize-connection (application) null)
 (defun application--initialize-connection (application)
-  "Initialize the input history and the context estimate of APPLICATION."
-  (let ((conversation (application-conversation application)))
-    (application--load-conversation-input-history (application-ui application) conversation)
-    (application-clients--follow-conversation application)
-    (application-refresh-context-meter application))
+  "Follow the conversation of APPLICATION and initialize the context estimate."
+  (application-clients--follow-conversation application)
+  (application-refresh-context-meter application)
   nil)
 
 (-> application--build
@@ -1580,17 +1578,6 @@ commitment; later failures do not roll back the move."
       (application-clients-publish-state application)
       directory)))
 
-(-> application--input-history-resident (list (option (integer 1))) list)
-(defun application--input-history-resident (entries character-limit)
-  "Return the newest of ENTRIES that hold CHARACTER-LIMIT characters together, and always the newest one."
-  (if character-limit
-      (let ((characters 0))
-        (last entries
-              (max 1 (loop for entry in (reverse entries)
-                           while (<= (incf characters (length entry)) character-limit)
-                           count t))))
-      entries))
-
 (-> application-input-history-page
     (application &key (:start (option (unsigned-byte 64))) (:before (option (unsigned-byte 64)))
                       (:limit (integer 1 100)) (:request-id (option (unsigned-byte 64)))) list)
@@ -1637,58 +1624,6 @@ to the recent window. Signal WORLD-FRAME-ERROR if one adjacent entry cannot fit.
                              (setf high (1- middle))))
                 best)))))))
 
-(-> application-input-history-window (terminal-ui conversation) (values list (integer 0) boolean))
-(defun application-input-history-window (ui conversation)
-  "Return the newest whole inputs within the editor budgets, their offset, and index completeness.
-Keep the newest entry in full even if it exceeds the character budget."
-  (let* ((editor (terminal-ui-editor ui))
-         (limit  (line-editor-history-character-limit editor)))
-    (multiple-value-bind (entries total complete-p)
-        (conversation-input-history-page conversation :limit (line-editor-history-limit editor))
-      (let ((resident (application--input-history-resident entries limit)))
-        (values resident (- total (length resident)) complete-p)))))
-
-(-> application--load-conversation-input-history (terminal-ui conversation) terminal-ui)
-(defun application--load-conversation-input-history (ui conversation)
-  "Install complete indexed paging or an explicitly local recent input window."
-  (multiple-value-bind (entries offset complete-p) (application-input-history-window ui conversation)
-    (terminal-ui-load-history
-     ui entries :offset offset
-     :older-function
-     (when complete-p
-       (lambda (end)
-         (when (plusp end)
-           (multiple-value-bind (page total complete-p)
-               (conversation-input-history-page
-                conversation :before end :limit (min end *terminal-history-page-size*))
-             (when (and complete-p (<= end total))
-               page)))))
-     :newer-function
-     (when complete-p
-       (lambda (start)
-         (multiple-value-bind (page total complete-p)
-             (conversation-input-history-page
-              conversation :start start :limit *terminal-history-page-size*)
-           (when (and complete-p (<= start total))
-             page)))))))
-
-(-> application-conversation-maintenance-complete (application conversation list) null)
-(defun application-conversation-maintenance-complete (application conversation result)
-  "Refresh repaired recall through the controller without replacing the person's draft."
-  (when (and (getf result :input-complete-p)
-             (eq conversation (application-conversation application))
-             (application-input-controller application))
-    (handler-case
-        (application-clients-call-as-work
-         application
-         (lambda ()
-           (when (eq conversation (application-conversation application))
-             (application--load-conversation-input-history (application-ui application) conversation))))
-      (world-terminal-error (condition)
-        (unless (application-input-controller-stopping-p (application-input-controller application))
-          (error condition)))))
-  nil)
-
 (-> application--install-owned-conversation
     (application conversation &key (:conversation-lease conversation-lease) (:deletion-inbox-p boolean))
     application)
@@ -1704,7 +1639,6 @@ A confirmed deletion may hand off to the inbox, retiring the previous runtime."
   (let* ((configuration
           (application--configuration-for-conversation
            (application-configuration application) conversation))
-         (ui                          (application-ui application))
          (previous-configuration      (application-configuration application))
          (previous-conversation       (application-conversation application))
          (previous-permission-mode    (application-permission-mode application))
@@ -1758,7 +1692,6 @@ A confirmed deletion may hand off to the inbox, retiring the previous runtime."
           (application-connect-task-presentation application)
           (application--load-goal application)
           (context-runtime-reset)
-          (when ui (application--load-conversation-input-history ui conversation))
           (application-world-terminal-sync-conversation application)
           (setf committed-p t))
          (serious-condition (condition) (setf failure condition)))

@@ -2781,24 +2781,23 @@ the version the client says it is, when it says one."
       (destructuring-bind (persisted-p input-pending-p image-pending-p expected-job-p) case
         (let* ((conversation (conversation-create configuration))
                (application  (make-instance 'application :configuration configuration :conversation conversation))
-               (runs 0) (callbacks 0))
+               (runs 0))
           (when persisted-p (conversation-append-user-message conversation "persisted admission fixture"))
           (setf (conversation-input-history-repair-pending-p conversation) input-pending-p
                 (conversation-image-artifact-repair-pending-p conversation) image-pending-p)
           (unwind-protect
                (let ((job (application-conversation-maintenance-start
                            application
-                           :run-function      (lambda (candidate &key check-function)
-                                                (declare (ignore candidate)) (incf runs) (funcall check-function)
-                                                (list :input-complete-p input-pending-p :images-complete-p image-pending-p))
-                           :complete-function (lambda (&rest arguments) (declare (ignore arguments)) (incf callbacks)))))
+                           :run-function (lambda (candidate &key check-function)
+                                           (declare (ignore candidate)) (incf runs) (funcall check-function)
+                                           (list :input-complete-p input-pending-p :images-complete-p image-pending-p)))))
                  (if expected-job-p
                      (test-assert (and job (eq (getf (job-await job :timeout-seconds 3) :state) ':completed)
-                                       (= runs 1) (= callbacks (if input-pending-p 1 0)))
+                                       (= runs 1))
                                   "persisted dirty input or image projections receive one managed repair")
                      (test-assert (and (null job) (null (application-conversation-maintenance-pool application))
-                                       (zerop runs) (zerop callbacks))
-                                  "fresh and valid projections admit no job, pool, archive scan, or completion work")))
+                                       (zerop runs))
+                                  "fresh and valid projections admit no job, pool or archive scan")))
             (application-conversation-maintenance-stop application))))))
   nil)
 
@@ -2818,7 +2817,6 @@ the version the client says it is, when it says one."
                             lease))
             (ready        (sb-thread:make-semaphore))
             (gate         (sb-thread:make-semaphore))
-            (completed    0)
             (*conversation-maintenance-runtime-milliseconds*
              (if (eq scenario ':timeout)
                  30
@@ -2835,15 +2833,7 @@ the version the client says it is, when it says one."
                       (sb-thread:signal-semaphore ready)
                       (sb-thread:wait-on-semaphore gate)
                       (funcall check-function)
-                      '(:input-complete-p t :images-complete-p t))
-                    :complete-function
-                    (lambda (candidate admitted result)
-                      (test-assert
-                       (and (eq candidate application)
-                            (eq admitted conversation)
-                            (getf result :input-complete-p))
-                       "completion carries the original owner and completeness")
-                      (incf completed))))
+                      '(:input-complete-p t :images-complete-p t))))
                   (pool
                    (application-conversation-maintenance-pool application)))
              (test-assert (sb-thread:wait-on-semaphore ready :timeout 3)
@@ -2886,7 +2876,6 @@ the version the client says it is, when it says one."
                 (application-release-conversation-lease application)
                 (test-assert
                  (and (eq (getf (job-snapshot job) :state) ':aborted)
-                      (zerop completed)
                       (null
                        (application-conversation-maintenance-pool application))
                       (not (conversation-lease-held-p lease)))
@@ -2899,7 +2888,7 @@ the version the client says it is, when it says one."
                  "the managed job publishes its repair result")
                 (application-conversation-maintenance-stop application)
                 (test-assert
-                 (and (= completed 1) (conversation-lease-held-p lease)
+                 (and (conversation-lease-held-p lease)
                       (null
                        (application-conversation-maintenance-start
                         application)))
@@ -2910,24 +2899,19 @@ the version the client says it is, when it says one."
                         (lambda (candidate &key check-function)
                           (declare (ignore candidate))
                           (funcall check-function)
-                          '(:input-complete-p nil :images-complete-p t))
-                        :complete-function
-                        (lambda (&rest arguments)
-                          (declare (ignore arguments))
-                          (incf completed)))))
+                          '(:input-complete-p nil :images-complete-p t)))))
                   (test-assert
                    (and (not (eq resumed job))
                         (eq
                          (getf (job-await resumed :timeout-seconds 3) :state)
-                         ':completed)
-                        (= completed 1))
-                   "resumed readiness admits one fresh job only after closed-pool pause, without publishing incomplete input history")))
+                         ':completed))
+                   "resumed readiness admits one fresh job only after closed-pool pause")))
                (:timeout
                 (let ((snapshot (job-await job :timeout-seconds 3)))
                   (test-assert
                    (and (eq (getf snapshot :state) ':aborted)
                         (eq (getf snapshot :cancellation-reason) ':timeout)
-                        (zerop completed) (conversation-lease-held-p lease))
+                        (conversation-lease-held-p lease))
                    "bounded maintenance times out without releasing its conversation owner")))))
          (application-release-conversation-lease application)))))
   nil)
