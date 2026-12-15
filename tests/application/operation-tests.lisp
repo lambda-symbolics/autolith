@@ -804,7 +804,7 @@
          (let* ((sequence-before (conversation-next-sequence conversation))
                 (evaluation      (application-lisp-evaluate
                                   "(compact)" :application application))
-                (records-after   (conversation--read-records
+                (records-after   (test-conversation-records
                                   (conversation-pathname conversation)))
                 (reloaded        (conversation-load-by-id
                                   configuration (conversation-identifier conversation))))
@@ -974,7 +974,7 @@
                (and (string= input-before
                             (json-encode (coerce (conversation-input-items conversation) 'vector)))
                     (not (find :summary
-                               (conversation--read-records (conversation-pathname conversation))
+                               (test-conversation-records (conversation-pathname conversation))
                                :key #'first)))
                "a failed request preserves its projection and publishes no checkpoint")
               (test-assert

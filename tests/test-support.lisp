@@ -558,3 +558,28 @@ The terminal's original mode is restored on every exit."))
       (platform-setenv name value)
       (platform-unsetenv name))
   nil)
+
+
+;;;; -- Conversation Fixtures --
+
+(-> test-conversation-records (pathname) (values list boolean))
+(defun test-conversation-records (pathname)
+  "Return the complete records of the active segment of the conversation at PATHNAME.
+
+The second value is true if the segment ends in an incomplete record."
+  (log-read (conversation--record-source-pathname pathname)))
+
+(-> test-conversation-inputs (conversation) list)
+(defun test-conversation-inputs (conversation)
+  "Return all editable inputs of CONVERSATION in chronological order."
+  (let ((inputs nil))
+    (conversation-map-input-history conversation (lambda (input) (push input inputs)))
+    inputs))
+
+(-> test-conversation-delete (configuration string) pathname)
+(defun test-conversation-delete (configuration identifier)
+  "Delete the history and the private artifacts of conversation IDENTIFIER.
+
+Returns the identity pathname of the deleted conversation."
+  (prog1 (conversation-delete-history configuration identifier)
+    (conversation-delete-artifacts configuration identifier)))

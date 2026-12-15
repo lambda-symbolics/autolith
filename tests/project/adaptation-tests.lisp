@@ -154,7 +154,7 @@
                   (now          4000000000))
              (configuration-ensure-directories configuration)
              (project-adaptation-tests--reverse-metadata configuration project-root)
-             (conversation-delete configuration "reverse-qualify")
+             (test-conversation-delete configuration "reverse-qualify")
              (test-assert (equal project-root (truename repository))
                           "project identity walks from a nested workspace to Git")
              (test-assert (equal notes (merge-pathnames "AUTOLITH.org" repository))

@@ -2319,8 +2319,8 @@ a Responses function-call output has."
                                    :retryable-p       t
                                    :condition         (provider-tests--stream-failure)))
            (let ((records nil))
-             (conversation-map-records
-              conversation
+             (conversation--map-storage-records
+              (conversation-pathname conversation)
               (lambda (record)
                 (when (eq (first record) ':provider)
                   (push (getf (rest record) :metadata) records))))

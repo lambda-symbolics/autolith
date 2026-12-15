@@ -772,7 +772,7 @@ it submits a checkpoint."
                 (lambda ()
                   (test-assert (= 2 (agent-compact-conversation agent (make-instance 'agent-observer)))
                                "the rejected first response is retried")))
-               (let* ((records (conversation--read-records (conversation-pathname conversation)))
+               (let* ((records (test-conversation-records (conversation-pathname conversation)))
                       (summary (rest (find ':summary records :key #'first)))
                       (count   (hash-table-count (knowledge-base-experience-traces-table
                                                   (knowledge-tests--reread configuration)))))

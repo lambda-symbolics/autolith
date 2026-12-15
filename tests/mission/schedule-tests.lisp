@@ -762,7 +762,7 @@
                     (and (eq (first record) ':side-status)
                          (eql 0 (search (format nil "mission-schedule occurrence ~A claim " id)
                                         (getf (rest record) :source)))))
-                  (conversation--read-records (conversation-pathname (application-conversation application))))))
+                  (test-conversation-records (conversation-pathname (application-conversation application))))))
         (unwind-protect
              (with-mission-schedule-test-host (application)
                (application-mission-start application (mission-test--specification))
@@ -811,7 +811,7 @@
    (lambda (record) (and (eq (first record) ':side-status)
                         (let ((source (getf (rest record) :source)))
                           (and source (search "mission-schedule occurrence " source)))))
-   (conversation--read-records (conversation-pathname (application-conversation application)))))
+   (test-conversation-records (conversation-pathname (application-conversation application)))))
 
 (-> test-mission-schedule-typed-outcomes () null)
 (defun test-mission-schedule-typed-outcomes ()

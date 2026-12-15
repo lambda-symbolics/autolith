@@ -255,9 +255,6 @@
            (image-artifact-repair-pending-p :initform nil :accessor
             conversation-image-artifact-repair-pending-p :type boolean :documentation
             "Whether optional maintenance must repair archival image references.")
-           (image-artifact-maintenance-diagnostics :initform nil :accessor
-            conversation-image-artifact-maintenance-diagnostics :type list :documentation
-            "Local failures from optional image maintenance, separate from loading.")
            (resource-observations :initform
             (make-fifo-cache :test #'equal :weight-function
                              #'resource-observation-state-weight)
@@ -2063,17 +2060,6 @@ copied."
     (conversation--remember-image-attachment conversation attachment))
   attachments)
 
-(-> conversation--image-artifact-pathnames (pathname) list)
-(defun conversation--image-artifact-pathnames (root)
-  "Return every prepared or temporary image artifact immediately below ROOT."
-  (when (uiop:directory-exists-p root)
-    (remove-duplicates
-     (mapcan
-      (lambda (pattern)
-        (uiop:directory-files root pattern))
-      '("*.png" "*.jpg" "*.webp" "*.tmp"))
-     :test #'equal)))
-
 (-> conversation--note-image-record (conversation list) null)
 (defun conversation--note-image-record (conversation record)
   "Retain image descriptors immediately after durable RECORD publication."
@@ -2131,26 +2117,6 @@ copied."
                      (list :image-artifact-manifest :complete-p t
                            :names                   (loop for name being the hash-keys of names collect name)))))
         (conversation--restore-image-manifest conversation (rest record)))))
-  nil)
-
-(-> conversation--prune-unreferenced-image-artifacts (conversation) null)
-(defun conversation--prune-unreferenced-image-artifacts (conversation)
-  "Reclaim proven orphans only during optional maintenance; retain uncertain roots."
-  (with-recursive-lock-held ((conversation-append-lock conversation))
-    (if (conversation-image-artifact-manifest-complete-p conversation)
-        (handler-case
-            (with-recursive-lock-held (*image-input-publication-lock*)
-              (dolist (pathname (conversation--image-artifact-pathnames
-                                 (conversation-image-artifact-root conversation)))
-                (unless (or (gethash (file-namestring pathname)
-                                    (conversation-image-artifact-names conversation))
-                            (gethash pathname *image-input-publication-roots*)
-                            (equal (pathname-type pathname) "tmp"))
-                  (delete-file pathname))))
-          (error (condition)
-            (push (princ-to-string condition)
-                  (conversation-image-artifact-maintenance-diagnostics conversation))))
-        (setf (conversation-image-artifact-repair-pending-p conversation) t)))
   nil)
 
 (-> user-message-item (string &optional list) json-object)
@@ -2863,12 +2829,6 @@ translating a condition signaled by the record visitor."
          (declare (ignore next))
          (values incomplete-p count))))))
 
-(-> conversation-map-records (conversation function) (values boolean integer))
-(defun conversation-map-records (conversation function)
-  "Call FUNCTION for every durable record in CONVERSATION."
-  (conversation--map-storage-records
-   (conversation-pathname conversation) function))
-
 (-> conversation--map-storage-records-reverse
     (pathname function &key (:segment (option pathname)) (:source-locked-p boolean))
     (values boolean integer))
@@ -3280,19 +3240,6 @@ later picker searches read it without scanning the log."
       pathname
       (or (conversation-storage-active-pathname pathname)
           pathname)))
-
-(-> conversation--read-records (pathname) (values list boolean))
-(defun conversation--read-records (pathname)
-  "Read complete forms from PATHNAME's active segment and report an incomplete tail."
-  (let ((source (conversation--record-source-pathname pathname)))
-    (handler-case
-        (log-read source)
-      (error (condition)
-        (error 'conversation-invariant-error
-               :message  (format nil "Malformed conversation record: ~A"
-                                 condition)
-               :pathname source
-               :sequence nil)))))
 
 (-> conversation--record-error (conversation list string) null)
 (defun conversation--record-error (conversation properties message)
@@ -4048,60 +3995,10 @@ malformed current evidence returns NIL. Legacy format-one samples are unchanged.
              :sequence nil))
     (conversation-load pathname)))
 
-(-> conversation--active-pathname-non-empty-p (pathname) boolean)
-(defun conversation--active-pathname-non-empty-p (pathname)
-  "Return true when active segment PATHNAME has a header and durable record."
-  (handler-case
-      (let ((header-seen-p nil))
-        (conversation--map-records
-         pathname
-         (lambda (record)
-           (cond
-             ((not header-seen-p)
-              (unless (and (listp record)
-                           (eq (first record) :conversation))
-                (return-from conversation--active-pathname-non-empty-p nil))
-              (setf header-seen-p t))
-             (t
-              (return-from conversation--active-pathname-non-empty-p t)))))
-        nil)
-    (error ()
-      nil)))
-
-(-> conversation-list (configuration) list)
-(defun conversation-list (configuration)
-  "Return non-empty stable conversation identities, newest first."
-  (let ((summaries nil))
-    (dolist (identity (conversation-storage-identities
-                       (configuration-conversation-root configuration)))
-      (let ((active (conversation-storage-active-pathname identity)))
-        (when (and active
-                   (conversation--active-pathname-non-empty-p active))
-          (push (list identity (or (file-write-date active) 0)) summaries))))
-    (mapcar #'first
-            (sort summaries #'> :key #'second))))
-
 (defparameter *conversation-delete-directory-tree-function*
   (lambda (pathname &rest arguments)
     (apply #'platform-delete-directory-tree *platform* pathname arguments))
   "Function used to remove private artifact trees after conversation deletion.")
-
-(-> conversation-delete (configuration string) pathname)
-(defun conversation-delete (configuration identifier)
-  "Delete IDENTIFIER's conversation segments, sidecars, and private artifacts.
-
-Returns the stable removed identity pathname. Signals CONVERSATION-ERROR when
-storage is missing, IDENTIFIER is invalid, or another process owns it."
-  (let* ((normalized
-           (conversation-identifier-storage-component identifier))
-         (lease    (conversation-lease-acquire configuration normalized))
-         (pathname nil))
-    (unwind-protect
-         (progn
-           (setf pathname (conversation-delete-history configuration normalized))
-           (conversation-delete-artifacts configuration normalized))
-      (conversation-lease-release lease))
-    pathname))
 
 (-> conversation-delete-artifacts (configuration string) null)
 (defun conversation-delete-artifacts (configuration identifier)

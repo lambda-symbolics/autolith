@@ -50,17 +50,6 @@ START is inclusive. BEFORE is an exclusive upper index for older entries.
 If the index needs repair, the count and indices refer to a local recent window."
   (conversation-input-history-index-page conversation :skip skip :limit limit :start start :before before))
 
-(-> conversation-input-history (conversation) list)
-(defun conversation-input-history (conversation)
-  "Return all editable inputs of CONVERSATION in chronological order.
-
-The list is built for this call and not retained. Prefer
-CONVERSATION-INPUT-HISTORY-PAGE or CONVERSATION-MAP-INPUT-HISTORY when only
-part of a long history is needed."
-  (let ((inputs nil))
-    (conversation-map-input-history conversation (lambda (input) (push input inputs)))
-    inputs))
-
 (-> conversation--note-input-history (conversation list) null)
 (defun conversation--note-input-history (conversation record)
   "Track the newest editable input sequence independently of sidecar publication."

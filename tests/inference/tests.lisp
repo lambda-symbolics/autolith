@@ -349,7 +349,7 @@
          (progn
            (rlm--record-response conversation result)
            (let* ((records
-                    (conversation--read-records
+                    (test-conversation-records
                      (conversation-pathname conversation)))
                   (record (find :provider records :key #'first))
                   (usage  (getf (getf (rest record) :metadata) :usage)))
@@ -416,7 +416,7 @@
        "a refused frame response reports its conversation failure")
       (test-assert (= (rlm-budget-remaining-tokens budget) 998)
                    "the failed request settles exactly its two billed tokens")
-      (let* ((records (conversation--read-records (conversation-pathname conversation)))
+      (let* ((records (test-conversation-records (conversation-pathname conversation)))
              (usage-records
                (remove-if-not
                 (lambda (record)

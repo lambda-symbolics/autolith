@@ -389,7 +389,7 @@
               :status ':ok
               :result "⇒ :VALID")
              (let* ((records
-                      (conversation--read-records
+                      (test-conversation-records
                        (conversation-pathname conversation)))
                     (header         (copy-list (first records)))
                     (durable-record (second records))

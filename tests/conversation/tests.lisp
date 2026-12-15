@@ -34,8 +34,8 @@
 (defun test-conversation--all-records (conversation)
   "Return every durable record across CONVERSATION's ordered storage segments."
   (let ((records nil))
-    (conversation-map-records
-     conversation
+    (conversation--map-storage-records
+     (conversation-pathname conversation)
      (lambda (record)
        (push record records)))
     (nreverse records)))
@@ -141,7 +141,7 @@
                   (item       (conversation-append-user-message conversation input))
                   (content    (json-get item "content"))
                   (records
-                    (conversation--read-records
+                    (test-conversation-records
                      (conversation-pathname conversation)))
                   (record     (second records))
                   (descriptor (first (getf (rest record) :images)))
@@ -213,7 +213,7 @@
                       :success-p t))
                (let* ((tool-output (json-get tool-item "output"))
                       (durable-records
-                        (conversation--read-records
+                        (test-conversation-records
                          (conversation-pathname conversation)))
                       (tool-record
                         (find :tool-result durable-records :key #'first)))
@@ -268,26 +268,6 @@
                        (json-get (aref loaded-tool-output 2) "text")
                        "After image."))
                  "conversation replay reconstructs ordered image tool output")))
-             (let* ((artifact-root
-                      (conversation-image-artifact-root conversation))
-                    (orphan
-                      (merge-pathnames
-                       (make-pathname :name (make-identifier) :type "png")
-                       artifact-root)))
-               (uiop:copy-file source orphan)
-               (multiple-value-bind (owned lease acquired-p)
-                   (application--conversation-load-owned
-                    nil configuration "images")
-                 (unwind-protect
-                       (progn
-                         (conversation--prune-unreferenced-image-artifacts owned)
-                        (test-assert
-                         (and acquired-p
-                              (probe-file artifact)
-                              (not (probe-file orphan)))
-                         "optional maintenance prunes proven unreferenced image artifacts"))
-                   (when acquired-p
-                     (conversation-lease-release lease)))))
              (delete-file artifact)
              (test-assert
               (handler-case
@@ -385,7 +365,7 @@
               "another family receives the portable handoff"))
            (test-assert
             (find :native-compaction
-                  (rest (conversation--read-records
+                  (rest (test-conversation-records
                          (conversation-pathname conversation)))
                   :key #'first)
             "native compaction persists one durable checkpoint record")
@@ -466,7 +446,7 @@
                   (summary-sequence (getf (rest summary) :seq))
                   (pathnames        (conversation-storage-pathnames identity))
                   (active           (conversation-log-pathname conversation))
-                  (forms            (conversation--read-records active))
+                  (forms            (test-conversation-records active))
                   (expected-working-seconds
                     (conversation-working-seconds conversation))
                   (expected-last-activity
@@ -591,13 +571,14 @@
                           expected-sequence))
                   "a complete chunk publication survives a post-publication failure")))
              (test-assert
-              (and (find identity (conversation-list configuration) :test #'equal)
+              (and (find identity (conversation-storage-identities (configuration-conversation-root configuration))
+                         :test #'equal)
                    (plusp (conversation-storage-write-date identity)))
               "chunk directories remain visible through stable picker identities")
-             (conversation-delete configuration identifier)
+             (test-conversation-delete configuration identifier)
              (test-assert
               (and (not (conversation-storage-occupied-p identity))
-                   (not (find identity (conversation-list configuration)
+                   (not (find identity (conversation-storage-identities (configuration-conversation-root configuration))
                               :test #'equal)))
               "conversation deletion removes deterministic chunks behind the identity")))
       (platform-delete-directory-tree *platform* root :validate t :if-does-not-exist ':ignore)))
@@ -640,7 +621,7 @@
            (let* ((pathnames (conversation-storage-pathnames identity))
                   (active    (second pathnames))
                   (active-forms
-                    (copy-tree (conversation--read-records active))))
+                    (copy-tree (test-conversation-records active))))
              (labels ((check-active-rejected (forms message)
                         "Require loading malformed active FORMS to reject with MESSAGE."
                         (unwind-protect
@@ -723,7 +704,7 @@
                 (identity (conversation-pathname created)))
            (conversation-append-user-message created "legacy message")
            (let* ((active (conversation-log-pathname created))
-                  (forms  (copy-tree (conversation--read-records active))))
+                  (forms  (copy-tree (test-conversation-records active))))
              (setf (getf (rest (first forms)) :version) 1)
              (sexp-store:log-write identity forms)
              (platform-delete-directory-tree
@@ -811,7 +792,7 @@
                      conversation
                      :include-ephemeral-p nil))
                   (records
-                    (conversation--read-records
+                    (test-conversation-records
                      (conversation-pathname conversation)))
                   (record-source
                     (with-output-to-string (stream)
@@ -966,10 +947,7 @@
              (test-assert (null (conversation-origin-directory
                                  (conversation-load-by-id configuration
                                                           "legacy")))
-                          "legacy conversations without an origin still load")
-             (test-assert
-              (not (find legacy (conversation-list configuration) :test #'equal))
-              "header-only legacy conversations stay out of saved listings")))
+                          "legacy conversations without an origin still load")))
       (platform-delete-directory-tree *platform* root :validate t :if-does-not-exist ':ignore)))
   nil)
 
@@ -994,7 +972,7 @@
                   (conversation-pathname conversation)))
             "selecting a model does not persist an empty conversation")
            (conversation-append-user-message conversation "remember this model")
-           (let ((header (first (conversation--read-records
+           (let ((header (first (test-conversation-records
                                  (conversation-pathname conversation)))))
              (test-assert (string= (getf (rest header) :model) "gpt-5.6-luna")
                           "the initial model is stored in the header")
@@ -1002,7 +980,7 @@
               (string= (getf (rest header) :reasoning-effort) "high")
               "the initial effort is stored in the header"))
            (conversation-set-model-selection conversation "gpt-5.6-terra" "low")
-           (let* ((records   (conversation--read-records
+           (let* ((records   (test-conversation-records
                               (conversation-pathname conversation)))
                   (selection (first (last records))))
              (test-assert (eq (first selection) :configuration)
@@ -1088,7 +1066,7 @@
                     (conversation-load-by-id configuration "interrupted"))
                   (items (conversation-input-items loaded))
                   (records
-                    (conversation--read-records
+                    (test-conversation-records
                      (conversation-pathname loaded))))
              (test-assert (= (length items) 4)
                           "replay adds exactly one interrupted tool output")
@@ -1115,7 +1093,7 @@
                    (reloaded
                      (conversation-load-by-id configuration "interrupted")))
                (test-assert
-                (= (length (conversation--read-records
+                (= (length (test-conversation-records
                             (conversation-pathname reloaded)))
                    record-count)
                 "loading repaired history does not append duplicate outputs")
@@ -1192,7 +1170,7 @@
                  "The user denied this command."))))
            (let* ((record-count
                     (length
-                     (conversation--read-records
+                     (test-conversation-records
                       (conversation-pathname conversation))))
                   (loaded
                     (conversation-load-by-id configuration "duplicate-output"))
@@ -1208,7 +1186,7 @@
               "replay keeps the first tool output used by subsequent history")
              (test-assert
               (= (length
-                  (conversation--read-records
+                  (test-conversation-records
                    (conversation-pathname loaded)))
                  record-count)
               "replay leaves the stale duplicate only in the append-only log")
@@ -1434,7 +1412,7 @@
               "a private transcript remains directly reloadable"))
            (test-assert
             (not (find (conversation-pathname conversation)
-                       (conversation-list configuration)
+                       (conversation-storage-identities (configuration-conversation-root configuration))
                        :test #'equal))
             "private transcripts stay out of public conversation listings")
            (test-assert
@@ -1476,7 +1454,7 @@
            (dolist (thread threads)
              (join-thread thread))
            (multiple-value-bind (records incomplete-tail-p)
-               (conversation--read-records
+               (test-conversation-records
                 (conversation-pathname conversation))
              (let ((sequences
                      (mapcar (lambda (record)
@@ -1490,7 +1468,7 @@
                                   collect sequence)))
                 "concurrent appends preserve every unique sequence in order")
                (test-assert
-                (equal (conversation-input-history
+                (equal (test-conversation-inputs
                         (conversation-load (conversation-pathname conversation)))
                        (mapcar (lambda (record) (getf (rest record) :content))
                                (rest records)))
@@ -1723,7 +1701,7 @@ process without releasing the lease, exercising kernel cleanup."
                (and
                 (find
                  (conversation-pathname conversation)
-                 (conversation-list configuration)
+                 (conversation-storage-identities (configuration-conversation-root configuration))
                  :test #'equal)
                 (conversation-peek-header
                  (conversation-pathname conversation)))
@@ -1923,7 +1901,7 @@ process without releasing the lease, exercising kernel cleanup."
                                (conversation-input-items child)))
                 "inherited reference history replays exactly from one durable record")
                (let ((records
-                       (conversation--read-records
+                       (test-conversation-records
                         (conversation-pathname reloaded))))
                  (test-assert
                   (= (count :inherited-reference records :key #'first) 1)
@@ -2033,12 +2011,12 @@ process without releasing the lease, exercising kernel cleanup."
             (not (conversation-storage-occupied-p
                   (conversation-pathname conversation)))
             "an empty conversation has no durable storage")
-           (test-assert (null (conversation-list configuration))
+           (test-assert (null (conversation-storage-identities (configuration-conversation-root configuration)))
                         "empty conversations never appear in saved listings")
            (conversation-append-user-message conversation "hi")
            (test-assert (conversation-persisted-p conversation)
                         "the first durable record publishes the conversation")
-           (let ((records (conversation--read-records
+           (let ((records (test-conversation-records
                            (conversation-pathname conversation))))
              (test-assert (and (= (length records) 2)
                                (eq (first (first records)) :conversation)
@@ -2071,7 +2049,7 @@ process without releasing the lease, exercising kernel cleanup."
              (test-assert (= (conversation-log-generation loaded) 1)
                           "tail repair invalidates incremental log positions")
              (multiple-value-bind (records incomplete-tail-p)
-                 (conversation--read-records (conversation-pathname loaded))
+                 (test-conversation-records (conversation-pathname loaded))
                (test-assert
                 (and (not incomplete-tail-p)
                      (= (length records) 5)
@@ -2118,7 +2096,7 @@ process without releasing the lease, exercising kernel cleanup."
     (conversation-append-provider-metadata
      created '(:usage (("input_tokens" 100) ("output_tokens" 20) ("total_tokens" 120))))
     (let* ((active (conversation-log-pathname created))
-           (forms  (conversation--read-records active)))
+           (forms  (test-conversation-records active)))
       (remf (rest (first forms)) :usage-totals)
       (setf (getf (rest (first forms)) :version) version)
       (setf (getf (rest (second forms)) :time) 100)
@@ -2346,7 +2324,7 @@ process without releasing the lease, exercising kernel cleanup."
                    (lambda (&rest arguments)
                      (prog1 (apply map-function arguments)
                        (sexp-store:log-write
-                        path (conversation--read-records path))))))
+                        path (test-conversation-records path))))))
        (lambda ()
          (test-assert
           (handler-case (progn (conversation-usage conversation) nil)
@@ -3066,22 +3044,12 @@ process without releasing the lease, exercising kernel cleanup."
            (setf lease (conversation-lease-acquire configuration "delete-me"))
            (test-assert (probe-file lease-pathname)
                         "acquiring a conversation lease creates its lock file")
-           (test-assert
-            (handler-case
-                (progn
-                  (conversation-delete configuration "delete-me")
-                  nil)
-              (conversation-in-use ()
-                t))
-            "deletion refuses a conversation owned by another live lease")
-           (test-assert (conversation-storage-occupied-p pathname)
-                        "refused deletion preserves conversation storage")
            (conversation-lease-release lease)
            (conversation-lease-release lease)
            (test-assert (not (probe-file lease-pathname))
                         "normal lease release removes its empty lock file")
            (setf lease nil)
-           (test-assert (equal (conversation-delete configuration "delete-me")
+           (test-assert (equal (test-conversation-delete configuration "delete-me")
                                pathname)
                         "deletion returns the removed conversation pathname")
            (test-assert (not (conversation-storage-occupied-p pathname))
@@ -3097,7 +3065,7 @@ process without releasing the lease, exercising kernel cleanup."
            (test-assert
             (handler-case
                 (progn
-                  (conversation-delete configuration "delete-me")
+                  (test-conversation-delete configuration "delete-me")
                   nil)
               (conversation-error ()
                 t))
@@ -3155,7 +3123,7 @@ process without releasing the lease, exercising kernel cleanup."
                        (declare (ignore root validate if-does-not-exist))
                        (error "simulated cleanup failure"))))
                (handler-case
-                   (conversation-delete configuration "cleanup-failure")
+                   (test-conversation-delete configuration "cleanup-failure")
                  (conversation-invariant-error (condition)
                    (setf reported (format nil "~A" condition)))))
              (test-assert

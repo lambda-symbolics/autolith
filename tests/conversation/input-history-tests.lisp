@@ -24,7 +24,7 @@
       (conversation-append-record
        conversation '(:message :role :assistant :content "assistant"))
       (setf expected (nreverse expected))
-      (test-assert (equal (conversation-input-history conversation) expected)
+      (test-assert (equal (test-conversation-inputs conversation) expected)
                    "all 132 editable inputs retain chronological order and duplicate text")
       (with-open-file (stream (first (conversation-storage-pathnames identity))
                               :direction ':output :if-exists ':supersede)
@@ -36,12 +36,12 @@
                      (error "Input history must not scan retired segments."))))
        (lambda ()
          (let ((loaded (conversation-load identity)))
-           (test-assert (equal (conversation-input-history loaded) expected)
+           (test-assert (equal (test-conversation-inputs loaded) expected)
                         "reload reads the complete sidecar despite a damaged retired segment")
            (conversation-append-user-message loaded "new input")
            (conversation-append-summary loaded (make-continuation :intent "another checkpoint"))
            (test-assert
-            (equal (conversation-input-history (conversation-load identity))
+            (equal (test-conversation-inputs (conversation-load identity))
                    (append expected '("new input")))
             "append and rotation maintain the complete index without archived reads"))))))
   nil)
@@ -73,13 +73,13 @@
                 (apply original-write pathname arguments))))
        (lambda ()
          (let ((loaded (conversation-load identity)))
-           (test-assert (equal (conversation-input-history loaded) '("retired" "active"))
+           (test-assert (equal (test-conversation-inputs loaded) '("retired" "active"))
                         "missing history rebuilds from archived and active inputs")
-           (conversation-input-history loaded)
+           (test-conversation-inputs loaded)
            (conversation-append-user-message loaded "next")
            (conversation-append-summary loaded (make-continuation :intent "checkpoint"))
            (test-assert
-            (equal (conversation-input-history (conversation-load identity))
+            (equal (test-conversation-inputs (conversation-load identity))
                    '("retired" "active" "next"))
             "the rebuilt sidecar supports later appends and reloads"))))
       (test-assert (and (= scans 1) (= publications 1))
@@ -139,7 +139,7 @@
              (test-assert (equal (conversation-input-history-page loaded :limit 2)
                                  (list (nth 39 inputs) (first inputs)))
                           "a missing sidecar rebuilds by streaming durable records")
-             (test-assert (= 42 (length (conversation-input-history loaded)))
+             (test-assert (= 42 (length (test-conversation-inputs loaded)))
                           "complete recall stays available")))))))
   nil)
 
@@ -163,9 +163,9 @@
                            (apply original pathname arguments)))))
          (lambda () (conversation-append-user-message conversation "second")))
         (test-assert
-         (equal (conversation-input-history (conversation-load identity)) '("first" "second"))
+         (equal (test-conversation-inputs (conversation-load identity)) '("first" "second"))
          "a durable input survives a failed sidecar append exactly once")
-        (test-assert (equal (conversation-input-history conversation) '("first" "second"))
+        (test-assert (equal (test-conversation-inputs conversation) '("first" "second"))
                      "the original heap also repairs without duplication")
         (test-assert (= (length (rest (log-read sidecar))) 2)
                      "repair leaves one sidecar entry per durable input"))))
@@ -196,7 +196,7 @@
                  (probe-file active))
             "rotation preserves the retired source even when its input cache cannot be flushed")))
         (test-assert
-         (equal (conversation-input-history (conversation-load identity)) '("first" "second"))
+         (equal (test-conversation-inputs (conversation-load identity)) '("first" "second"))
          "history reconstructs both inputs from complete authoritative storage"))))
   nil)
 
@@ -215,7 +215,7 @@
         (with-open-file (stream sidecar :direction ':output :if-exists ':append)
           (write-string "(:input" stream))
         (test-assert
-         (equal (conversation-input-history (conversation-load identity)) '("retired" "active"))
+         (equal (test-conversation-inputs (conversation-load identity)) '("retired" "active"))
          "a torn input entry repairs its tail and catches up from the active segment")
         (multiple-value-bind (repaired incomplete-p) (log-read sidecar)
           (test-assert (and (not incomplete-p) (= (length repaired) 3))
@@ -224,9 +224,9 @@
                               (list (first forms))))
           (sexp-store:log-write sidecar invalid)
           (test-assert
-           (equal (conversation-input-history (conversation-load identity)) '("retired" "active"))
+           (equal (test-conversation-inputs (conversation-load identity)) '("retired" "active"))
            "invalid or checkpoint-stale indices rebuild the complete history")))
-      (conversation-delete configuration (conversation-identifier conversation))
+      (test-conversation-delete configuration (conversation-identifier conversation))
       (test-assert (not (probe-file sidecar))
                    "deleting the conversation removes its owned input history")))
   nil)
@@ -264,7 +264,7 @@
                     (:append
                      (conversation-append-user-message conversation "second"))
                     (:repair
-                     (conversation-input-history conversation))))))
+                     (test-conversation-inputs conversation))))))
              ':interrupted)
          "a nonlocal exit interrupts sidecar publication after its durable write")
         (test-call-with-function-replacements
@@ -277,10 +277,10 @@
            (let ((expected (if (eq operation ':append)
                                '("first" "second" "next")
                                '("first" "second" "third" "next"))))
-             (test-assert (equal (conversation-input-history conversation) expected)
+             (test-assert (equal (test-conversation-inputs conversation) expected)
                           "later submission repairs every pending input exactly once")
              (test-assert
-              (equal (conversation-input-history (conversation-load identity)) expected)
+              (equal (test-conversation-inputs (conversation-load identity)) expected)
               "repaired history reloads without scanning retired records")))))))
   nil)
 

@@ -1545,7 +1545,7 @@
                                      :created-at 1500)
     (let ((conversation (conversation-load-by-id configuration "e5a1b2c3-0000-4000-8000-000000000001")))
       (test-assert (search "work for broot11"
-                           (format nil "~S" (conversation--read-records (conversation-pathname conversation))))
+                           (format nil "~S" (test-conversation-records (conversation-pathname conversation))))
                    "a child's conversation is found below its root and loads with its history"))
     (test-assert (handler-case (progn (conversation-load-by-id configuration "bnone11") nil)
                    (conversation-error () t))
@@ -2296,8 +2296,9 @@ A parent that writes @parent to its own child reaches nobody but the child."
                  (test-assert (null (world-inbox-deliveries configuration inbox))
                               "a shown notice leaves the inbox's waiting messages")
                  (let ((records nil))
-                   (conversation-map-records (conversation-load-by-id configuration inbox)
-                                             (lambda (record) (push record records)))
+                   (conversation--map-storage-records
+                    (conversation-pathname (conversation-load-by-id configuration inbox))
+                    (lambda (record) (push record records)))
                    (test-assert (find-if (lambda (record)
                                            (let ((request (getf (rest record) :operation-request)))
                                              (and request

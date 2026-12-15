@@ -682,8 +682,8 @@
             "The editor receives a turn event with source queue and state idle.")
            (let* ((conversation (application-conversation (acp-session-test--application session)))
                   (records      nil))
-             (conversation-map-records
-              conversation
+             (conversation--map-storage-records
+              (conversation-pathname conversation)
               (lambda (record)
                 (when (and (eq (first record) ':message)
                            (eq (getf (rest record) :role) ':user))

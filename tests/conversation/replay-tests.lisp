@@ -101,8 +101,7 @@
       (conversation-append-tool-result
        conversation "image-call" :tool-name "image" :output "image" :success-p t
        :image-attachments (list (image-input-prepare source (conversation-image-artifact-root conversation))))
-      (let ((artifacts (conversation--image-artifact-pathnames
-                        (conversation-image-artifact-root conversation))))
+      (let ((artifacts (uiop:directory-files (conversation-image-artifact-root conversation))))
         (dotimes (index 12)
           (conversation-append-record
            conversation (list :summary :content "compact" :through-seq (1- (conversation-next-sequence conversation))))
@@ -127,51 +126,35 @@
                  (test-assert (and (= opens 1) (plusp bytes)
                                    (every #'probe-file artifacts)
                                    (conversation-image-artifact-manifest-complete-p loaded))
-                              "one active-segment load preserves complete archival image roots")
-                 (conversation--prune-unreferenced-image-artifacts loaded)
-                 (test-assert (every #'probe-file artifacts) "maintenance retains sealed user and tool images"))
+                              "one active-segment load preserves complete archival image roots"))
             (when lease (conversation-lease-release lease)))))))
   nil)
 
-(-> test-conversation-image-maintenance-failures () null)
-(defun test-conversation-image-maintenance-failures ()
-  "Separate optional deletion and manifest repair from required image loading."
+(-> test-conversation-image-manifest-repair () null)
+(defun test-conversation-image-manifest-repair ()
+  "Test that an owned open keeps unreferenced images and that a repair restores the image manifest."
   (with-test-configuration (configuration root)
     (let* ((source       (test-conversation--write-tiny-png (merge-pathnames "source.png" root)))
            (conversation (conversation-create configuration :identifier "image-maintenance")))
       (conversation-append-user-message
        conversation (user-message-input-create :text "image" :image-pathnames (list source)))
       (conversation-append-record conversation (list :summary :content "compact" :through-seq 1))
-      (let* ((orphan          (merge-pathnames "orphan.png" (conversation-image-artifact-root conversation)))
-             (original-delete (symbol-function 'delete-file))
-             (lease           nil))
+      (let ((orphan (merge-pathnames "orphan.png" (conversation-image-artifact-root conversation)))
+            (lease  nil))
         (uiop:copy-file source orphan)
         (unwind-protect
-             (sb-ext:without-package-locks
-              (test-call-with-function-replacements
-               (list (list 'delete-file
-                           (lambda (pathname)
-                             (if (equal pathname orphan)
-                                 (error 'file-error :pathname pathname)
-                                 (funcall original-delete pathname)))))
-               (lambda ()
-                 (multiple-value-bind (loaded acquired)
-                     (application--conversation-load-owned nil configuration "image-maintenance")
-                   (setf lease acquired)
-                   (test-assert (probe-file orphan) "owned open performs no optional deletion")
-                   (conversation--prune-unreferenced-image-artifacts loaded)
-                   (test-assert (and (probe-file orphan)
-                                     (conversation-image-artifact-maintenance-diagnostics loaded))
-                                "failed optional deletion records a maintenance diagnostic")
-                   (conversation--restore-image-manifest loaded nil)
-                   (conversation--prune-unreferenced-image-artifacts loaded)
-                   (test-assert (and (probe-file orphan)
-                                     (conversation-image-artifact-repair-pending-p loaded))
-                                "unknown archival roots retain artifacts and request repair")
-                   (conversation-image-artifacts-repair loaded)
-                   (test-assert (conversation-image-artifact-manifest-complete-p
-                                 (conversation-load-by-id configuration "image-maintenance"))
-                                "explicit repair publishes reconstructible archival roots")))))
+             (multiple-value-bind (loaded acquired)
+                 (application--conversation-load-owned nil configuration "image-maintenance")
+               (setf lease acquired)
+               (test-assert (probe-file orphan) "owned open performs no optional deletion")
+               (conversation--restore-image-manifest loaded nil)
+               (test-assert (and (probe-file orphan)
+                                 (conversation-image-artifact-repair-pending-p loaded))
+                            "unknown archival roots retain artifacts and request repair")
+               (conversation-image-artifacts-repair loaded)
+               (test-assert (conversation-image-artifact-manifest-complete-p
+                             (conversation-load-by-id configuration "image-maintenance"))
+                            "explicit repair publishes reconstructible archival roots"))
           (when lease (conversation-lease-release lease))))))
   nil)
 
@@ -184,8 +167,6 @@
       (conversation-append-user-message conversation "initial")
       (let* ((prepared (image-input-prepare source (conversation-image-artifact-root conversation)))
              (pathname (image-attachment-pathname prepared)))
-        (conversation--prune-unreferenced-image-artifacts conversation)
-        (test-assert (probe-file pathname) "reclamation retains an in-flight publication root")
         (conversation--delete-image-attachments (list prepared))
         (test-assert (and (not (probe-file pathname))
                           (not (gethash pathname *image-input-publication-roots*)))

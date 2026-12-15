@@ -1108,7 +1108,7 @@
              (receipts     '("completion:before" "completion:middle" "completion:after")))
         (shell-log-tests--receipt-append conversation (first receipts))
         (when legacy-p
-          (let ((forms (copy-tree (conversation--read-records (conversation-log-pathname conversation)))))
+          (let ((forms (copy-tree (test-conversation-records (conversation-log-pathname conversation)))))
             (setf (getf (rest (first forms)) :version) 1)
             (remf (rest (first forms)) :pending-input-identifiers)
             (sexp-store:log-write identity forms)
@@ -1154,7 +1154,7 @@
                (shell-log-tests--receipt-append conversation receipt)
                (when (eq kind :header) (conversation-append-summary conversation (make-continuation :intent "Header receipt")))
                (let* ((path  (conversation-storage-active-pathname (conversation-pathname conversation)))
-                      (forms (copy-tree (conversation--read-records path))))
+                      (forms (copy-tree (test-conversation-records path))))
                  (case kind
                    (:v1
                     (setf (getf (rest (first forms)) :version) 1)
@@ -1179,7 +1179,7 @@
                    (:checkpoint
                     (conversation-append-summary conversation (make-continuation :intent "Checkpoint"))
                     (let* ((active  (conversation-storage-active-pathname (conversation-pathname conversation)))
-                           (rotated (conversation--read-records active)))
+                           (rotated (test-conversation-records active)))
                       (sexp-store:log-write active (list (first rotated)))))
                    (:identity
                     (setf (getf (rest (first forms)) :id) "another")
@@ -1318,7 +1318,7 @@
                   (receipt (task-completion--receipt (getf (shell-log-artifact-metadata early) :execution-id))))
              (shell-log-tests--receipt-append conversation receipt)
              (let* ((path   (conversation-log-pathname conversation))
-                    (forms  (conversation--read-records path))
+                    (forms  (test-conversation-records path))
                     (header (first forms))
                     (seed   (second forms)))
                (setf (getf (rest header) :pending-input-identifiers)
@@ -1436,7 +1436,7 @@
                                        (list (gate (list :shell-logs (list receipt)) status)))))))
                  (when (eq mismatch ':header)
                    (let* ((file  (conversation-storage-active-pathname (conversation-pathname conversation)))
-                          (forms (copy-tree (conversation--read-records file))))
+                          (forms (copy-tree (test-conversation-records file))))
                      (setf (getf (rest (first forms)) :id) "other-header")
                      (sexp-store:log-write file forms)))
                  (check-state (null mismatch) "after receipt")
@@ -2026,7 +2026,7 @@
       (test-assert (not (shell-log--sync-delivered-p configuration metadata))
                    "Already-rotated legacy delivery lacks active evidence and receipts")
       (let* ((segment (first (conversation-storage-pathnames identity)))
-             (forms   (conversation--read-records segment))
+             (forms   (test-conversation-records segment))
              (wrong   (copy-tree forms)))
         (setf (getf (rest (first wrong)) :id) "foreign-owner")
         (unwind-protect

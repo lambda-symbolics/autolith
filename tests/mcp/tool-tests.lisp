@@ -4188,7 +4188,8 @@
                (setf (application-tool-registry application) (make-instance 'tool-registry))
                (let* ((loaded        (conversation-load (conversation-pathname conversation)))
                       (records       (let ((records nil))
-                                       (conversation-map-records loaded (lambda (record) (push record records)))
+                                       (conversation--map-storage-records (conversation-pathname loaded)
+                                                                          (lambda (record) (push record records)))
                                        (nreverse records)))
                       (call-record   (find-if
                                       (lambda (record)

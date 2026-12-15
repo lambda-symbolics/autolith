@@ -44,7 +44,7 @@
                                        :tool-name "shell.run" :output "denied"
                                        :success-p nil)
       (precompaction-tests--exchange conversation "failed-current")
-      (let ((records (length (conversation--read-records
+      (let ((records (length (test-conversation-records
                               (conversation-pathname conversation)))))
           (test-assert (zerop (conversation-precompact conversation))
                        "distinct earlier failure evidence is retained")
@@ -53,7 +53,7 @@
                        "successful calls, split exchanges and distinct failures stay")
           (test-assert (member reasoning (coerce (conversation-input-items conversation) 'list))
                        "reasoning stays when its failed consequence stays")
-        (test-assert (= records (length (conversation--read-records
+        (test-assert (= records (length (test-conversation-records
                                          (conversation-pathname conversation))))
                      "the durable log keeps every record")
         (let ((loaded (conversation-load-by-id configuration "precompaction")))
@@ -197,7 +197,7 @@
                                       (equal "large" (json-get item "call_id"))))
                                (coerce (conversation-input-items conversation) 'list)))
              (bounded (json-get item "output"))
-             (records (conversation--read-records (conversation-pathname conversation)))
+             (records (test-conversation-records (conversation-pathname conversation)))
              (record  (find "large" records
                             :key  (lambda (record) (getf (rest record) :call-id))
                             :test #'equal)))
@@ -269,7 +269,7 @@
                                 items)
                        "threshold compaction receives the intact served oversized evidence")
           (test-assert (find :summary
-                             (conversation--read-records (conversation-pathname conversation))
+                             (test-conversation-records (conversation-pathname conversation))
                              :key #'first)
                        "threshold compaction publishes a durable checkpoint")))))
   nil)
@@ -324,13 +324,13 @@
         (conversation-append-user-message conversation "next")
         (agent--prepare-provider-request agent)
         (let ((items   (mapcar #'json-encode (conversation-input-items conversation)))
-              (records (conversation--read-records (conversation-pathname conversation))))
+              (records (test-conversation-records (conversation-pathname conversation))))
           (setf (conversation-prompt-processed-at conversation) (- (get-universal-time) age))
           (test-assert (zerop (agent--prepare-provider-request agent))
                        "an estimate alone cannot bound two served outputs")
           (test-assert (equal items (mapcar #'json-encode (conversation-input-items conversation)))
                        "served successful and failed output stays byte-stable")
-          (test-assert (equal records (conversation--read-records (conversation-pathname conversation)))
+          (test-assert (equal records (test-conversation-records (conversation-pathname conversation)))
                        "estimate expiry writes no precompaction record")))))
   nil)
 
@@ -373,7 +373,7 @@
           (precompaction-tests--large-exchange conversation "large" nil)
           (conversation-append-user-message conversation "next")
           (agent--prepare-provider-request agent)
-          (let ((records (conversation--read-records (conversation-pathname conversation))))
+          (let ((records (test-conversation-records (conversation-pathname conversation))))
             (setf (conversation-prompt-processed-at conversation)
                   (- (get-universal-time) (if lifetime (- lifetime 30) 10000)))
             (test-assert (zerop (agent--prepare-provider-request agent))
@@ -391,7 +391,7 @@
                      (output (json-get item "output")))
                 (test-assert (and (< (length output) 10000) (search "large" output))
                              "bounded output includes its retrievable call reference"))
-              (test-assert (equal records (butlast (conversation--read-records
+              (test-assert (equal records (butlast (test-conversation-records
                                                     (conversation-pathname conversation))))
                            "expiry appends a projection record without replacing durable evidence")))))))
   nil)
@@ -411,7 +411,7 @@
            conversation (list :request-number 1 :request-identity identity)))
         (let* ((loaded  (conversation-load (conversation-pathname conversation)))
                (items   (mapcar #'json-encode (conversation-input-items loaded)))
-               (records (conversation--read-records (conversation-pathname loaded))))
+               (records (test-conversation-records (conversation-pathname loaded))))
           (test-assert (= (if record-identity-p 0 1)
                           (conversation-prepare-provider-request loaded :identity identity
                                                                  :now             (+ (get-universal-time) 7200)))
@@ -419,7 +419,7 @@
           (when record-identity-p
             (test-assert (equal items (mapcar #'json-encode (conversation-input-items loaded)))
                          "unknown-lifetime resume preserves served bytes")
-            (test-assert (equal records (conversation--read-records (conversation-pathname loaded)))
+            (test-assert (equal records (test-conversation-records (conversation-pathname loaded)))
                          "unknown-lifetime resume writes no projection record")
             (test-assert (= 1 (conversation-prepare-provider-request loaded :identity '(:scripted "other")))
                          "a provider or model change still bounds oversized history"))))))

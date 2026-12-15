@@ -300,7 +300,7 @@
                             "A malformed required capture identity refuses deletion before path construction")))
            (let* ((identity (shell-log--owner-identity configuration root owner))
                   (path     (conversation-storage-active-pathname identity))
-                  (forms    (conversation--read-records path)))
+                  (forms    (test-conversation-records path)))
              (unwind-protect
                   (progn
                     (let ((wrong (copy-tree forms)))

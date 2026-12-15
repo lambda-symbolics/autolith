@@ -116,8 +116,8 @@
 (defun application-tests--conversation-records (conversation)
   "Return every durable non-header record in CONVERSATION."
   (let ((records nil))
-    (conversation-map-records
-     conversation
+    (conversation--map-storage-records
+     (conversation-pathname conversation)
      (lambda (record)
        (push record records)))
     (nreverse records)))
@@ -4183,7 +4183,7 @@ For each interaction, call SELECT with the offered choices and answer by label."
                     (active   (conversation-log-pathname reloaded))
                     (header   (conversation-peek-header active)))
                (test-assert
-                (equal (conversation-input-history reloaded)
+                (equal (test-conversation-inputs reloaded)
                        '("first user" "help" "(+ 1 2)" "last user"))
                 "complete editable inputs survive repeated rotation without duplication")
                (test-assert
@@ -4197,7 +4197,7 @@ For each interaction, call SELECT with the offered choices and answer by label."
                     identity active
                     (lambda (record) (conversation--apply-record older record)))
                    (test-assert
-                    (and (equal (conversation-input-history older)
+                    (and (equal (test-conversation-inputs older)
                                 '("first user" "help" "(+ 1 2)" "last user"))
                          (null (conversation-prompt-cache-usage older)))
                     "older headers use the complete sidecar without archived replay")))
@@ -5849,7 +5849,7 @@ For each interaction, call SELECT with the offered choices and answer by label."
         (application--run-turn application text :operation-request request)
         (let ((record (find-if (lambda (record)
                                  (getf (rest record) :operation-request))
-                               (conversation--read-records
+                               (test-conversation-records
                                 (conversation-pathname conversation)))))
           (test-assert (some (lambda (item) (search text (json-encode item)))
                              (conversation-input-items conversation))
@@ -5860,7 +5860,7 @@ For each interaction, call SELECT with the offered choices and answer by label."
             (test-assert (and (search "▸ fix-skipped-definitions" shown)
                               (not (search text shown)))
                          "a rendered transcript shows the same notice"))))
-      (test-assert (equal (conversation-input-history conversation) '("typed by the user"))
+      (test-assert (equal (test-conversation-inputs conversation) '("typed by the user"))
                    "input history keeps only what the user typed")))
   nil)
 

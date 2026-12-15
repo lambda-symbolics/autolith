@@ -106,7 +106,7 @@
                       (not (find #\Newline text)))
                  "completion output is one automated status row without its payload")
                 (test-assert
-                 (equal (conversation-input-history conversation)
+                 (equal (test-conversation-inputs conversation)
                         '("Start asynchronous work."))
                  "automatic completion input is not editable user history")
                 (let ((older (copy-tree record)))

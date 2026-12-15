@@ -177,7 +177,7 @@
                        (lambda (record)
                          (and (eq (first record) ':turn-aborted)
                               (eq (getf (rest record) :reason) ':application-error)))
-                       (conversation--read-records (conversation-pathname conversation)))
+                       (test-conversation-records (conversation-pathname conversation)))
                       "the failed automatic turn has a durable aborted outcome")
          (unless (eq work-kind ':operation-request)
            (test-assert (member "completion:refused-completion"

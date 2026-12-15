@@ -1251,7 +1251,7 @@
       (test-assert (find-if (lambda (record) (and (eq :side-status (first record))
                                                 (test-object-contains-string-p record "context admission refused"))) records)
                    "The refusal has a persisted informational explanation.")
-      (test-assert (equal (conversation-input-history loaded) (conversation-input-history conversation))
+      (test-assert (equal (test-conversation-inputs loaded) (test-conversation-inputs conversation))
                    "Reload preserves the original history and every concurrent arrival.")
       (when completion-id
         (test-assert (task-completion--delivered-p loaded completion-id) "The claimed job is delivered durably once."))
@@ -1443,10 +1443,10 @@
                                              (test-object-contains-string-p record "context"))) records)))
                           :arrival-present-p
                           (or (null arrival-size)
-                              (not (null (find (make-string arrival-size :initial-element #\n) (conversation-input-history loaded) :test #'equal))))
+                              (not (null (find (make-string arrival-size :initial-element #\n) (test-conversation-inputs loaded) :test #'equal))))
                           :arrival-preserved-p
                           (or (null arrival-size)
-                              (= arrival-size (length (first (last (conversation-input-history loaded))))))
+                              (= arrival-size (length (first (last (test-conversation-inputs loaded))))))
                           :paid                (getf goal :tokens-used 0)
                           :outstanding         (getf goal :requests-outstanding 0)
                           :reserved            (getf goal :tokens-reserved 0)
@@ -1457,7 +1457,7 @@
                           :executing           (if service (hash-table-count (mission-schedule-executing service)) 0)
                           :controller-active-p (application-input-controller-active-p controller)
                           :prompt-status       (application-input-controller-work-status controller)
-                          :input-count         (count "Actual terminal user work." (conversation-input-history loaded) :test #'equal))))
+                          :input-count         (count "Actual terminal user work." (test-conversation-inputs loaded) :test #'equal))))
             (when reuse-p
               (setf (compaction-owner-results provider)
                     (list (agent-test-result "reuse-summary" (list (agent-test-checkpoint-call))
@@ -1473,7 +1473,7 @@
                     (getf snapshot :reuse-result) reuse-result
                     (getf snapshot :reuse-flags) (copy-list (compaction-owner-compaction-flags provider))
                     (getf snapshot :reuse-input-preserved-p)
-                    (not (null (member "Later explicit user work." (conversation-input-history conversation) :test #'equal)))))))
+                    (not (null (member "Later explicit user work." (test-conversation-inputs conversation) :test #'equal)))))))
          (setf (application-input-controller application) nil)))
      :owned-p owned-p :large-p t)
     snapshot))
@@ -1670,7 +1670,7 @@
                                                                                                  (test-object-contains-string-p record "context admission refused"))) records)))
                                :answer-p                (test-object-contains-string-p (conversation-input-items loaded) "Matrix ordinary answer.")
                                :arrival-preserved-p     (or (not arrival-p) (member (make-string 600000 :initial-element #\n)
-                                                                                   (conversation-input-history loaded) :test #'equal))
+                                                                                   (test-conversation-inputs loaded) :test #'equal))
                                :paid (getf goal :tokens-used 0) :outstanding (getf goal :requests-outstanding 0)
                                :reserved (getf goal :tokens-reserved 0) :unknown (getf goal :unknown-usage 0)
                                :mission-status          (getf goal :status)
@@ -1679,8 +1679,8 @@
                                :paused-p                (application-input-controller-queued-work-paused-p controller)
                                :episode-p               (not (null (application-idle-compaction-episode application)))
                                :finished-count          (count :work-finished (first published-events) :key #'first)
-                               :queued-input-count      (count "Matrix claimed queued input." (conversation-input-history loaded) :test #'equal)
-                               :queue-tail-in-history-p (member "Matrix unclaimed queued tail." (conversation-input-history loaded) :test #'equal)
+                               :queued-input-count      (count "Matrix claimed queued input." (test-conversation-inputs loaded) :test #'equal)
+                               :queue-tail-in-history-p (member "Matrix unclaimed queued tail." (test-conversation-inputs loaded) :test #'equal)
                                :queue-tail-pending-p    (and (eq entry :queue) (not (deque-empty-p (application-input-controller-work-items controller))))
                                :queue-reloaded-tail-p
                                (and (eq entry :queue)
@@ -1696,7 +1696,7 @@
                                                             (application-job-completions--take-work controller)))))
                  (when reuse-p
                     (let ((before        (length (compaction-owner-input-snapshots provider)))
-                          (history       (conversation-input-history conversation))
+                          (history       (test-conversation-inputs conversation))
                           (later-failure nil)
                           (conditions    nil))
                      (setf (compaction-owner-results provider)
@@ -1721,7 +1721,7 @@
                            (getf snapshot :later-opens) (- (length (compaction-owner-input-snapshots provider)) before)
                            (getf snapshot :later-role) (first (compaction-owner-compaction-flags provider))
                            (getf snapshot :later-answer-p) (test-object-contains-string-p (conversation-input-items conversation) "Matrix later ordinary answer.")
-                           (getf snapshot :prior-history-preserved-p) (equal history (subseq (conversation-input-history conversation) 0 (length history)))
+                           (getf snapshot :prior-history-preserved-p) (equal history (subseq (test-conversation-inputs conversation) 0 (length history)))
                            (getf snapshot :window) (config :context-window configuration)
                            (getf snapshot :later-owner-clean-p)
                            (and (not (application-input-controller-active-p controller))

@@ -53,7 +53,7 @@
 (-> compaction-tests--checkpoint (conversation) list)
 (defun compaction-tests--checkpoint (conversation)
   "Read the latest checkpoint from durable storage."
-  (find :summary (rest (conversation--read-records (conversation-pathname conversation)))
+  (find :summary (rest (test-conversation-records (conversation-pathname conversation)))
         :key #'first :from-end t))
 
 (-> test-compaction-unfinished-cutoff-replay () null)
@@ -332,7 +332,7 @@
         (conversation-append-provider-item conversation (compaction-tests--call "corruption-call"))
         (conversation-append-summary conversation (make-continuation :intent "Unknown result retained."))
         (let* ((pathname   (conversation-log-pathname conversation))
-               (records    (copy-tree (conversation--read-records pathname)))
+               (records    (copy-tree (test-conversation-records pathname)))
                (checkpoint (find :summary records :key #'first))
                (properties (rest checkpoint))
                (rows       (getf properties :carry-forward)))

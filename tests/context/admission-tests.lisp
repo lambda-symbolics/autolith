@@ -411,7 +411,7 @@ admission."
                                         (conversation-load (conversation-pathname conversation))))
                        "failed publication preserves the durable measured anchor")
           (context-admission-test--measure agent :envelope-length 64)
-          (let* ((records (conversation--read-records (conversation-pathname conversation)))
+          (let* ((records (test-conversation-records (conversation-pathname conversation)))
                  (sample  (getf (rest (first (last records))) :sample)))
             (test-assert (equal '("small policy č" "[]") (getf sample :header-text))
                          "retry publishes a self-contained changed-header snapshot")))))))
@@ -1169,7 +1169,7 @@ admission."
                                           :usage          (json-object "input_tokens" 1300 "output_tokens" 200
                                                                        "total_tokens" 1500))
          (let ((records (remove-if-not (lambda (record) (eq (first record) ':context-usage))
-                                      (conversation--read-records (conversation-pathname conversation)))))
+                                      (test-conversation-records (conversation-pathname conversation)))))
            (test-assert (null (getf (getf (rest (first (last records))) :sample) :header-text))
                         "later samples in the same epoch omit repeated header text"))
          (test-assert (equal snapshot
@@ -1253,7 +1253,7 @@ admission."
             (setf prompt "small policy")
             (conversation-append-summary conversation (make-continuation :intent "A replacement context."))
             (context-admission-test--measure agent :tools tools :envelope-length 64)
-            (let* ((records (conversation--read-records (conversation-pathname conversation)))
+            (let* ((records (test-conversation-records (conversation-pathname conversation)))
                    (sample  (getf (rest (first (last records))) :sample)))
               (test-assert (equal '("small policy" "[]") (getf sample :header-text))
                            "a reset starts a self-contained header epoch"))))))))

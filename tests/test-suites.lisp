@@ -1012,7 +1012,7 @@
 (define-test-suite conversation-replay
   test-conversation-replay-projection
   test-conversation-image-archive-ownership
-  test-conversation-image-maintenance-failures
+  test-conversation-image-manifest-repair
   test-conversation-image-publication-roots)
 
 (define-test-suite conversation-resource

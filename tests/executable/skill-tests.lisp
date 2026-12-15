@@ -166,8 +166,8 @@
      (test-assert (probe-file marker) "worker loaded fixture after authorization")
      (test-assert (not (fboundp 'executable-skill-fixture-run)) "fixture never loads into active test image")
      (let ((calls nil))
-       (conversation-map-records
-        (tool-context-conversation context)
+       (conversation--map-storage-records
+        (conversation-pathname (tool-context-conversation context))
         (lambda (record) (when (eq (first record) ':worker-tool-call) (push record calls))))
        (test-assert (>= (length calls) 6) "callback audit records workflow calls")
        (test-assert (every (lambda (record) (equal (getf (rest record) :parent-call-id) "skill-origin")) calls)

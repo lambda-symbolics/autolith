@@ -8,7 +8,7 @@
   (let* ((path      (conversation-log-pathname conversation))
          (temporary (make-pathname :name (make-identifier) :defaults path))
          (records   nil))
-    (conversation-map-records conversation (lambda (record) (push record records)))
+    (conversation--map-storage-records (conversation-pathname conversation) (lambda (record) (push record records)))
     (setf records (nreverse records)
           (getf (rest (find 2 records :key #'application--record-sequence)) :content) text)
     (with-open-file (stream temporary :direction ':output :if-exists ':error :external-format ':utf-8)

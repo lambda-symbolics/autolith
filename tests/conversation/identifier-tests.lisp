@@ -132,7 +132,7 @@ match a new library version is never the correct repair."
          (conversation-append-user-operation
           conversation :kind ':lisp :source "(+ 1 2)" :status ':ok :result "3")
          (conversation-picker-search-find (conversation-pathname conversation))
-         (conversation-input-history conversation)))
+         (test-conversation-inputs conversation)))
       (let* ((identity (conversation-pathname conversation))
              (anchor   (conversation-context-anchors-pathname identity))
              (sources  (conversation-storage-pathnames identity))
@@ -143,7 +143,8 @@ match a new library version is never the correct repair."
         (test-assert
          (notany #'probe-file (conversation-picker-sidecar-pathnames identity))
          "an old installation has no new cache files")
-        (test-assert (member identity (conversation-list configuration) :test #'equal)
+        (test-assert (member identity (conversation-storage-identities (configuration-conversation-root configuration))
+                             :test #'equal)
                      "conversation discovery uses authoritative data, not cache files")
         (test-assert (conversation-picker-metadata-find identity)
                      "picker metadata reconstructs in the new cache root")
@@ -153,7 +154,7 @@ match a new library version is never the correct repair."
                 '("archived input" "active input"))
          "search reconstructs complete retired and active conversation text")
         (test-assert
-         (equal (conversation-input-history (conversation-load identity))
+         (equal (test-conversation-inputs (conversation-load identity))
                 '("archived input" "active input" "(+ 1 2)"))
          "input recall reconstructs user messages and operations across rotation")
         (test-assert
@@ -191,7 +192,7 @@ match a new library version is never the correct repair."
             (delete-file pathname)))
         (test-assert
          (and (conversation-picker-search-find identity)
-              (equal (conversation-input-history (conversation-load identity))
+              (equal (test-conversation-inputs (conversation-load identity))
                      '("archived input" "active input" "(+ 1 2)")))
          "clearing all new caches permits complete reconstruction again"))))
   nil)
@@ -229,7 +230,7 @@ match a new library version is never the correct repair."
         (loop for conversation in (list first second third)
               for input in '("first" "second" "third")
               do (test-assert
-                  (and (equal (conversation-input-history conversation) (list input))
+                  (and (equal (test-conversation-inputs conversation) (list input))
                        (equal (conversation-picker-search-index-messages
                                (conversation-picker-search-find
                                 (conversation-pathname conversation)))
@@ -271,7 +272,7 @@ match a new library version is never the correct repair."
        (and (equal (conversation-picker-search-index-messages
                     (conversation-picker-search-find identity))
                    '("before" "old writer"))
-            (equal (conversation-input-history (conversation-load identity))
+            (equal (test-conversation-inputs (conversation-load identity))
                    '("before" "old writer")))
        "new releases observe old-release appends and rebuild complete caches")
       (let ((new (conversation-load identity)))
@@ -282,7 +283,7 @@ match a new library version is never the correct repair."
           (and (equal (conversation-picker-search-index-messages
                        (conversation-picker-search-find identity))
                       '("before" "old writer" "new writer"))
-               (equal (conversation-input-history (conversation-load identity))
+               (equal (test-conversation-inputs (conversation-load identity))
                       '("before" "old writer" "new writer")))
           "legacy readers observe new-release invalidation and retain all inputs")))
       (let ((source-before
@@ -335,7 +336,7 @@ match a new library version is never the correct repair."
             (write-string "(:authoritative-context-anchor)" stream))
           (when existing-cache-p
             (conversation-picker-search-find identity)
-            (conversation-input-history (conversation-load identity))
+            (test-conversation-inputs (conversation-load identity))
             (rename-file cache saved))
           (ensure-directories-exist blocker)
           (with-open-file (stream blocker :direction ':output :if-does-not-exist ':create)
@@ -349,7 +350,7 @@ match a new library version is never the correct repair."
                          (equal (conversation-picker-search-index-messages
                                  (conversation-picker-search-find identity))
                                 '("archived" "active"))
-                         (equal (conversation-input-history (conversation-load identity))
+                         (equal (test-conversation-inputs (conversation-load identity))
                                 '("archived" "active")))
                     "picker, search and input recall reconstruct without writable cache")
                    (test-assert
@@ -361,7 +362,7 @@ match a new library version is never the correct repair."
                    (conversation-append-summary new (make-continuation :intent "outage checkpoint"))
                    (conversation-append-user-message new "after rotation")
                    (test-assert
-                    (equal (conversation-input-history new)
+                    (equal (test-conversation-inputs new)
                            '("archived" "active" "during outage" "after rotation"))
                     "rotation retains complete editable history while cache publication fails")
                    (test-assert
@@ -394,7 +395,7 @@ match a new library version is never the correct repair."
              (and (equal (conversation-picker-search-index-messages
                           (conversation-picker-search-find identity))
                          '("archived" "active" "during outage" "after rotation" "old writer"))
-                  (equal (conversation-input-history (conversation-load identity))
+                  (equal (test-conversation-inputs (conversation-load identity))
                          '("archived" "active" "during outage" "after rotation" "old writer"))
                   (conversation-picker-metadata-read identity)
                   (conversation-picker-search-read identity))
@@ -418,7 +419,7 @@ match a new library version is never the correct repair."
            (failures     0))
       (conversation-append-user-message conversation "before")
       (conversation-picker-search-find identity)
-      (conversation-input-history conversation)
+      (test-conversation-inputs conversation)
       (let ((payloads (mapcar #'uiop:read-file-string
                               (conversation-picker-sidecar-pathnames identity))))
         (flet ((refuse-cache-write (name)
@@ -445,7 +446,7 @@ match a new library version is never the correct repair."
                    (equal (conversation-picker-search-index-messages
                            (conversation-picker-search-find identity))
                           '("before" "during failure"))
-                   (equal (conversation-input-history conversation)
+                   (equal (test-conversation-inputs conversation)
                           '("before" "during failure")))
               "failed payload publication returns fresh scans, never readable stale cache")
              (test-assert
@@ -462,7 +463,7 @@ match a new library version is never the correct repair."
              (conversation-append-summary conversation (make-continuation :intent "failure checkpoint"))
              (conversation-append-user-message conversation "after rotation")
              (test-assert
-              (equal (conversation-input-history (conversation-load identity))
+              (equal (test-conversation-inputs (conversation-load identity))
                      '("before" "during failure" "after rotation"))
               "readable stale history does not hide inputs retired during cache failure"))))
         (test-assert (plusp failures) "the cache fault injection exercised publication failures")
@@ -470,7 +471,7 @@ match a new library version is never the correct repair."
          (and (equal (conversation-picker-search-index-messages
                       (conversation-picker-search-find identity))
                      '("before" "during failure" "after rotation"))
-              (equal (conversation-input-history (conversation-load identity))
+              (equal (test-conversation-inputs (conversation-load identity))
                      '("before" "during failure" "after rotation")))
          "restored writable cache storage rebuilds complete picker search and input indexes"))))
   nil)

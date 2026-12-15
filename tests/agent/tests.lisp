@@ -587,7 +587,7 @@ REASONING-CONTEXT is the retention mode its response metadata reports."
                    (= (1+ response-position) completion-position))
               "durable verbal response status precedes request completion"))
            (let* ((records
-                    (conversation--read-records
+                    (test-conversation-records
                      (conversation-pathname conversation)))
                   (tool-result
                     (find :tool-result records :key #'first))
@@ -1032,7 +1032,7 @@ REASONING-CONTEXT is the retention mode its response metadata reports."
             "steering follows the function call and correlated tool output")
            (let ((user-records
                    (loop for record in
-                           (rest (conversation--read-records
+                           (rest (test-conversation-records
                                   (conversation-pathname conversation)))
                          when (and (eq (first record) ':message)
                                    (eq (getf (rest record) :role) ':user))
@@ -1308,7 +1308,7 @@ REASONING-CONTEXT is the retention mode its response metadata reports."
                        "Refused responses report the agent boundary failure.")
           (test-assert (equal '(1 1 2) (subseq (conversation-usage conversation) 0 3))
                        "Each response accounts for exactly the billed tokens.")
-          (let* ((records (conversation--read-records (conversation-pathname conversation)))
+          (let* ((records (test-conversation-records (conversation-pathname conversation)))
                  (usage-records
                    (remove-if-not
                     (lambda (record)
@@ -1371,7 +1371,7 @@ REASONING-CONTEXT is the retention mode its response metadata reports."
                    (search "not a valid JSON object" (first outputs)))
               "malformed arguments receive one correlated failed tool result")
              (let* ((records
-                      (conversation--read-records
+                      (test-conversation-records
                        (conversation-pathname conversation)))
                     (provider-record
                       (find ':provider-item records :key #'first))
@@ -1428,7 +1428,7 @@ REASONING-CONTEXT is the retention mode its response metadata reports."
                (test-assert
                 (string= (json-get replayed-call "arguments") "{}")
                 "loading legacy history repairs malformed call arguments in memory")
-               (let* ((records (conversation--read-records pathname))
+               (let* ((records (test-conversation-records pathname))
                       (provider-record
                         (find ':provider-item records :key #'first))
                       (persisted-call
@@ -1488,7 +1488,7 @@ REASONING-CONTEXT is the retention mode its response metadata reports."
                        (lambda (record)
                          (and (listp record)
                               (eq (first record) ':tool-result)))
-                       (conversation--read-records
+                       (test-conversation-records
                         (conversation-pathname conversation)))))
                (test-assert
                 (and (= (length outputs) 2)
@@ -1579,7 +1579,7 @@ REASONING-CONTEXT is the retention mode its response metadata reports."
            (test-assert (= (length (conversation-input-items conversation)) 6)
                         "multiple calls each receive one correlated output")
            (let* ((records
-                    (conversation--read-records
+                    (test-conversation-records
                      (conversation-pathname conversation)))
                   (tool-results
                     (remove-if-not
@@ -1649,7 +1649,7 @@ REASONING-CONTEXT is the retention mode its response metadata reports."
                 t))
             "terminal provider failures still reach the caller")
            (let* ((records
-                    (conversation--read-records
+                    (test-conversation-records
                      (conversation-pathname conversation)))
                   (provider-record
                     (find-if (lambda (record)
@@ -1724,7 +1724,7 @@ REASONING-CONTEXT is the retention mode its response metadata reports."
                 t))
             "incomplete provider failures still reach the caller")
            (let* ((records
-                    (conversation--read-records
+                    (test-conversation-records
                      (conversation-pathname conversation)))
                   (provider-record
                     (find-if (lambda (record)
@@ -1815,8 +1815,8 @@ REASONING-CONTEXT is the retention mode its response metadata reports."
                 t))
             "a credential-echoing provider failure reaches the caller")
            (let ((records nil))
-             (conversation-map-records
-              conversation
+             (conversation--map-storage-records
+              (conversation-pathname conversation)
               (lambda (record)
                 (push record records)))
              (setf records (nreverse records))
@@ -1942,7 +1942,7 @@ REASONING-CONTEXT is the retention mode its response metadata reports."
                                 "function_call_output")
                             collect item))
                   (records
-                    (conversation--read-records
+                    (test-conversation-records
                      (conversation-pathname conversation)))
                   (record-source
                     (with-output-to-string (stream)
@@ -2019,8 +2019,8 @@ REASONING-CONTEXT is the retention mode its response metadata reports."
 (defun agent-tests--request-numbers (conversation)
   "Return CONVERSATION's persisted provider request numbers with their compaction kinds."
   (let ((numbers nil))
-    (conversation-map-records
-     conversation
+    (conversation--map-storage-records
+     (conversation-pathname conversation)
      (lambda (record)
        (let ((metadata (and (eq (first record) ':provider)
                             (getf (rest record) :metadata))))
@@ -2072,7 +2072,7 @@ REASONING-CONTEXT is the retention mode its response metadata reports."
                                    (search problem (or (json-get correction "output")
                                                        (context--message-text correction))))
                               "the follow-up answers the rejected response and names its problem"))
-               (let ((kinds (mapcar #'first (conversation--read-records
+               (let ((kinds (mapcar #'first (test-conversation-records
                                              (conversation-pathname conversation)))))
                  (test-assert (and (= 1 (count :summary kinds))
                                    (notany (lambda (kind) (member kind '(:provider-item :tool-result)))
@@ -2143,7 +2143,7 @@ REASONING-CONTEXT is the retention mode its response metadata reports."
                      "the fallback checkpoint retains the recent tail verbatim"))
       (conversation-append-record conversation (list :context-usage :sample sample))
       (setf (conversation-context-usage-sample conversation) sample)
-      (let ((records (length (conversation--read-records (conversation-pathname conversation)))))
+      (let ((records (length (test-conversation-records (conversation-pathname conversation)))))
         (test-assert (handler-case
                          (progn (agent-compact-conversation agent observer) nil)
                        (provider-protocol-error ()
@@ -2151,7 +2151,7 @@ REASONING-CONTEXT is the retention mode its response metadata reports."
                      "a refusal ends compaction with a provider protocol error")
         (test-assert (equal '(:provider)
                             (mapcar #'first
-                                    (nthcdr records (conversation--read-records
+                                    (nthcdr records (test-conversation-records
                                                      (conversation-pathname conversation)))))
                      "a refused request records its usage and publishes no checkpoint"))
       (dolist (current (list conversation (conversation-load (conversation-pathname conversation))))
@@ -2216,7 +2216,7 @@ REASONING-CONTEXT is the retention mode its response metadata reports."
                                 snapshots)
                           "the user question survives compaction verbatim"))
            (test-assert (find :summary
-                              (rest (conversation--read-records
+                              (rest (test-conversation-records
                                      (conversation-pathname conversation)))
                               :key #'first)
                         "compaction persists one durable summary record")
@@ -2787,7 +2787,7 @@ REASONING-CONTEXT is the retention mode its response metadata reports."
                  (not (member :tool-call-completed statuses)))
             "a tool search is neither a tool call nor a completed turn")
            (test-assert
-            (let ((records (conversation--read-records
+            (let ((records (test-conversation-records
                             (conversation-pathname conversation))))
               (= (count-if (lambda (record)
                              (and (eq (first record) :provider-item)
