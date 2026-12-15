@@ -236,6 +236,23 @@ are normalized after executable init and cache loading establish their provider.
   "Return the effective provider registrations in stable display order."
   (provider-registry-registrations *provider-registry*))
 
+(-> provider-registration-sign-in-methods (provider-registration) list)
+(defun provider-registration-sign-in-methods (registration)
+  "Return the sign-in methods for REGISTRATION in default order."
+  (cond
+    ((provider-registration-authenticator registration)
+     '(:api-key))
+    ((member (provider-registration-name registration) '("vertex-gemini" "vertex-anthropic") :test #'equal)
+     '(:adc))
+    (t
+     (case (provider-registration-family registration)
+       (:codex
+        '(:browser :device-code))
+       ((:grok :nous :copilot)
+        '(:device-code))
+       (otherwise
+        '(:api-key))))))
+
 (-> provider-registration-find (string) (option provider-registration))
 (defun provider-registration-find (name)
   "Return the effective provider registration named NAME."

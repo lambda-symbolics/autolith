@@ -90,6 +90,7 @@ optional policy plist. Policies are independent of mutation and table membership
     (:pending-input (:publication :subscription-id) (:input-id :offset :limit) nil (:lane :query :sensitive-p t))
     (:payload-read (:payload-id :offset :subscription-id) (:release-p) nil
      (:lane :query :input-required-p nil :sensitive-p t))
+    (:auth-providers (:subscription-id) () nil (:lane :query))
     (:evaluate (:source) (:subscription-id) t (:sensitive-p t))
     (:evaluated (:evaluation :succeeded-p :text) (:sections :subscription-id) nil (:lane :control :server-control-p t))
     (:start-onboarding (:subscription-id) () nil (:lane :control :server-control-p t))

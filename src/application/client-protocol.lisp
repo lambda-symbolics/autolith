@@ -121,6 +121,16 @@
                                (format nil "Invalid ~A field for ~A." name method)))
   nil)
 
+(-> application-client-auth-providers (application) list)
+(defun application-client-auth-providers (application)
+  "Return the active provider and registered sign-in choices without opening credential stores."
+  (list :current (configuration-model-provider-name (application-configuration application))
+        :items   (loop for registration in (provider-registrations)
+                       for name = (provider-registration-name registration)
+                       collect (list :name        name
+                                     :description (provider-registration-description registration)
+                                     :methods     (provider-registration-sign-in-methods registration)))))
+
 (-> application-client-dispatch
     (application keyword list &key (:channel-id (option string)) (:interactions list)
                                   (:upload-store t) (:admit-function (option function))
@@ -142,6 +152,8 @@
                                                  :pending-input (application-client-pending-input application)))
           (:settings
            (application-client-settings application))
+          (:auth-providers
+           (application-client-auth-providers application))
           (:models
            (application-client-models application))
           (:set-setting
