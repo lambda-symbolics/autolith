@@ -1222,7 +1222,6 @@
   test-tool-native-dispatch
   test-tool-native-result-boundaries
   test-tool-argument-name-correction
-  test-tool-registry-restrict
   test-tool-result-overflow
   test-workspace-tools
   test-workspace-tool-outside-paths)

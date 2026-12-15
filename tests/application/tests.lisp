@@ -1156,16 +1156,7 @@ For each interaction, call SELECT with the offered choices and answer by label."
                                                  (test-assert
                                                   (and (search (third case) text) (search (fourth case) text)
                                                        (find ':failure (rest entry) :key #'terminal-span-style))
-                                                  "native continuity outcomes retain typed failure information")))
-                                             (let ((snapshot
-                                                    (list :job-id "json-progress" :state ':running :progress
-                                                          (list :request-count 2 :usage (json-object "total_tokens" 10)))))
-                                               (test-assert
-                                                (search "json-progress"
-                                                        (test-terminal-row-text
-                                                         (apply #'append
-                                                                (application--native-snapshot-rows application snapshot))))
-                                                "native snapshot projection accepts nested JSON usage objects"))))
+                                                  "native continuity outcomes retain typed failure information")))))
 
 (-> test-native-tool-result-presentation-bounds () null)
 (defun test-native-tool-result-presentation-bounds ()
@@ -1176,12 +1167,7 @@ For each interaction, call SELECT with the offered choices and answer by label."
                     application (list :tool-result :tool "job.get" :status ':error
                                       :output "fallback" :details details))))
         (test-assert (search "fallback" (test-terminal-row-text entry))
-                     "malformed or absent native details use bounded text fallback")))
-    (let ((snapshot (list :job-id "cycle" :classification ':failed)))
-      (setf (getf snapshot :progress) snapshot)
-      (test-assert (search "cycle" (test-terminal-row-text
-                                    (apply #'append (application--native-snapshot-rows application snapshot))))
-                   "cyclic native progress is bounded before presentation")))
+                     "malformed or absent native details use bounded text fallback"))))
   (let* ((summary (make-string 10000 :initial-element #\x))
          (items   (loop repeat 1000 collect (list :id "bounded" :state ':failed :summary summary)))
          (record  (list :tool-result :tool "child.spawn" :status ':error

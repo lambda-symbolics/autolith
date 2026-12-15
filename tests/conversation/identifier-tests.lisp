@@ -83,19 +83,6 @@ match a new library version is never the correct repair."
                           "allocation begins at the seeded index")
              (test-assert (string= second (identifier-from-seed timestamp 11))
                           "allocation probes the next seed after a reservation"))
-           (let* ((occupied (identifier-from-seed timestamp 12))
-                  (pathname (merge-pathnames
-                             (make-pathname :name occupied :type "sexp")
-                             storage)))
-             (ensure-directories-exist pathname)
-             (with-open-file (stream pathname
-                                     :direction         ':output
-                                     :if-exists         ':supersede
-                                     :if-does-not-exist ':create)
-               (write-string "occupied" stream))
-             (test-assert
-              (eq (conversation-identifier--reserved-p storage occupied) t)
-              "an occupied conversation pathname reports the Boolean true"))
            (let ((reserved
                    (loop for seed below (identifier-base)
                          collect (identifier-from-seed timestamp seed))))

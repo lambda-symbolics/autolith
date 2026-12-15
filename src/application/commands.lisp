@@ -686,13 +686,6 @@ combination."
                                                         "current")
                                                       (provider-model-description metadata)))))))))
 
-(-> application--models-description (application &key (:provider (option string))) string)
-(defun application--models-description (application &key provider)
-  "Return a provider-distinct model listing, optionally restricted to PROVIDER."
-  (if-let ((items (application--model-items application :provider provider)))
-      (format nil "Available models:~%~{- ~A~%~}" (mapcar (lambda (item) (getf item :name)) items))
-      "No registered provider models are available."))
-
 (-> application-models-entry (application list &key (:provider (option string))) list)
 (defun application-models-entry (application failures &key provider)
   "Return offered provider/model selections and discovery FAILURES."

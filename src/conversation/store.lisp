@@ -1820,11 +1820,6 @@ FAILED-P records that ITEM is the result of a failed tool call."
              (gethash item ephemeral-items))
            (conversation-input-items conversation))))))
 
-(-> conversation-input-item-family (conversation json-object) (option keyword))
-(defun conversation-input-item-family (conversation item)
-  "Return the model family that produced ITEM, or NIL when it is unknown."
-  (values (gethash item (conversation-input-item-families conversation))))
-
 (-> conversation-input-items-for-family
     (conversation (option keyword)
      &key (:include-ephemeral-p boolean) (:model (option string)))
@@ -3728,11 +3723,6 @@ malformed current evidence returns NIL. Legacy format-one samples are unchanged.
   (conversation--peek-segment-header
    (conversation--record-source-pathname pathname)))
 
-(-> conversation-inbox-pathname-p (pathname) boolean)
-(defun conversation-inbox-pathname-p (pathname)
-  "Return true when the conversation at PATHNAME is the person's inbox, which lists of resumable conversations leave out."
-  (eq (getf (rest (conversation-peek-header pathname)) :inbox-p) t))
-
 (-> conversation--header-string-list-p (t) boolean)
 (defun conversation--header-string-list-p (value)
   "Return true when VALUE is a finite proper list of unique nonempty strings."
@@ -4090,18 +4080,6 @@ malformed current evidence returns NIL. Legacy format-one samples are unchanged.
           (push (list identity (or (file-write-date active) 0)) summaries))))
     (mapcar #'first
             (sort summaries #'> :key #'second))))
-
-(-> conversation-activity-summary (pathname)
-    (values (integer 0) (integer 0)))
-(defun conversation-activity-summary (pathname)
-  "Return PATHNAME's cached working seconds and user-turn count.
-
-A missing or stale cache is rebuilt once from durable records. Subsequent
-resume-picker reads use the compact sidecar instead of replaying the log."
-  (if-let ((metadata (conversation-picker-metadata-find pathname)))
-      (values (conversation-picker-metadata-working-seconds metadata)
-              (conversation-picker-metadata-user-turn-count metadata))
-      (values 0 0)))
 
 (defparameter *conversation-delete-directory-tree-function*
   (lambda (pathname &rest arguments)

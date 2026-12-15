@@ -126,7 +126,7 @@
                           "Contract: next provider request includes protected current reasoning."))))
         (dolist (item (conversation-input-items conversation))
           (when (equal "reasoning" (json-get item "type"))
-            (test-assert (eq family (conversation-input-item-family conversation item))
+            (test-assert (eq family (gethash item (conversation-input-item-families conversation)))
                          "Contract: published reasoning retains family metadata.")))
         (let* ((loaded     (conversation-load-by-id configuration (conversation-identifier conversation)))
                (projection (conversation-input-items-for-family loaded family :include-ephemeral-p nil)))
@@ -146,7 +146,7 @@
                        "Protected reasoning is private to its original provider family.")
           (dolist (item (conversation-input-items loaded))
             (when (equal "reasoning" (json-get item "type"))
-              (test-assert (eq family (conversation-input-item-family loaded item))
+              (test-assert (eq family (gethash item (conversation-input-item-families loaded)))
                            "Contract: replayed reasoning retains family metadata.")))))))
   nil)
 

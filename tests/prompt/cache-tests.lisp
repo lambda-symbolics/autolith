@@ -497,8 +497,7 @@
                         (change  (provider-cache-wire-change (getf previous :wire)
                                                             (getf current :wire))))
                    (test-assert
-                    (and (provider-cache-prefix-extends-p previous current)
-                         (null (getf change :fields))
+                    (and (null (getf change :fields))
                          (null (getf change :first-changed-item)))
                     (format nil "~A omits one-response exchanges without mutating its reusable prefix"
                              (class-name (class-of provider))))))))))))

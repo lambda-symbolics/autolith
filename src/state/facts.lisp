@@ -619,14 +619,6 @@ Punctuation surrounding a term is ignored."
                      (if facts-p facts (fact-current configuration :visibility visibility))))
      #'fact--match-before-p)))
 
-(-> fact-search
-    (configuration string &key (:visibility fact-visibility))
-    list)
-(defun fact-search (configuration query &key (visibility :relevant))
-  "Return facts matching QUERY in descending lexical relevance order."
-  (mapcar #'fact-match-fact
-          (fact-rank configuration query :visibility visibility)))
-
 
 ;;;; -- Presentation --
 

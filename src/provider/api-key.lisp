@@ -323,22 +323,6 @@ the stored key and the store remains the fallback."
                :source-path   (credential-source-pathname source))))
        (credential-source-save source credentials)))))
 
-(-> api-key-credential-available-p (api-key-credential-manager) boolean)
-(defun api-key-credential-available-p (manager)
-  "Return true when MANAGER has a stored API key.
-
-The probe uses the same request-scope secret accounting as a provider request and
-never retains the resulting credential after this call."
-  (handler-case
-      (progn
-        (call-with-credentials
-         manager
-         (lambda (credentials)
-           (declare (ignore credentials))
-           t))
-        t)
-    (credentials-unavailable () nil)))
-
 
 ;;;; -- Environment API-Key Credential Sources --
 

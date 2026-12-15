@@ -1732,15 +1732,6 @@ lists, independently of the producer's transport limits."
                     (list (list (terminal-span ':dim "… more details"))))
             all-rows)))))
 
-(-> application--native-snapshot-rows (transcript-presenter list) list)
-(defun application--native-snapshot-rows (application snapshot)
-  "Return bounded semantic span rows for one native job or continuity SNAPSHOT.
-
-Accept :ID or :JOB-ID, :STATE or :CLASSIFICATION, :PROGRESS, :RESULT and :PATH.
-The same projection is used for retained tool details and inspector snapshots."
-  (application--native-details-rows
-   application (list :tool-result :details (list :job snapshot))))
-
 (-> application--structured-result-output-p (list) boolean)
 (defun application--structured-result-output-p (record)
   "Identify producer-owned envelopes without inspecting model-facing output."

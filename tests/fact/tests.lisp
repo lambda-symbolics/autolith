@@ -70,13 +70,13 @@
                          :key  #'node-identifier))
               "unrelated workspace fact is absent from relevant selection")
              (test-assert
-              (equal (mapcar #'node-identifier
-                             (fact-search configuration "script WORKFLOW"))
+              (equal (mapcar (lambda (match) (node-identifier (fact-match-fact match)))
+                             (fact-rank configuration "script WORKFLOW"))
                      (list (node-identifier workspace-fact)))
               "fact search matches all terms across content and tags")
              (test-assert
-              (equal (mapcar #'node-identifier
-                             (fact-search configuration "which (script) workflow?"))
+              (equal (mapcar (lambda (match) (node-identifier (fact-match-fact match)))
+                             (fact-rank configuration "which (script) workflow?"))
                      (list (node-identifier workspace-fact)))
               "fact search ignores punctuation around question words")
              (test-assert
@@ -95,7 +95,7 @@
              (test-assert
               (handler-case
                   (progn
-                    (fact-search configuration "   ")
+                    (fact-rank configuration "   ")
                     nil)
                 (fact-error ()
                   t))

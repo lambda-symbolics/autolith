@@ -1484,10 +1484,6 @@
                        (world-error ()
                          t))
                      "an inbox cannot register a channel agent")
-        (test-assert (and (conversation-inbox-pathname-p (conversation-pathname-for-id configuration inbox))
-                          (not (conversation-inbox-pathname-p
-                                (conversation-pathname-for-id configuration "bfirst1"))))
-                     "only the inbox's conversation says it is one")
         (let ((application (make-instance 'application
                                           :configuration configuration
                                           :conversation  (conversation-load-by-id configuration "bfirst1"))))

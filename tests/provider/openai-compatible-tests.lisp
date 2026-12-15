@@ -732,10 +732,6 @@
               (search "API key was saved" message)
               "discovery-only provider authentication saves the first key")
              (test-assert
-              (api-key-credential-available-p
-               (provider-credential-manager provider))
-              "the bootstrapped provider reports its stored key")
-             (test-assert
               (member "bootstrap-auth/live-model"
                       (provider-model-identifiers)
                       :test #'string=)
@@ -905,10 +901,6 @@
               "OpenAI-compatible reconfiguration composes session and wire initargs"))
            (let ((application
                   (make-instance 'application :configuration provider-configuration)))
-             (test-assert
-              (search "test-openai/test/chat-model"
-                      (application--models-description application))
-              "/models describes registered provider models")
              (let ((named-provider
                      (provider-authentication-provider
                       (application-configuration application) "test-openai"
@@ -1032,20 +1024,7 @@
                    (not (search "prompt-key" message))
                    (not
                     (search "prompt-key" (get-output-stream-string prompt-output))))
-              "API-key authentication stores prompted keys without echoing them")
-             (test-assert
-              (api-key-credential-available-p
-               (provider-credential-manager prompt-provider))
-              "prompted API keys are available to later requests"))
-           (let ((empty-manager
-                  (api-key-credential-manager-create :provider-name "empty-test"
-                                                     :pathname
-                                                     (configuration-api-keys-path
-                                                      configuration))))
-             (test-assert (not (api-key-credential-available-p empty-manager))
-              "missing API keys are reported as unavailable")
-             (test-assert (not (secret-use-active-p))
-              "API-key availability checks release request-scope secret accounting"))
+              "API-key authentication stores prompted keys without echoing them"))
            (register-provider "chatgpt" :source ':user :family ':codex :models
                               '("shadow/chatgpt") :factory
                               (lambda (configuration &key reasoning-summaries-p)

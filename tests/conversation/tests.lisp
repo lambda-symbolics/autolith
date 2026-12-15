@@ -2393,8 +2393,9 @@ process without releasing the lease, exercising kernel cleanup."
                      (list :provider-item :seq 6 :time 1501
                            :wire-json reasoning-json)))
              (log-append pathname record))
-           (multiple-value-bind (working-seconds user-turn-count)
-               (conversation-activity-summary pathname)
+           (let* ((metadata        (conversation-picker-metadata-find pathname))
+                  (working-seconds (conversation-picker-metadata-working-seconds metadata))
+                  (user-turn-count (conversation-picker-metadata-user-turn-count metadata)))
              (test-assert (= working-seconds 110)
                           "activity summaries reproduce durable working time")
              (test-assert (= user-turn-count 2)
@@ -2420,8 +2421,9 @@ process without releasing the lease, exercising kernel cleanup."
                   (declare (ignore arguments))
                   (error "A valid picker cache must avoid a log scan."))))
               (lambda ()
-                (multiple-value-bind (working-seconds user-turn-count)
-                    (conversation-activity-summary pathname)
+                (let* ((metadata        (conversation-picker-metadata-find pathname))
+                       (working-seconds (conversation-picker-metadata-working-seconds metadata))
+                       (user-turn-count (conversation-picker-metadata-user-turn-count metadata)))
                   (test-assert
                    (and (= working-seconds 110) (= user-turn-count 2))
                    "valid picker metadata avoids rescanning conversation logs")))))

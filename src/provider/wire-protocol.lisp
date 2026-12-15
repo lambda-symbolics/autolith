@@ -287,15 +287,6 @@ adjacent source items into one message. Do not move items in the sent request."
             sum (second old))
       0))
 
-(-> provider-cache-prefix-extends-p (list list) boolean)
-(defun provider-cache-prefix-extends-p (previous current)
-  "Return whether CURRENT preserves all of PREVIOUS's reusable prefix."
-  (and previous current
-       (equal (getf previous :header) (getf current :header))
-       (= (provider-cache-prefix-shared-characters previous current)
-          (provider-cache-prefix-characters previous))
-       t))
-
 (-> provider-cache-wire-plan (model-provider json-object &key (:volatile-items (integer 0))) list)
 (defun provider-cache-wire-plan (provider request &key (volatile-items 0))
   "Fingerprint the final request using the owning wire protocol."

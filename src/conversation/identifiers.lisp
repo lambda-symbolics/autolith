@@ -194,13 +194,6 @@ chunk files follow in numeric start-sequence order."
   (conversation-storage-occupied-p
    (conversation-identifier--pathname storage-root identifier)))
 
-(-> conversation-identifier--reserved-p (pathname string) boolean)
-(defun conversation-identifier--reserved-p (storage-root identifier)
-  "Return true when IDENTIFIER is occupied or reserved beneath STORAGE-ROOT."
-  (let ((root (uiop:ensure-directory-pathname storage-root)))
-    (or (conversation-identifier--occupied-p root identifier)
-        (identifier-reserved-p identifier :namespace (namestring root)))))
-
 (-> conversation-identifier-generate
     (pathname &key (:timestamp timestamp) (:reserved-identifiers list))
     string)
