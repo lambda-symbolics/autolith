@@ -117,14 +117,6 @@
   (:documentation
    "A live application runtime replacement failed during retirement or installation."))
 
-(define-condition rollback-requested (autolith-control-condition)
-  ((generation-id
-    :initarg       :generation-id
-    :reader        rollback-requested-generation-id
-    :type          non-empty-string
-    :documentation "The retained generation selected for the next process."))
-  (:documentation "A control condition requesting rollback to a retained generation."))
-
 (define-condition update-requested (autolith-control-condition)
   ((tag
     :initarg       :tag
@@ -643,45 +635,6 @@ The code is :NO-CLIENT, :FAILED, :CLIENT-LEFT, :TIMEOUT or :CANCELLED."))
     :documentation "The source or image artifact involved in the failure."))
   (:documentation
    "A preloaded active image could not be validated, saved, or published."))
-
-(define-condition checkpoint-error (autolith-error)
-  ((stage
-    :initarg       :stage
-    :reader        checkpoint-error-stage
-    :type          keyword
-    :documentation "The checkpoint stage that failed.")
-   (pathname
-    :initarg       :pathname
-    :reader        checkpoint-error-pathname
-    :type          (option pathname)
-    :documentation "The checkpoint artifact involved in the failure, if any.")
-   (cause
-    :initarg       :cause
-    :initform      nil
-    :reader        checkpoint-error-cause
-    :type          t
-    :documentation "The underlying checkpoint preparation failure, if available."))
-  (:documentation "A generation could not be validated, saved, or published."))
-
-(define-condition checkpoint-runtime-resume-warning (warning)
-  ((generation-id
-    :initarg       :generation-id
-    :reader        checkpoint-runtime-resume-warning-generation-id
-    :type          non-empty-string
-    :documentation "The generation that continues publishing despite the warning.")
-   (cause
-    :initarg       :cause
-    :reader        checkpoint-runtime-resume-warning-cause
-    :type          serious-condition
-    :documentation "The failure while resuming a parent-side tool runtime."))
-  (:documentation
-   "A checkpoint was created but a parent runtime could not resume.")
-  (:report
-   (lambda (condition stream)
-     (format
-      stream
-      "Checkpoint ~A is publishing, but a tool runtime could not resume."
-      (checkpoint-runtime-resume-warning-generation-id condition)))))
 
 (defmethod autolith-error-message
     ((condition cl-llm-provider-api:provider-api-error))

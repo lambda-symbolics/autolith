@@ -2524,7 +2524,6 @@ External tools cannot receive a local command sandbox grant. ASK owns the UI."
     (and (not (application-input-controller-active-p controller))
          (not (application-input-controller-stopping-p controller))
          (not (application-input-controller-queued-work-paused-p controller))
-         (not (application-world-held-p application))
          (not (deque-empty-p queue))
          (let* ((work       (deque-ref queue 0))
                 (identifier (when (eq (first work) ':message)
@@ -2688,12 +2687,9 @@ External tools cannot receive a local command sandbox grant. ASK owns the UI."
            ;; Publish active WORK after releasing the controller lock.
            (setf persist-p t)
            (return)))
-        ;; A checkpoint waiting for the work under way holds the turns that
-        ;; job completions and maintenance would start.
-        (when (and (not (application-world-held-p application))
-                   (setf work
-                         (or (application-job-completions--take-work controller)
-                             (application-job-completions--take-maintenance controller))))
+        (when (setf work
+                    (or (application-job-completions--take-work controller)
+                        (application-job-completions--take-maintenance controller)))
           (setf (application-input-controller-active-p controller) t)
           (return))
         (let* ((cache-wait        (application-input-controller--idle-compaction-wait controller))

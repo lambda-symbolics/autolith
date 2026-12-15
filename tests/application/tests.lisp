@@ -710,7 +710,7 @@ For each interaction, call SELECT with the offered choices and answer by label."
             (setf (world-host-thread host) (current-thread))
             (with-lock-held ((world-server-lock server))
               (push host (world-server-hosts server)))
-            (world-server--host server host :initial-command initial-command :resume-p t)
+            (world-server--host server host :initial-command initial-command)
             (when (world-host-failure host)
               (error (world-host-failure host)))))))))
   nil)
@@ -1970,8 +1970,8 @@ For each interaction, call SELECT with the offered choices and answer by label."
                           "  3")
                  "trailing output newlines leave no blank body row"))
   (let* ((application (application-tests--ui-application))
-         (help        (application-operation-help application "rollback")))
-      (test-assert (search "rollback" help) "help resolves a registered recovery operation"))
+         (help        (application-operation-help application "status")))
+      (test-assert (search "status" help) "help resolves a registered operation"))
   nil)
 
 (-> test-tool-call-inline-arguments () null)
@@ -2055,6 +2055,77 @@ For each interaction, call SELECT with the offered choices and answer by label."
                 (test-assert (and (eq status ':aborted) (non-empty-string-p report))
                              "ordinary native Lisp failures return through their local debugger"))))
         (terminal-ui-stop (application-ui application)))))
+  nil)
+
+(-> test-crash-capsule-correlation () null)
+(defun test-crash-capsule-correlation ()
+  "Test secret-free crash capsules and conversation correlation."
+  (let* ((configuration (test-configuration))
+         (root          (test-configuration-root configuration))
+         (conversation
+           (conversation-create configuration :identifier "crash-capsule"))
+         (application
+           (make-instance 'application
+                          :configuration configuration
+                          :conversation  conversation
+                          :provider      nil
+                          :tool-registry (make-instance 'tool-registry)
+                          :worker        nil
+                          :agent         nil
+                           :ui           nil)))
+    (unwind-protect
+         (progn
+           (conversation-append-user-message conversation "preserve crash context")
+           (let* ((capsule
+                    (application-write-crash-capsule
+                     application
+                     (make-condition 'simple-error
+                                     :format-control   "secret ~A"
+                                     :format-arguments '("credential-value"))
+                     :backtrace '((secret-frame "credential-value"))))
+                  (record (read-portable-form capsule)))
+             (test-assert (test-fixture-permissions-p *platform* capsule ':private-file)
+                          "crash capsules are private user state")
+             (test-assert
+              (not (search "credential-value"
+                           (uiop:read-file-string capsule)))
+              "crash capsules never serialize arbitrary condition arguments")
+             (test-assert
+              (string= (getf (rest record) :conversation-id) "crash-capsule")
+              "crash capsules correlate persisted conversations"))
+           (let* ((capsule
+                    (application-write-crash-capsule
+                     application
+                     (handler-case
+                         (application-ui "credential-value")
+                       (error (condition)
+                         condition))))
+                  (report  (getf (rest (read-portable-form capsule)) :condition)))
+             (test-assert
+              (and (search "APPLICATION-UI" report)
+                   (search "STRING" report))
+              "a failed generic function call names the function and argument classes")
+             (test-assert
+              (not (search "credential-value" (uiop:read-file-string capsule)))
+              "a failed generic function call keeps its arguments out"))
+           (let* ((empty        (conversation-create configuration
+                                                     :identifier "empty-crash"))
+                  (empty-capsule
+                    (progn
+                      (setf (application-conversation application) empty)
+                      (application-write-crash-capsule
+                       application
+                       (make-condition 'simple-error
+                                       :format-control   "empty crash"
+                                       :format-arguments nil))))
+                  (empty-record (read-portable-form empty-capsule)))
+             (test-assert (null (getf (rest empty-record) :conversation-id))
+                          "crashes do not advertise an unpersisted conversation")
+             (test-assert
+              (not (conversation-storage-occupied-p
+                    (conversation-pathname empty)))
+              "crash reporting does not materialize an empty conversation")))
+      (platform-delete-directory-tree *platform* root :validate t :if-does-not-exist ':ignore)))
   nil)
 
 (-> test-controller-failure-preserves-pending-during-stop () null)
@@ -3867,13 +3938,12 @@ For each interaction, call SELECT with the offered choices and answer by label."
 
 (-> test-application-tool-runtime-lifecycle () null)
 (defun test-application-tool-runtime-lifecycle ()
-  "Test conversation switching replaces runtimes before checkpoint detachment."
+  "Test that conversation switching replaces the tool runtimes."
   (let* ((configuration    (test-configuration))
          (root             (test-configuration-root configuration))
          (registry         (make-instance 'tool-registry))
          (runtime-identity (list ':application-runtime))
-         (close-count      0)
-         (detach-count     0))
+         (close-count      0))
     (unwind-protect
          (let* ((first-conversation
                   (conversation-create configuration
@@ -3890,8 +3960,7 @@ For each interaction, call SELECT with the offered choices and answer by label."
                    :description      "Exercise application runtime cleanup."
                    :parameters       (tool-object-schema (json-object) nil)
                    :runtime-identity runtime-identity
-                   :close-function   (lambda () (incf close-count))
-                   :detach-function  (lambda () (incf detach-count))))
+                   :close-function   (lambda () (incf close-count))))
                 (application nil))
            (tool-registry-register registry tool)
            (setf registry (task-augment-tool-registry registry))
@@ -3945,18 +4014,7 @@ For each interaction, call SELECT with the offered choices and answer by label."
                 (conversation-lease-matches-p
                  (application-conversation-lease application)
                  (conversation-identifier second-conversation))
-                "the active application owns its installed conversation")
-               (checkpoint-detach-state application)
-               (test-assert
-                (zerop detach-count)
-                "checkpoint detachment never revisits a retired registry")
-               (test-assert
-                (and
-                 (null (application-conversation-lease application))
-                 (test-conversation--child-can-acquire-lease-p
-                  configuration
-                  (conversation-identifier second-conversation)))
-                "checkpoint detachment excludes the conversation lease"))))
+                "the active application owns its installed conversation"))))
       (platform-delete-directory-tree *platform* root :validate t :if-does-not-exist ':ignore)))
   nil)
 
@@ -4059,8 +4117,7 @@ For each interaction, call SELECT with the offered choices and answer by label."
       :parameters       (tool-object-schema (json-object) nil)
       :runtime-identity (list ':runtime-transition name)
       :close-function   close-function
-      :resume-function  resume-function
-      :detach-function  (lambda () nil)))
+      :resume-function  resume-function))
     (task-augment-tool-registry registry)))
 
 (-> test-application-conversation-input-history () null)

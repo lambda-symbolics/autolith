@@ -222,19 +222,6 @@ Exclusive marker creation arbitrates concurrent allocators across processes."
     (prog1 (job-pool-close (task-orchestrator-execution-pool orchestrator))
       (task-completion-close orchestrator))))
 
-(-> task-orchestrator-detach (task-orchestrator) null)
-(defun task-orchestrator-detach (orchestrator)
-  "Remove the closed worker graph and listeners before saving the image."
-  (handler-case (job-pool-detach (task-orchestrator-execution-pool orchestrator))
-    (job-pool-detach-refused (condition)
-      (error 'task-error :message   (if (eq (job-pool-detach-refused-reason condition) ':not-closed)
-                                        "Session job runtimes must close before they can detach."
-                                        "Session job runtimes cannot detach while their threads are alive.")
-                         :tool-name "job.list")))
-  (with-lock-held ((task-orchestrator-lock orchestrator))
-    (setf (task-orchestrator-listeners orchestrator) nil))
-  nil)
-
 (defmethod tool-runtime-identity ((tool task-orchestrator-tool))
   "Return the scheduler shared by task and job tools."
   (task-orchestrator-tool-orchestrator tool))
@@ -254,15 +241,11 @@ Exclusive marker creation arbitrates concurrent allocators across processes."
 
 (defmethod tool-runtime-resume
     ((tool task-orchestrator-tool) (registry tool-registry))
-  "Restart TOOL's scheduler after a non-stopping checkpoint fork."
+  "Restart the scheduler of TOOL."
   (declare (ignore registry))
   (task-orchestrator-refresh
    (task-orchestrator-tool-orchestrator tool)
    :reopen-p t))
-
-(defmethod tool-runtime-detach ((tool task-orchestrator-tool))
-  "Remove TOOL's closed shared scheduler graph before image saving."
-  (task-orchestrator-detach (task-orchestrator-tool-orchestrator tool)))
 
 (-> task--milliseconds-between (real real) integer)
 (defun task--milliseconds-between (start end)

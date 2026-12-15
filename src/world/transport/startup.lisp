@@ -99,7 +99,6 @@
   (let ((pathname (merge-pathnames "bootstrap.lock" (world-endpoint-directory configuration))))
     (ensure-directories-exist pathname)
     (ls-flock:with-file-lock (pathname)
-      (loop while (world-server-restarting-p configuration) do (sleep 0.05))
       (if (world-server-running-p configuration)
           (or (world-startup-locator configuration)
               (error 'configuration-error :message "The running world has no compatible locator."))
@@ -302,7 +301,7 @@ before any shell is involved."
     (configuration handoff-pathname &key (permission-mode ':ask) immutable-p pristine-p)
   "Return the platform launch command and handoff arguments for CONFIGURATION."
   (append
-   (generation-session-launch-command configuration)
+   (platform-session-launch-command *platform* (config :source-root configuration))
    (list "--permissions" (world-startup-permission-string permission-mode))
    (when (config :model-selection-override-p configuration)
      (append (list "--model" (config :model configuration))

@@ -172,8 +172,7 @@ local-user override."
   (task-orchestrator-tool "Permit lock-protected child and job operations during an active turn.")
   (mcp-managed-tool "Permit non-modal MCP discovery and resource operations during an active turn.")
   (self-status-tool "Permit read-only active-image status inspection during an active turn.")
-  (self-diff-tool "Permit read-only active-image mutation inspection during an active turn.")
-  (self-generations-tool "Permit read-only retained-generation inspection during an active turn."))
+  (self-diff-tool "Permit read-only active-image mutation inspection during an active turn."))
 
 
 ;;;; -- Registry Projection --

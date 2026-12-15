@@ -144,8 +144,7 @@ cleared, UIOP reads TMPDIR again in the booted image."
         *active-application* nil
         *credentials-in-request-scope* nil
         *active-secret-use-count* 0
-        *secret-use-depth* 0
-        *secret-use-quiescence-owner* nil)
+        *secret-use-depth* 0)
   nil)
 
 (-> active-image-save

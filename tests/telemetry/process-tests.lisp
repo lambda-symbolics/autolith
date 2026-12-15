@@ -68,7 +68,7 @@
                  (loop repeat 2
                        do (push (bt:make-thread
                                  (lambda ()
-                                   (telemetry-quiesce)
+                                   (telemetry-shutdown :drain-p nil)
                                    (bt:signal-semaphore retired))
                                  :name "test concurrent telemetry revoker")
                                 revokers))
@@ -164,7 +164,7 @@
                          (bt:make-thread
                           (lambda ()
                             (bt:signal-semaphore revoking)
-                            (telemetry-quiesce)
+                            (setf (config :telemetry-enabled-p configuration) nil)
                             (bt:signal-semaphore retired))
                           :name "test telemetry admission revoker"))
                    (test-assert (bt:wait-on-semaphore revoking :timeout 2)

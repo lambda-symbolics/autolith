@@ -14,10 +14,10 @@
        (join-thread dead)
        (test-assert (world-host-live-p host) "the host is available once the channel is open")
        (unwind-protect
-            (dolist (kind '(:dead-owner :endpoint-failure :controller-failure :closing :checkpoint))
+            (dolist (kind '(:dead-owner :endpoint-failure :controller-failure :closing :launcher-exit))
               (setf (world-host-thread host) (if (eq kind ':dead-owner) dead owner)
                     (world-host-state host) (if (eq kind ':closing) ':closing ':ready)
-                    (world-host-exit-reason host) (when (eq kind ':checkpoint) ':checkpoint))
+                    (world-host-exit-reason host) (when (eq kind ':launcher-exit) ':launcher-exit))
               (test-call-with-function-replacements
                (append
                 (when (eq kind ':endpoint-failure)

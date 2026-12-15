@@ -33,7 +33,7 @@
                  (test-assert
                   (equal arguments
                          (append
-                          (generation-session-launch-command configuration)
+                          (platform-session-launch-command *platform* (config :source-root configuration))
                           (list "--permissions" "auto")
                           (when enabled-p
                             (list "--immutable" "--pristine"))

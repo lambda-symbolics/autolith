@@ -35,7 +35,7 @@
            (activity-origin :initform '(0 0) :accessor world-host-activity-origin :type list
             :documentation "The counts of messages and mentions in the loaded conversation minus the counts at the last retirement.")
            (state :initform ':starting :accessor world-host-state :type
-            (member :starting :ready :closing :paused :retired) :documentation
+            (member :starting :ready :closing :retired) :documentation
             "The owned lifecycle through mandatory cleanup and lease release.")
            (thread :initform nil :accessor world-host-thread :type t
             :documentation "The thread serving the application.")
@@ -48,21 +48,12 @@
            (exit-reason :initform nil :accessor world-host-exit-reason :type
             (option keyword) :documentation
             "The session's exit reason once it ended, or NIL while it runs.")
-           (paused-p :initform nil :accessor world-host-paused-p :type boolean
-            :documentation
-            "Whether the session ended for a checkpoint and waits to be served again.")
            (incarnation :initform (make-identifier) :reader world-host-incarnation :type string
                         :documentation "The identity of this host across thread replacement.")
-           (quiesced-tools :initform nil :accessor world-host-quiesced-tools
-            :type list :documentation
-            "The tool runtimes a checkpoint closed in this channel, restarted when it is served again.")
            (idle-since :initform nil :accessor world-host-idle-since :type
             (option real) :documentation
             "The internal real time the server first found the channel idle, or NIL while it is in use."))
-          (:documentation "One channel's application and the thread serving it.
-
-A host paused for a checkpoint keeps its application; its thread ended so
-the process could fork, and a new thread serves the application again."))
+          (:documentation "One channel's application and the thread serving it."))
 
 (defclass world-startup ()
   ((cancelled-p
@@ -134,26 +125,6 @@ the process could fork, and a new thread serves the application again."))
                          :reader        world-server-mutation-replay-failures
                          :type          list
                          :documentation "The private image replay failures every hosted application reports.")
-                        (checkpointing-p
-                         :initform      nil
-                         :accessor      world-server-checkpointing-p
-                         :type          boolean
-                         :documentation "Whether a checkpoint pauses the channels; opens are refused until it is over.")
-                        (holding-p
-                         :initform      nil
-                         :accessor      world-server-holding-p
-                         :type          boolean
-                         :documentation "Whether a checkpoint waits for the work under way; no channel starts a new turn meanwhile.")
-                        (generation-warning-taken-p
-                         :initform      nil
-                         :accessor      world-server--generation-warning-taken-p
-                         :type          boolean
-                         :documentation "Whether a channel already presented the checkpoint health warning.")
-                        (checkpoint-cancel-p
-                         :initform      nil
-                         :accessor      world-server-checkpoint-cancel-p
-                         :type          boolean
-                         :documentation "Whether someone cancelled the checkpoint that is waiting for the work under way.")
                         (lease
                          :initform      nil
                          :accessor      world-server-lease
@@ -262,7 +233,7 @@ the process could fork, and a new thread serves the application again."))
                         (port
                          :initform      nil
                          :accessor      world-server-port
-                         :documentation "The listener port used across checkpoints and listener recovery.")
+                         :documentation "The listener port used across listener recovery.")
                         (identity
                          :initform      (make-identifier)
                          :reader        world-server-identity
@@ -365,15 +336,11 @@ the process could fork, and a new thread serves the application again."))
 
 LAUNCH-ID identifies this startup in the locator. CREATED-AT is the startup time.
 Fresh values are generated if these arguments are omitted. The management REPL
-and Slynk start with the server. Pristine and retained images use separate
-endpoint namespaces."
+and Slynk start with the server. A pristine image uses a separate endpoint
+namespace."
   (let* ((pristine-p   (equal *world-image-selection* "pristine"))
-         (failures     (if *checkpoint-boot-generation*
-                           (application--prepare-process configuration
-                                                         :pristine-p            pristine-p
-                                                         :image-replay-failures nil)
-                           (application--prepare-process configuration
-                                                         :pristine-p pristine-p)))
+         (failures     (application--prepare-process configuration
+                                                     :pristine-p pristine-p))
          (bootstrapped (with-extension-registry-transaction
                          (application--load-extension-configuration
                           configuration :pristine-p pristine-p)
@@ -423,48 +390,23 @@ endpoint namespaces."
   "Return the file whose process lease says a world server runs for CONFIGURATION's data root."
   (merge-pathnames "server.lock" (world-endpoint-directory configuration)))
 
-(-> world-server--lease-acquire (configuration &key (:restart list)) t)
-(defun world-server--lease-acquire (configuration &key restart)
-  "Acquire the world lease of CONFIGURATION for a new server or matching RESTART."
-  (let* ((pathname    (world-server-lock-pathname configuration))
-         (lease
-           (handler-case (lease-acquire pathname)
-             (file-lock-busy ()
-               (error 'world-error
-                      :message   "Another world server already runs for this data root."
-                      :pathname  pathname
-                      :operation ':start))))
-         (completed-p nil))
-    (unwind-protect
-         (progn
-           (when (world-server-restarting-p configuration)
-             (let ((marker (world-server--restart-mark-read
-                            (world-server-restart-pathname configuration))))
-               (unless (and restart
-                            (eql (getf restart :launcher-pid) (getf marker :launcher-pid))
-                            (equal (getf restart :generation-id) (getf marker :generation-id)))
-                 (error 'world-error
-                        :message   "The world server is restarting from its saved heap."
-                        :pathname  pathname
-                        :operation ':start))))
-           (unless restart
-             (world-server--restart-unmark configuration))
-           (setf completed-p t)
-           lease)
-      (unless completed-p
-        (lease-release lease)))))
+(-> world-server--lease-acquire (configuration) t)
+(defun world-server--lease-acquire (configuration)
+  "Acquire the world lease of CONFIGURATION for a new server."
+  (let ((pathname (world-server-lock-pathname configuration)))
+    (handler-case (lease-acquire pathname)
+      (file-lock-busy ()
+        (error 'world-error
+               :message   "Another world server already runs for this data root."
+               :pathname  pathname
+               :operation ':start)))))
 
 (-> world-server-running-p (configuration) boolean)
 (defun world-server-running-p (configuration)
   "Return true while a world server runs, whether or not its endpoint answers.
 
-A server runs while a process holds the world's lease, and while it restarts
-from its saved heap with the lease free. It publishes its endpoint again after
-a checkpoint, so a client that finds it running waits for the endpoint
-instead of starting a second server."
-  (let ((pathname (world-server-lock-pathname configuration)))
-    (or (ls-flock:file-lock-busy-p pathname)
-        (world-server-restarting-p configuration))))
+A server runs while a process holds the lease of the world."
+  (ls-flock:file-lock-busy-p (world-server-lock-pathname configuration)))
 
 (-> world-server--open-listener (integer) (values sb-bsd-sockets:socket integer))
 (defun world-server--open-listener (port)
@@ -534,28 +476,15 @@ instead of starting a second server."
     (sb-thread:join-thread thread :default nil))
   nil)
 
-(-> world-server--runtime-stop
-    (world-server &key (:reconnect-id (option string)) (:except t) (:function (option function)))
-    null)
-(defun world-server--runtime-stop (server &key reconnect-id except function)
-  "Stop accepting connections and start sending GOAWAY before calling FUNCTION.
-
-Cut off pending checkpoint output and join the mux even if FUNCTION fails."
-  (let ((runtime     (world-server-runtime server))
-        (connections nil))
+(-> world-server--runtime-stop (world-server &key (:except t)) null)
+(defun world-server--runtime-stop (server &key except)
+  "Stop accepting connections, close every connection but EXCEPT and join the mux."
+  (when-let ((runtime (world-server-runtime server)))
+    (world-server--listener-stop server runtime)
     (unwind-protect
-         (progn
-           (when runtime
-             (world-server--listener-stop server runtime)
-             (setf connections (world-mux-quiesce (world-endpoint-mux runtime) :reconnect-id reconnect-id
-                                                                                :except      except)))
-           (when function (funcall function)))
-      (when reconnect-id
-        (dolist (connection connections)
-          (world-mux--finish-checkpoint-output connection)))
-      (dolist (connection connections)
-        (world-mux-await-closed connection))
-      (when runtime (setf (world-server-runtime server) nil))))
+         (dolist (connection (world-mux-quiesce (world-endpoint-mux runtime) :except except))
+           (world-mux-await-closed connection))
+      (setf (world-server-runtime server) nil)))
   nil)
 
 (-> world-server--runtime-start
@@ -676,7 +605,7 @@ Return the launcher status a hosted session asked for, or NIL."
     (loop
       (multiple-value-bind (hosts revision)
           (with-lock-held (lock)
-            (values (unless (or (world-server-stopping-p server) (world-server-checkpointing-p server))
+            (values (unless (world-server-stopping-p server)
                       (copy-list (world-server-hosts server)))
                     (world-server-schedule-revision server)))
         (multiple-value-bind (deadline application) (world-server--schedule-deadline hosts)
@@ -708,7 +637,7 @@ Return the launcher status a hosted session asked for, or NIL."
 (-> world-server--maintain-shell-logs (world-server) null)
 (defun world-server--maintain-shell-logs (server)
   "Run one retention batch on the world thread and yield to other server jobs."
-  (unless (or (world-server-stopping-p server) (world-server-checkpointing-p server))
+  (unless (world-server-stopping-p server)
     (handler-case
         (when (shell-log-maintenance-step (world-server-configuration server))
           (world-server--enqueue server (lambda () (world-server--maintain-shell-logs server))))
@@ -761,9 +690,7 @@ channel that cannot be served keeps its message waiting."
                                        (not
                                         (conversation-lease-busy-p
                                          configuration identifier))
-                                       (not (world-server-stopping-p server))
-                                       (not
-                                        (world-server-checkpointing-p server)))
+                                       (not (world-server-stopping-p server)))
                                 (world-server--start-host server
                                                           :conversation-id
                                                           identifier :directory
@@ -796,7 +723,6 @@ channel that cannot be served keeps its message waiting."
          (controller   (application-input-controller application))
          (orchestrator (application--task-orchestrator application)))
     (and (world-host-ready-p host)
-         (not (world-host-paused-p host))
          (null (world-host-exit-reason host))
          (not attached-p)
          (not (and controller (application-input-controller--busy-locked-p controller)))
@@ -830,13 +756,12 @@ channel that cannot be served keeps its message waiting."
 (-> world-server--retire-unhealthy-hosts (world-server) null)
 (defun world-server--retire-unhealthy-hosts (server)
   "Request exit or retry cleanup of failed owners without releasing reservations early."
-  (unless (world-server-checkpointing-p server)
-    (dolist (host (world-server--hosts server))
-      (when (world-host-closing-p host)
-        (handler-case (world-server--close-host host)
-          (serious-condition (condition)
-            (unless (world-host-failure host)
-              (setf (world-host-failure host) condition)))))))
+  (dolist (host (world-server--hosts server))
+    (when (world-host-closing-p host)
+      (handler-case (world-server--close-host host)
+        (serious-condition (condition)
+          (unless (world-host-failure host)
+            (setf (world-host-failure host) condition))))))
   nil)
 
 (-> world-server--unload-cold-hosts (world-server &key (:now real)) null)
@@ -844,20 +769,19 @@ channel that cannot be served keeps its message waiting."
   "Close every channel of SERVER that stayed idle the configured minutes, and note those just gone idle.
 
 A closed channel leaves memory with its history; opening it, or a message to
-its agent, serves it again. Nothing is unloaded while a checkpoint runs."
-  (unless (world-server-checkpointing-p server)
-    (let ((limit (* 60 (config :channel-idle-minutes (world-server-configuration server))
-                    internal-time-units-per-second)))
-      (dolist (host (world-server--hosts server))
-        (if (and (world-host-live-p host) (world-server--host-idle-p host))
-            (let ((since (world-host-idle-since host)))
-              (cond
-                ((null since)
-                 (setf (world-host-idle-since host) now))
-                ((>= (- now since) limit)
-                 (unless (eq (world-server--commit-idle-close host) ':closing)
-                   (setf (world-host-idle-since host) nil)))))
-            (setf (world-host-idle-since host) nil)))))
+its agent, serves it again."
+  (let ((limit (* 60 (config :channel-idle-minutes (world-server-configuration server))
+                  internal-time-units-per-second)))
+    (dolist (host (world-server--hosts server))
+      (if (and (world-host-live-p host) (world-server--host-idle-p host))
+          (let ((since (world-host-idle-since host)))
+            (cond
+              ((null since)
+               (setf (world-host-idle-since host) now))
+              ((>= (- now since) limit)
+               (unless (eq (world-server--commit-idle-close host) ':closing)
+                 (setf (world-host-idle-since host) nil)))))
+          (setf (world-host-idle-since host) nil))))
   nil)
 
 (-> world-server-stop (world-server &key (:reason (option string))) null)
@@ -866,8 +790,7 @@ its agent, serves it again. Nothing is unloaded while a checkpoint runs."
   (with-lock-held ((world-server-lock server))
     (when (and reason (not (world-server-stop-reason server)))
       (setf (world-server-stop-reason server) reason))
-    (setf (world-server-stopping-p server) t
-          (world-server-checkpoint-cancel-p server) t)
+    (setf (world-server-stopping-p server) t)
     (dolist (startup (world-server-startups server))
       (setf (world-startup-cancelled-p startup) t))
     (sb-thread:condition-broadcast (world-server-condition-variable server)))
@@ -1026,12 +949,11 @@ its agent, serves it again. Nothing is unloaded while a checkpoint runs."
 (defun world-server--request-stop (server connection)
   "Reserve an idle connection for the final reply before starting shutdown."
   (with-lock-held ((world-server-lock server))
-    (when (or (world-server-stopping-p server) (world-server-checkpointing-p server))
-      (world-mux-reject ':busy "The world is already stopping or saving a checkpoint."))
+    (when (world-server-stopping-p server)
+      (world-mux-reject ':busy "The world is already stopping."))
     (world-mux-begin-stop-reply connection)
     (setf (world-server-stop-connection server) connection
-          (world-server-stopping-p server) t
-          (world-server-checkpoint-cancel-p server) t)
+          (world-server-stopping-p server) t)
     (sb-thread:condition-broadcast (world-server-condition-variable server))
     (loop until (world-server-stop-result server)
           do (condition-wait (world-server-condition-variable server) (world-server-lock server)))
@@ -1042,8 +964,7 @@ its agent, serves it again. Nothing is unloaded while a checkpoint runs."
 (defun world-server-request (server method fields &key connection request-id)
   "Dispatch one request and return the result.
 
-The second value marks a reserved stop result as terminal or supplies a
-checkpoint publisher to call once after attempting to queue the reply."
+The second value marks a reserved stop result as terminal."
   (let ((channel   (getf fields :channel-id))
         (catalogue (world-server-catalogue server)))
     (case method
@@ -1094,19 +1015,6 @@ checkpoint publisher to call once after attempting to queue the reply."
          (unless (and host (world-host-live-p host))
            (world-mux-reject ':not-found "No such hosted channel."))
          (application-world-terminal-pause (world-host-application host))))
-      (:checkpoint
-       (let* ((host        (if channel (world-server--find-host server channel)
-                                      (find-if #'world-host-live-p (world-server--hosts server))))
-              (application (and host (world-host-live-p host) (world-host-application host))))
-         (unless application
-           (world-mux-reject ':not-found "No such hosted channel."))
-         (multiple-value-bind (message publish)
-             (world-server--prepare-checkpoint
-              application
-              (checkpoint-backend-create (application-configuration application)
-                                         (application-worker application)
-                                         :tool-registry (application-tool-registry application)))
-           (values (list :message message) publish))))
       (:resume
        (let ((result (world-server-open server (list :channel channel :switch-p t))))
          (when-let ((host (world-server--find-host server channel)))
@@ -1296,12 +1204,9 @@ checkpoint publisher to call once after attempting to queue the reply."
 
 (-> world-server--check-open-admission (world-server) null)
 (defun world-server--check-open-admission (server)
-  "Reject a new open after stop or checkpoint admission; the caller holds admission."
+  "Reject a new open after stop admission. The caller holds admission."
   (when (world-server-stopping-p server)
     (error 'world-error :message "The world server is stopping." :operation ':open))
-  (when (world-server-checkpointing-p server)
-    (error 'world-error :message  "The world server is checkpointing; retry after it resumes."
-                       :operation ':checkpointing))
   nil)
 
 (-> world-server--startup-active-p (world-startup) boolean)
@@ -1388,43 +1293,37 @@ started must not end one another terminal attached to since."
 (defun world-server-quiesce (server channels)
   "Close the hosted channels in CHANNELS if all are idle and unattached.
 Wait for lease release outside admission locks. Return channel/state pairs for the hosts found."
-  (progn
-   (with-lock-held ((world-server-open-lock server))
-     (when (world-server-checkpointing-p server)
-       (error 'world-error :message
-              "The world is checkpointing; retry after it resumes." :operation
-              ':checkpointing)))
-   (let* ((hosts
-           (loop for channel in channels
-                 for host = (world-server--find-host server channel)
-                 when host
-                 collect host))
-          (states
-           (mapcar
-            (lambda (host)
-              (cons (world-host-channel host)
-                    (cond ((world-host-attached-p host)
-                           ':attached)
-                          ((world-server--host-idle-p host)
-                           ':idle)
-                          (t
-                           ':running))))
-            hosts)))
-     (when (every (lambda (state) (eq (rest state) ':idle)) states)
-        (dolist (host hosts)
-          (setf (rest (assoc (world-host-channel host) states :test #'string=))
-                (world-server--commit-idle-close host)))
+  (let* ((hosts
+          (loop for channel in channels
+                for host = (world-server--find-host server channel)
+                when host
+                collect host))
+         (states
+          (mapcar
+           (lambda (host)
+             (cons (world-host-channel host)
+                   (cond ((world-host-attached-p host)
+                          ':attached)
+                         ((world-server--host-idle-p host)
+                          ':idle)
+                         (t
+                          ':running))))
+           hosts)))
+    (when (every (lambda (state) (eq (rest state) ':idle)) states)
        (dolist (host hosts)
-         (let ((state (assoc (world-host-channel host) states :test #'string=)))
-           (when (eq (rest state) ':closing)
-             (let ((thread (world-host-thread host)))
-                 (when (and thread (not (eq thread (current-thread))))
-                   (sb-thread:join-thread thread :default nil))
-                 (setf (rest state)
-                       (if (world-host-reserved-p host)
-                           ':hosted
-                           ':closed)))))))
-     (list :states (mapcar (lambda (state) (list (first state) (rest state))) states)))))
+         (setf (rest (assoc (world-host-channel host) states :test #'string=))
+               (world-server--commit-idle-close host)))
+      (dolist (host hosts)
+        (let ((state (assoc (world-host-channel host) states :test #'string=)))
+          (when (eq (rest state) ':closing)
+            (let ((thread (world-host-thread host)))
+                (when (and thread (not (eq thread (current-thread))))
+                  (sb-thread:join-thread thread :default nil))
+                (setf (rest state)
+                      (if (world-host-reserved-p host)
+                          ':hosted
+                          ':closed)))))))
+    (list :states (mapcar (lambda (state) (list (first state) (rest state))) states))))
 
 
 ;;;; -- Hosting --
@@ -1461,8 +1360,6 @@ Wait for lease release outside admission locks. Return channel/state pairs for t
        ':closing)
       ((world-host-failure host)
        ':failed)
-      ((or (world-host-paused-p host) (eq (world-host-exit-reason host) ':checkpoint))
-       ':paused)
       ((world-host-exit-reason host)
        ':closing)
       ((and thread (not (thread-alive-p thread)))
@@ -1491,10 +1388,8 @@ Wait for lease release outside admission locks. Return channel/state pairs for t
 (defun world-server--check-host-opening (host)
   "Refuse unavailable retained owners instead of constructing competitors."
   (let ((health (world-host-health host)))
-    (when (member health '(:closing :failed :retired :paused :recovering))
+    (when (member health '(:closing :failed :retired :recovering))
       (error 'world-error :operation (case health
-                                       (:paused
-                                        ':checkpointing)
                                        (:recovering
                                         ':recovering)
                                        (otherwise
@@ -1543,7 +1438,6 @@ Wait for lease release outside admission locks. Return channel/state pairs for t
                                     (and (eq (world-host-state host) ':ready)
                                          (eq (application-channel-endpoint application) session)
                                          (not (world-server-stopping-p server))
-                                         (not (world-server-checkpointing-p server))
                                          (channel-endpoint-admits-attachment-p session)))))))))
 
 (-> world-server--host-for (world-server list) (values world-host boolean &optional list))
@@ -1608,12 +1502,6 @@ channels whose conversation could not be loaded."
      (t
       (error 'world-error :message "An open names a channel or a directory."
              :operation            ':open)))))
-
-(-> world-server-take-generation-warning (world-server) boolean)
-(defun world-server-take-generation-warning (server)
-  "Return true the first time a channel of SERVER asks to present the checkpoint health warning."
-  (with-lock-held ((world-server-lock server))
-    (not (shiftf (world-server--generation-warning-taken-p server) t))))
 
 (-> world-server--latest-candidates (world-server string) list)
 (defun world-server--latest-candidates (server workspace)
@@ -2017,12 +1905,10 @@ forgotten again when no thread could start."
 
 (-> world-server--serve-host
            (world-server world-host &key (:initial-command (option string))
-                                         (:adaptation-offer-p boolean)
-                                         (:resume-p boolean)
-                                         (:notice (or null string list)))
+                                         (:adaptation-offer-p boolean))
            null)
-(defun world-server--serve-host (server host &key initial-command adaptation-offer-p resume-p notice)
-  "Start the channel owner thread for HOST. Use RESUME-P to resume after a checkpoint."
+(defun world-server--serve-host (server host &key initial-command adaptation-offer-p)
+  "Start the channel owner thread for HOST."
   (let ((application (world-host-application host))
         (channel     (world-host-channel host)))
     (setf (client-hub-change-function (application-client-hub application))
@@ -2033,9 +1919,7 @@ forgotten again when no thread could start."
          (lambda ()
            (world-server--host server host
                                :initial-command    initial-command
-                               :adaptation-offer-p adaptation-offer-p
-                               :resume-p           resume-p
-                                :notice            notice))
+                               :adaptation-offer-p adaptation-offer-p))
          :name (format nil "Autolith channel ~A"
                        (conversation-identifier-display (world-host-channel host)))))
   nil)
@@ -2056,16 +1940,13 @@ itself so that threads those threads start inherit it too."
 
 (-> world-server--host
     (world-server world-host &key (:initial-command (option string))
-                                  (:adaptation-offer-p boolean)
-                                  (:resume-p boolean)
-                                  (:notice (or null string list)))
+                                  (:adaptation-offer-p boolean))
   null)
-(defun world-server--host (server host &key initial-command adaptation-offer-p resume-p notice)
+(defun world-server--host (server host &key initial-command adaptation-offer-p)
   "Serve HOST's application on this thread until its session ends.
 
-Report the launcher exit status to attached clients. An update or rollback
-stops the shared server. A fatal error ends only this channel. A checkpoint
-pauses HOST so it can resume on another thread with RESUME-P and NOTICE."
+Report the launcher exit status to attached clients. An update stops the
+shared server. A fatal error ends only this channel."
   (let* ((application            (world-host-application host))
          (configuration          (application-configuration application))
          (bordeaux-threads:*default-special-bindings*
@@ -2088,15 +1969,7 @@ pauses HOST so it can resume on another thread with RESUME-P and NOTICE."
                  (or
                   (application-serve application :initial-command
                                      initial-command :adaptation-offer-p
-                                     adaptation-offer-p :resume-p
-                                     resume-p :notice notice
-                                     :quiescer
-                                     (lambda (function)
-                                       (declare (ignore function))
-                                       (error 'checkpoint-error :message
-                                              "A hosted channel checkpoints through its world server."
-                                              :stage ':validation :pathname
-                                              nil))
+                                     adaptation-offer-p
                                      :ready-function
                                      (lambda (served)
                                        (declare (ignore served))
@@ -2107,15 +1980,9 @@ pauses HOST so it can resume on another thread with RESUME-P and NOTICE."
           (world-server--note-launcher-exit server host condition))
          (serious-condition (condition)
                 (world-server--note-failure server host condition)))
-      (if (eq (world-host-exit-reason host) ':checkpoint)
-          (with-lock-held ((world-server-lock server))
-            (setf (world-host-paused-p host) t
-                  (world-host-state host) ':paused)
-            (sb-thread:condition-broadcast
-             (world-server-condition-variable server)))
-          (handler-case (world-server--release-host server host)
-            (serious-condition (condition)
-              (world-server--note-failure server host condition))))))
+      (handler-case (world-server--release-host server host)
+        (serious-condition (condition)
+          (world-server--note-failure server host condition)))))
   nil)
 
 (-> world-server--note-ready (world-server world-host) null)
@@ -2155,7 +2022,7 @@ pauses HOST so it can resume on another thread with RESUME-P and NOTICE."
 
 (-> world-server--note-launcher-exit (world-server world-host condition) null)
 (defun world-server--note-launcher-exit (server host condition)
-  "End HOST for launcher exit CONDITION, stopping SERVER for an update or rollback."
+  "End HOST for launcher exit CONDITION, stopping SERVER for an update."
   (with-lock-held ((world-server-lock server))
     (setf (world-host-exit-reason host) ':launcher-exit)
     (unless (typep condition 'fatal-control-path-error)
@@ -2250,70 +2117,7 @@ pauses HOST so it can resume on another thread with RESUME-P and NOTICE."
   nil)
 
 
-;;;; -- Checkpoints --
-
-;;; A fork checkpoint needs the forking thread to be the only live thread.
-;;; The server's main thread takes it. First it holds every channel's new
-;;; turns and waits, however long that takes, until no turn runs and no job
-;;; is live: work already under way finishes, with any jobs it starts and
-;;; waits for. Then every channel's session ends, its clients told to
-;;; reconnect, its thread joined, its tool runtimes and job pools closed, and
-;;; the endpoints, the management REPL and Slynk stop around the fork. Every
-;;; channel is then served again on a new thread and the held turns start.
-;;; A channel asks for a checkpoint and lets its turn end, since its own
-;;; thread is among those that must end.
-
-(defparameter *world-server-checkpoint-poll-seconds* 0.05
-  "How often a waiting checkpoint looks again for work under way.")
-
-(-> world-server--check-checkpoint-credentials (world-server) null)
-(defun world-server--check-checkpoint-credentials (server)
-  "Refuse to save SERVER while any hosted tool registry holds literal client credentials."
-  (when (some (lambda (host)
-                (acp-mcp-literal-credentials-p
-                 (application-tool-registry (world-host-application host))))
-              (world-server--hosts server))
-    (world-mux-reject ':busy "Close channels with client-supplied MCP credentials before checkpointing."))
-  nil)
-
-(-> world-server-checkpoint (application t) string)
-(defun world-server-checkpoint (application backend)
-  "Schedule a checkpoint of the world server hosting APPLICATION with BACKEND, and say so.
-
-The checkpoint runs on the server's main thread once this channel's turn has
-ended, pausing every channel; the outcome is presented in each channel when
-it is served again. Where the host cannot fork, the server saves its exact
-heap and restarts from it instead."
-  (multiple-value-bind (message publish)
-      (world-server--prepare-checkpoint application backend)
-    (funcall publish)
-    message))
-
-(-> world-server--prepare-checkpoint (application t) (values string function))
-(defun world-server--prepare-checkpoint (application backend)
-  "Validate the checkpoint and return the message and a publisher to call once."
-  (let ((server       (application-world-server application))
-        (reconnect-id (make-identifier))
-        (restart-p    (platform-supports-p *platform* ':restartable-image-saver)))
-    (unless (typep server 'world-server)
-      (error 'checkpoint-error
-             :message  "This session is not hosted by a world server."
-             :stage    ':validation
-             :pathname nil))
-    (world-server--check-checkpoint-credentials server)
-    (values (if restart-p
-                "checkpoint scheduled: every channel will be paused while a checkpoint is saving, then resumed after the world server restarts from it"
-                "checkpoint scheduled: every channel will be paused while a checkpoint is saving, then resumed")
-            (lambda ()
-              (world-server--enqueue server
-                                     (lambda ()
-                                       (funcall (if restart-p
-                                                    #'world-server--restart-job
-                                                    #'world-server--checkpoint-job)
-                                                server
-                                                :application  application
-                                                :backend      backend
-                                                :reconnect-id reconnect-id)))))))
+;;;; -- Main Thread Jobs --
 
 (-> world-server--enqueue (world-server function) null)
 (defun world-server--enqueue (server job)
@@ -2329,157 +2133,8 @@ heap and restarts from it instead."
   (sb-thread:condition-broadcast (world-server-condition-variable server))
   nil)
 
-(-> world-server-call-quiesced (world-server application function) t)
-(defun world-server-call-quiesced (server application function)
-  "Run FUNCTION on SERVER's main thread with APPLICATION's checkpoint quiescer bound, and return its values.
 
-FUNCTION may call the quiescer with a thunk, which then runs with every
-channel paused and the process services stopped, as a checkpoint backend
-does; the channels are served again once FUNCTION returns. The caller must
-not be a channel's thread, which could not end for the pause."
-  (let ((lock    (world-server-lock server))
-        (done-p  nil)
-        (results nil)
-        (failure nil))
-    (world-server--enqueue
-     server
-     (lambda ()
-       (handler-case
-           (setf results
-                 (multiple-value-list
-                  (world-server--call-with-quiescer server
-                                                    :application  application
-                                                    :function     function
-                                                    :reconnect-id (make-identifier))))
-         (serious-condition (condition)
-           (setf failure condition)))
-       (with-lock-held (lock)
-         (setf done-p t)
-         (sb-thread:condition-broadcast (world-server-condition-variable server)))))
-    (with-lock-held (lock)
-      (loop until done-p
-            do (condition-wait (world-server-condition-variable server) lock)))
-    (if failure
-        (error failure)
-        (values-list results))))
-
-(-> world-server--checkpoint-job
-    (world-server &key (:application application) (:backend t) (:reconnect-id string))
-    null)
-(defun world-server--checkpoint-job (server &key application backend reconnect-id)
-  "Take the checkpoint APPLICATION asked for with BACKEND, pausing every channel for the fork."
-  (let ((outcome nil))
-    (flet ((notice (served)
-             "Return what channel SERVED is told about the outcome."
-             (cond
-               ((typep outcome 'condition)
-                (terminal-failure-line
-                 (format nil "~:[world server checkpoint~;checkpoint~] failed: ~A"
-                         (eq served application)
-                         (bounded-string (princ-to-string outcome) :limit 400))))
-               ((eq served application)
-                (terminal-notice-line
-                 (format nil "checkpoint ~A is publishing in process ~D"
-                         (generation-identifier outcome)
-                         (generation-coordinator-pid outcome))))
-               (t
-                (terminal-notice-line
-                 (format nil "world server saved checkpoint ~A"
-                         (generation-identifier outcome)))))))
-      (world-server--call-with-quiescer
-       server
-       :application     application
-       :function        (lambda ()
-                          (handler-case
-                              (setf outcome (checkpoint-create backend))
-                            (serious-condition (condition)
-                              (setf outcome condition))))
-       :reconnect-id    reconnect-id
-       :notice-function #'notice
-       :cancel-function (lambda ()
-                          (setf outcome (world-server--cancelled-condition))))))
-  nil)
-
-(-> world-server--cancelled-condition () checkpoint-error)
-(defun world-server--cancelled-condition ()
-  "Return the condition a checkpoint cancelled while it waited ends with."
-  (make-condition 'checkpoint-error
-                  :message  "cancelled while it waited for the work under way"
-                  :stage    ':validation
-                  :pathname nil))
-
-(-> world-server--call-with-quiescer
-    (world-server &key (:application application) (:function function) (:reconnect-id string)
-                       (:notice-function (option function)) (:cancel-function (option function)))
-    t)
-(defun world-server--call-with-quiescer
-       (server
-        &key application function reconnect-id notice-function cancel-function)
-  "Call FUNCTION with the checkpoint quiescer bound, then serve every paused channel again.
-
-The quiescer pauses the channels, telling their clients to reconnect under
-RECONNECT-ID, and stops the process services around its thunk. The process
-saves its heap with APPLICATION as the active application, so a rollback
-into the checkpoint resumes that channel. NOTICE-FUNCTION, given an
-application, returns what its channel is told once served again. A
-checkpoint cancelled while it waits for the work under way calls
-CANCEL-FUNCTION instead of FUNCTION."
-  (unwind-protect
-      (if (not (world-server--drain server))
-          (when cancel-function (funcall cancel-function))
-          (progn
-           (setf *active-application* application)
-           (let ((*checkpoint-thread-quiescer*
-                  (lambda (thunk)
-                       ;; Drain has sealed admission and settled admitted opens.
-                       (world-server--check-checkpoint-credentials server)
-                      (world-server--call-with-services-stopped
-                       server :reconnect-id reconnect-id
-                              :pause        (lambda ()
-                                              (world-server--pause-channels server application)
-                                              (mcp-manager-pool-drain (world-server-mcp-pool server)))
-                              :thunk        thunk))))
-             (funcall function))))
-    (setf *active-application* nil)
-    (unless (world-server-stopping-p server)
-      (world-server--resume-channels server application :notice-function notice-function)
-      (unless (world-server-runtime server)
-        (handler-case (world-server--runtime-start server)
-          (serious-condition (condition)
-            (world-server-stop server :reason "The world listener could not resume.")
-            (error condition)))))))
-
-(-> world-server--drain (world-server) boolean)
-(defun world-server--drain (server)
-  "Hold new turns, then admit a checkpoint after construction and open responses finish; cancellation returns NIL."
-  (with-lock-held ((world-server-lock server))
-    (setf (world-server-holding-p server) t
-          (world-server-checkpoint-cancel-p server) nil))
-  (loop
-    (when (or (world-server-checkpoint-cancel-p server) (world-server-stopping-p server))
-      (return nil))
-    (let ((hosts (world-server--hosts server)))
-      (unless (some #'world-server--host-busy-p hosts)
-        (when (with-lock-held ((world-server-open-lock server))
-                (with-lock-held ((world-server-lock server))
-                  (when (and (equal hosts (world-server-hosts server))
-                             (zerop (world-server-open-count server))
-                             (notany #'world-server--startup-active-p (world-server-startups server))
-                             (not (world-server-checkpoint-cancel-p server))
-                             (not (world-server-stopping-p server)))
-                    (setf (world-server-checkpointing-p server) t))))
-          (return t))))
-    (sleep *world-server-checkpoint-poll-seconds*)))
-
-(-> world-server-cancel-checkpoint (world-server) boolean)
-(defun world-server-cancel-checkpoint (server)
-  "Cancel SERVER's checkpoint while it waits for the work under way, and return whether one was waiting.
-
-Once the checkpoint pauses the channels to save, it can no longer be cancelled."
-  (with-lock-held ((world-server-lock server))
-    (and (world-server-holding-p server)
-         (not (world-server-checkpointing-p server))
-         (setf (world-server-checkpoint-cancel-p server) t))))
+;;;; -- Busy Hosts --
 
 (-> world-server--host-busy-p (world-host) boolean)
 (defun world-server--host-busy-p (host)
@@ -2501,125 +2156,3 @@ Once the checkpoint pauses the channels to save, it can no longer be cancelled."
            t)
           (t
            nil))))
-
-(-> application-world-held-p (application) boolean)
-(defun application-world-held-p (application)
-  "Return true while APPLICATION's world server holds new turns for a checkpoint.
-
-The input controller asks under its own lock, so the flag is read without the
-server's lock; a turn that slips past a stale read is one the checkpoint then
-waits for."
-  (let ((server (application-world-server application)))
-    (and (typep server 'world-server)
-         (world-server-holding-p server)
-         t)))
-
-(-> world-server--pause-channels (world-server application) null)
-(defun world-server--pause-channels (server application)
-  "End channel owner threads and quiesce channel tools for a checkpoint."
-  (let* ((hosts   (world-server--hosts server))
-         (pausing (remove-if-not (lambda (host)
-                                   (and (application-input-controller (world-host-application host))
-                                        (null (world-host-exit-reason host))))
-                                 hosts)))
-    (dolist (host pausing)
-      (application-input-controller--request-exit (application-input-controller (world-host-application host))
-                                                  ':checkpoint))
-    (dolist (host pausing)
-      (when-let ((thread (world-host-thread host)))
-        (join-thread thread)))
-    (dolist (host pausing)
-      (when (and (world-host-paused-p host) (not (eq (world-host-application host) application)))
-        (world-server--quiesce-host-tools host))))
-  nil)
-
-(-> world-server--quiesce-host-tools (world-host) null)
-(defun world-server--quiesce-host-tools (host)
-  "Close HOST's tool runtimes for a checkpoint and keep them on HOST to restart."
-  (multiple-value-bind (quiesced failure)
-      (tool-registry-quiesce-runtime-state
-       (application-tool-registry (world-host-application host)))
-    (setf (world-host-quiesced-tools host) quiesced)
-    (when failure
-      (error 'checkpoint-error
-             :message  (format nil "Channel ~A could not stop its tools: ~A"
-                               (conversation-identifier-display (world-host-channel host))
-                               (bounded-string (princ-to-string failure) :limit 400))
-             :stage    ':fork
-             :pathname nil)))
-  nil)
-
-(-> world-server--call-with-services-stopped
-    (world-server &key (:reconnect-id string) (:pause function) (:thunk function)) t)
-(defun world-server--call-with-services-stopped (server &key reconnect-id pause thunk)
-  "Announce the transition, pause the channels, and quiesce the remaining process services."
-  (setf (world-server-transition-id server) reconnect-id)
-  (world-server--runtime-stop server :reconnect-id reconnect-id :function pause)
-  (management-repl-call-quiesced server (lambda () (slynk-call-quiesced thunk))))
-
-(-> world-server--resume-channels
-    (world-server application &key (:notice-function (option function)))
-    null)
-(defun world-server--resume-channels (server application &key notice-function)
-  "Resume the paused channels of SERVER and clear the checkpoint admission flags.
-
-Record resume failures on the affected hosts and continue with the other channels."
-  (unwind-protect
-       (dolist (host (world-server--hosts server))
-         (handler-case
-             (world-server--resume-host server host :application    application
-                                                   :notice-function notice-function)
-           (serious-condition (condition)
-             (with-lock-held ((world-server-lock server))
-               (let* ((thread   (world-host-thread host))
-                      (paused-p (not (and thread (thread-alive-p thread)))))
-                 (setf (world-host-ready-p host) nil
-                       (world-host-paused-p host) paused-p
-                       (world-host-state host) (if paused-p ':paused ':closing))))
-             ;; The condition is recorded before diagnostics are written.
-             (handler-case (world-server--note-failure server host condition)
-               (error () nil)))))
-    (with-lock-held ((world-server-lock server))
-      (setf (world-server-checkpointing-p server) nil
-            (world-server-holding-p server) nil)
-      (sb-thread:condition-broadcast (world-server-condition-variable server)))
-    (dolist (host (world-server--hosts server))
-      (when-let ((controller
-                  (application-input-controller (world-host-application host))))
-        (with-lock-held ((application-input-controller-lock controller))
-          (sb-thread:condition-broadcast
-           (application-input-controller-condition-variable controller))))))
-  nil)
-
-(-> world-server--resume-host
-    (world-server world-host &key (:application application) (:notice-function (option function)))
-    null)
-(defun world-server--resume-host (server host &key application notice-function)
-  "Restart quiesced tools and resume HOST if paused.
-
-Report tool restart failures to the channel. Present the notice directly to
-APPLICATION if the channel did not pause."
-  (let ((served (world-host-application host))
-        (tools  (shiftf (world-host-quiesced-tools host) nil)))
-    (when tools
-      (handler-case
-          (tool-registry-resume-runtime-state (application-tool-registry served) :tools tools)
-        (serious-condition (condition)
-          (application-present
-           served
-           (terminal-failure-line
-            (format nil "some tools did not restart after the checkpoint: ~A"
-                    (bounded-string (princ-to-string condition) :limit 400)))))))
-    (cond
-      ((world-host-paused-p host)
-       (with-lock-held ((world-server-lock server))
-         (setf (world-host-paused-p host) nil
-               (world-host-ready-p host) nil
-               (world-host-exit-reason host) nil
-               (world-host-state host) ':starting))
-       (world-server--serve-host server host :resume-p t
-                                            :notice    (and notice-function
-                                                            (funcall notice-function served))))
-      ((and notice-function (eq served application))
-       (application-present served (funcall notice-function served)))))
-  nil)

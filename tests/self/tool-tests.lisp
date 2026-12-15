@@ -1364,9 +1364,7 @@
                                    :target  (definition-key
                                              '(defun test-self-target () 0))
                                    :package "AUTOLITH"
-                                   :source  current-source)))
-                     (generation-script
-                       (merge-pathnames "legacy-generation.lisp" source-root)))
+                                   :source  current-source))))
                 (image-commit-write-script
                  script-pathname
                  :identifier identifier
@@ -1414,14 +1412,6 @@
                            (definition-key '(defun test-self-target () 0)))
                           current-source)
                  "rollback resolves the newest historical definition source")
-                (image-commit-write-generation-script
-                 generation-script
-                 :generation-identifier "legacy-generation"
-                 :commit                (image-commit-current configuration))
-                (setf (symbol-function 'test-self-target) previous-function)
-                (load generation-script)
-                (test-assert (= (test-self-target) 10)
-                             "retained generations preserve mixed-entry replay order")
                 (self-install-definition
                  configuration
                  "(defun test-self-target () \"Return a discarded value.\" 12)")

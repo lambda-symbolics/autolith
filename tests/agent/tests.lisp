@@ -267,10 +267,10 @@
            (when fail-p
              (error "requested test failure"))
            (cond
-             ((equal fatal "rollback")
-              (error 'rollback-requested
-                     :message       "requested rollback test"
-                     :generation-id "test-generation"))
+             ((equal fatal "update")
+              (error 'update-requested
+                     :message "requested update test"
+                     :tag     "v9.9.9"))
              ((equal fatal "corruption")
               (error
                'active-image-corruption
@@ -2568,7 +2568,7 @@ REASONING-CONTEXT is the retention mode its response metadata reports."
 (-> test-agent-parallel-fatal-propagation () null)
 (defun test-agent-parallel-fatal-propagation ()
   "Test propagated tool conditions persist unknown outcomes before propagation."
-  (dolist (case '(("rollback" rollback-requested)
+  (dolist (case '(("update" update-requested)
                   ("corruption" active-image-corruption)
                   ("job-aborted" job-aborted)))
     (destructuring-bind (fatal expected-type) case
@@ -2616,7 +2616,7 @@ REASONING-CONTEXT is the retention mode its response metadata reports."
                           (progn
                             (agent-run-user-turn agent "run fatal calls")
                             nil)
-                        (rollback-requested (failure)
+                        (update-requested (failure)
                           failure)
                         (active-image-corruption (failure)
                           failure)

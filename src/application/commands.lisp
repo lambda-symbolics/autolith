@@ -1093,19 +1093,6 @@ NIL and :STATUS show the goal. :UPDATE takes one string objective; :PAUSE,
        (application-mission-command application ':run))))
   nil)
 
-(-> application--generation-items (application) list)
-(defun application--generation-items (application)
-  "Return picker items for retained generations, newest first."
-  (loop for generation in (generation-list
-                           (application-configuration application))
-        collect (list :name     (generation-identifier generation)
-                      :argument nil
-                      :description
-                      (format nil "~A~:[, incompatible~;~]"
-                              (application--calendar-description
-                               (generation-created-at generation))
-                              (generation-compatible-p generation)))))
-
 (-> application--picker-choice (string list) list)
 (defun application--picker-choice (id item)
   "Return the public choice for ITEM, identified by ID."
@@ -1566,7 +1553,6 @@ selected."
        (not (application-input-controller-stopping-p controller))
        (not (application-input-controller-failure controller))
        (not (application-input-controller-queued-work-paused-p controller))
-       (not (application-world-held-p application))
        (not (application-job-completions-awaited-p application))
        (application-clients-attached-p application)))
 
@@ -1670,24 +1656,6 @@ selected."
     (application-present
      application
      (format nil "Working directory~A ~A" (if location " is now" ":") (namestring directory))))
-  nil)
-
-
-;;;; -- Checkpoint Command --
-(-> application-checkpoint (application &key (:allow-dirty-p boolean)) null)
-(defun application-checkpoint (application &key allow-dirty-p)
-  "Begin a retained generation for APPLICATION.
-
-ALLOW-DIRTY-P permits uncommitted source changes and marks the generation dirty."
-  (application-set-activity application "checking source before checkpoint")
-  (unwind-protect
-       (let ((backend (checkpoint-backend-create
-                       (application-configuration application) (application-worker application)
-                       :tool-registry (application-tool-registry application)
-                       :allow-dirty-p allow-dirty-p)))
-         (application-present application
-                              (terminal-notice-line (world-server-checkpoint application backend))))
-    (application-set-activity application nil))
   nil)
 
 
@@ -2689,32 +2657,6 @@ show."
              (when failure
                (application--entry-fields (list (list "failure" ':failure failure))))))))
 
-(-> application-generations-entry (configuration) list)
-(defun application-generations-entry (configuration)
-  "Return retained generation compatibility and reconstruction metadata for the UI."
-  (let ((generations (generation-list configuration)))
-    (if (null generations)
-        (application-hint-line "no retained generations exist")
-        (loop for generation in generations
-              for compatible-p = (generation-compatible-p generation)
-              for history = (generation-mutation-history-commit generation)
-              for replay = (generation-reconstruction-pathname generation)
-              append
-              (append
-               (list (terminal-span ':brand "# ")
-                     (terminal-span ':code (generation-identifier generation))
-                     (terminal-span (if compatible-p ':success ':failure)
-                                    (format nil "  ~A~%"
-                                            (if compatible-p "compatible" "incompatible"))))
-               (application--entry-fields
-                (list (list "source" ':code (format nil "~A~:[~; (dirty)~]"
-                                                     (generation-git-commit generation)
-                                                     (generation-dirty-p generation)))
-                      (list "image" ':code (or (generation-image-commit-identifier generation) "base"))
-                      (list "history" (if history ':code ':notice) (or history "unavailable"))
-                      (list "replay" (if replay ':code ':notice)
-                            (if replay (namestring replay) "unavailable for legacy generation")))))))))
-
 (define-application-command application--builtin-mcp-command
     (:name              "mcp"
      :help-topic        :workspace
@@ -2750,77 +2692,6 @@ show."
       (application-present
        application
        (application-mcp-status-entry (and manager (mcp-manager-status-records manager))))))
-  ':continue)
-
-(define-application-command application--builtin-checkpoint-command
-    (:name              "checkpoint"
-     :help-topic        :runtime
-     :help-order        3
-     :argument          "[:allow-dirty t]"
-     :description       "save a retained live generation"
-     :tip               "saves the current live state as a retained generation; (checkpoint :allow-dirty t) accepts uncommitted source changes and marks the generation dirty."
-     :busy-behavior     :apply
-     :terminal-behavior :shared)
-    (application &key allow-dirty)
-  (application-checkpoint application :allow-dirty-p (not (null allow-dirty)))
-  ':continue)
-
-(define-application-command application--builtin-checkpoint-cancel-command
-    (:name              "checkpoint-cancel"
-     :help-topic        :runtime
-     :help-order        4
-     :argument          nil
-     :description       "cancel a checkpoint that waits for running work"
-     :tip               "a checkpoint holds every channel's new turns until running work finishes; this lets them go on without it."
-     :busy-behavior     :execute
-     :terminal-behavior :shared)
-    (application)
-  (let ((server (application-world-server application)))
-    (application-present
-     application
-     (terminal-notice-line
-      (if (and server (world-server-cancel-checkpoint server))
-          "checkpoint cancelled; every channel goes on"
-          "no checkpoint is waiting"))))
-  ':continue)
-
-(define-application-command application--builtin-generations-command
-    (:name              "generations"
-     :help-topic        :runtime
-     :help-order        5
-     :argument          nil
-     :description       "list retained generations"
-     :tip               "shows live generations available for recovery."
-     :busy-behavior     :inspect
-     :terminal-behavior :shared)
-    (application)
-  (application-present
-   application
-   (application-generations-entry (application-configuration application)))
-  ':continue)
-
-(define-application-command application--builtin-rollback-command
-    (:name              "rollback"
-     :help-topic        :runtime
-     :help-order        6
-     :argument          "[ID]"
-     :description       "pick a generation for recovery"
-     :tip               "selects a retained generation for the next recovery start."
-     :busy-behavior     :apply
-     :terminal-behavior :exclusive-without-arguments)
-    (application &optional (identifier nil identifier-supplied-p))
-  (when-let ((identifier
-               (if identifier-supplied-p
-                   identifier
-                   (and *application-command-interactive-p*
-                        (application--pick-identifier
-                         application
-                         :title        "select a generation for recovery"
-                         :items        (application--generation-items application)
-                         :usage        "Usage: (rollback \"ID\")"
-                         :empty-notice "No retained generations exist.")))))
-    (generation-request-rollback
-     (application-configuration application) identifier))
   ':continue)
 
 (define-application-command application--builtin-info-command

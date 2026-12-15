@@ -1054,40 +1054,6 @@ the version the client says it is, when it says one."
                          "Lisp deletes nothing without confirmation and does not enter message delivery")))))))
   nil)
 
-(-> test-world-server-checkpoint-cancel () null)
-(defun test-world-server-checkpoint-cancel ()
-  "Test a checkpoint waiting for running work can be cancelled, and the channels go on without it."
-  (world-server-tests--call
-   (lambda (server configuration root)
-     (declare (ignore configuration))
-     (let* ((identifier  (getf (world-server-open server (list :directory (world-tests--workspace root "c")))
-                               :channel-id))
-            (application (world-host-application (world-server--find-host server identifier)))
-            (controller  (application-input-controller application))
-            (ran-p       nil)
-            (thread      nil))
-       (test-assert (not (world-server-cancel-checkpoint server))
-                    "with no checkpoint waiting there is nothing to cancel")
-       (application-input-controller-begin-external-work controller)
-       (unwind-protect
-            (progn
-              (setf thread (make-thread
-                            (lambda ()
-                              (world-server-call-quiesced server application
-                                                          (lambda () (setf ran-p t))))
-                            :name "Autolith world server test cancelled checkpoint"))
-              (test-assert (task-tests--wait-until (lambda () (application-world-held-p application)) 10)
-                           "the checkpoint holds the channel while its work runs")
-              (test-assert (world-server-cancel-checkpoint server)
-                           "a waiting checkpoint can be cancelled")
-              (sb-thread:join-thread thread :default nil :timeout 30)
-              (test-assert (and (not ran-p)
-                                (not (application-world-held-p application))
-                                (not (world-server-checkpointing-p server)))
-                           "the cancelled checkpoint never saves, and the channel goes on"))
-         (application-input-controller-finish-external-work controller)))))
-  nil)
-
 (-> test-world-server-hosting () null)
 (defun test-world-server-hosting ()
   "Exercise hosted startup and reopening."
@@ -1311,7 +1277,7 @@ the version the client says it is, when it says one."
 
 (-> test-world-server-startup-reservations () null)
 (defun test-world-server-startup-reservations ()
-  "Exercise shared construction, unrelated admission, status and checkpoint cancellation."
+  "Exercise shared construction, unrelated admission and status."
   (world-server-tests--call
    (lambda (server configuration root)
      (let* ((workspace-a  (world-tests--workspace root "reservation-a"))
@@ -1328,8 +1294,7 @@ the version the client says it is, when it says one."
             (b-ready      (sb-thread:make-semaphore))
             (threads      nil)
             (results      (make-array 3 :initial-element nil))
-            (builds 0) (leases 0) (loads 0)
-            (checkpoint nil) (checkpoint-ran-p nil))
+            (builds 0) (leases 0) (loads 0))
        (test-call-with-function-replacements
         (list
          (list 'application--build
@@ -1387,24 +1352,8 @@ the version the client says it is, when it says one."
                                                    :key #'world-startup-phase)))
                                   "The two pending opens share one construction."))
                    (test-assert (stringp (getf (world-server-status server) :server-id))
-                                "The world reports its identity while construction is blocked.")
-                   (setf checkpoint
-                         (make-thread
-                          (lambda ()
-                            (world-server--call-with-quiescer
-                             server :application (world-host-application (world-server--find-host server identifier-b))
-                             :reconnect-id       "reservation-test"
-                             :function           (lambda () (setf checkpoint-ran-p t))))
-                          :name "Autolith reservation test checkpoint"))
-                   (test-assert (and (task-tests--wait-until (lambda () (world-server-holding-p server)) 10)
-                                     (not (world-server-checkpointing-p server))
-                                     (world-server-cancel-checkpoint server))
-                                "checkpoint admission waits for construction while status and cancellation remain available")
-                   (join-thread checkpoint)
-                   (setf checkpoint nil)
-                   (test-assert (not checkpoint-ran-p) "cancellation prevents entry into the save boundary"))
+                                "The world reports its identity while construction is blocked."))
               (sb-thread:signal-semaphore release)
-              (when checkpoint (world-server-cancel-checkpoint server) (join-thread checkpoint))
               (dolist (thread threads) (join-thread thread)))
             (let* ((first      (aref results 0))
                    (second     (aref results 1))
@@ -1723,18 +1672,6 @@ the version the client says it is, when it says one."
                       "An explicit channel ID takes precedence over a workspace selector.")))))
   nil)
 
-(-> test-world-server-generation-warning-once () null)
-(defun test-world-server-generation-warning-once ()
-  "Test the checkpoint warning shows in the first channel a world server opens, not in each."
-  (world-server-tests--call
-   (lambda (server configuration root)
-     (declare (ignore configuration root))
-     (test-assert (and (world-server-take-generation-warning server)
-                       (not (world-server-take-generation-warning server))
-                       (not (world-server-take-generation-warning server)))
-                  "only the first channel takes the warning")))
-  nil)
-
 (-> test-world-server-open-passes-damage () null)
 (defun test-world-server-open-passes-damage ()
   "Test a workspace open passes over a channel whose conversation cannot be loaded, and names it."
@@ -1804,178 +1741,6 @@ the version the client says it is, when it says one."
                               (search (format nil "· output~%17~%⇒ 23~%⇒ 29") text))
                          "The script echoes all three submissions and prints the captured output before both values.")))))))
   nil)
-
-(-> test-world-server-checkpoint-quiescence () null)
-(defun test-world-server-checkpoint-quiescence ()
-  "Test that a checkpoint waits for work, pauses the hosts, and resumes them under the same leases."
-  (let ((baseline (sb-thread:list-all-threads)))
-    (world-server-tests--call
-     (lambda (server configuration root)
-       (declare (ignore configuration))
-       (let* ((open-a      (world-server-open server (list :directory (world-tests--workspace root "a"))))
-              (open-b      (world-server-open server (list :directory (world-tests--workspace root "b"))))
-              (host-a      (world-server--find-host server (getf open-a :channel-id)))
-              (host-b      (world-server--find-host server (getf open-b :channel-id)))
-              (application (world-host-application host-a))
-              (other       (world-host-application host-b))
-              (controller  (application-input-controller other))
-              (lease-a     (application-conversation-lease application))
-              (lease-b     (application-conversation-lease other))
-              (world-lease (world-server-lease server))
-              (owner       (current-thread))
-              (checkpoint  nil))
-         (test-assert (eql 42 (world-server-tests--run-job other))
-                      "A job completes in the second channel before the checkpoint.")
-         (application-input-controller-begin-external-work controller)
-         (unwind-protect
-              (setf checkpoint
-                    (make-thread
-                     (lambda ()
-                       (world-server-call-quiesced
-                        server application
-                        (lambda ()
-                          (funcall *checkpoint-thread-quiescer*
-                                   (lambda ()
-                                     (and (eq *active-application* application)
-                                          (null (world-server-runtime server))
-                                          (world-host-paused-p host-a)
-                                          (world-host-paused-p host-b)
-                                          (conversation-lease-held-p lease-a)
-                                          (conversation-lease-held-p lease-b)
-                                          (ls-flock:lease-held-p world-lease)
-                                          (null (set-difference (sb-thread:list-all-threads)
-                                                                (list* owner (current-thread) checkpoint baseline)))))))))
-                     :name "Autolith test checkpoint"))
-           (unwind-protect
-                (test-assert (and checkpoint
-                                  (task-tests--wait-until (lambda () (world-server-holding-p server)) 10)
-                                  (application-world-held-p application)
-                                  (world-host-live-p host-b)
-                                  (not (world-server-checkpointing-p server)))
-                             "New turns are held while work in the second channel finishes.")
-             (application-input-controller-finish-external-work controller)))
-         (test-assert (eq t (sb-thread:join-thread checkpoint :default ':timeout :timeout 30))
-                      "At the checkpoint both hosts are paused and all leases are held.")
-         (test-assert (task-tests--wait-until
-                       (lambda () (and (world-host-live-p host-a) (world-host-live-p host-b))) 30)
-                      "Both hosts are ready after the checkpoint.")
-         (test-assert (and (eq lease-a (application-conversation-lease application))
-                           (eq lease-b (application-conversation-lease other))
-                           (eq world-lease (world-server-lease server))
-                           (not (application-world-held-p application))
-                           (eql 42 (world-server-tests--run-job other)))
-                      "The resumed hosts use the same leases and can run work again.")
-         (let ((supports       (symbol-function 'platform-supports-p))
-               (publish        (symbol-function 'application-transcript-local))
-               (prepare        (symbol-function 'world-server--prepare-checkpoint))
-               (enqueue        (symbol-function 'world-mux--enqueue-output))
-               (runtime        (world-server-runtime server))
-               (ack-enqueued-p nil)
-               (ack-first-p    nil)
-               (notice-a       (sb-thread:make-semaphore))
-               (notice-b       (sb-thread:make-semaphore)))
-           (test-call-with-function-replacements
-            (list (list 'platform-supports-p
-                        (lambda (platform capability)
-                          (and (not (eq capability ':restartable-image-saver))
-                               (funcall supports platform capability))))
-                  (list 'application-transcript-local
-                        (lambda (served &rest arguments)
-                          (multiple-value-prog1 (apply publish served arguments)
-                            (let ((text (application-client-data-text (getf arguments :data))))
-                              (when (and (eq (getf arguments :kind) ':notice) (stringp text)
-                                         (search "synthetic fork failure" text))
-                                (cond ((eq served application)
-                                       (sb-thread:signal-semaphore notice-a))
-                                      ((eq served other)
-                                       (sb-thread:signal-semaphore notice-b))))))))
-                  (list 'world-mux--enqueue-output
-                        (lambda (connection items &key control-p)
-                          (let ((enqueued-p (funcall enqueue connection items :control-p control-p)))
-                            ;; On this idle connection the ACK is the only FIFO output after hello.
-                            (when (and enqueued-p (eq (world-mux-connection-server connection)
-                                                     (world-endpoint-mux runtime))
-                                       (world-mux-connection-physical-ready-p connection))
-                              (setf ack-enqueued-p t))
-                            enqueued-p)))
-                  (list 'world-server--prepare-checkpoint
-                        (lambda (served backend)
-                          (multiple-value-bind (message publish-job) (funcall prepare served backend)
-                            (values message (lambda ()
-                                              (setf ack-first-p ack-enqueued-p)
-                                              (funcall publish-job))))))
-                  (list 'checkpoint-backend-create
-                        (lambda (&rest arguments)
-                          (declare (ignore arguments))
-                          ':test-backend))
-                  (list 'checkpoint-create
-                        (lambda (backend)
-                          (declare (ignore backend))
-                          (funcall *checkpoint-thread-quiescer* (lambda () nil))
-                          (error 'checkpoint-error :message  "synthetic fork failure"
-                                                   :stage    ':fork
-                                                   :pathname nil))))
-            (lambda ()
-               (let ((locator (world-server-locator server)))
-                 (sb-ext:with-timeout 30
-                   (with-open-stream (stream (world-mux--socket-stream
-                                              (world-mux--connect-socket (getf locator :host) (getf locator :port))))
-                     (world-frame-write stream (list :hello :id 1
-                                                    :versions '(1) :capabilities nil))
-                     (let* ((hello   (getf (rest (world-frame-read stream)) :result))
-                            (scope   (getf hello :operation-scope))
-                            (counter (getf hello :operation-counter)))
-                       (check-type scope string)
-                       (check-type counter (integer 0))
-                       (world-frame-write stream (list :checkpoint :id 2 :channel-id (world-host-channel host-a)
-                                                      :operation-id (format nil "~A:~D" scope (1+ counter))))
-                       (let ((ack (world-frame-read stream)))
-                         (test-assert (and (eq (first ack) ':reply) (eql (getf (rest ack) :id) 2)
-                                           (stringp (getf (getf (rest ack) :result) :message)))
-                                      "The idle connection receives the checkpoint acknowledgment first."))
-                       (let ((goaway (world-frame-read stream)))
-                         (test-assert (and (eq (first goaway) ':goaway) (eq (getf (rest goaway) :reason) ':checkpoint))
-                                      "The checkpoint GOAWAY follows the acknowledgment."))))))
-              (unless (task-tests--wait-until
-                       (lambda ()
-                         (let ((current (world-server-runtime server)))
-                           (and current (not (eq current runtime))
-                                 (world-host-live-p host-a) (world-host-live-p host-b)
-                                 (plusp (sb-thread:semaphore-count notice-a))
-                                 (plusp (sb-thread:semaphore-count notice-b)))))
-                       30)
-                 (error "The world did not resume and publish both notices after the failed checkpoint."))
-              (test-assert ack-first-p "The ACK enters the output queue before the request publishes the job.")
-              (world-server-tests--call-with-mux
-               server
-               (lambda (connection)
-                 (dolist (host (list host-a host-b))
-                   (let* ((page     (sb-ext:with-timeout 30
-                                      (world-mux-call connection ':history :channel-id (world-host-channel host))))
-                          (failures (loop for record in (getf page :records)
-                                          for text = (application-client-data-text (getf record :data))
-                                          when (and (eq (getf record :kind) ':notice) (stringp text)
-                                                    (search "synthetic fork failure" text))
-                                            collect text)))
-                     (test-assert (and (= 1 (length failures))
-                                       (search "checkpoint failed:" (first failures))
-                                       (eq (eq host host-b)
-                                           (not (null (search "world server checkpoint failed:" (first failures))))))
-                                  "The resumed channel receives one failure notice for its role."))))))))))))
-  nil)
-
-(-> world-server-tests--run-job (application) t)
-(defun world-server-tests--run-job (application)
-  "Run one job in APPLICATION's tool job pool, wait for it and return its result."
-  (let* ((orchestrator (application-task-presentation-orchestrator application))
-         (job          (first (job-pool-submit-batch
-                               (task-orchestrator-execution-pool orchestrator)
-                               (list (list :name     "probe"
-                                           :function (lambda (job)
-                                                       (declare (ignore job))
-                                                       42)))))))
-    (job-await job)
-    (job-result job)))
 
 (-> test-world-server-close-unattached () null)
 (defun test-world-server-close-unattached ()
@@ -2305,113 +2070,12 @@ the version the client says it is, when it says one."
       (world-mux-close connection)))
   nil)
 
-(-> test-world-server-open-before-checkpoint () null)
-(defun test-world-server-open-before-checkpoint ()
-  "Test that clients can recover open receipts after a disconnect or a checkpoint."
+(-> test-world-server-open-receipt-after-disconnect () null)
+(defun test-world-server-open-receipt-after-disconnect ()
+  "Test that clients can recover open receipts after a disconnect."
   (world-server-tests--call
    (lambda (server configuration root)
      (declare (ignore configuration))
-     (world-server-tests--call-with-mux
-      server
-      (lambda (connection)
-        (let* ((id-a         (world-client-open connection :directory (world-tests--workspace root "a")))
-               (host-a       (world-server--find-host server id-a))
-               (workspace    (world-workspace-name (world-tests--workspace root "b")))
-               (starting     (sb-thread:make-semaphore))
-               (allow-start  (sb-thread:make-semaphore))
-               (settling     (sb-thread:make-semaphore))
-               (allow-settle (sb-thread:make-semaphore))
-               (start        (symbol-function 'world-server--start-host))
-               (settle       (symbol-function 'world-operation-ledger-settle))
-               (opened       nil)
-               (settled-p    nil)
-               (checkpoint   nil))
-          (test-call-with-function-replacements
-           (list (list 'world-server--start-host
-                       (lambda (candidate &rest arguments)
-                         (when (and (eq candidate server) (equal (getf arguments :directory) workspace))
-                           (sb-thread:signal-semaphore starting)
-                           (sb-thread:wait-on-semaphore allow-start))
-                         (apply start candidate arguments)))
-                 (list 'world-operation-ledger-settle
-                       (lambda (ledger handle &rest outcome)
-                         (let ((result (getf outcome :result)))
-                           (if (and (eq ledger (world-server-operation-ledger server))
-                                    (listp result) (getf result :started-p)
-                                    (getf result :channel-id) (getf result :incarnation))
-                               (progn
-                                 (setf opened result)
-                                 (sb-thread:signal-semaphore settling)
-                                 (sb-thread:wait-on-semaphore allow-settle)
-                                 (setf settled-p (apply settle ledger handle outcome)))
-                               (apply settle ledger handle outcome))))))
-           (lambda ()
-             (unwind-protect
-                  (let ((ticket (world-mux-begin-call connection ':open :fields (list :directory workspace))))
-                    (unless (sb-thread:wait-on-semaphore starting :timeout 30)
-                      (error "The admitted open did not reach host startup."))
-                    (setf checkpoint
-                          (make-thread
-                           (lambda ()
-                             (handler-case
-                                 (world-server-call-quiesced
-                                  server (world-host-application host-a)
-                                  (lambda ()
-                                    (funcall *checkpoint-thread-quiescer*
-                                             (lambda ()
-                                               (let ((host-b (world-server--find-host server (getf opened :channel-id))))
-                                                 (and settled-p host-b (world-host-paused-p host-a)
-                                                      (world-host-paused-p host-b)
-                                                      (equal (world-host-incarnation host-b)
-                                                             (getf opened :incarnation))))))))
-                               (serious-condition (condition) condition)))
-                           :name "Autolith test checkpoint"))
-                    (unless (task-tests--wait-until
-                             (lambda ()
-                               (with-lock-held ((world-server-lock server))
-                                 (world-server-holding-p server)))
-                             30)
-                      (error "The checkpoint did not begin draining the world."))
-                    (test-assert (and (thread-alive-p checkpoint)
-                                      (not (world-server-checkpointing-p server)))
-                                 "The checkpoint waits for the admitted host to start.")
-                    (sb-thread:signal-semaphore allow-start)
-                    (unless (sb-thread:wait-on-semaphore settling :timeout 30)
-                      (error "The open did not reach settlement after host startup."))
-                    (unless (task-tests--wait-until
-                             (lambda ()
-                               (with-lock-held ((world-mux-connection-lock connection))
-                                 (world-mux-connection-recovering-p connection)))
-                             30)
-                      (error "The client did not receive checkpoint GOAWAY before settlement."))
-                    (sb-thread:signal-semaphore allow-settle)
-                    (let ((paused (sb-thread:join-thread checkpoint :default ':unfinished :timeout 30)))
-                      (test-assert (eq paused t)
-                                   (format nil "The open settled and both hosts paused before saving: ~S." paused)))
-                    (let ((operation-id (world-mux-ticket-operation-id ticket)))
-                      (sb-ext:with-timeout 30
-                        (test-assert
-                         (handler-case (progn (world-mux-await-call connection ticket) nil)
-                           (world-mux-interrupted (condition)
-                             (and (non-empty-string-p (world-mux-interrupted-reconnect-id condition))
-                                  (equal operation-id (world-mux-interrupted-operation-id condition)))))
-                         "Checkpoint GOAWAY interrupted the original open reply.")
-                        (let* ((receipt (world-mux-call connection ':operation-status
-                                                       :fields (list :operation-id operation-id)))
-                               (result  (getf (getf receipt :outcome) :result)))
-                          (test-assert (and (eq (getf receipt :status) ':settled) (equal result opened))
-                                       "The original open receipt returns the channel, incarnation and creation flag."))))
-                    (test-assert
-                     (task-tests--wait-until
-                      (lambda ()
-                        (let ((host-b (world-server--find-host server (getf opened :channel-id))))
-                          (and host-b (world-host-live-p host-a) (world-host-live-p host-b))))
-                      30)
-                     "Both hosts serve again after the checkpoint."))
-               (sb-thread:signal-semaphore allow-start)
-               (sb-thread:signal-semaphore allow-settle)
-               (when checkpoint
-                 (sb-thread:join-thread checkpoint :default nil :timeout 30))))))))
      (world-server-tests--resume-open server (world-workspace-name (world-tests--workspace root "resume")))))
   nil)
 
@@ -2796,7 +2460,7 @@ the version the client says it is, when it says one."
 
 (-> test-application-conversation-maintenance () null)
 (defun test-application-conversation-maintenance ()
-  "Exercise nonblocking admission, retained shutdown ownership, timeout, and checkpoint resume."
+  "Exercise nonblocking admission, retained shutdown ownership and timeout."
   (with-test-configuration (configuration)
    (dolist (scenario '(:close :complete :timeout))
      (let* ((conversation (conversation-create configuration))
@@ -2885,20 +2549,7 @@ the version the client says it is, when it says one."
                       (null
                        (application-conversation-maintenance-start
                         application)))
-                 "checkpoint pause stops its pool but retains the lease and prevents accidental restart")
-                (let ((resumed
-                       (application-conversation-maintenance-start application
-                        :resume-p t :run-function
-                        (lambda (candidate &key check-function)
-                          (declare (ignore candidate))
-                          (funcall check-function)
-                          '(:input-complete-p nil :images-complete-p t)))))
-                  (test-assert
-                   (and (not (eq resumed job))
-                        (eq
-                         (getf (job-await resumed :timeout-seconds 3) :state)
-                         ':completed))
-                   "resumed readiness admits one fresh job only after closed-pool pause")))
+                 "a stop closes its pool, retains the lease and prevents an accidental restart"))
                (:timeout
                 (let ((snapshot (job-await job :timeout-seconds 3)))
                   (test-assert

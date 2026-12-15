@@ -189,7 +189,7 @@ Clicking the rendered call's header inserts it into the composer.")
     :initform      nil
     :accessor      application-update-check-thread
     :type          t
-    :documentation "The bounded availability thread awaiting checkpoint quiescence.")
+    :documentation "The bounded availability thread.")
    (permission-state
     :initarg       :permission-state
     :initform      (make-instance 'permission-state)
@@ -1196,41 +1196,6 @@ MCP servers. Release acquired resources if construction fails."
         (application--discard-connection-resources application registry worker)
         (when conversation-lease-acquired-p
           (conversation-lease-release conversation-lease))))))
-
-(-> application--quiesce-update-check (application) null)
-(defun application--quiesce-update-check (application)
-  "Join APPLICATION's bounded availability thread before a checkpoint fork."
-  (let ((thread (application-update-check-thread application)))
-    (when thread
-      (when (eq thread (current-thread))
-        (error 'checkpoint-error
-               :message  "An update check cannot quiesce its own thread."
-               :stage    ':fork
-               :pathname nil))
-      (join-thread thread)
-      (when (eq thread (application-update-check-thread application))
-        (setf (application-update-check-thread application) nil))))
-  nil)
-
-(defmethod checkpoint-detach-state ((application application))
-  "Detach APPLICATION's ephemeral object graph in a checkpoint saver child."
-  (application-stop-keybinds-publication application)
-  (context-runtime-reset)
-  (conversation-clear-ephemeral-input-items (application-conversation application))
-  (application-release-conversation-lease application)
-  (tool-registry-detach-runtime-state
-   (application-tool-registry application))
-  (setf (application-provider application) nil
-        (application-activity application) nil
-        (application-context-estimate-cache application) nil
-        (application-worker application) nil
-        (application-agent application) nil
-        (application-ui application) nil
-        (application-task-presentation-orchestrator application) nil
-        (application-task-presentation-listener application) nil
-        (application-input-controller application) nil
-        (application-update-check-thread application) nil)
-  application)
 
 (-> application--context-estimate-key (application (option keyword)) list)
 (defun application--context-estimate-key (application family)

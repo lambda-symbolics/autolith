@@ -1284,38 +1284,6 @@
                    "connection state, failure, policy and unavailable tools retain severity")))
   nil)
 
-(-> test-command-view-generations () null)
-(defun test-command-view-generations ()
-  "Keep generation identity, compatibility, missing metadata and paths distinct."
-  (with-test-configuration (configuration root)
-    (let* ((replay      (merge-pathnames "猫/reconstruct.lisp" root))
-           (current     (make-instance 'generation :identifier "current-generation"
-                                                  :metadata    (list :git-commit              "source-current"
-                                                                     :mutation-history-commit "history-current"
-                                                                     :reconstruction          (namestring replay))))
-           (legacy      (make-instance 'generation :identifier "legacy-generation"
-                                                  :metadata    '(:git-commit "source-legacy")))
-           (application (make-instance 'application :configuration configuration))
-           (entries     nil))
-      (test-call-with-function-replacements
-       (list (list 'generation-list (lambda (configuration)
-                                      (declare (ignore configuration))
-                                      (list current legacy)))
-             (list 'generation-compatible-p (lambda (generation) (eq generation current)))
-             (list 'application-present (lambda (application entry)
-                                           (declare (ignore application))
-                                           (push entry entries) nil)))
-       (lambda ()
-         (application-operation-call application 'generations)
-         (test-assert (= (length entries) 1) "the native generation command presents its view")
-         (let ((entry (first entries)))
-           (dolist (role (list '(:code "current-generation") '(:success "compatible")
-                              '(:failure "incompatible") '(:notice "unavailable")
-                              (list ':code (namestring replay))))
-             (test-assert (command-view-tests--role-p entry (first role) (second role))
-                          "generation states and reconstruction metadata have appropriate roles")))))))
-  nil)
-
 (-> test-command-view-model-warnings () null)
 (defun test-command-view-model-warnings ()
   "Present discovered models and partial discovery failures through native operations."

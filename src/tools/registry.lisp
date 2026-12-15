@@ -234,18 +234,6 @@
   ()
   (:documentation "Persist pending live mutations as a private image commit."))
 
-(defclass self-checkpoint-tool (mutable-self-tool)
-  ()
-  (:documentation "Save the active image as a retained working generation."))
-
-(defclass self-generations-tool (self-tool)
-  ()
-  (:documentation "List retained working generations and compatibility."))
-
-(defclass self-rollback-tool (mutable-self-tool)
-  ()
-  (:documentation "Select a retained generation and request immediate rollback."))
-
 (-> tool-operation (tool) keyword)
 (defun tool-operation (tool)
   "Return TOOL's name as the keyword a tool serving several operations dispatches on."
@@ -784,14 +772,6 @@ ARGUMENTS is a proper alternating key/value list. Preserve caller-owned data."))
   "Leave an ordinary stateless TOOL unchanged."
   nil)
 
-(defgeneric tool-runtime-detach (tool)
-  (:documentation
-   "Detach TOOL's inherited external resources before saving a forked image."))
-
-(defmethod tool-runtime-detach ((tool tool))
-  "Leave an ordinary stateless TOOL unchanged."
-  nil)
-
 (-> tool-argument (json-object string &key (:required boolean)) t)
 (defun tool-argument (arguments name &key required)
   "Return NAME from ARGUMENTS, signaling TOOL-ERROR when REQUIRED and absent."
@@ -1230,26 +1210,6 @@ RETAIN lists runtime identities another registry shares and still owns."
       (when first-failure
         (error first-failure))))
   nil)
-
-(defgeneric tool-runtime-prune-checkpoint-state (tool registry)
-  (:documentation
-   "Remove TOOL state that must not survive in a checkpointed REGISTRY."))
-
-(defmethod tool-runtime-prune-checkpoint-state
-    ((tool tool) (registry tool-registry))
-  "Leave an ordinary stateless TOOL in the checkpoint registry."
-  (declare (ignore tool registry))
-  nil)
-
-(-> tool-registry-detach-runtime-state (tool-registry) null)
-(defun tool-registry-detach-runtime-state (registry)
-  "Detach every distinct inherited tool runtime owned by REGISTRY."
-  (tool-registry--apply-runtime-operation
-   registry #'tool-runtime-detach)
-  (tool-registry--apply-runtime-operation
-   registry
-   (lambda (tool)
-     (tool-runtime-prune-checkpoint-state tool registry))))
 
 (-> tool-registry-register (tool-registry tool) tool)
 (defun tool-registry-register (registry tool)

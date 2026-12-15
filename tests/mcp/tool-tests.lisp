@@ -45,12 +45,7 @@
     :initform      nil
     :accessor      test-mcp-transport-close-secret-use-p
     :type          boolean
-    :documentation "Whether close ran inside the transient secret-use guard.")
-   (detach-count
-    :initform      0
-    :accessor      test-mcp-transport-detach-count
-    :type          (integer 0)
-    :documentation "The number of inherited-resource detach operations."))
+    :documentation "Whether close ran inside the transient secret-use guard."))
   (:documentation "A deterministic in-memory MCP transport for Autolith tests."))
 
 (defmethod mcp-transport-open ((transport test-mcp-transport))
@@ -107,15 +102,6 @@
     (incf (test-mcp-transport-close-count transport))
     (setf (test-mcp-transport-binding transport) nil
           (test-mcp-transport-close-secret-use-p transport) (secret-use-active-p)
-          (test-mcp-transport-requests transport) nil
-          (test-mcp-transport-notifications transport) nil))
-  nil)
-
-(defmethod mcp-transport-detach ((transport test-mcp-transport))
-  "Detach scripted TRANSPORT and record the operation."
-  (with-lock-held ((test-mcp-transport-lock transport))
-    (incf (test-mcp-transport-detach-count transport))
-    (setf (test-mcp-transport-binding transport) nil
           (test-mcp-transport-requests transport) nil
           (test-mcp-transport-notifications transport) nil))
   nil)
@@ -1733,28 +1719,7 @@
                 (test-mcp--object-contains-string-p
                  poisoned-provider-tool
                  *mcp-credential-redaction-marker*)))
-              "unused MCP metadata cannot survive in runtime or provider tools")
-             (let ((application
-                     (make-instance
-                      'application
-                      :configuration configuration
-                      :conversation  conversation
-                      :provider      nil
-                      :tool-registry registry
-                      :worker        nil
-                      :agent         nil
-                      :ui            nil)))
-               (tool-registry-close-runtime-state registry)
-               (checkpoint-detach-state application)
-               (test-assert
-                (and
-                 (not
-                  (test-mcp--object-contains-string-p
-                   application credential))
-                 (not
-                  (test-mcp--object-contains-string-p
-                   application *mcp-credential-redaction-marker*)))
-                "unused MCP metadata cannot survive in a checkpoint graph")))
+              "unused MCP metadata cannot survive in runtime or provider tools"))
            (let* ((input-server
                     (mcp-server-configuration-create
                      :name "input-boundary"
@@ -2171,42 +2136,7 @@
                      (not (search credential stderr)))
                     "credential echoes are redacted from failures, status, and stderr"))
                  (ignore-errors
-                   (mcp-server-runtime-close stdio-runtime))))
-             (let* ((provider (provider-create configuration))
-                    (application
-                      (make-instance
-                       'application
-                       :configuration configuration
-                       :conversation  conversation
-                       :provider      provider
-                       :tool-registry registry
-                       :worker        nil
-                       :agent
-                       (agent-create
-                        :configuration configuration
-                        :provider      provider
-                        :conversation  conversation
-                        :tool-registry registry
-                        :worker        nil)
-                       :ui            nil)))
-               (tool-registry-close-runtime-state registry)
-               (checkpoint-detach-state application)
-               (test-assert
-                (not
-                 (test-mcp--object-contains-string-p
-                  application credential))
-                "a detached checkpoint graph contains no MCP credential")
-               (test-assert
-                (notany
-                 (lambda (tool)
-                   (typep tool 'mcp-provider-tool))
-                 (tool-registry-tools registry))
-                "checkpoint detachment removes dynamic MCP provider tools")
-               (test-assert
-                (not
-                 (test-mcp--object-contains-string-p
-                  runtime *mcp-credential-redaction-marker*))
-                "checkpoint detachment removes retained MCP runtime markers"))))
+                   (mcp-server-runtime-close stdio-runtime))))))
       (when registry
         (ignore-errors
           (tool-registry-close-runtime-state registry)))
@@ -2358,7 +2288,7 @@
 
 (-> test-mcp-environment-fingerprint-lifecycle () null)
 (defun test-mcp-environment-fingerprint-lifecycle ()
-  "Test keyed canonical launch digests and explicit key erasure."
+  "Test that launch digests are keyed, canonical and stable for one process key."
   (let* ((server
            (mcp-server-configuration-create
             :name "fingerprint-lifecycle"
@@ -2389,63 +2319,38 @@
            (list
             (cons first-binding "A")
             (cons second-binding "BC"))))
-    (unwind-protect
-         (progn
-           (mcp-tools--clear-environment-fingerprint-key)
-           (let* ((first
-                    (mcp-tools--environment-snapshot-fingerprint snapshot))
-                  (repeated
-                    (mcp-tools--environment-snapshot-fingerprint snapshot))
-                  (changed
-                    (mcp-tools--environment-snapshot-fingerprint
-                     different-value))
-                  (first-boundary
-                    (mcp-tools--environment-snapshot-fingerprint boundary-a))
-                  (second-boundary
-                    (mcp-tools--environment-snapshot-fingerprint boundary-b))
-                  (retained-key *mcp-environment-fingerprint-key*))
-             (test-assert
-              (and
-               (= (length first) 32)
-               (string= first repeated)
-               (not (string= first changed))
-               (not (string= first-boundary second-boundary)))
-              "one key yields stable collision-resistant canonical digests")
-             (let* ((configuration (test-configuration))
-                    (root          (test-configuration-root configuration))
-                    (closing-manager
-                      (make-instance 'mcp-manager :configuration configuration))
-                    (detaching-manager
-                      (make-instance 'mcp-manager :configuration configuration)))
-               (unwind-protect
-                    (progn
-                      (mcp-manager-close closing-manager)
-                      (test-assert
-                       (string=
-                        first
-                        (mcp-tools--environment-snapshot-fingerprint snapshot))
-                       "closing one manager preserves the process fingerprint key")
-                      (mcp-manager-detach detaching-manager)
-                      (test-assert
-                       (string=
-                        first
-                        (mcp-tools--environment-snapshot-fingerprint snapshot))
-                       "detaching one manager preserves the process fingerprint key"))
-                 (platform-delete-directory-tree
-                  *platform*
-                  root :validate t :if-does-not-exist ':ignore)))
-             (mcp-tools--clear-environment-fingerprint-key)
-             (test-assert
-              (and
-               (null *mcp-environment-fingerprint-key*)
-               (every #'zerop retained-key))
-              "forgetting the fingerprint key erases its original octets")
-             (let ((rekeyed
-                     (mcp-tools--environment-snapshot-fingerprint snapshot)))
+    (let* ((first
+             (mcp-tools--environment-snapshot-fingerprint snapshot))
+           (repeated
+             (mcp-tools--environment-snapshot-fingerprint snapshot))
+           (changed
+             (mcp-tools--environment-snapshot-fingerprint
+              different-value))
+           (first-boundary
+             (mcp-tools--environment-snapshot-fingerprint boundary-a))
+           (second-boundary
+             (mcp-tools--environment-snapshot-fingerprint boundary-b)))
+      (test-assert
+       (and
+        (= (length first) 32)
+        (string= first repeated)
+        (not (string= first changed))
+        (not (string= first-boundary second-boundary)))
+       "one key yields stable collision-resistant canonical digests")
+      (let* ((configuration (test-configuration))
+             (root          (test-configuration-root configuration))
+             (manager       (make-instance 'mcp-manager :configuration configuration)))
+        (unwind-protect
+             (progn
+               (mcp-manager-close manager)
                (test-assert
-                (not (string= first rekeyed))
-                "a fresh process key changes the retained launch digest"))))
-      (mcp-tools--clear-environment-fingerprint-key)))
+                (string=
+                 first
+                 (mcp-tools--environment-snapshot-fingerprint snapshot))
+                "closing one manager preserves the process fingerprint key"))
+          (platform-delete-directory-tree
+           *platform*
+           root :validate t :if-does-not-exist ':ignore)))))
   nil)
 
 
@@ -2511,27 +2416,6 @@
        (and (uiop:process-alive-p process) t)
      (serious-condition ()
        nil))))
-
-(-> test-mcp-cleanup-without-credential-availability () null)
-(defun test-mcp-cleanup-without-credential-availability ()
-  "Test product registry teardown during checkpoint secret-use quiescence."
-  (with-test-configuration (configuration)
-    (multiple-value-bind (manager transport)
-        (test-mcp--manager configuration)
-      (let ((registry (make-instance 'tool-registry)))
-        (unwind-protect
-             (progn
-               (mcp-tool-registry-register-manager registry manager)
-               (test-call-with-function-replacements
-                (list (list 'call-with-secret-use
-                            (lambda (&rest arguments)
-                              (declare (ignore arguments))
-                              (error "Secret use is quiescent."))))
-                (lambda () (tool-registry-close-runtime-state registry)))
-               (test-assert (not (mcp-transport-open-p transport))
-                            "registry teardown reaches local MCP cleanup without secret use"))
-          (mcp-manager-close manager)))))
-  nil)
 
 
 ;;;; -- Credential Snapshot Rotation --
@@ -2745,52 +2629,7 @@
                 (not
                  (test-mcp--object-contains-string-p
                   runtime credential-c)))
-               "an unset launch credential closes the old process before failure")))
-           (let* ((provider (provider-create configuration))
-                  (application
-                    (make-instance
-                     'application
-                     :configuration configuration
-                     :conversation  conversation
-                     :provider      provider
-                     :tool-registry registry
-                     :worker        nil
-                     :agent
-                     (agent-create
-                      :configuration configuration
-                      :provider      provider
-                      :conversation  conversation
-                      :tool-registry registry
-                      :worker        nil)
-                     :ui            nil)))
-             (tool-registry-close-runtime-state registry)
-             (checkpoint-detach-state application)
-             (dolist
-                 (entry
-                   (list
-                    (cons "the original MCP credential" credential-a)
-                    (cons "the rotated MCP credential" credential-b)
-                    (cons "the post-snapshot environment value" credential-c)))
-               (test-assert
-                (not
-                 (test-mcp--object-contains-string-p
-                  application (rest entry)))
-                (format nil
-                        "checkpoint detachment removes ~A"
-                        (first entry))))
-             (test-assert
-              (and
-               (notany
-                (lambda (tool)
-                  (typep tool 'mcp-provider-tool))
-                (tool-registry-tools registry))
-               (not
-                (test-mcp--object-contains-string-p
-                 runtime *mcp-credential-redaction-marker*))
-               (null
-                (mcp-server-runtime-launch-environment-fingerprint runtime))
-               (null *mcp-environment-fingerprint-key*))
-              "checkpoint detachment removes MCP tools, digests, and keys")))
+               "an unset launch credential closes the old process before failure"))))
       (platform-unsetenv environment-name)
       (ignore-errors (tool-registry-close-runtime-state registry))
       (when (test-mcp--process-alive-p process-a)
@@ -3008,26 +2847,7 @@
                       "... [MCP server instructions truncated]")
                      (not (string= evidence instructions)))))
                 contributions))
-              "multi-server instructions are bounded before model context"))
-           (let ((application
-                   (make-instance
-                    'application
-                    :configuration configuration
-                    :conversation  conversation
-                    :provider      nil
-                    :tool-registry registry
-                    :worker        nil
-                    :agent         nil
-                    :ui            nil)))
-             (tool-registry-close-runtime-state registry)
-             (checkpoint-detach-state application)
-             (test-assert
-              (and
-               (not
-                (test-mcp--object-contains-string-p application marker))
-               (not
-                (test-mcp--object-contains-string-p application payload)))
-              "detached checkpoint graphs retain no initialization payload")))
+              "multi-server instructions are bounded before model context")))
       (ignore-errors
         (tool-registry-close-runtime-state registry))
       (ignore-errors (mcp-manager-close manager))
@@ -3415,7 +3235,6 @@
   (test-mcp-stdio-xdg-environment)
   (test-mcp-credential-stdio-ingress-projection)
   (test-mcp-environment-fingerprint-lifecycle)
-  (test-mcp-cleanup-without-credential-availability)
   (test-mcp-short-credential-redaction-markers)
   (test-mcp-stdio-credential-snapshot-rotation)
   (test-mcp-http-credential-exchange-scope)
@@ -4094,11 +3913,7 @@
                (mcp-client-connected-p
                 (mcp-server-runtime-client
                  (first (mcp-manager-runtimes manager)))))
-              "a closed MCP runtime reconnects and rediscovers its tools")
-             (tool-registry-detach-runtime-state registry)
-             (test-assert
-              (= (test-mcp-transport-detach-count transport) 1)
-              "a shared MCP manager detaches exactly once through its registry")))
+              "a closed MCP runtime reconnects and rediscovers its tools")))
       (platform-delete-directory-tree
        *platform*
        root :validate t :if-does-not-exist ':ignore)))

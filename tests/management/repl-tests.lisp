@@ -122,7 +122,7 @@
 
 (-> test-management-repl-unix-lifecycle () null)
 (defun test-management-repl-unix-lifecycle ()
-  "Test Unix authentication, active-image evaluation, quiescence, and shutdown."
+  "Test Unix authentication, active-image evaluation and shutdown."
   (with-platform-capability (':local-sockets "the Unix management transport")
     (management-repl-tests--unix-lifecycle))
   nil)
@@ -155,19 +155,7 @@
                      (string= (getf (rest response) :output) "hello"))
                 "management evaluation runs in the AUTOLITH package with captured output"))
              (close stream)
-             (setf stream nil)
-             (test-assert
-              (eq (management-repl-call-quiesced
-                   application
-                   (lambda ()
-                     (and (null (application-management-repl-endpoint application))
-                          ':quiesced)))
-                  ':quiesced)
-              "checkpoint quiescence removes the management endpoint")
-             (test-assert
-              (let ((restarted (application-management-repl-endpoint application)))
-                (and restarted (not (eq restarted endpoint))))
-              "checkpoint quiescence restarts a fresh endpoint"))
+             (setf stream nil))
            (management-repl-stop application)
            (management-repl-stop application)
            (test-assert

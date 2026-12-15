@@ -381,9 +381,9 @@ Retire ROUTE if the event cannot be encoded or queued."
 
 (-> world-mux--dispatch-server
     (world-mux-connection keyword &key (:identifier integer) (:fields list) (:handle (option world-operation-handle)))
-    (values t (option function) boolean boolean &optional (option function)))
+    (values t (option function) boolean boolean))
 (defun world-mux--dispatch-server (connection method &key identifier fields handle)
-  "Return the result, post-send action, cut-replied flag, terminal flag and post-enqueue action."
+  "Return the result, post-send action, cut-replied flag and terminal flag."
   (let* ((host       (world-mux-server-host (world-mux-connection-server connection)))
          (channel-id (getf fields :channel-id))
          (uploads    (world-mux-connection-upload-store connection)))
@@ -406,9 +406,6 @@ Retire ROUTE if the event cannot be encoded or queued."
       ((eq method ':stop)
        (multiple-value-bind (result terminal-p) (world-server-request host method fields :connection connection)
          (values result nil nil terminal-p)))
-      ((eq method ':checkpoint)
-       (multiple-value-bind (result publish) (world-server-request host method fields :connection connection)
-         (values result nil nil nil publish)))
       ((assoc method *world-mux-world-methods*)
        (multiple-value-bind (result after)
            (world-server-request host method fields :connection connection :request-id identifier)
@@ -451,42 +448,39 @@ Retire ROUTE if the event cannot be encoded or queued."
   "Dispatch one request and settle its operation even if dispatch unwinds."
   (destructuring-bind (identifier method fields handle) request
     (unwind-protect
-         (let* ((after        nil)
-                (post-enqueue nil)
-                (terminal-p   nil)
-                (outcome      (handler-case
-                                  (multiple-value-bind (result action sent-p terminal queued-action)
-                                      (world-mux--dispatch-server connection method :identifier identifier
-                                                                                    :fields     fields
-                                                                                    :handle     handle)
-                                    (setf terminal-p terminal)
-                                    (unless sent-p
-                                      (setf after        action
-                                            post-enqueue queued-action)
-                                      (if (and (eq method ':stop) (not (equal result '(:status :stopped))))
-                                          (world-mux--public-error ':internal-error "World shutdown failed.")
-                                          (list :result result))))
-                                (world-mux-request-error (condition)
-                                  (world-mux--error-outcome condition))
-                                (world-frame-error ()
-                                  (world-mux--public-error ':frame-limit "The response exceeds the physical frame limits."))
-                                (application-interaction-error (condition)
-                                  (world-mux--public-error (application-interaction-error-code condition)
-                                                           "The interaction answer was refused."))
-                                (application-client-invalid-argument ()
-                                  (world-mux--public-error ':invalid-arguments "The application arguments are invalid."))
-                                (application-client-unavailable ()
-                                  (world-mux--public-error ':unavailable "The application request is unavailable."))
-                                (error (condition)
-                                  (world-mux--report-failure "request" condition)
-                                  (world-mux--public-error ':internal-error "The world request failed.")))))
+         (let* ((after      nil)
+                (terminal-p nil)
+                (outcome    (handler-case
+                                (multiple-value-bind (result action sent-p terminal)
+                                    (world-mux--dispatch-server connection method :identifier identifier
+                                                                                  :fields     fields
+                                                                                  :handle     handle)
+                                  (setf terminal-p terminal)
+                                  (unless sent-p
+                                    (setf after action)
+                                    (if (and (eq method ':stop) (not (equal result '(:status :stopped))))
+                                        (world-mux--public-error ':internal-error "World shutdown failed.")
+                                        (list :result result))))
+                              (world-mux-request-error (condition)
+                                (world-mux--error-outcome condition))
+                              (world-frame-error ()
+                                (world-mux--public-error ':frame-limit "The response exceeds the physical frame limits."))
+                              (application-interaction-error (condition)
+                                (world-mux--public-error (application-interaction-error-code condition)
+                                                         "The interaction answer was refused."))
+                              (application-client-invalid-argument ()
+                                (world-mux--public-error ':invalid-arguments "The application arguments are invalid."))
+                              (application-client-unavailable ()
+                                (world-mux--public-error ':unavailable "The application request is unavailable."))
+                              (error (condition)
+                                (world-mux--report-failure "request" condition)
+                                (world-mux--public-error ':internal-error "The world request failed.")))))
            (when outcome
              (let* ((item (handler-case
                               (world-mux--output-item (list* :reply :id identifier outcome) after)
                             (world-frame-error ()
-                              (setf post-enqueue nil
-                                    outcome      (world-mux--public-error ':internal-error
-                                                                          "The world response could not be encoded."))
+                              (setf outcome (world-mux--public-error ':internal-error
+                                                                     "The world response could not be encoded."))
                               (world-mux--output-item (list* :reply :id identifier outcome) after)))))
                (world-mux--settle-server connection handle outcome)
                (setf handle nil)
@@ -498,10 +492,7 @@ Retire ROUTE if the event cannot be encoded or queued."
                          (not (world-mux-connection-draining-p connection))
                          (not (world-mux--enqueue-output connection (list item)
                                                          :control-p (world-mux--control-method-p method))))
-                    (world-mux--stop-locked connection ':slow-consumer))))
-               ;; Publish even if the peer vanished, without waiting for the writer.
-               (when post-enqueue
-                 (funcall post-enqueue)))))
+                    (world-mux--stop-locked connection ':slow-consumer)))))))
       (when handle (world-mux--abandon-server connection handle))))
   nil)
 

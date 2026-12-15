@@ -593,11 +593,7 @@
                    (zerop (task-orchestrator-session-live-count orchestrator)))
               "the execution pool retains exactly its newest terminal records"))
            (setf closed-p (task-orchestrator-close orchestrator))
-           (test-assert closed-p "the execution pool closes completely")
-           (task-orchestrator-detach orchestrator)
-           (test-assert
-            (null (job-pool-list-jobs (task-orchestrator-execution-pool orchestrator)))
-            "detachment removes closed execution jobs"))
+           (test-assert closed-p "the execution pool closes completely"))
       (unless closed-p
         (ignore-errors (task-orchestrator-close orchestrator)))
       (ignore-errors (tool-registry-close-runtime-state registry))

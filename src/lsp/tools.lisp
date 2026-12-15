@@ -30,10 +30,6 @@
   "Stop registry-owned language servers on session retirement."
   (lsp-manager-close (lsp-tool-manager tool)))
 
-(defmethod tool-runtime-detach ((tool lsp-tool))
-  "Forget inherited language server resources without signaling parent processes."
-  (lsp-manager-close (lsp-tool-manager tool) :detach-p t))
-
 (-> lsp-tool--path (tool-context string) pathname)
 (defun lsp-tool--path (context path)
   "Resolve an existing regular source file, authorizing one outside the workspace."

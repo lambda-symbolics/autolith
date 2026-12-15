@@ -207,11 +207,3 @@
          (lambda ()
            (telemetry-shutdown :drain-p nil)
            (telemetry-attach configuration)))))))
-
-
-;;;; -- Checkpoint State --
-
-(defmethod checkpoint-detach-state :before ((application application))
-  "Remove queued telemetry and foreign/process state from a saver child's heap."
-  (declare (ignore application))
-  (telemetry-detach))

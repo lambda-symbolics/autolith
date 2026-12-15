@@ -94,8 +94,8 @@
 
 (-> test-telemetry-background-retirement () null)
 (defun test-telemetry-background-retirement ()
-  "Revocation, checkpointing and immediate shutdown kill an actual stalled upload child."
-  (dolist (action '(:revoke :checkpoint :shutdown :replace-owner))
+  "Test that revocation and immediate shutdown kill an actual stalled upload child."
+  (dolist (action '(:revoke :shutdown :replace-owner))
     (test-telemetry--call
      (lambda (configuration)
        (setf (config :telemetry-enabled-p configuration) t)
@@ -127,8 +127,6 @@
               (ecase action
                 (:revoke
                  (setf (config :telemetry-enabled-p configuration) nil))
-                (:checkpoint
-                 (telemetry-call-with-quiescence (lambda () nil)))
                 (:shutdown
                  (telemetry-shutdown :drain-p nil))
                 (:replace-owner
@@ -194,7 +192,7 @@
 
 (-> test-telemetry-background-handoff () null)
 (defun test-telemetry-background-handoff ()
-  "Rapid successive completions cannot strand a queue or leave uploader threads in a checkpoint."
+  "Test that rapid successive completions strand no queue and leave no uploader thread after a shutdown."
   (test-telemetry--call
    (lambda (configuration)
      (setf (config :telemetry-enabled-p configuration) t)
@@ -212,11 +210,10 @@
            (telemetry-call-with-run configuration (lambda () :done))
            (test-assert (bt:wait-on-semaphore uploaded :timeout 2)
                         "Each completion wakes an existing or replacement uploader without losing work."))
-         (telemetry-call-with-quiescence
-          (lambda ()
-            (test-assert (notany (lambda (thread) (equal (bt:thread-name thread) "telemetry uploader"))
-                                (bt:all-threads))
-                         "A checkpoint joins naturally retiring uploaders as well as active ones."))))
+         (telemetry-shutdown :drain-p nil)
+         (test-assert (notany (lambda (thread) (equal (bt:thread-name thread) "telemetry uploader"))
+                              (bt:all-threads))
+                      "A shutdown joins naturally retiring uploaders as well as active ones."))
        (test-assert (= roots 50) "Every finalized root uploads exactly once.")))
    :background-uploads-p t)
   nil)

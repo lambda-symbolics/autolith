@@ -62,22 +62,6 @@
     (setf (management-repl-owner-endpoint owner) nil))
   nil)
 
-(-> management-repl-call-quiesced (t function) t)
-(defun management-repl-call-quiesced (owner function)
-  "Call FUNCTION with OWNER's management endpoint stopped, then restart it."
-  (let ((endpoint (management-repl-owner-endpoint owner)))
-    (when (and endpoint (eq (current-thread) (eval-endpoint-evaluator-thread endpoint)))
-      (error 'management-repl-error
-             :message   "A management evaluation cannot checkpoint its own evaluator."
-             :operation ':checkpoint
-             :reason    ':evaluator))
-    (when endpoint
-      (management-repl-stop owner))
-    (unwind-protect
-         (funcall function)
-      (when endpoint
-        (management-repl-start owner)))))
-
 (-> management-repl--endpoint (configuration) eval-endpoint)
 (defun management-repl--endpoint (configuration)
   "Return an unstarted evaluation endpoint configured by CONFIGURATION."

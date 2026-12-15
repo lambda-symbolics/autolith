@@ -172,68 +172,7 @@
        (let ((first (mutation-identifier-allocate configuration)))
          (identifier-clear-reservations)
          (test-assert (not (string= first (mutation-identifier-allocate configuration)))
-                      "mutation allocation consults durable journal reservations"))
-       (identifier-clear-reservations)
-       (test-call-with-function-replacements
-        (list (list 'checkpoint--source-snapshot
-                    (lambda (configuration &key allow-dirty-p)
-                      (declare (ignore configuration allow-dirty-p)) nil))
-              (list 'checkpoint--revalidate-source
-                    (lambda (configuration commit &key allow-dirty-p)
-                      (declare (ignore configuration commit allow-dirty-p)) nil))
-              (list 'checkpoint-single-threaded-p (lambda () t))
-              (list 'generation--metadata
-                    (lambda (configuration identifier &key git-commit dirty-p)
-                      (declare (ignore configuration git-commit dirty-p))
-                      ;; Observe allocation at the real checkpoint boundary before any fork or save.
-                      (throw 'allocated-generation identifier))))
-        (lambda ()
-          (flet ((allocate ()
-                   (catch 'allocated-generation
-                     (checkpoint-create (checkpoint-backend-create configuration nil)))))
-            (let ((first (allocate)))
-              (test-assert (string= first (identifier-normalize first))
-                           "the production checkpoint backend allocates native identities")
-              (identifier-clear-reservations)
-              (test-assert (not (string= first (allocate)))
-                           "checkpoint allocation excludes pending directories after reservation loss"))))))))
-  nil)
-
-(-> test-generation-identifier-references () null)
-(defun test-generation-identifier-references ()
-  "Resolve persisted generation manifests and rollback selection."
-  (with-test-configuration (configuration)
-    (let ((identifiers '("K8vQ2mp" "K8vQ2mp-long"
-                         "aaaaaaaa-1111-4111-8111-111111111111"
-                         "aaaaaaaa-2222-4222-8222-222222222222")))
-      (dolist (identifier identifiers)
-        (let* ((generation (generation-tests--generation configuration identifier "0123456789abcdef"))
-               (runner     (make-instance 'test-generation-core-probe-runner
-                                          :output (generation-core-probe-output
-                                                   (generation-core-probe-record generation)))))
-          (generation-tests--write-fake-core generation)
-          (generation-tests--write-reconstruction generation)
-          (generation-publish configuration generation :probe-runner runner)
-          (generation-tests--make-core-plausible generation)))
-      (test-assert (string= (third identifiers)
-                            (generation-identifier (generation-find configuration "aaaaaaaa-1")))
-                   "legacy generation references resolve from persisted manifests")
-      (test-assert
-       (handler-case (progn (generation-find configuration "aaaa") nil)
-         (identifier-ambiguity (condition)
-           (= 2 (length (identifier-ambiguity-identifiers condition)))))
-       "generation ambiguity includes matching full identities")
-      (test-assert
-       (handler-case (progn (generation-request-rollback configuration "aaaa") nil)
-         (identifier-ambiguity () t))
-       "ambiguous rollback references do not select a generation")
-      (test-assert
-       (handler-case (progn (generation-request-rollback configuration "aaaaaaaa-1") nil)
-         (rollback-requested () t))
-       "a unique legacy prefix reaches rollback selection")
-      (test-assert (string= (third identifiers)
-                            (generation-identifier (generation-selected configuration)))
-                   "rollback persists the full selected legacy identity")))
+                      "mutation allocation consults durable journal reservations")))))
   nil)
 
 (-> test-mutation-identifier-references () null)

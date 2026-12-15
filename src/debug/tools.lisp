@@ -23,13 +23,6 @@
   "Reap the registry's adapters before runtime shutdown."
   (debug-session-manager-close (debug-tool-manager tool)))
 
-(defmethod tool-runtime-detach ((tool debug-tool))
-  "Drop inherited references without signalling adapter processes owned by the parent."
-  (with-lock-held ((debug-session-manager-lock (debug-tool-manager tool)))
-    (clrhash (debug-session-manager-entries (debug-tool-manager tool)))
-    (setf (debug-session-manager-closed-p (debug-tool-manager tool)) t))
-  nil)
-
 (defmethod tool-runtime-resume ((tool debug-tool) (registry tool-registry))
   "Reopen a quiesced runtime without resurrecting old debug sessions."
   (declare (ignore registry))

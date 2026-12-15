@@ -391,11 +391,6 @@
         (ignore-errors (sb-bsd-sockets:socket-close listener))
         (error condition)))))
 
-(defmethod platform-source-check-command ((platform posix-platform) source-root)
-  "Run the executable repository check script on POSIX."
-  (declare (ignore platform))
-  (list (namestring (merge-pathnames "script/check" source-root))))
-
 (defmethod platform-session-launch-command ((platform posix-platform) source-root)
   "Return the executable stable POSIX launcher."
   (let ((pathname (merge-pathnames "bin/autolith" source-root)))

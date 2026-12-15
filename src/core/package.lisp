@@ -878,29 +878,6 @@
                 #:identifier-reserved-p
                 #:identifier-space-exhausted)
   (:import-from #:sbcl-generations
-                #:*checkpoint-in-progress-p*
-                #:checkpoint-backend
-                #:checkpoint-single-threaded-p
-                #:generation
-                #:generation-compatible-p
-                #:generation-coordinator-pid
-                #:generation-core-pathname
-                #:generation-core-probe-output
-                #:generation-core-probe-record
-                #:generation-core-probe-run
-                #:generation-core-probe-runner
-                #:generation-created-at
-                #:generation-directory
-                #:generation-identifier
-                #:generation-manifest-pathname
-                #:generation-metadata
-                #:generation-record-failure
-                #:generation-status
-                #:generation-store
-                #:generation-temporary-core-pathname
-                #:make-checkpoint-backend
-                #:make-generation-store
-                #:make-restart-checkpoint-backend
                 #:make-sbcl-core-probe-runner
                 #:make-source-provenance
                 #:source-revision
@@ -1004,7 +981,6 @@
                 #:mcp-tool-title
                 #:mcp-transport
                 #:mcp-transport-close
-                #:mcp-transport-detach
                 #:mcp-transport-notify
                 #:mcp-transport-open
                 #:mcp-transport-open-p
@@ -1015,7 +991,6 @@
                 #:mcp-server-runtime-close
                 #:mcp-server-runtime-detach
                 #:mcp-manager-close
-                #:mcp-manager-detach
                 #:mcp-manager-runtime
                 #:mcp-manager--connect-runtimes
                 #:mcp-server-runtime-connect

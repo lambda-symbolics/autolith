@@ -137,8 +137,6 @@ observation; an absent root is empty. Directory sizes are not file content bytes
    (lambda ()
      (loop for agenda in (agenda-state-records (agenda--read configuration))
            sum (length (workspace-agenda-items agenda)))))
-  (usage--observe-count report "Retained checkpoints"
-                        (lambda () (length (generation-list configuration))))
   (handler-case
       (let ((base (knowledge-base-read configuration)))
         (push (cons "Fact assertions"

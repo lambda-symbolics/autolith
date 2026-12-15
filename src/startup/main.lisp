@@ -148,21 +148,6 @@ the terminal wraps the semantic spans."
               (:nix
                (format nil "Update the Nix flake or profile that provides ~A." (product-name)))))))
 
-(-> application-present-generation-health-warning (application) boolean)
-(defun application-present-generation-health-warning (application)
-  "Present a retained-generation health warning during ordinary startup.
-
-The checkpoints belong to the data root, not to a channel, so a world server
-presents the warning in the first channel it opens only."
-  (let* ((configuration (application-configuration application))
-         (server        (application-world-server application))
-         (warning       (and (or (null server) (world-server-take-generation-warning server))
-                             (generation-health-warning
-                              (generation-health-summary configuration)))))
-    (when warning
-      (application-present application (terminal-notice-line (format nil "checkpoints: ~A" warning)))
-      t)))
-
 (-> application--expected-error-entry
     ((or autolith-error cl-llm-provider-api:provider-api-error))
     list)
@@ -207,37 +192,20 @@ presents the warning in the first channel it opens only."
 (-> application-serve
     (application &key (:initial-command (option string))
                       (:adaptation-offer-p boolean)
-                      (:quiescer (option function))
-                      (:ready-function (option function))
-                      (:resume-p boolean)
-                      (:notice (or null string list)))
+                      (:ready-function (option function)))
     (option keyword))
 (defun application-serve
-    (application &key initial-command
-                      adaptation-offer-p quiescer ready-function
-                      resume-p notice)
+    (application &key initial-command adaptation-offer-p ready-function)
   "Serve APPLICATION's world-owned channel on this thread until it exits.
 
-The world server owns process services and final resource cleanup. QUIESCER,
-a function of one thunk, runs checkpoint work with every hosted channel
-stopped. Call READY-FUNCTION once APPLICATION can admit subscriptions.
-Resources are retained for channels paused for a checkpoint. Those channels
-resume without repeating startup recovery. Present NOTICE once. Return the
-exit reason of the controller."
+The world server owns process services and final resource cleanup. Call
+READY-FUNCTION once APPLICATION can admit subscriptions. Return the exit
+reason of the controller."
   (let* ((ui               (application-ui application))
          (input-controller nil)
          (exit-reason      nil))
-    (labels ((pause-resources ()
-               "Stop only the session's own threads, keeping APPLICATION ready to serve again."
-               (application-conversation-maintenance-stop application)
-               ; mallet:suppress no-ignore-errors -- a failed join must not keep the pause from completing
-               (ignore-errors (application--quiesce-update-check application))
-               nil)
-
-             (close-runtime-resources ()
-               "Pause for a checkpoint or leave final cleanup to the owning world server."
-               (when (eq exit-reason ':checkpoint)
-                 (return-from close-runtime-resources (pause-resources)))
+    (labels ((close-runtime-resources ()
+               "Leave final cleanup to the owning world server."
                ; mallet:suppress no-ignore-errors -- the owner retries mandatory cleanup
                (ignore-errors (world-terminal-stop application))
                nil)
@@ -256,56 +224,49 @@ exit reason of the controller."
            (with-terminal-ui (active-ui ui)
              (unwind-protect
                   (progn
-                    (unless resume-p
-                      (when-let ((update-notice
-                                   (update-availability-notice
-                                    (application-update-availability application)
-                                    :world-server-p (not (null (application-world-server application))))))
-                        (application-present application (terminal-notice-line update-notice))))
+                    (when-let ((update-notice
+                                 (update-availability-notice
+                                  (application-update-availability application)
+                                  :world-server-p (not (null (application-world-server application))))))
+                      (application-present application (terminal-notice-line update-notice)))
                     (when-let ((provenance
                                  (application-installation-provenance application)))
                       (setf (application-update-check-thread application)
                             (update-check-start
                              (application-configuration application)
                              provenance)))
-                    (unless resume-p
-                      (dolist (failure
-                               (application-mutation-replay-failures application))
-                        (application-present
-                         application
-                         (application--transcript-entry
-                          application
-                          :style  ':failure
-                          :header "! mutation replay skipped"
-                          :body   (format nil "~A~%~A"
-                                          (namestring (first failure))
-                                          (rest failure)))))
-                      (when-let ((skips (application-replay-skips-entry application)))
-                        (application-present application skips)))
+                    (dolist (failure
+                             (application-mutation-replay-failures application))
+                      (application-present
+                       application
+                       (application--transcript-entry
+                        application
+                        :style  ':failure
+                        :header "! mutation replay skipped"
+                        :body   (format nil "~A~%~A"
+                                        (namestring (first failure))
+                                        (rest failure)))))
+                    (when-let ((skips (application-replay-skips-entry application)))
+                      (application-present application skips))
                     (setf input-controller
                           (application-input-controller-create
                            application
                            :initial-work-items
                             (application--initial-work-items initial-command)
                            :project-adaptation-offer-p adaptation-offer-p))
-                    (unless resume-p
-                      (application-mission-schedules-recover application :startup-p t)
-                      (application-recovery-input-vault-present-startup-warning
-                       application)
-                      (application-present-generation-health-warning
-                       application))
+                    (application-mission-schedules-recover application :startup-p t)
+                    (application-recovery-input-vault-present-startup-warning
+                     application)
                     (world-terminal-start application)
                     (application-start-keybinds-publication application)
                     (when ready-function
                       (funcall ready-function application))
-                    (when notice
-                      (application-present application notice))
                     (let* ((configuration    (application-configuration application))
                            (selection-notice (config :saved-model-selection-notice configuration)))
                       (when (non-empty-string-p selection-notice)
                         (configuration-unset configuration :saved-model-selection-notice)
                         (application-present application (terminal-notice-line selection-notice))))
-                    (application-conversation-maintenance-start application :resume-p resume-p)
+                    (application-conversation-maintenance-start application)
                     ;; A channel served for a message, or opened while
                     ;; messages waited, reads them now.
                     (handler-case (application-world-deliver application)
@@ -316,8 +277,7 @@ exit reason of the controller."
                               :cause    cause)))
                     ;; Entering the interactive debugger would hang the raw
                     ;; terminal, so debugger entry becomes fatal recovery.
-                    (let ((*checkpoint-thread-quiescer* quiescer)
-                          (sb-ext:*invoke-debugger-hook*
+                    (let ((sb-ext:*invoke-debugger-hook*
                             (application--fatal-debugger-hook application)))
                       (handler-case
                           (loop
@@ -350,8 +310,7 @@ exit reason of the controller."
                            (application-input-failed-backtrace condition)))))
                     (setf exit-reason
                           (application-input-controller-exit-reason input-controller))
-                    (unless (eq exit-reason ':checkpoint)
-                      (world-terminal-finish-attachments application :status 0)))
+                    (world-terminal-finish-attachments application :status 0))
                (finish-shutdown)))
         (finish-shutdown)))
     exit-reason))
@@ -362,15 +321,12 @@ exit reason of the controller."
 (defparameter *main-fatal-status* 70
   "The process status for a fatal session failure.")
 
-(defparameter *main-rollback-status* 75
-  "The process status asking the stable launcher to start a selected rollback.")
-
 (defparameter *main-update-request-status* 76
   "The process status asking a packaged outer launcher to perform an update.")
 
 (deftype main-launcher-exit-condition ()
   "A condition ending the session with a status the stable launcher acts on."
-  '(or update-requested rollback-requested fatal-control-path-error))
+  '(or update-requested fatal-control-path-error))
 
 (defgeneric main--launcher-exit (condition)
   (:documentation
@@ -382,13 +338,6 @@ exit details for attached clients."))
   (values *main-update-request-status*
           (format nil "~A will update to ~A after restoring the terminal."
                   (product-name) (subseq (update-requested-tag condition) 1))
-          ':notice))
-
-(defmethod main--launcher-exit ((condition rollback-requested))
-  "Ask the stable launcher to start the selected retained generation."
-  (values *main-rollback-status*
-          (format nil "~A is rolling back to retained generation ~A."
-                  (product-name) (rollback-requested-generation-id condition))
           ':notice))
 
 (defmethod main--launcher-exit ((condition fatal-control-path-error))
@@ -563,14 +512,7 @@ server loads every layer itself when it creates an application."
                   authentication-selection authentication-method)
   "Start an Autolith session from COMMAND and create a new channel for NEW-DIRECTORY when supplied."
   (main--register-local-source-trees)
-  (setf *world-image-selection*
-        (cond
-          ((getopt* command ':pristine)
-           "pristine")
-          (*checkpoint-boot-generation*
-           (format nil "generation-~A" (generation-identifier *checkpoint-boot-generation*)))
-          (t
-           nil)))
+  (setf *world-image-selection* (and (getopt* command ':pristine) "pristine"))
   (let* ((pristine-p               (not (null (getopt* command ':pristine))))
          (read-only-p              (and open-requested-p (getopt command ':read-only)))
          (attachment-mode          (if read-only-p ':read-only ':control))
@@ -1460,10 +1402,6 @@ release and exits without starting a session.
      (telemetry--worker-main))
     ((equal arguments '("--worker"))
      (worker-main))
-    ((and (= (length arguments) 2)
-          (string= (first arguments) "--publish-restart"))
-     (generation-restart-publish (configuration-create :defer-provider-validation-p t)
-                                 (uiop:parse-native-namestring (second arguments))))
     (t
      (let ((command
              (handler-case

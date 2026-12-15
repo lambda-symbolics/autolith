@@ -145,25 +145,21 @@
      (and (eq (application-lisp-evaluation-status evaluation) ':ok)
           (equal (application-lisp-evaluation-values evaluation) '(":DONE")))
      "ordinary warnings still complete their evaluation"))
-  (dolist (condition
-           (list (make-condition 'rollback-requested
-                                 :message       "requested rollback"
-                                 :generation-id "generation")
-                 (make-condition 'update-requested
-                                 :message "requested update"
-                                 :tag     "v9.9.9")))
-    (let ((selector-calls 0))
-      (test-assert
-       (handler-case
-           (application-lisp-call-with-debugger
-            (lambda () (error condition))
-            :restart-selector
-            (lambda (condition restarts)
-              (declare (ignore condition restarts))
-              (incf selector-calls)))
-         (autolith-control-condition (observed)
-           (and (eq observed condition) (zerop selector-calls))))
-       "process handoff controls bypass the debugger adapter")))
+  (let ((condition      (make-condition 'update-requested
+                                        :message "requested update"
+                                        :tag     "v9.9.9"))
+        (selector-calls 0))
+    (test-assert
+     (handler-case
+         (application-lisp-call-with-debugger
+          (lambda () (error condition))
+          :restart-selector
+          (lambda (condition restarts)
+            (declare (ignore condition restarts))
+            (incf selector-calls)))
+       (autolith-control-condition (observed)
+         (and (eq observed condition) (zerop selector-calls))))
+     "process handoff controls bypass the debugger adapter"))
   (setf *lisp-machine-test-value* ':restart-package)
   (let ((*package* (find-package '#:cl-user)))
     (multiple-value-bind

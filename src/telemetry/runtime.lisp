@@ -19,8 +19,8 @@
                                (:constructor telemetry--make-controller))
   "Process-local consent, bounded projected spans and supervised subprocesses."
   owner roots library listener
-  (privacy-lock (bt:make-lock "telemetry checkpoint"))
-  enabled diagnostics stopped closing (epoch 0) queue runs processes quiescent
+  (privacy-lock (bt:make-lock "telemetry privacy"))
+  enabled diagnostics stopped closing (epoch 0) queue runs processes
   upload-thread upload-now-p retired-upload-threads worker-unavailable-p worker-early-exit-p
   (upload-wakeup (bt:make-condition-variable :name "telemetry uploads")))
 
@@ -43,7 +43,7 @@
   role outcome finish-reason error-type)
 
 (defvar *telemetry-controller* nil
-  "The current process owner's controller; detached before saving a checkpoint.")
+  "The controller of the current process owner.")
 
 (defvar *telemetry-run* nil
   "Dynamic run context, explicitly passed to parallel tool completions.")
@@ -94,7 +94,6 @@
               (telemetry-controller-enabled controller)
               (not (telemetry-controller-stopped controller))
               (or (not (telemetry-controller-closing controller)) (telemetry-run-upload-p run))
-              (not (telemetry-controller-quiescent controller))
               (= (telemetry-run-epoch run) (telemetry-controller-epoch controller))))))
 
 (defmethod model-catalog-context-active-p ((context telemetry-run))
@@ -236,7 +235,7 @@ Attaching a disabled root does not change existing process consent."
 (-> telemetry-shutdown (&key (:drain-p boolean)) null)
 (defun telemetry-shutdown (&key (drain-p t))
   "Stop this controller, optionally waiting for final uploads to drain.
-Revocation and checkpoint quiescence always cancel immediately instead of draining."
+Revocation always cancels immediately instead of draining."
   (when-let ((controller *telemetry-controller*))
     (when drain-p
       ; mallet:suppress no-ignore-errors -- failed final uploads must not prevent cleanup
@@ -255,45 +254,6 @@ Revocation and checkpoint quiescence always cancel immediately instead of draini
     (setf *telemetry-controller* nil))
   nil)
 
-(-> telemetry-quiesce () null)
-(defun telemetry-quiesce ()
-  "Discard pending telemetry and synchronously stop children before a checkpoint."
-  (when-let ((controller *telemetry-controller*))
-    (let (processes)
-      (bt:with-lock-held ((telemetry-controller-lock controller))
-        (setf (telemetry-controller-quiescent controller) t
-              processes (telemetry--purge controller)))
-      (dolist (record processes)
-        (telemetry--retire-process record)))
-    (model-catalog-join controller)
-    (telemetry--join-uploader controller))
-  nil)
-
-(-> telemetry-detach () null)
-(defun telemetry-detach ()
-  "Remove inherited process state in a checkpoint child, without killing parent children."
-  (when-let ((controller *telemetry-controller*))
-    (dolist (configuration (telemetry-controller-roots controller))
-      (configuration-remove-listener configuration (telemetry-controller-listener controller))))
-  (setf *telemetry-controller* nil *telemetry-run* nil)
-  nil)
-
-(-> telemetry-call-with-quiescence (function) t)
-(defun telemetry-call-with-quiescence (function)
-  "Exclude diagnostic text and worker launch throughout FUNCTION's checkpoint fork.
-The caller invokes TELEMETRY-DETACH in the fork child before saving its core.
-Pending runs and spans are discarded; the parent accepts fresh runs afterwards."
-  (let ((controller *telemetry-controller*))
-    (if (null controller)
-        (funcall function)
-        (bt:with-lock-held ((telemetry-controller-privacy-lock controller))
-          (telemetry-quiesce)
-          (unwind-protect (funcall function)
-            (when (eq controller *telemetry-controller*)
-              (bt:with-lock-held ((telemetry-controller-lock controller))
-                (setf (telemetry-controller-quiescent controller) nil))
-              (telemetry--ensure-model-catalog controller)))))))
-
 (-> telemetry--log (keyword string) null)
 (defun telemetry--log (level message)
   "Write a bounded local lifecycle diagnostic without external context values."
@@ -309,7 +269,6 @@ Pending runs and spans are discarded; the parent accepts fresh runs afterwards."
     (bt:with-lock-held ((telemetry-controller-lock controller))
       (when (and (not (telemetry--do-not-track-p))
                  (telemetry-controller-enabled controller)
-                 (not (telemetry-controller-quiescent controller))
                  (not (telemetry-controller-closing controller))
                  (or (member configuration (telemetry-controller-roots controller) :test #'eq)
                      (eq (config :telemetry-enabled-p configuration) t))

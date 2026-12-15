@@ -781,15 +781,7 @@ The caller owns termination. Keep startup stderr beside READY-PATH for failures.
          (setf (config :telemetry-enabled-p (telemetry-consent-configuration secondary)) nil)
          (test-assert (not (telemetry-controller-enabled *telemetry-controller*))
                       "Canonical consent writes revoke even when the secondary local value was already NIL.")
-         (setf (config :telemetry-enabled-p configuration) t))
-       (telemetry-call-with-quiescence
-        (lambda ()
-          (test-assert (null (telemetry--begin-run configuration)) "Checkpoint quiescence stops admissions.")))
-       (let ((run (telemetry--begin-run configuration)))
-         (test-assert run "Parent resumes fresh admissions after checkpoint.")
-         (telemetry-quiesce)
-         (telemetry-detach)
-         (test-assert (null *telemetry-controller*) "Checkpoint child detaches process-owned state.")))))
+         (setf (config :telemetry-enabled-p configuration) t)))))
   nil)
 
 (-> test-telemetry-redaction-failures () null)

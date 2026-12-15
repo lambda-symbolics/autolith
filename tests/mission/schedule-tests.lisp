@@ -1016,9 +1016,8 @@
 
 (-> test-mission-schedule-non-error-controls () null)
 (defun test-mission-schedule-non-error-controls ()
-  "Preserve actual non-error rollback/update escapes despite a failing publisher."
-  (dolist (control (list (make-condition 'rollback-requested :generation-id "fixture")
-                        (make-condition 'update-requested :tag "fixture")))
+  "Test that a non-error update escape survives a failing publisher."
+  (let ((control (make-condition 'update-requested :tag "fixture")))
     (mission-schedule-tests--fixture
      (lambda (application service path clock commands executions)
        (declare (ignore path clock commands executions))

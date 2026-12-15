@@ -71,11 +71,6 @@ which may no longer exist."
   (worker-close (search-tool-engine tool))
   nil)
 
-(defmethod tool-runtime-detach ((tool search-tool))
-  "Detach TOOL's inherited clifff streams before saving a forked Lisp image."
-  (worker-detach (search-tool-engine tool))
-  nil)
-
 
 ;;;; -- Tool Execution --
 

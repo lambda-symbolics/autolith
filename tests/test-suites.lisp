@@ -211,7 +211,6 @@
 
 (define-test-suite telemetry-catalog
   test-model-catalog-idle-refresh
-  test-model-catalog-checkpoint-refresh
   test-model-catalog-cache
   test-model-catalog-cache-rejection
   test-model-catalog-cache-failures
@@ -705,16 +704,12 @@
   test-world-client-new-command
  test-world-server-new-channel test-world-server-tell test-world-server-tell-input-dispatch
  test-world-server-hosting
- test-world-server-checkpoint-quiescence test-world-server-checkpoint-cancel
- test-world-server-restart-marker test-world-server-restart-owned-cleanup
- test-world-server-restart-cleanup-failures
- test-world-server-restart-checkpoint
  test-world-server-stop test-world-server-switch
  test-world-channel-command-admission
  test-world-channel-interrupt-turn
  test-world-server-resume-order test-world-server-open-latest-touched
  test-world-server-startup-inbox
- test-world-server-open-passes-damage test-world-server-generation-warning-once
+ test-world-server-open-passes-damage
   test-world-server-open-constraints
  test-world-client-script test-world-server-starting-host
  test-world-independent-client-launch
@@ -722,7 +717,7 @@
  test-world-server-close-without-search-rebuild
  test-world-server-launch-options test-world-server-close-unattached
  test-world-server-annealing-progress
- test-world-server-person-unread test-world-server-open-before-checkpoint
+ test-world-server-person-unread test-world-server-open-receipt-after-disconnect
   test-world-client-startup-reuses-world test-world-client-switch-navigates
   test-world-client-refusal-ends-start
   test-world-client-switch-wait
@@ -928,7 +923,6 @@
   test-application-settings-command
   test-application-mcp-reload-capability-change
   test-command-view-fields-and-mcp
-  test-command-view-generations
   test-command-view-model-warnings
   test-command-view-permissions-and-conversations
   test-application-authentication-command
@@ -941,7 +935,6 @@
   test-agenda-identifier-references
   test-papercut-identifier-references
   test-persisted-user-identifier-collisions
-  test-generation-identifier-references
   test-mutation-identifier-references)
 
 (define-test-suite conversation-identifier
@@ -1251,15 +1244,6 @@
   test-lisp-apropos
   test-lisp-describe-designators)
 
-(define-test-suite generation
-  test-checkpoint-backend-selection
-  test-checkpoint-source-check-diagnostics
-  test-checkpoint-dirty-source
-  test-checkpoint-source-precheck-order
-  test-generation-health
-  test-generation-manifest
-  test-crash-capsule-correlation)
-
 (define-test-suite management-repl
   test-management-repl-configuration
   test-management-repl-unix-lifecycle
@@ -1270,17 +1254,15 @@
   test-slynk-start-without-directory
   test-slynk-start-failure-reports-port-file
   test-slynk-missing-system-fails
-  test-slynk-quiesce-restarts-same-port
   test-slynk-load-reentrant-cancellation
   test-slynk-independent-listener-stop
-  test-slynk-partial-load-does-not-block-checkpoints
+  test-slynk-partial-load-retry
   test-slynk-startup-races
   test-slynk-scope-cancels-queued-start
-  test-slynk-checkpoint-defers-start-and-restarts-after-unwind
   test-slynk-publication-failure-drains-listener
-  test-slynk-quiescence-timeout-and-closed-channel
+  test-slynk-stop-timeout-and-closed-channel
   test-slynk-unsupported-shutdown-protocol
-  test-slynk-real-evaluation-quiescence
+  test-slynk-real-evaluation-stop
   test-slynk-real-server
   test-slynk-context-note)
 
@@ -1547,6 +1529,7 @@
   test-lsp-result-visibility
   test-tool-execution-handoff-presentation
   test-fatal-boundaries-keep-backtraces
+  test-crash-capsule-correlation
   test-controller-failure-preserves-pending-during-stop
   test-provider-protocol-failure-is-recoverable
   test-compaction-presentation-lifecycle
@@ -1753,7 +1736,6 @@
   test-acp-session-live-and-replayed-tool-identities
   test-acp-session-replay-metadata-and-tool-statuses
   test-acp-session-flushes-thoughts-on-prompt-exit
-  test-acp-session-checkpoint-reconnect
   test-acp-session-close-preserves-replacement
   test-acp-session-setup-disconnection
   test-acp-request-interrupted-wire-data

@@ -23,12 +23,7 @@
     :initform      0
     :reader        tool-test-runtime-close-priority
     :type          integer
-    :documentation "The deterministic test runtime dependency priority.")
-   (detach-function
-    :initarg       :detach-function
-    :reader        tool-test-runtime-detach-function
-    :type          function
-    :documentation "The callback recording runtime detachment."))
+    :documentation "The deterministic test runtime dependency priority."))
   (:documentation "A tool exposing deterministic ephemeral-runtime callbacks."))
 
 (defmethod tool-runtime-identity ((tool tool-test-runtime-tool))
@@ -49,11 +44,6 @@
   "Invoke TOOL's deterministic resume callback."
   (declare (ignore registry))
   (funcall (tool-test-runtime-resume-function tool))
-  nil)
-
-(defmethod tool-runtime-detach ((tool tool-test-runtime-tool))
-  "Invoke TOOL's deterministic detach callback."
-  (funcall (tool-test-runtime-detach-function tool))
   nil)
 
 
@@ -402,7 +392,7 @@
                                registry unknown-call context)))
            (let ((immutable-registry
                    (make-default-tool-registry :immutable-p t)))
-             (dolist (name '("status" "diff" "generations"))
+             (dolist (name '("status" "diff"))
                (test-assert (tool-registry-find immutable-registry "self" name)
                             (format nil "immutable mode retains self.~A" name)))
              (test-assert
@@ -410,8 +400,7 @@
                    (tool-registry-find immutable-registry "lisp" "source"))
               "immutable mode retains active-image inspection through Lisp targets")
              (dolist (name '("eval" "define" "set"
-                             "discard" "exercise" "commit" "checkpoint"
-                             "rollback"))
+                             "discard" "exercise" "commit"))
                (test-assert
                 (null (tool-registry-find immutable-registry "self" name))
                 (format nil "immutable mode omits self.~A" name))))
@@ -602,7 +591,6 @@
         (runtime-identity (list ':shared-runtime))
         (close-count      0)
         (resume-count     0)
-        (detach-count     0)
         (events           nil))
     (flet ((make-runtime-tool (name)
              "Return one test tool sharing the lexical runtime counters."
@@ -620,25 +608,18 @@
               :resume-function
               (lambda ()
                 (incf resume-count)
-                (push (list name ':resume) events))
-              :detach-function
-              (lambda ()
-                (incf detach-count)
-                (push (list name ':detach) events)))))
+                (push (list name ':resume) events)))))
       (tool-registry-register registry (make-runtime-tool "first"))
       (tool-registry-register registry (make-runtime-tool "second"))
       (tool-registry-close-runtime-state registry)
       (tool-registry-resume-runtime-state registry)
-      (tool-registry-detach-runtime-state registry)
       (test-assert (= close-count 1)
                    "a shared tool runtime closes exactly once per registry")
       (test-assert (= resume-count 1)
                    "a shared tool runtime resumes exactly once per registry")
-      (test-assert (= detach-count 1)
-                   "a shared tool runtime detaches exactly once per registry")
       (test-assert
        (equal (nreverse events)
-              '(("second" :close) ("first" :resume) ("first" :detach)))
+              '(("second" :close) ("first" :resume)))
        "runtime operations select the representative for their traversal direction")))
   (let ((registry     (make-instance 'tool-registry))
         (close-order  nil)
@@ -656,8 +637,7 @@
               :runtime-identity identity
               :close-priority   priority
               :close-function   close-function
-              :resume-function  resume-function
-              :detach-function  (lambda () nil))))
+              :resume-function  resume-function)))
       (tool-registry-register
        registry
        (make-runtime-tool

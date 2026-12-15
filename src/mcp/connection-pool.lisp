@@ -203,7 +203,7 @@
 
 (-> mcp-manager-pool-drain (mcp-manager-pool) null)
 (defun mcp-manager-pool-drain (pool)
-  "Join retired MCP managers before checkpointing; leave POOL reusable."
+  "Join retired MCP managers and leave POOL reusable."
   (let ((retired (with-lock-held ((mcp-manager-pool-lock pool))
                    (copy-list (mcp-manager-pool-retired pool))))
         (failure nil))
@@ -332,14 +332,6 @@
   (when (mcp-registry-binding-lease-active-p binding)
     (setf (mcp-registry-binding-lease-active-p binding) nil)
     (mcp-manager-pool--release (mcp-registry-binding-manager binding)))
-  nil)
-
-(-> mcp-tool-registry-drain (tool-registry) null)
-(defun mcp-tool-registry-drain (registry)
-  "Wait for all retired MCP work associated with REGISTRY before checkpointing."
-  (when-let ((manager (mcp-tool-registry-manager registry)))
-    (when (mcp-manager-pooled-p manager)
-      (mcp-manager-pool-drain (mcp-discovery-pool (mcp-manager-discovery manager)))))
   nil)
 
 (-> mcp-tool-registry--install-lease (tool-registry mcp-manager) tool-registry)

@@ -32,7 +32,7 @@
     :initform      t
     :accessor      slynk-endpoint-wanted-p
     :type          boolean
-    :documentation "Whether serving should resume after a checkpoint.")
+    :documentation "Whether the endpoint should serve. Stopping clears it.")
    (initialized-p
     :initform      nil
     :accessor      slynk-endpoint-initialized-p
@@ -69,10 +69,7 @@
   "The process's Slynk endpoint, or NIL when none was started.")
 
 (defvar *slynk-lock* (make-recursive-lock "Autolith Slynk")
-  "Serializes the entire endpoint lifecycle, including checkpoint callbacks.")
-
-(defvar *slynk-quiesced-p* nil
-  "True while the lifecycle lock protects a checkpoint; reentrant starts are deferred.")
+  "Serializes the entire endpoint lifecycle.")
 
 (defvar *slynk-observation-lock* (make-lock "Autolith Slynk closed threads")
   "Protects close-hook observations without blocking Slynk's sentinel.")
@@ -88,19 +85,6 @@
 
 (defparameter *slynk-quiesce-seconds* 5
   "How long stopping waits for sly connections to close.")
-
-(-> slynk--free-saved-lock () null)
-(defun slynk--free-saved-lock ()
-  "Free *SLYNK-LOCK* in a booted saved heap.
-
-A checkpoint saves the heap inside SLYNK-CALL-QUIESCED, so the saved lock
-names the saving thread as its owner. That thread is gone after the boot,
-and no thread of the new process can hold the lock yet."
-  (when (sb-thread:mutex-owner *slynk-lock*)
-    (sb-thread:release-mutex *slynk-lock* :if-not-owner ':force))
-  nil)
-
-(pushnew 'slynk--free-saved-lock sb-ext:*init-hooks*)
 
 
 ;;;; -- Starting and Stopping --
@@ -121,8 +105,7 @@ otherwise the call returns once the endpoint is :RUNNING or :FAILED."
           (return nil))
         (when (and *slynk-endpoint*
                    (slynk-endpoint-wanted-p *slynk-endpoint*)
-                   (or *slynk-quiesced-p*
-                       (member (slynk-endpoint-state *slynk-endpoint*) '(:starting :running))))
+                   (member (slynk-endpoint-state *slynk-endpoint*) '(:starting :running)))
           (return *slynk-endpoint*))
         (when *slynk-endpoint*
           (slynk--stop-endpoint *slynk-endpoint*))
@@ -131,11 +114,10 @@ otherwise the call returns once the endpoint is :RUNNING or :FAILED."
                                        :port      port
                                        :port-file (config :slynk-port-file configuration))))
           (setf *slynk-endpoint* endpoint)
-          (unless *slynk-quiesced-p*
-            (if background-p
-                (make-thread (lambda () (slynk--serve endpoint))
-                             :name "Autolith Slynk start")
-                (slynk--serve endpoint)))
+          (if background-p
+              (make-thread (lambda () (slynk--serve endpoint))
+                           :name "Autolith Slynk start")
+              (slynk--serve endpoint))
           endpoint)))))
 
 (-> slynk-stop () null)
@@ -157,26 +139,6 @@ otherwise the call returns once the endpoint is :RUNNING or :FAILED."
               :directory (slynk-endpoint-directory endpoint)
               :message   (slynk-endpoint-message endpoint))
         (list :state ':stopped :port nil :directory nil :message nil))))
-
-(-> slynk-call-quiesced (function) t)
-(defun slynk-call-quiesced (function)
-  "Call FUNCTION with Slynk stopped, then serve again on the same port.
-
-Checkpoints use this function to prevent sly evaluations during image saving.
-The sly connection is dropped; sly can reconnect once serving resumes."
-  (with-recursive-lock-held (*slynk-lock*)
-    (if *slynk-quiesced-p*
-        (funcall function)
-        (let ((*slynk-quiesced-p* t))
-          (when *slynk-endpoint*
-            (slynk--stop-endpoint *slynk-endpoint*))
-          (unwind-protect
-               (funcall function)
-            (when (and *slynk-endpoint*
-                       (slynk-endpoint-wanted-p *slynk-endpoint*))
-              (setf (slynk-endpoint-state *slynk-endpoint*) ':starting)
-              (let ((*slynk-quiesced-p* nil))
-                (slynk--serve *slynk-endpoint*))))))))
 
 (-> call-with-slynk-endpoint (configuration function) t)
 (defun call-with-slynk-endpoint (configuration function)
@@ -216,8 +178,7 @@ BODY never waits for it to compile, and stops when BODY exits by any means."
   (with-recursive-lock-held (*slynk-lock*)
     (when (and (eq endpoint *slynk-endpoint*)
                (slynk-endpoint-wanted-p endpoint)
-               (eq (slynk-endpoint-state endpoint) ':starting)
-               (not *slynk-quiesced-p*))
+               (eq (slynk-endpoint-state endpoint) ':starting))
       (handler-case
           (progn
             (slynk--load (slynk-endpoint-directory endpoint))

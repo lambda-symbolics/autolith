@@ -44,41 +44,6 @@
                         "No timer remains reachable after revocation."))))))
   nil)
 
-(-> test-model-catalog-checkpoint-refresh () null)
-(defun test-model-catalog-checkpoint-refresh ()
-  "Resume idle refresh in the surviving parent on normal and abnormal checkpoint exits."
-  (dolist (fail-p '(nil t))
-    (test-telemetry--call
-     (lambda (configuration)
-       (let* ((*model-catalog-poll-seconds* 0.01)
-              (refreshed                    (sb-thread:make-semaphore))
-              (calls                        0)
-              (*model-catalog-fetch-function*
-                (lambda (run source)
-                  (declare (ignore run source))
-                  (when (> (incf calls) 1) (sb-thread:signal-semaphore refreshed))
-                  (test-model-catalog--fixture '("checkpoint-model")))))
-         (setf (config :telemetry-enabled-p configuration) t)
-         (telemetry-attach configuration)
-         (test-model-catalog--await *telemetry-controller*)
-         (let* ((controller *telemetry-controller*)
-                (old-timer  (model-catalog-timer controller)))
-           (catch 'checkpoint-exit
-             (telemetry-call-with-quiescence
-              (lambda ()
-                (test-assert (not (bt:thread-alive-p old-timer)) "Checkpoint joins maintenance.")
-                (test-assert (null (model-catalog-timer controller))
-                             "No timer is inherited by the checkpoint.")
-                (when fail-p (throw 'checkpoint-exit nil)))))
-           (bt:with-lock-held ((telemetry-controller-lock controller))
-             (setf (model-catalog-fetched-at controller) (- (get-universal-time) 86401)
-                   (model-catalog-attempt-at controller) (- (get-universal-time) 301)))
-           (test-assert (sb-thread:wait-on-semaphore refreshed :timeout 5)
-                        "Expiry after checkpoint refreshes without another run or settings change.")
-           (test-model-catalog--await controller)
-           (test-assert (= calls 2) "One refresh replaces the expired catalog."))))))
-  nil)
-
 (-> test-model-catalog-cache () null)
 (defun test-model-catalog-cache ()
   "Exercise cold offline, refresh, backoff, stale preservation and cache reload."
@@ -184,7 +149,7 @@
                       "Default-off does not read a cache.")
          (test-assert (null (model-catalog-thread *telemetry-controller*))
                       "Default-off starts no thread or subprocess.")))))
-  (dolist (action '(disable shutdown checkpoint))
+  (dolist (action '(disable shutdown))
     (test-telemetry--call
      (lambda (configuration)
        (let ((entered  (sb-thread:make-semaphore))
@@ -222,14 +187,7 @@
                                        (disable
                                         (setf (config :telemetry-enabled-p configuration) nil))
                                        (shutdown
-                                        (telemetry-shutdown))
-                                       (checkpoint
-                                        (telemetry-call-with-quiescence
-                                         (lambda ()
-                                           (test-assert (null (model-catalog-thread controller))
-                                                        "No fetch thread is reachable at the save boundary.")
-                                           (test-assert (null (telemetry-controller-processes controller))
-                                                        "No fetch process is reachable at the save boundary.")))))
+                                        (telemetry-shutdown)))
                                   (sb-thread:signal-semaphore finished)))
                               :name "catalog revocation fixture"))
                        (test-assert (sb-thread:wait-on-semaphore joining :timeout 5)
@@ -244,7 +202,7 @@
                         "Join runs outside the consent lock, allowing a timer to finish its critical section.")
                        (sb-thread:signal-semaphore release)
                        (test-assert (sb-thread:wait-on-semaphore finished :timeout 5)
-                                    "Revocation and quiescence complete without a deadlock.")
+                                    "Revocation completes without a deadlock.")
                        (bt:join-thread revoker))))
                   (test-assert (null (model-catalog-identifiers controller))
                                "Old consent epochs cannot adopt a late result.")

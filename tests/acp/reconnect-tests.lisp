@@ -1,43 +1,6 @@
 (in-package #:autolith)
 
-;;;; -- ACP Checkpoint Recovery --
-
-(-> acp-reconnect-test--texts (acp-session-test-client) list)
-(defun acp-reconnect-test--texts (client)
-  "Return the assistant text chunks CLIENT received, oldest first."
-  (loop for update in (reverse (acp-session-test-updates client))
-        when (eq (agentcomms:acp-update-kind update) ':agent-message-chunk)
-          collect (agentcomms:acp-content-text (agentcomms:json-get update "content"))))
-
-(-> test-acp-session-checkpoint-reconnect () null)
-(defun test-acp-session-checkpoint-reconnect ()
-  "Test that a shared connection retains the editor's routes through a planned checkpoint."
-  (with-test-configuration (configuration root)
-    (acp-session-test--call-with-client
-     configuration
-     (lambda (service client)
-       (let* ((identifier  (agentcomms:client-new-session client (namestring root)))
-              (other-id    (agentcomms:client-new-session client (namestring root)))
-              (session     (acp-service--session service identifier))
-              (other       (acp-service--session service other-id))
-              (connection  (acp-service-connection service))
-              (application (acp-session-test--application session)))
-         (world-server-call-quiesced
-          *acp-session-test-server* application
-          (lambda () (funcall *checkpoint-thread-quiescer* (lambda () nil))))
-         (test-assert (channel-subscription-call session ':state)
-                      "the route answers a read after planned recovery")
-         (test-assert (eq ':end-turn
-                          (agentcomms:client-prompt client identifier (list (agentcomms:acp-text-content "continue"))))
-                      "the same editor session completes a prompt after recovery")
-         (test-assert (and (eq connection (channel-subscription-connection session))
-                           (eq connection (channel-subscription-connection other))
-                           (channel-subscription-call other ':state))
-                      "both editor routes remain usable on the same connection")
-         (test-assert (= 1 (count "delta" (acp-reconnect-test--texts client) :test #'equal))
-                      "the editor receives the completed prompt's text once")))
-     :results (list (acp-session-test-text-result "delta"))))
-  nil)
+;;;; -- ACP Disconnection --
 
 (-> test-acp-session-setup-disconnection () null)
 (defun test-acp-session-setup-disconnection ()

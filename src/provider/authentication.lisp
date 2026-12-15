@@ -15,20 +15,10 @@
 (defvar *secret-use-depth* 0
   "The dynamic nesting depth of secret-bearing operations on this thread.")
 
-(defvar *secret-use-quiescence-owner* nil
-  "The thread temporarily preventing new transient secret use.")
-
 (-> call-with-secret-use (function) t)
 (defun call-with-secret-use (function)
   "Call FUNCTION while counting its use of transient secrets."
   (with-lock-held (*active-secret-use-lock*)
-    (when (and *secret-use-quiescence-owner*
-               (zerop *secret-use-depth*)
-               (not (eq *secret-use-quiescence-owner*
-                        sb-thread:*current-thread*)))
-      (error 'authentication-error
-             :message
-             "New credential operations are temporarily blocked for a checkpoint."))
     (incf *active-secret-use-count*))
   (let ((*secret-use-depth* (1+ *secret-use-depth*)))
     (unwind-protect
@@ -40,24 +30,6 @@
           (error 'authentication-error
                  :message
                  "The active secret-use counter became inconsistent."))))))
-
-(-> call-with-secret-use-quiescence (function) t)
-(defun call-with-secret-use-quiescence (function)
-  "Call FUNCTION while preventing other threads from beginning secret use.
-
-Existing operations may finish nested cleanup. The owner may use secrets to
-authenticate runtime shutdown."
-  (let ((owner sb-thread:*current-thread*))
-    (with-lock-held (*active-secret-use-lock*)
-      (when *secret-use-quiescence-owner*
-        (error 'authentication-error
-               :message "Another secret-use quiescence operation is active."))
-      (setf *secret-use-quiescence-owner* owner))
-    (unwind-protect
-         (funcall function)
-      (with-lock-held (*active-secret-use-lock*)
-        (when (eq *secret-use-quiescence-owner* owner)
-          (setf *secret-use-quiescence-owner* nil))))))
 
 (-> secret-use-active-p () boolean)
 (defun secret-use-active-p ()

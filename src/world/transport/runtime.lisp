@@ -24,6 +24,9 @@
                  :documentation "The thread serving the application."))
   (:documentation "The in-process lifecycle state of a hosted channel."))
 
+(defvar *world-image-selection* nil
+  "The endpoint namespace of the booted image, or NIL for the normal active image.")
+
 (-> world-endpoint-directory (configuration) pathname)
 (defun world-endpoint-directory (configuration)
   "Return the ephemeral endpoint directory for this image selection.

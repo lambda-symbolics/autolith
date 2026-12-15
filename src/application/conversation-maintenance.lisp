@@ -15,7 +15,7 @@
    "Maintenance still owns conversation access, so its lease cannot be released."))
 
 (-> application-conversation-maintenance-start
-    (application &key (:run-function function) (:resume-p boolean))
+    (application &key (:run-function function))
     (option job))
 (defun application-conversation-maintenance-start
        (application
@@ -23,21 +23,11 @@
         (run-function
          (lambda (conversation &key check-function)
            (funcall 'conversation-maintenance-run conversation :check-function
-                    check-function)))
-        resume-p)
+                    check-function))))
   "Queue one managed archive-repair job after input readiness and return it.
 Repeated calls return the same job. RUN-FUNCTION implements cancellable repair;
 starting performs no archive traversal and does not wait for the job."
   (with-lock-held ((application-conversation-maintenance-lock application))
-    (when
-        (and resume-p
-             (application-conversation-maintenance-stopping-p application)
-             (null (application-conversation-maintenance-pool application))
-             (application-conversation-lease application)
-             (conversation-lease-held-p
-              (application-conversation-lease application)))
-      (setf (application-conversation-maintenance-stopping-p application) nil
-            (application-conversation-maintenance-job application) nil))
     (unless (application-conversation-maintenance-stopping-p application)
       (or (application-conversation-maintenance-job application)
           (let ((conversation (application-conversation application)))

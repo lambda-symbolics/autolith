@@ -753,26 +753,7 @@ them."
             (json-object
              "title" (tool-string-property
                       "A single private image-commit title under 72 characters."))
-            '("title")))
-          (list
-           'self-checkpoint-tool
-           "self" "checkpoint"
-           "Validate and asynchronously save the active image as a generation."
-           empty-schema)
-          (list
-           'self-generations-tool
-           "self" "generations"
-           "List retained generations and whether this SBCL can boot them."
-           empty-schema)
-          (list
-           'self-rollback-tool
-           "self" "rollback"
-           "Select a compatible retained generation and request immediate rollback."
-           (tool-object-schema
-            (json-object
-             "generation" (tool-string-property
-                           "The retained generation identifier."))
-            '("generation")))))
+            '("title")))))
       (default-tools--register registry (default-tools--self-repair-schema specification))))
   registry)
 

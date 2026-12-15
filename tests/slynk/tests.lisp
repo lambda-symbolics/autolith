@@ -206,30 +206,6 @@ AUTOLITH_TEST_SLYNK_DIRECTORY wins; otherwise the newest Quicklisp sly release."
                      "The failure names the missing system."))))
   nil)
 
-(-> test-slynk-quiesce-restarts-same-port () null)
-(defun test-slynk-quiesce-restarts-same-port ()
-  "Quiescing closes connections, runs the function stopped and serves the same port again."
-  (with-test-configuration (base root)
-    (declare (ignore base))
-    (let* ((*slynk-endpoint* nil)
-           (directory        (slynk-test-write-stub root))
-           (configuration    (slynk-test-configuration root directory))
-           (state-inside     nil))
-      (slynk-start configuration)
-      (slynk-call-quiesced
-       (lambda () (setf state-inside (getf (slynk-status) :state))))
-      (test-assert (eq state-inside ':stopped)
-                   "The function runs while Slynk is stopped.")
-      (test-assert (null (slynk-test-stub-value "*CONNECTIONS*"))
-                   "Quiescing closes every sly connection.")
-      (test-assert (eq (getf (slynk-status) :state) ':running)
-                   "Slynk serves again afterwards.")
-      (test-assert (equal (subseq (slynk-test-stub-value "*CALLS*") 0 2)
-                          (list (list :create 4711 t "127.0.0.1")
-                                (list :stop 4711)))
-                   "Slynk stops and binds the same port again.")))
-  nil)
-
 (-> test-slynk-load-reentrant-cancellation () null)
 (defun test-slynk-load-reentrant-cancellation ()
   "A loading hook that stops or replaces startup cannot bind the cancelled endpoint."
@@ -267,44 +243,33 @@ AUTOLITH_TEST_SLYNK_DIRECTORY wins; otherwise the newest Quicklisp sly release."
 
 (-> test-slynk-independent-listener-stop () null)
 (defun test-slynk-independent-listener-stop ()
-  "An independently stopped registered listener can be drained and checkpointed."
+  "Test that a stop drains a registered listener that was stopped independently."
   (with-test-configuration (base root)
     (declare (ignore base))
     (let* ((*slynk-endpoint* nil)
            (configuration    (slynk-test-configuration root (slynk-test-write-stub root)))
-           (endpoint         (slynk-start configuration))
-           (called-p         nil))
-      (slynk--call "STOP-SERVER" (slynk-endpoint-port endpoint))
-      (slynk-call-quiesced (lambda () (setf called-p t)))
-      (test-assert called-p "Checkpointing does not wait for registration of a vanished listener.")
-      (test-assert (eq (slynk-endpoint-state endpoint) ':running)
-                   "Checkpointing resumes serving on the same port.")
+           (endpoint         (slynk-start configuration)))
       (slynk--call "STOP-SERVER" (slynk-endpoint-port endpoint))
       (slynk-stop)
       (test-assert (eq (slynk-endpoint-state endpoint) ':stopped)
-                   "Shutdown also handles an independently stopped listener.")))
+                   "Shutdown handles an independently stopped listener.")))
   nil)
 
-(-> test-slynk-partial-load-does-not-block-checkpoints () null)
-(defun test-slynk-partial-load-does-not-block-checkpoints ()
-  "A package created by a failed load does not imply a working shutdown protocol."
+(-> test-slynk-partial-load-retry () null)
+(defun test-slynk-partial-load-retry ()
+  "Test that serving can start after a failed load left a partial package."
   (with-test-configuration (base root)
     (declare (ignore base))
     (let* ((*slynk-endpoint* nil)
            (directory        (slynk-test-write-stub root))
-           (configuration    (slynk-test-configuration root directory))
-           (called-p         nil))
+           (configuration    (slynk-test-configuration root directory)))
       (publish-file (merge-pathnames "slynk.lisp" directory)
                     "(defpackage #:slynk (:use #:cl)) (error \"partial library load\")")
       (let ((endpoint (slynk-start configuration)))
         (test-assert (eq (slynk-endpoint-state endpoint) ':failed)
                      "The partial load fails before binding.")
         (test-assert (not (slynk-endpoint-initialized-p endpoint))
-                     "The failed package is not mistaken for an initialized adapter.")
-        (slynk-call-quiesced (lambda () (setf called-p t)))
-        (test-assert called-p "A failed unbound startup does not poison later checkpoints.")
-        (test-assert (not (slynk-endpoint-wanted-p endpoint))
-                     "A failed startup is not automatically retried after a checkpoint."))
+                     "The failed package is not mistaken for an initialized adapter."))
       (publish-file (merge-pathnames "slynk.lisp" directory) *slynk-test-stub-source*)
       ;; The failed load produced a FASL earlier in this same timestamp second.
       (asdf:load-system "slynk" :force t)
@@ -320,9 +285,9 @@ AUTOLITH_TEST_SLYNK_DIRECTORY wins; otherwise the newest Quicklisp sly release."
     (error "Slynk test rendezvous timed out."))
   nil)
 
-(-> slynk-test-start-race (configuration symbol boolean) null)
-(defun slynk-test-start-race (configuration stage checkpoint-p)
-  "Delay startup at STAGE and race shutdown or a checkpoint against it."
+(-> slynk-test-start-race (configuration symbol) null)
+(defun slynk-test-start-race (configuration stage)
+  "Delay startup at STAGE and race shutdown against it."
   (let* ((entered        (sb-thread:make-semaphore))
          (release        (sb-thread:make-semaphore))
          (requested      (sb-thread:make-semaphore))
@@ -332,8 +297,7 @@ AUTOLITH_TEST_SLYNK_DIRECTORY wins; otherwise the newest Quicklisp sly release."
          (original-serve #'slynk--serve)
          (first-p        t)
          (controller     nil)
-         (failure        nil)
-         (inside         nil))
+         (failure        nil))
     (test-call-with-function-replacements
      (list
       (list stage (lambda (argument)
@@ -359,14 +323,7 @@ AUTOLITH_TEST_SLYNK_DIRECTORY wins; otherwise the newest Quicklisp sly release."
                          (let ((*slynk-endpoint* endpoint))
                            (sb-thread:signal-semaphore requested)
                            (unwind-protect
-                                (handler-case
-                                    (if checkpoint-p
-                                        (slynk-call-quiesced
-                                         (lambda ()
-                                           (setf inside
-                                                 (and (eq (getf (slynk-status) :state) ':stopped)
-                                                      (null (slynk-test-stub-value "*SERVERS*"))))))
-                                        (slynk-stop))
+                                (handler-case (slynk-stop)
                                   (error (condition) (setf failure condition)))
                              (sb-thread:signal-semaphore completed))))
                        :name "Slynk lifecycle race"))
@@ -376,16 +333,10 @@ AUTOLITH_TEST_SLYNK_DIRECTORY wins; otherwise the newest Quicklisp sly release."
                 (join-thread controller)
                 (slynk-test-wait served)
                 (test-assert (null failure) (format nil "The lifecycle completes: ~A" failure))
-                (if checkpoint-p
-                    (progn
-                      (test-assert inside "The checkpoint sees no listener, even during startup.")
-                      (test-assert (eq (slynk-endpoint-state endpoint) ':running)
-                                   "The endpoint restarts after the checkpoint."))
-                    (progn
-                      (test-assert (eq (slynk-endpoint-state endpoint) ':stopped)
-                                   "Shutdown leaves the endpoint stopped.")
-                      (test-assert (null (slynk-test-stub-value "*SERVERS*"))
-                                   "No listener outlives shutdown."))))
+                (test-assert (eq (slynk-endpoint-state endpoint) ':stopped)
+                             "Shutdown leaves the endpoint stopped.")
+                (test-assert (null (slynk-test-stub-value "*SERVERS*"))
+                             "No listener outlives shutdown."))
            (sb-thread:signal-semaphore release)
            (when controller (join-thread controller))
            (slynk-stop))))))
@@ -393,14 +344,13 @@ AUTOLITH_TEST_SLYNK_DIRECTORY wins; otherwise the newest Quicklisp sly release."
 
 (-> test-slynk-startup-races () null)
 (defun test-slynk-startup-races ()
-  "Loading and binding are serialized against shutdown and checkpoints."
+  "Test that loading and binding are serialized against shutdown."
   (with-test-configuration (base root)
     (declare (ignore base))
     (let* ((*slynk-endpoint* nil)
            (configuration    (slynk-test-configuration root (slynk-test-write-stub root))))
       (dolist (stage '(slynk--load slynk--create-server))
-        (dolist (checkpoint-p '(nil t))
-          (slynk-test-start-race configuration stage checkpoint-p)))))
+        (slynk-test-start-race configuration stage))))
   nil)
 
 (-> test-slynk-scope-cancels-queued-start () null)
@@ -430,55 +380,6 @@ AUTOLITH_TEST_SLYNK_DIRECTORY wins; otherwise the newest Quicklisp sly release."
                       "The cancelled worker never loads or publishes a port.")))))
   nil)
 
-(-> test-slynk-checkpoint-defers-start-and-restarts-after-unwind () null)
-(defun test-slynk-checkpoint-defers-start-and-restarts-after-unwind ()
-  "Reentrant starts defer and concurrent starts wait, including a checkpoint unwind."
-  (with-test-configuration (base root)
-    (declare (ignore base))
-    (let* ((*slynk-endpoint* nil)
-           (configuration    (slynk-test-configuration root (slynk-test-write-stub root)))
-           (endpoint         (slynk-start configuration))
-           (entered          (sb-thread:make-semaphore))
-           (completed        (sb-thread:make-semaphore))
-           (contender        nil)
-           (result           nil))
-      (unwind-protect
-           (progn
-             (test-assert
-              (eq (catch 'checkpoint-exit
-                    (slynk-call-quiesced
-                     (lambda ()
-                       (test-assert (eq (slynk-start configuration) endpoint)
-                                    "A reentrant start returns the deferred endpoint.")
-                       (test-assert (null (slynk-test-stub-value "*SERVERS*"))
-                                    "A reentrant start cannot bind inside the checkpoint.")
-                       (slynk-call-quiesced
-                        (lambda () (test-assert (eq (getf (slynk-status) :state) ':stopped)
-                                               "Nested quiescence also observes stopped.")))
-                       (setf contender
-                             (make-thread
-                              (lambda ()
-                                (let ((*slynk-endpoint* endpoint))
-                                  (sb-thread:signal-semaphore entered)
-                                  (setf result (slynk-start configuration))
-                                  (sb-thread:signal-semaphore completed)))
-                              :name "Slynk concurrent start"))
-                       (slynk-test-wait entered)
-                       (throw 'checkpoint-exit ':unwound))))
-                  ':unwound)
-              "The checkpoint preserves its non-local exit.")
-             (slynk-test-wait completed)
-             (join-thread contender)
-             (test-assert (eq result endpoint) "Concurrent start returns the resumed endpoint.")
-             (test-assert (eq (getf (slynk-status) :state) ':running)
-                          "Unwinding restarts the original port.")
-             (slynk-call-quiesced #'slynk-stop)
-             (test-assert (eq (getf (slynk-status) :state) ':stopped)
-                          "An explicit reentrant stop suppresses checkpoint restart."))
-        (when contender (join-thread contender))
-        (slynk-stop))))
-  nil)
-
 (-> test-slynk-publication-failure-drains-listener () null)
 (defun test-slynk-publication-failure-drains-listener ()
   "A port-file failure after binding does not leak the newly created listener."
@@ -502,20 +403,19 @@ AUTOLITH_TEST_SLYNK_DIRECTORY wins; otherwise the newest Quicklisp sly release."
                         "The endpoint records completed listener cleanup."))))))
   nil)
 
-(-> test-slynk-quiescence-timeout-and-closed-channel () null)
-(defun test-slynk-quiescence-timeout-and-closed-channel ()
-  "Observe disconnected workers, closed channels and workers removed before final unwind."
+(-> test-slynk-stop-timeout-and-closed-channel () null)
+(defun test-slynk-stop-timeout-and-closed-channel ()
+  "Test that a stop waits for disconnected workers, closed channels and removed workers."
   (with-test-configuration (base root)
     (declare (ignore base))
     (let* ((*slynk-endpoint*        nil)
            (*slynk-quiesce-seconds* 0.05)
-           (configuration           (slynk-test-configuration root (slynk-test-write-stub root)))
-           (endpoint                (slynk-start configuration)))
+           (configuration           (slynk-test-configuration root (slynk-test-write-stub root))))
       (dolist (mode '(:connection :channel :evaluation :unregistered))
-        (let* ((release  (sb-thread:make-semaphore))
+        (let* ((endpoint (slynk-start configuration))
+               (release  (sb-thread:make-semaphore))
                (worker   (make-thread (lambda () (slynk-test-wait release))
-                                      :name "renamed personal evaluation"))
-               (called-p nil))
+                                      :name "renamed personal evaluation")))
           (unwind-protect
                (progn
                  (ecase mode
@@ -541,23 +441,20 @@ AUTOLITH_TEST_SLYNK_DIRECTORY wins; otherwise the newest Quicklisp sly release."
                    (setf (symbol-value (slynk--symbol "*WORKER*")) nil)))
                  (test-assert (null (slynk-test-stub-value "*CONNECTIONS*"))
                               "A disappeared connection alone cannot establish quiescence.")
-                 (handler-case
-                     (slynk-call-quiesced (lambda () (setf called-p t)))
-                   (slynk-error (condition)
-                     (test-assert (eq (slynk-error-reason condition) ':timeout)
-                                  (format nil "~A shutdown times out with the thread alive." mode))))
+                 (test-assert (handler-case (progn (slynk-stop) nil)
+                                (slynk-error (condition)
+                                  (eq (slynk-error-reason condition) ':timeout)))
+                              (format nil "~A shutdown times out with the thread alive." mode))
                  (when (eq mode ':unregistered)
                    (test-assert (not (open-stream-p (slynk--call "CONNECTION-SOCKET-IO" ':first)))
                                 "Shutdown closes an accepted connection absent from the sentinel registry."))
-                 (test-assert (not called-p) "No checkpoint executes after a drain timeout.")
                  (test-assert (eq (slynk-endpoint-state endpoint) ':stopping)
                               "Incomplete shutdown is not reported as a running listener.")
                  (sb-thread:signal-semaphore release)
                  (join-thread worker)
-                 (slynk-call-quiesced (lambda () (setf called-p t)))
-                 (test-assert called-p "Draining can be retried after the evaluation exits.")
-                 (test-assert (eq (slynk-endpoint-state endpoint) ':running)
-                              "Successful retry restarts serving."))
+                 (slynk-stop)
+                 (test-assert (eq (slynk-endpoint-state endpoint) ':stopped)
+                              "Shutdown can be retried after the evaluation exits."))
             (sb-thread:signal-semaphore release)
             (join-thread worker)
             (setf (symbol-value (slynk--symbol "*WORKER*")) nil))))
@@ -590,12 +487,12 @@ AUTOLITH_TEST_SLYNK_DIRECTORY wins; otherwise the newest Quicklisp sly release."
 (defvar *slynk-test-real-release* nil
   "Rendezvous releasing the real Slynk evaluation in the lifecycle test.")
 
-(-> test-slynk-real-evaluation-quiescence () null)
-(defun test-slynk-real-evaluation-quiescence ()
-  "A real disconnected Slynk evaluation blocks checkpointing until it has exited."
+(-> test-slynk-real-evaluation-stop () null)
+(defun test-slynk-real-evaluation-stop ()
+  "Test that a real disconnected Slynk evaluation blocks a stop until the evaluation has exited."
   (let ((directory (test-slynk-directory)))
     (if (null directory)
-        (test-withheld ':slynk-source "real Slynk evaluation quiescence")
+        (test-withheld ':slynk-source "real Slynk evaluation stop")
         (with-test-configuration (base root)
           (declare (ignore base))
           (slynk-test-reset-library)
@@ -605,8 +502,7 @@ AUTOLITH_TEST_SLYNK_DIRECTORY wins; otherwise the newest Quicklisp sly release."
                  (socket           (make-instance 'sb-bsd-sockets:inet-socket
                                                   :type ':stream :protocol ':tcp))
                  (stream           nil)
-                 (worker           nil)
-                 (called-p         nil))
+                 (worker           nil))
             (setf *slynk-test-real-entered* (sb-thread:make-semaphore)
                   *slynk-test-real-release* (sb-thread:make-semaphore))
             (unwind-protect
@@ -635,18 +531,15 @@ AUTOLITH_TEST_SLYNK_DIRECTORY wins; otherwise the newest Quicklisp sly release."
                    (test-assert (and worker (thread-alive-p worker))
                                 "The real evaluation continues after the connection disappears.")
                    (let ((*slynk-quiesce-seconds* 0.1))
-                     (handler-case
-                         (slynk-call-quiesced (lambda () (setf called-p t)))
-                       (slynk-error (condition)
-                         (test-assert (eq (slynk-error-reason condition) ':timeout)
-                                      "Real disconnected evaluation fails checkpointing closed."))))
-                   (test-assert (not called-p) "No checkpoint ran with the real worker alive.")
+                     (test-assert (handler-case (progn (slynk-stop) nil)
+                                    (slynk-error (condition)
+                                      (eq (slynk-error-reason condition) ':timeout)))
+                                  "The stop times out while the real disconnected evaluation runs."))
                    (sb-thread:signal-semaphore *slynk-test-real-release*)
                    (slynk--wait (lambda () (not (thread-alive-p worker))) "test evaluation exit")
-                   (slynk-call-quiesced (lambda () (setf called-p t)))
-                   (test-assert called-p "Checkpointing succeeds after the real evaluation exits.")
-                   (test-assert (eq (slynk-endpoint-state endpoint) ':running)
-                                "Real Slynk restarts on the same port after a successful retry."))
+                   (slynk-stop)
+                   (test-assert (eq (slynk-endpoint-state endpoint) ':stopped)
+                                "The stop succeeds after the real evaluation exits."))
               (sb-thread:signal-semaphore *slynk-test-real-release*)
               (when stream (ignore-errors (close stream)))
               (ignore-errors (sb-bsd-sockets:socket-close socket))

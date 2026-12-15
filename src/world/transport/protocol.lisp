@@ -80,8 +80,7 @@
      (:lane :query :during-recovery-p t :sensitive-p t))
     (:wake-channel (:channel-id) ())
     (:person-unread () ())
-    (:stop () () t (:lane :control :server-control-p t :ledger-control-p t))
-    (:checkpoint () (:channel-id) t))
+    (:stop () () t (:lane :control :server-control-p t :ledger-control-p t)))
   "World and session method declarations.
 Rows contain the method, required fields, optional fields, mutation flag and an
 optional policy plist. Policies are independent of mutation and table membership.")

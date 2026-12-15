@@ -188,15 +188,6 @@
       (setf *mcp-environment-fingerprint-key* (random-data 16)))
     (copy-seq *mcp-environment-fingerprint-key*)))
 
-(-> mcp-tools--clear-environment-fingerprint-key () null)
-(defun mcp-tools--clear-environment-fingerprint-key ()
-  "Erase and forget the process-local environment digest key."
-  (with-lock-held (*mcp-environment-fingerprint-key-lock*)
-    (when *mcp-environment-fingerprint-key*
-      (fill *mcp-environment-fingerprint-key* 0)
-      (setf *mcp-environment-fingerprint-key* nil)))
-  nil)
-
 (-> mcp-tools--environment-snapshot-fingerprint (list) (option string))
 (defun mcp-tools--environment-snapshot-fingerprint (snapshot)
   "Return a keyed collision-resistant digest of exact launch SNAPSHOT values."
@@ -1270,19 +1261,6 @@ Return NIL if the pattern contains an escape that cannot be converted safely."
   (if (mcp-managed-tool-binding tool)
       (mcp-tool-registry--resume-lease registry)
       (mcp-tool-registry-refresh registry))
-  nil)
-
-(defmethod tool-runtime-detach ((tool mcp-managed-tool))
-  "Detach every inherited MCP server owned by TOOL's manager."
-  (unless (mcp-managed-tool-binding tool)
-    (mcp-manager-detach (mcp-managed-tool-manager tool))))
-
-(defmethod tool-runtime-prune-checkpoint-state
-    ((tool mcp-managed-tool) (registry tool-registry))
-  "Remove MCP schemas and digest state from checkpointed REGISTRY."
-  (mcp-tool-registry--replace-dynamic-tools
-   registry (mcp-managed-tool-manager tool) nil)
-  (mcp-tools--clear-environment-fingerprint-key)
   nil)
 
 (-> mcp-provider-tool-read-only-p (mcp-provider-tool) boolean)
