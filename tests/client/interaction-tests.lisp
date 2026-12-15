@@ -65,6 +65,16 @@
            (funcall function application #'event #'admit))))))
   nil)
 
+(-> interaction-tests--call-with-debugger (application function) t)
+(defun interaction-tests--call-with-debugger (application function)
+  "Call FUNCTION under the debugger of APPLICATION. The restart dialog selects the restart."
+  (application-lisp-call-with-debugger
+   function
+   :application      application
+   :return-values-p  t
+   :restart-selector (lambda (condition restarts)
+                       (application-lisp--select-restart application condition restarts))))
+
 (-> interaction-tests--produce (application function function) list)
 (defun interaction-tests--produce (application producer client)
   "Return values of PRODUCER after CLIENT answers on a separate thread."
@@ -358,13 +368,12 @@ Test that a current choice returns a native value and preemption returns without
                 application
                 (lambda ()
                   (let ((owner sb-thread:*current-thread*))
-                    (application-lisp-call-with-ui-debugger
+                    (interaction-tests--call-with-debugger
                      application
                      (lambda ()
                        (restart-case (error "Restart argument probe")
                          (use-value (value)
-                            (list value (eq owner sb-thread:*current-thread*)))))
-                     :return-values-p t)))
+                            (list value (eq owner sb-thread:*current-thread*))))))))
                 (lambda ()
                   (let* ((opened (funcall event ':interaction-opened))
                          (choice (find-if (lambda (item) (getf item :argument-schema))
@@ -410,8 +419,7 @@ Test that a current choice returns a native value and preemption returns without
           (interaction-tests--produce
            application
            (lambda ()
-             (application-lisp-call-with-ui-debugger application (lambda () (error "Diagnosis probe"))
-                                                     :return-values-p t))
+             (interaction-tests--call-with-debugger application (lambda () (error "Diagnosis probe"))))
            (lambda ()
              (let* ((opened       (funcall event ':interaction-opened))
                     (old-callback nil))

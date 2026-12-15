@@ -492,34 +492,6 @@ Return the selected restart or recovery and any Lisp argument source, or two NIL
           (application-debugger-cancel-diagnosis session)))))
   (values nil nil))
 
-(-> application-lisp-call-with-ui-debugger
-    (application function
-     &key (:debug-condition-p function)
-          (:source (option string))
-          (:operation-kind keyword)
-          (:retry-p boolean)
-          (:return-values-p boolean))
-    (values list (member :ok :aborted) (option string) list (option string)))
-(defun application-lisp-call-with-ui-debugger
-    (application function
-     &key (debug-condition-p (constantly t)) source
-       (operation-kind ':command) (retry-p t) (return-values-p nil))
-  "Call FUNCTION and use a restart dialog in APPLICATION for eligible conditions.
-Return the list of result values, the status, the condition report, the list
-of restart names and the selected restart name."
-  (let ((effective-source (or source "")))
-    (application-lisp-call-with-debugger
-     function
-     :application       application
-     :source            effective-source
-     :operation-kind    operation-kind
-     :retry-p           retry-p
-     :return-values-p   return-values-p
-     :restart-selector
-     (lambda (condition restarts)
-       (application-lisp--select-restart application condition restarts))
-     :debug-condition-p debug-condition-p)))
-
 (-> application-lisp--present-source (application string) null)
 (defun application-lisp--present-source (application source)
   "Present admitted Lisp SOURCE as one input record."
