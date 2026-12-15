@@ -120,11 +120,6 @@
    (lambda ()
      (sbcl-worker-pool-stop pool name :if-missing if-missing))))
 
-(-> lisp-worker-pool-stop-all (lisp-worker-pool) null)
-(defun lisp-worker-pool-stop-all (pool)
-  "Stop and forget every REPL managed by POOL."
-  (sbcl-worker-pool-stop-all pool))
-
 ;;; A manager is one worker, a named pool, or NIL; sbcl-workers' manager
 ;;; protocol addresses all three, and these wrappers translate its failures.
 

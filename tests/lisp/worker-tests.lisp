@@ -86,7 +86,7 @@
               (lisp-image-error (condition)
                 (string= (tool-error-tool-name condition) "lisp.images")))
             "the library image failure is translated for the Autolith images tool"))
-      (lisp-worker-pool-stop-all pool)
+      (sbcl-worker-pool-stop-all pool)
       (platform-delete-directory-tree *platform* root :validate t :if-does-not-exist ':ignore)))
   nil)
 
@@ -412,7 +412,7 @@
            (lisp-worker-pool-stop pool "beta")
            (test-assert (not (search "beta" (lisp-worker-pool-render pool)))
                         "stopping one REPL leaves it out of the pool"))
-      (lisp-worker-pool-stop-all pool)
+      (sbcl-worker-pool-stop-all pool)
       (platform-delete-directory-tree *platform* root :validate t :if-does-not-exist ':ignore)))
   nil)
 
@@ -769,7 +769,7 @@
                        '("42")))
                  "the asynchronous scratchpad loads once into its selected REPL"))))
         (ignore-errors (tool-registry-close-runtime-state registry))
-        (ignore-errors (lisp-worker-pool-stop-all pool))
+        (ignore-errors (sbcl-worker-pool-stop-all pool))
         (platform-delete-directory-tree *platform* root
                                         :validate          t
                                         :if-does-not-exist ':ignore))))
@@ -918,7 +918,7 @@
                   (await-state job :completed
                                "the delayed worker resolution completes")))))
         (ignore-errors (tool-registry-close-runtime-state registry))
-        (ignore-errors (lisp-worker-pool-stop-all pool))
+        (ignore-errors (sbcl-worker-pool-stop-all pool))
         (platform-delete-directory-tree *platform* root
                                         :validate          t
                                         :if-does-not-exist ':ignore))))
@@ -1184,7 +1184,7 @@
                            (lisp-scratchpad-root context))))
                 "scratchpad-delete clears the exactly observed conversation root")))
         (ignore-errors (tool-registry-close-runtime-state registry))
-        (ignore-errors (lisp-worker-pool-stop-all pool))
+        (ignore-errors (sbcl-worker-pool-stop-all pool))
         (platform-delete-directory-tree *platform* root
                                         :validate          t
                                         :if-does-not-exist ':ignore))))

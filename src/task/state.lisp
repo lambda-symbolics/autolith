@@ -213,11 +213,6 @@
 (defclass task-job-tool (task-orchestrator-tool) nil
   (:documentation "Inspect, wait for, or cancel child and tool execution jobs."))
 
-(-> task-run-tool-orchestrator (task-run-tool) task-orchestrator)
-(defun task-run-tool-orchestrator (tool)
-  "Return TOOL's shared task orchestrator."
-  (task-orchestrator-tool-orchestrator tool))
-
 (-> task-job-tool-orchestrator (task-job-tool) task-orchestrator)
 (defun task-job-tool-orchestrator (tool)
   "Return TOOL's shared task orchestrator."

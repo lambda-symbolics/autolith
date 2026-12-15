@@ -87,7 +87,8 @@
   (test-telemetry--call
    (lambda (configuration)
      (let* ((registry                                (task-augment-tool-registry (make-default-tool-registry)))
-            (orchestrator                            (task-run-tool-orchestrator (tool-registry-find registry "child" "spawn")))
+            (orchestrator                            (task-orchestrator-tool-orchestrator
+                                                      (tool-registry-find registry "child" "spawn")))
             (*tool-execution-blocking-grace-seconds* 90)
             (worker                                  (lisp-worker-pool-create configuration))
             (cases                                   '(("lisp" "eval" "{\"forms\":[\"(/ 1 0)\"]}" "division-by-zero")
@@ -130,7 +131,7 @@
                 (test-assert (not (search private (first bodies))) "Private tool data stays off the wire."))
               (test-telemetry--collector-fixture "native-tool-failures.json" (json-decode (first bodies))))
          (task-orchestrator-close orchestrator)
-         (lisp-worker-pool-stop-all worker)))))
+         (sbcl-worker-pool-stop-all worker)))))
   nil)
 
 (-> test-telemetry-outside-resource-failures () null)

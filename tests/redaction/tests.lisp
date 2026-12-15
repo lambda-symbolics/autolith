@@ -115,7 +115,7 @@
                       '(:forms ("(and (null (first *redaction-result*)) (keywordp (second *redaction-result*)))")))))
                (test-assert (equal (getf (rest result) :values) '("T"))
                             "Return setup failure values through scratchpad execution.")))
-        (lisp-worker-pool-stop-all pool))))
+        (sbcl-worker-pool-stop-all pool))))
   nil)
 
 (-> test-redaction-real-model () null)

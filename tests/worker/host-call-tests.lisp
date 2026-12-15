@@ -40,7 +40,7 @@
                                       :registry registry :agent agent :call-id "origin-call")))
     (unwind-protect
          (funcall function context)
-      (lisp-worker-pool-stop-all pool)
+      (sbcl-worker-pool-stop-all pool)
       (platform-delete-directory-tree *platform* root :validate t
                                       :if-does-not-exist        ':ignore)))
   nil)

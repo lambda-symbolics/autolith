@@ -12,7 +12,7 @@
            (parent        (agent-create :configuration configuration
                                         :provider      (make-instance 'model-provider)
                                         :tool-registry registry :worker nil))
-           (orchestrator  (task-run-tool-orchestrator
+           (orchestrator  (task-orchestrator-tool-orchestrator
                            (tool-registry-find registry "child" "spawn")))
            (context       (make-instance 'tool-context
                                          :configuration configuration
@@ -308,7 +308,7 @@
            (configuration                    (configuration-copy configuration :working-directory root))
            (application                      (mission-test--application configuration))
            (registry                         (task-augment-tool-registry (application-tool-registry application)))
-           (orchestrator                     (task-run-tool-orchestrator
+           (orchestrator                     (task-orchestrator-tool-orchestrator
                                               (tool-registry-find registry "child" "spawn"))))
       (unwind-protect
            (dolist (exit-code '(0 7))

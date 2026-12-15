@@ -248,14 +248,6 @@ SOURCE-MUTATION-ERROR. A nonlocal exit from REDUCER closes the input stream."
                  :pathname  pathname)))))
   nil)
 
-(-> mutation-journal-read-records (configuration) list)
-(defun mutation-journal-read-records (configuration)
-  "Collect complete portable records for callers explicitly requesting history."
-  (let ((records nil))
-    (mutation-journal-query configuration
-                            (lambda (record) (push record records)))
-    (nreverse records)))
-
 (-> mutation-identifier-allocate (configuration &key (:occupied-p (option function))) string)
 (defun mutation-identifier-allocate (configuration &key occupied-p)
   "Reserve a fresh identity against all complete records in the mutation journal."
@@ -388,16 +380,6 @@ records resolves once."
 
 
 ;;;; -- Source Revision Boundary --
-
-(-> self-git-command (configuration list &key (:ignore-error-status boolean)) string)
-(defun self-git-command (configuration arguments &key ignore-error-status)
-  "Run a Git command for mutation-test and fixture operations."
-  (uiop:run-program
-   (append (list "git" "-C"
-                 (namestring (config :source-root configuration)))
-           arguments)
-   :output ':string :error-output ':output
-   :ignore-error-status ignore-error-status))
 
 (-> self-validate-commit-title (string) string)
 (defun self-validate-commit-title (title)

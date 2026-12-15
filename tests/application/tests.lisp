@@ -3821,7 +3821,7 @@ For each interaction, call SELECT with the offered choices and answer by label."
                                (first (getf (rest worker-state) :values))))
                   "post-commit failures retain the worker heap and selected directory")))))
       (when pool
-        (lisp-worker-pool-stop-all pool))
+        (sbcl-worker-pool-stop-all pool))
       (when closable-application
         (ignore-errors
           (tool-registry-close-runtime-state
@@ -4627,7 +4627,7 @@ For each interaction, call SELECT with the offered choices and answer by label."
            (old-orchestrator
              (application--task-orchestrator application))
            (new-orchestrator
-             (task-run-tool-orchestrator
+             (task-orchestrator-tool-orchestrator
               (tool-registry-find new-registry "child" "spawn")))
            (mcp-registration-snapshot     (mcp--registry-snapshot))
            (context-registration-snapshot (context--registry-snapshot))
@@ -4758,7 +4758,7 @@ For each interaction, call SELECT with the offered choices and answer by label."
                                "task-presentation-primary-window"))
          (registry      (task-augment-tool-registry (make-default-tool-registry)))
          (run-tool      (tool-registry-find registry "child" "spawn"))
-         (orchestrator  (task-run-tool-orchestrator run-tool))
+         (orchestrator  (task-orchestrator-tool-orchestrator run-tool))
          (clock         65)
          (terminal      (make-instance 'recording-terminal :columns 72 :styled-p t))
          (ui            (terminal-ui-create :terminal terminal :clock-function (lambda () clock)))

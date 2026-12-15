@@ -27,6 +27,13 @@
           "pristine startup starts a fresh lineage without a private parent")))))
   nil)
 
+(-> test-self-git-command (configuration list) string)
+(defun test-self-git-command (configuration arguments)
+  "Run Git with ARGUMENTS in the source root of CONFIGURATION and return the output."
+  (uiop:run-program
+   (append (list "git" "-C" (namestring (config :source-root configuration))) arguments)
+   :output ':string :error-output ':output))
+
 (-> test-self-target () integer)
 (defun test-self-target ()
   "Return the baseline value used by active-image mutation tests."
@@ -80,7 +87,7 @@
   (let* ((configuration (test-configuration))
          (root          (test-configuration-root configuration))
          (records-before
-           (length (mutation-journal-read-records configuration))))
+           (length (test-mutation-journal-records configuration))))
     (unwind-protect
          (progn
            (setf *test-self-definition-reader-side-effect-p* nil)
@@ -99,7 +106,7 @@
             "rejected reader evaluation has no active-image side effect")
            (test-assert
             (= records-before
-               (length (mutation-journal-read-records configuration)))
+               (length (test-mutation-journal-records configuration)))
             "rejected reader evaluation creates no partial mutation record"))
       (setf *test-self-definition-reader-side-effect-p* nil)
       (platform-delete-directory-tree *platform* root :validate t :if-does-not-exist ':ignore)))
@@ -123,7 +130,7 @@
                                    :external-format   ':utf-8)
              (write-string "(:mutation :id \"interrupted" stream)
              (finish-output stream))
-           (let ((records (mutation-journal-read-records configuration)))
+           (let ((records (test-mutation-journal-records configuration)))
              (test-assert
               (equal (mapcar (lambda (record) (getf (rest record) :id)) records)
                      '("complete-before"))
@@ -325,7 +332,7 @@
                            (string= (getf (rest record) :target)
                                     (definition-key
                                      '(defun test-self-target () 0)))))
-                    (mutation-journal-read-records configuration))))
+                    (test-mutation-journal-records configuration))))
              (test-assert (= (length records) 2)
                           "definition installation journals two state records")
              (test-assert
@@ -361,7 +368,7 @@
                          (string= (or (getf (rest candidate) :package) "")
                                   "SB-EXT")
                          (eq (getf (rest candidate) :result) :installed)))
-                  (mutation-journal-read-records configuration)))
+                  (test-mutation-journal-records configuration)))
            (test-assert implementation-record
                         "active implementation mutations journal their package")
            (let ((script (merge-pathnames "implementation-replay.lisp" root)))
@@ -637,7 +644,7 @@
             "failed installation does not invent an exploratory source")
            (test-assert
             (equal
-             (loop for record in (mutation-journal-read-records configuration)
+             (loop for record in (test-mutation-journal-records configuration)
                    when (and (eq (first record) :mutation)
                              (member (getf (rest record) :target)
                                      (list existing-target new-target)
@@ -1082,7 +1089,7 @@
                     (lambda (record)
                       (and (eq (first record) :mutation)
                            (eq (getf (rest record) :kind) :exercise)))
-                    (mutation-journal-read-records configuration))))
+                    (test-mutation-journal-records configuration))))
              (test-assert
               (equal (mapcar (lambda (record)
                                (getf (rest record) :result))
@@ -1286,15 +1293,15 @@
                                    :external-format   ':utf-8)
              (format stream
                      "(in-package #:autolith)~%~%(defun test-self-target () \"Return the durable baseline.\" 0)~%"))
-           (self-git-command configuration '("init" "--quiet"))
-           (self-git-command configuration
-                             '("config" "user.name" "Autolith Test"))
-           (self-git-command
+           (test-self-git-command configuration '("init" "--quiet"))
+           (test-self-git-command configuration
+                                  '("config" "user.name" "Autolith Test"))
+           (test-self-git-command
             configuration
             '("config" "user.email" "autolith-test@example.invalid"))
-           (self-git-command configuration '("add" "src/definitions.lisp"))
-           (self-git-command configuration
-                             '("commit" "--quiet" "--no-gpg-sign" "-m" "Create baseline"))
+           (test-self-git-command configuration '("add" "src/definitions.lisp"))
+           (test-self-git-command configuration
+                                  '("commit" "--quiet" "--no-gpg-sign" "-m" "Create baseline"))
            (let* ((conversation
                     (conversation-create configuration
                                          :identifier "durable-mutation"))
@@ -1462,7 +1469,7 @@
              (let* ((head-before
                       (string-trim
                        '(#\Space #\Tab #\Newline #\Return)
-                       (self-git-command configuration '("rev-parse" "HEAD"))))
+                       (test-self-git-command configuration '("rev-parse" "HEAD"))))
                     (parent-before
                       (image-commit-identifier
                        (image-commit-current configuration)))
@@ -1479,7 +1486,7 @@
                     (head-after
                       (string-trim
                        '(#\Space #\Tab #\Newline #\Return)
-                       (self-git-command configuration '("rev-parse" "HEAD")))))
+                       (test-self-git-command configuration '("rev-parse" "HEAD")))))
                (test-assert (tool-result-success-p result)
                             "self.commit persists staged live mutations")
                (test-assert

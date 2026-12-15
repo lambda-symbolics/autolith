@@ -836,7 +836,7 @@
                     (image       (test-conversation--write-tiny-png image-path))
                     (result      (run "fs" "view-image"
                                       "path" (namestring image)))
-                    (attachments (tool-result-image-attachments result)))
+                    (attachments (test-tool-result-images result)))
                (test-assert
                 (and (tool-result-success-p result)
                      (= (length attachments) 1)

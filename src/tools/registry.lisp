@@ -515,12 +515,6 @@
   (:method ((result tool-result))
     (slot-value result 'details)))
 
-(defgeneric tool-result-image-attachments (result)
-  (:documentation "Return the image attachments from the content blocks of RESULT in order.")
-  (:method ((result tool-result))
-    (loop for block in (tool-result-content-blocks result)
-          when (typep block 'image-attachment) collect block)))
-
 (-> tool-result--normalize-content-blocks (list) list)
 (defun tool-result--normalize-content-blocks (blocks)
   "Validate BLOCKS and bound their aggregate model-visible text."

@@ -1200,7 +1200,7 @@
                              new-registry-closed-p
                              (eq
                               (task-orchestrator-lifecycle-state
-                               (task-run-tool-orchestrator
+                               (task-orchestrator-tool-orchestrator
                                 (tool-registry-find
                                  new-registry "child" "spawn")))
                               ':closed))
@@ -3642,7 +3642,7 @@
                            context
                            (json-object)))
                         (attachments
-                          (tool-result-image-attachments image-result))
+                          (test-tool-result-images image-result))
                         (blocks
                           (tool-result-content-blocks image-result)))
                    (test-assert
@@ -3722,7 +3722,7 @@
                    (search "Summarize this."
                            (tool-result-content result))
                    (= (length
-                       (tool-result-image-attachments result))
+                       (test-tool-result-images result))
                       1)
                    (some
                     (lambda (block)

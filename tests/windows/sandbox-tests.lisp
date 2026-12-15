@@ -257,7 +257,7 @@
            (configuration (configuration-copy base :working-directory workspace))
            (registry      (task-augment-tool-registry (make-default-tool-registry)))
            (run-tool      (tool-registry-find registry "child" "spawn"))
-           (orchestrator  (task-run-tool-orchestrator run-tool))
+           (orchestrator  (task-orchestrator-tool-orchestrator run-tool))
            (primary       (task-tests--primary-agent configuration
                                                      "windows-sandbox-primary"
                                                      registry))

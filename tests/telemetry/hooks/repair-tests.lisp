@@ -26,7 +26,7 @@
   (find-if (lambda (record)
              (and (eq (getf (rest record) :kind) ':set)
                   (eq (getf (rest record) :result) ':installed)))
-           (reverse (mutation-journal-read-records configuration))))
+           (reverse (test-mutation-journal-records configuration))))
 
 (-> test-telemetry-evaluation-repair-intent () null)
 (defun test-telemetry-evaluation-repair-intent ()
@@ -89,7 +89,7 @@
                             (equal attempt-id (test-telemetry--attribute span "autolith.repair.attempt.id")))
                        "Proposal and result retain their incident and attempt identities."))))))))
         (test-assert
-         (= 12 (count ':eval (mutation-journal-read-records configuration)
+         (= 12 (count ':eval (test-mutation-journal-records configuration)
                       :key (lambda (record) (getf (rest record) :kind))))
          "All six evaluations retain their proposal and result audit records.")))))
   nil)
@@ -239,7 +239,7 @@
                    (tool-execute (tool-registry-find registry "self" name) context arguments)))
           (call "set" (json-object "symbol" "*test-telemetry-repair-setting*" "value" ":offline"))
           (test-assert (every (lambda (record) (null (getf (rest record) :repair-context)))
-                              (mutation-journal-read-records configuration))
+                              (test-mutation-journal-records configuration))
                        "Default-off mutation allocates no export context.")
           (test-telemetry-hooks--capture
            configuration
@@ -249,7 +249,7 @@
               (lambda ()
                 (let* ((first  (papercut-report configuration :title "First incident" :content "First fixture"))
                        (second (papercut-report configuration :title "Second incident" :content "Second fixture"))
-                       (count  (length (mutation-journal-read-records configuration))))
+                       (count  (length (test-mutation-journal-records configuration))))
                   (test-assert
                    (handler-case
                        (progn (call "set" (json-object "symbol" "*test-telemetry-repair-setting*" "value" ":invalid"
@@ -257,12 +257,12 @@
                      (papercut-error () t))
                    "Unknown incident IDs raise a typed failure.")
                   (test-assert (and (eq *test-telemetry-repair-setting* :offline)
-                                    (= count (length (mutation-journal-read-records configuration))))
+                                    (= count (length (test-mutation-journal-records configuration))))
                                "Unknown links fail before changing the setting or journal.")
                   (call "set" (json-object "symbol" "*test-telemetry-repair-setting*" "value" ":linked"
                                            "incident" (papercut-identifier first)))
                   (let ((mutation (getf (rest (test-telemetry-hooks--latest-set configuration)) :id))
-                        (count    (length (mutation-journal-read-records configuration))))
+                        (count    (length (test-mutation-journal-records configuration))))
                     (test-assert
                      (handler-case
                          (progn (call "exercise" (json-object "mutation" mutation "incident" (papercut-identifier second)
@@ -270,7 +270,7 @@
                        (source-mutation-error () t))
                      "Conflicting incident links raise a typed failure.")
                     (test-assert (and (eq *test-telemetry-repair-setting* :linked)
-                                      (= count (length (mutation-journal-read-records configuration))))
+                                      (= count (length (test-mutation-journal-records configuration))))
                                  "Conflicting links fail before source evaluation or journal writes."))))))))))))
   nil)
 

@@ -94,7 +94,7 @@
                     (lambda () (copy-list admissions))))
       (unwind-protect
            (tool-registry-close-runtime-state registry)
-        (lisp-worker-pool-stop-all pool)
+        (sbcl-worker-pool-stop-all pool)
         (platform-delete-directory-tree *platform* root :validate t :if-does-not-exist ':ignore))))
   nil)
 

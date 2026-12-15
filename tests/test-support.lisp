@@ -583,3 +583,19 @@ The second value is true if the segment ends in an incomplete record."
 Returns the identity pathname of the deleted conversation."
   (prog1 (conversation-delete-history configuration identifier)
     (conversation-delete-artifacts configuration identifier)))
+
+
+;;;; -- Tool and Mutation Fixtures --
+
+(-> test-tool-result-images (tool-result) list)
+(defun test-tool-result-images (result)
+  "Return the image attachments of the content blocks of RESULT in order."
+  (loop for block in (tool-result-content-blocks result)
+        when (typep block 'image-attachment) collect block))
+
+(-> test-mutation-journal-records (configuration) list)
+(defun test-mutation-journal-records (configuration)
+  "Return the complete records of the mutation journal of CONFIGURATION in order."
+  (let ((records nil))
+    (mutation-journal-query configuration (lambda (record) (push record records)))
+    (nreverse records)))

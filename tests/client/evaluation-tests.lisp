@@ -250,7 +250,7 @@ from the client")))
 
                (journaled ()
                  "Return how many records the mutation journal holds."
-                 (length (mutation-journal-read-records configuration))))
+                 (length (test-mutation-journal-records configuration))))
         (let ((before (journaled))
               (result (run context "forms" (vector "(+ 1 2)") "target" "client"
                                    "restart" "CONTINUE")))

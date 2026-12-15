@@ -160,7 +160,7 @@
                             (equal (tool-result-content original) (tool-result-content result))
                             (equal (tool-result-content-blocks original)
                                    (subseq (tool-result-content-blocks result) 0 3))
-                            (equal (tool-result-image-attachments original) (tool-result-image-attachments result))
+                            (equal (test-tool-result-images original) (test-tool-result-images result))
                             (equal (getf (rest details) :sections) '((:text 0 12) (:text 12 23)))
                             (json-get (json-decode (getf (rest details) :contract-recording)) "externalSuccess"))
                        "a recording failure preserves ordered MCP content and section metadata")

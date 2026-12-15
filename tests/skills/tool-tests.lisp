@@ -266,7 +266,7 @@
                              '(:kind :skill-load
                                :name "alpha"
                                :newly-selected-p t))
-                      (null (tool-result-image-attachments result)))
+                      (null (test-tool-result-images result)))
                  "the request-local result contains bounded presentation metadata")
                 (let* ((after
                          (skill-request-contributions

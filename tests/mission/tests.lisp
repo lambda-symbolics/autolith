@@ -591,7 +591,7 @@
                                 (mission-gate-normalize '(:id "denied" :kind :command :command "exit 0"))
                                 (mission-test--context application :authorization ':deny)))
                           "command gates honor denied authorization"))
-        (lisp-worker-pool-stop-all worker)))))
+        (sbcl-worker-pool-stop-all worker)))))
 
 (-> test-mission-wall-budget () null)
 (defun test-mission-wall-budget ()

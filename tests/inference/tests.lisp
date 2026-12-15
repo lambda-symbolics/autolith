@@ -98,7 +98,7 @@
     (let* ((provider     (make-instance 'rlm-inference-test-provider :results nil))
            (registry     (task-augment-tool-registry
                           (rlm-register-tools (make-instance 'tool-registry) :provider provider)))
-           (orchestrator (task-run-tool-orchestrator
+           (orchestrator (task-orchestrator-tool-orchestrator
                           (tool-registry-find registry "child" "spawn")))
            (conversation (conversation-create configuration :identifier "rlm-child"
                                               :parent-identifier        "rlm-parent"))
@@ -145,7 +145,7 @@
          (root          (test-configuration-root configuration))
          (registry      (task-augment-tool-registry (make-instance 'tool-registry)))
          (orchestrator
-           (task-run-tool-orchestrator (tool-registry-find registry "child" "spawn")))
+           (task-orchestrator-tool-orchestrator (tool-registry-find registry "child" "spawn")))
          (parent        (task-tests--primary-agent configuration "rlm-activity" registry))
          (conversation  (agent-conversation parent))
          (terminal      (make-instance 'recording-terminal :columns 100 :rows 30))

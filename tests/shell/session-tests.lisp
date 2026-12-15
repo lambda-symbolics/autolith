@@ -196,7 +196,7 @@
                            (default-tools--register-shell (make-instance 'tool-registry))))
            (parent        (agent-create :configuration configuration :provider (make-instance 'model-provider)
                                         :tool-registry registry :worker nil))
-           (orchestrator  (task-run-tool-orchestrator (tool-registry-find registry "child" "spawn")))
+           (orchestrator  (task-orchestrator-tool-orchestrator (tool-registry-find registry "child" "spawn")))
            (context       (make-instance 'tool-context :configuration configuration :agent parent
                                          :registry registry :worker nil :conversation (agent-conversation parent)
                                          :command-authorization-function
