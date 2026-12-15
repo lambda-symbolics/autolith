@@ -117,25 +117,17 @@ and =request_role= columns are null because it can contain several tools and
 request purposes. Older run spans without an error category store null.
 
 The code creating a run receives its opaque owner token. Only that token can
-finish the run. Scheduler jobs borrow an ambient or explicitly passed run and
-only report terminal metadata; a job creating its own run retains the token
-through terminal artifact publication.
-The published job state sets the outcome, including failed yields, invalid
-structured output (=protocol=), and publication failures (=internal=) after a
-normal agent return. =PROVIDER-FAILURE= maps to the public =provider= error
+finish the run. Nested calls reuse the current run. If the owner returns
+normally, the run succeeds even if a nested call failed and the owner
+recovered. =PROVIDER-FAILURE= maps to the public =provider= error
 category even when the provider rejects a model before any request is counted;
 model attempts retain their own more specific categories. Finalization claims
 the root before upload, so competing cleanup paths cannot export it twice.
 Every owner uses =unwind-protect= to finish on errors and non-local exits.
 An exit without terminal metadata exports =error= / =internal= with
-=autolith.run.error_code= =unfinished-run=. Finish is idempotent. Terminal
-reports after finish are ignored with a local debug log.
+=autolith.run.error_code= =unfinished-run=. Finish is idempotent.
 
-The owner's terminal result is authoritative, including successful recovery
-from a child's failure. Borrower reports are used only if the owner has no
-terminal result: error wins over cancelled, which wins over success. Ties are
-broken by lexical order of error type and code, so completion order cannot
-change the result. Detached tasks own independent runs with fresh traces; their
+Detached tasks own independent runs with fresh traces. Their
 children and terminal root remain valid after the caller's turn finishes.
 
 Successful tool spans omit =error.type=. Tool spans omit model and request-role
