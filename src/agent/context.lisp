@@ -872,7 +872,6 @@ state keyed by conversation would otherwise grow with every one that ran."
   (with-lock-held (*context-lock*)
     (clrhash *context-last-deliveries*)
     (setf *context-last-delivery-order* nil))
-  (context-rule-reset)
   nil)
 
 

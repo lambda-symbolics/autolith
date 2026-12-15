@@ -162,8 +162,7 @@
              (context       (make-instance 'tool-context :configuration configuration :worker nil
                                            :registry registry :conversation (conversation-create configuration)))
              (reports       (vector (json-object "server" "test" "result"
-                                                  (json-object "diagnostics" #()))))
-             (observed      ':pending))
+                                                  (json-object "diagnostics" #())))))
         (unwind-protect
              (lsp-client-tests--with-replacements
               (list
@@ -172,11 +171,7 @@
                        (declare (ignore arguments))
                        (when failure-p
                          (error 'lsp-error :message "Fixture diagnostics failure."))
-                       reports))
-               (list 'context-rule-note-diagnostics
-                     (lambda (conversation rows &key generation)
-                       (declare (ignore conversation generation))
-                       (setf observed rows))))
+                       reports)))
               (let* ((read-result (test-resource-call registry context
                                                     :namespace "resource" :name "read"
                                                     :arguments (list "uri" "workspace:diagnostics.txt")))
@@ -190,8 +185,6 @@
                 (test-assert (and (tool-result-success-p result)
                                   (string= "after" (string-trim '(#\Newline #\Return)
                                                                (uiop:read-file-string path))))
-                             "The saved edit is complete after diagnostic success or failure.")
-                (test-assert (if failure-p (eq observed ':pending) (eq observed reports))
-                             "Completed reports are recorded after the diagnostic request finishes.")))
+                             "The saved edit is complete after diagnostic success or failure.")))
           (tool-registry-close-runtime-state registry)))))
   nil)

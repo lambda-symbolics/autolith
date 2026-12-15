@@ -176,8 +176,6 @@ Bound data before serialization and retain a result and truncation note when spa
            (lsp-tool-manager tool) context
            (lsp-tool--path context (tool-argument arguments "path" :required t))
            :function (lambda (client document) (lsp-client-diagnostics client document)))))
-    (context-rule-note-diagnostics (tool-context-conversation context) reports
-                                   :generation (tool-context-rule-generation context))
     (tool-success (lsp-tool--render reports))))
 
 (defmethod tool-execute ((tool lsp-status-tool) (context tool-context) (arguments hash-table))
@@ -260,9 +258,6 @@ Bound data before serialization and retain a result and truncation note when spa
                              manager context path
                              :function (lambda (client document)
                                          (lsp-client-diagnostics client document :wait-seconds 0.5)))))
-              (context-rule-note-diagnostics
-               (tool-context-conversation context) reports
-               :generation (tool-context-rule-generation context))
               (tool-success (format nil "~A~%~%LSP diagnostics (zero-based UTF-16):~%~A"
                                     (tool-result-content result) (lsp-tool--render reports 6000))
                             :details (tool-result-details result)))

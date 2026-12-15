@@ -1459,11 +1459,6 @@
            #:*debug-adapter-arguments*
            #:debug-register-tools
            #:debug-register-default-tools
-           #:register-context-rule
-           #:unregister-context-rule
-           #:context-rule-saved
-           #:context-rule-saved-path
-           #:context-rule-note
            #:worker-tool-call
            #:worker-tool-context
            #:worker-main))

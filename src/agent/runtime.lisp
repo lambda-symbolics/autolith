@@ -589,7 +589,6 @@ request that carries its expansion."
    (lambda ()
      (with-lock-held ((agent-turn-lock agent))
        (let ((conversation (agent-conversation agent)))
-          (context-rule-start-turn agent)
          (conversation-flush-async-lisp-events conversation)
            ;; The first admission check runs after the fresh question is appended.
          (let ((compaction-requests 0))

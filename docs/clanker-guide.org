@@ -1478,30 +1478,9 @@ adding conversation messages. For example, register advice for release requests:
 - Priority matters only when the advice budget is full.
 
 Inspect contributions with =(context)=. They apply only to provider requests;
-they do not count as conversation turns or attach to your messages.
-
-Register selective project or user advice as a declarative rule:
-
-#+BEGIN_SRC lisp
-(register-context-rule
- '(:id "lisp-edits"
-   :when (:paths ("src/") :languages ("common-lisp")
-          :events ("tool-success"))
-   :instruction "Check the changed declarations before committing."
-   :priority 30 :lifetime :while-relevant))
-#+END_SRC
-
-Use =:paths=, =:languages=, =:tools=, =:namespaces=,
-=:diagnostics=, =:events= and =:output-contains= in =:when=. Fields are
-conjunctive; values within a field are alternatives. Paths match prefixes;
-=:output-contains= matches literal case-insensitive substrings of recent
-completed assistant text and generated tool arguments. Other values match
-exactly. Add an absolute =:workspace= directory for project scope. Authorized
-tool operations and structured LSP severities supply bounded current-turn
-metadata. Asynchronous completions use their originating turn identity.
-Rules share the ordinary advice budget, priority, lifetime and deduplication
-policy. Inspect delivery with =context-status=; remove a registered rule with
-=unregister-context-rule= and its original ID.
+they do not count as conversation turns or attach to your messages. In Lisp,
+=(context-status)= returns the registered contributors and the last delivered
+contributions as a string.
 
 The status bar shows the used token count and the full context window, even
 when idle. The used count first changes from gray at 25% of the automatic

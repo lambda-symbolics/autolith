@@ -864,18 +864,6 @@
   test-context-estimate-cache
   test-context-estimate-provider-family)
 
-(define-test-suite context-rule
-  test-context-rule-selection
-  test-context-rule-validation-and-budget
-  test-context-rule-tool-events
-  test-context-rule-generation-and-diagnostics)
-
-(define-test-suite saved-context-rule
-  test-saved-context-rule-scope-and-precedence
-  test-saved-context-rule-corruption-is-reported
-  test-saved-context-rule-resolution-boundaries
-  test-saved-context-rule-corrupt-input-boundaries)
-
 (define-test-suite interpreter-discipline
   test-interpreter-discipline)
 

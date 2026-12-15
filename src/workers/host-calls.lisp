@@ -100,7 +100,6 @@ Return the tool names and whether callbacks were explicitly enabled."
   (make-instance 'tool-context
                  :configuration                  (tool-context-configuration origin)
                  :conversation                   (tool-context-conversation origin)
-                 :context-rule-generation        (tool-context-rule-generation origin)
                  :worker                         (tool-context-worker origin)
                  :registry                       (tool-context-registry origin)
                  :agent                          (tool-context-agent origin)
