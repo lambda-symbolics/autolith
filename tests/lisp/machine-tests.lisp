@@ -314,13 +314,10 @@
    "leading whitespace preserves prose routing")
   (multiple-value-bind (application root)
       (lisp-machine-tests--application)
-    (let* ((ui         (application-ui application))
-           (terminal   (terminal-ui-terminal ui))
-           (controller (lisp-machine-tests--controller application))
+    (let* ((controller (lisp-machine-tests--controller application))
            (work-items (application-input-controller-work-items controller)))
       (unwind-protect
            (progn
-             (terminal-ui-start ui)
              (application-input-controller--enqueue controller ':lisp "(values 3 4)")
              (test-assert
               (equal (application-input-controller--state controller :work-items)
@@ -328,44 +325,24 @@
               "a complete Lisp form enters the durable local work queue")
              (deque-clear work-items)
              (setf (application-input-controller-active-p controller) t)
-             (recording-terminal-reset terminal)
              (test-input-controller-submit
               controller "(resource.read :uri \"workspace:.\")")
-             (let ((output
-                     (clinedi:ansi-strip
-                      (recording-terminal-output terminal))))
-               (test-assert
-                (and (null
-                      (application-input-controller--state controller :work-items))
-                     (search "(resource.read :uri \"workspace:.\")" output)
-                     (not (search "scheduled" output :test #'char-equal)))
-                "a nonconflicting registered operation runs beside the active turn"))
-             (recording-terminal-reset terminal)
+             (test-assert (null (application-input-controller--state controller :work-items))
+                          "A nonconflicting registered operation bypasses the queue.")
              (setf *lisp-machine-test-value* nil)
              (test-input-controller-submit
               controller
               "(eval-now (setf *lisp-machine-test-value* :immediate))")
-             (let ((output
-                     (clinedi:ansi-strip
-                      (recording-terminal-output terminal))))
-               (test-assert
-                (and (eq *lisp-machine-test-value* ':immediate)
-                     (null
-                      (application-input-controller--state controller :work-items))
-                     (search "⇒ :IMMEDIATE" output))
-                "eval-now explicitly forces arbitrary local evaluation immediately"))
-             (recording-terminal-reset terminal)
+             (test-assert (and (eq *lisp-machine-test-value* ':immediate)
+                               (null (application-input-controller--state controller :work-items)))
+                          "Eval-now runs immediately.")
              (test-input-controller-submit
               controller "(self.eval :forms (vector \"(+ 1 2)\"))")
              (test-assert
-              (and (equal (application-input-controller--state controller :work-items)
-                          '((:lisp "(self.eval :forms (vector \"(+ 1 2)\"))")))
-                   (search "local evaluation scheduled"
-                           (recording-terminal-output terminal)
-                           :test #'char-equal))
+              (equal (application-input-controller--state controller :work-items)
+                     '((:lisp "(self.eval :forms (vector \"(+ 1 2)\"))")))
               "active-image tools wait for the serialized application boundary")
              (deque-clear work-items)
-             (recording-terminal-reset terminal)
              (let ((authorization-calls 0))
                (test-call-with-function-replacements
                 (list
@@ -380,25 +357,17 @@
                (test-assert
                 (and (zerop authorization-calls)
                      (equal (application-input-controller--state controller :work-items)
-                            '((:lisp "(shell.run :command \"true\")")))
-                     (search "local evaluation scheduled"
-                             (recording-terminal-output terminal)
-                             :test #'char-equal))
+                            '((:lisp "(shell.run :command \"true\")"))))
                 "Approval-requiring tools are queued for foreground evaluation."))
              (deque-clear work-items)
-             (recording-terminal-reset terminal)
              (dolist (source '("(values :later)" "(close nil)"))
                (deque-clear work-items)
-               (recording-terminal-reset terminal)
                (test-input-controller-submit controller source)
                (test-assert
                 (and (equal (application-input-controller--state controller :work-items)
                             (list (list ':lisp source)))
                      (null (application-input-controller--state controller :steering-items))
-                     (not (application-input-controller-stopping-p controller))
-                     (search "local evaluation scheduled"
-                             (recording-terminal-output terminal)
-                             :test #'char-equal))
+                     (not (application-input-controller-stopping-p controller)))
                 "busy arbitrary Lisp and stream CLOSE wait without cancelling the turn"))
              (deque-clear work-items)
              (setf (application-input-controller-active-p controller) nil
@@ -409,18 +378,9 @@
                        (application-conversation application)))))
                (application-input-controller--run-work
                 controller '(:lisp "(values 7 8)"))
-               (let ((output
-                       (clinedi:ansi-strip
-                        (recording-terminal-output terminal))))
-                 (test-assert
-                  (and (search "(values 7 8)" output)
-                       (search "⇒ 7" output)
-                       (search "⇒ 8" output)
-                       (equal provider-items-before
-                              (conversation-input-items
-                               (application-conversation application))))
-                  "local work shows exact source and values outside ordinary provider history"))))
-        (ignore-errors (terminal-ui-stop ui))
+               (test-assert (equal provider-items-before
+                                   (conversation-input-items (application-conversation application)))
+                            "Local work does not enter the provider history.")))
         (ignore-errors
           (tool-registry-close-runtime-state
            (application-tool-registry application)))

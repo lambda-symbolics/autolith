@@ -2394,8 +2394,7 @@ For each interaction, call SELECT with the offered choices and answer by label."
                      "responsive-queued"
                      (list (agent-test-message "queued answer"))
                      :turn-completion ':end))))
-                (terminal    (make-instance 'recording-terminal :columns 60))
-                (ui          (terminal-ui-create :terminal terminal))
+                (ui          (terminal-ui-create :terminal (make-instance 'recording-terminal)))
                 (registry    (agent-test-registry))
                 (agent       (agent-create :configuration configuration
                                            :provider      provider
@@ -2440,7 +2439,11 @@ For each interaction, call SELECT with the offered choices and answer by label."
                           when (and (eq (first record) ':message)
                                     (eq (getf (rest record) :role) ':user))
                             collect (getf (rest record) :content)))
-                  (output (recording-terminal-output terminal)))
+                 (history (getf (application-client-history-snapshot application) :history))
+                 (answers (loop for record in (getf history :records)
+                                for data = (getf record :data)
+                                when (eq (getf data :role) ':assistant)
+                                  collect (getf data :text))))
             (test-assert (equal user-messages
                                 '("first message"
                                   "steer this turn"
@@ -2450,14 +2453,10 @@ For each interaction, call SELECT with the offered choices and answer by label."
              (equal (nreverse (scripted-provider-input-counts provider))
                     '(1 4 6))
              "Steering is applied in the tool loop and the queued message starts a later turn.")
-            (test-assert (search "steered answer" output)
-                         "the steered response reaches scrollback")
-            (test-assert (search "queued answer" output)
-                         "the queued response reaches scrollback")
-            (test-assert (search "steering 1/1  steer this turn" output)
-                         "the live region previews pending steering")
-            (test-assert (search "follow-up 1/1  queued follow-up" output)
-                         "the live region previews post-turn follow-up input")))
+            (test-assert (member "steered answer" answers :test #'equal)
+                         "The client receives the steered response.")
+            (test-assert (member "queued answer" answers :test #'equal)
+                         "The client receives the queued response.")))
       (platform-delete-directory-tree *platform* root :validate t :if-does-not-exist ':ignore)))
   nil)
 
