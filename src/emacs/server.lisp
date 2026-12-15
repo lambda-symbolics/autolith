@@ -51,17 +51,6 @@ accepted by json-serialize."
              :reason  ':protocol))
     value))
 
-(-> emacs-server-evaluate (pathname string &key (:timeout (real 0))) string)
-(defun emacs-server-evaluate (socket form &key (timeout *emacs-server-timeout*))
-  "Evaluate FORM through the standalone bounded socket client."
-  (handler-case
-      (lisp-em:evaluate socket form :timeout       timeout
-                                    :maximum-reply *emacs-server-maximum-reply*)
-    (lisp-em:emacs-client-error (condition)
-      (error 'emacs-server-error
-             :message (lisp-em:emacs-client-error-message condition)
-             :reason  (lisp-em:emacs-client-error-reason condition)))))
-
 
 ;;;; -- Conditions --
 

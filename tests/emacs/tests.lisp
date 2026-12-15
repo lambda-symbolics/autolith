@@ -240,7 +240,7 @@
          (full         (emacs-test-context configuration))
          (outside-name (file-namestring outside))
          (outside-uri  (emacs-buffer-uri outside-name)))
-    (emacs-server-evaluate
+    (lisp-em:evaluate
      socket
      (format nil "(progn (make-frame-visible (selected-frame)) (switch-to-buffer ~S) (auto-save-mode -1) (erase-buffer) (insert \"OUTSIDE-REGION-SECRET\") (goto-char (point-min)) (set-mark (point-max)) (setq transient-mark-mode t mark-active t autolith-secret-reads 0) (advice-add 'buffer-substring-no-properties :before (lambda (&rest ignored) (when (equal (buffer-name) ~S) (setq autolith-secret-reads (1+ autolith-secret-reads))))))"
              outside-name outside-name))
@@ -253,12 +253,12 @@
                        (emacs-test-invoke sandbox "resource" "read"
                                           :arguments (json-object "uri" outside-uri))))
                  "Outside buffer reads require full access.")
-    (test-assert (equal "0" (emacs-server-evaluate socket "autolith-secret-reads"))
+    (test-assert (equal "0" (lisp-em:evaluate socket "autolith-secret-reads"))
                  "Denied region and buffer reads never retrieve outside text.")
     (let ((text (emacs-test-read full "emacs:current")))
       (test-assert (search (uiop:native-namestring outside) text) "Full access includes outside paths.")
       (test-assert (search "OUTSIDE-REGION-SECRET" text) "Full access includes the selected outside region."))
-    (emacs-server-evaluate
+    (lisp-em:evaluate
      socket "(progn (switch-to-buffer \"*autolith notes*\") (goto-char (point-min)) (set-mark (point-max)) (setq mark-active t))")
     (let ((text (emacs-test-read sandbox "emacs:current")))
       (test-assert (not (search "autolith%20notes" text)) "Non-file window names require full access.")
@@ -269,13 +269,13 @@
                  "Non-file buffer reads require full access.")
     (test-assert (search "scratch" (emacs-test-read full "emacs:current"))
                  "Full access includes non-file selected regions.")
-    (emacs-server-evaluate
+    (lisp-em:evaluate
      socket "(progn (switch-to-buffer \"notes.lisp\") (goto-char (point-min)) (set-mark (point-max)) (setq mark-active t))")
     (test-assert (search "λ unsaved" (emacs-test-read sandbox "emacs:current"))
                  "Workspace selected regions are usable without full access.")
     (let* ((text     (emacs-test-read sandbox "emacs:buffer/notes.lisp"))
            (revision (emacs-test-revision text)))
-      (emacs-server-evaluate
+      (lisp-em:evaluate
        socket (format nil "(with-current-buffer \"notes.lisp\" (setq buffer-file-name ~S))"
                       (uiop:native-namestring outside)))
       (let ((result (emacs-test-replace-line sandbox "emacs:buffer/notes.lisp"
@@ -284,9 +284,9 @@
                                              :content  "unauthorized edit")))
         (test-assert (not (tool-result-success-p result)) "Retargeting a buffer invalidates its edit authority.")
         (test-assert (not (search "unauthorized edit"
-                                  (emacs-server-evaluate socket "(with-current-buffer \"notes.lisp\" (buffer-string))")))
+                                  (lisp-em:evaluate socket "(with-current-buffer \"notes.lisp\" (buffer-string))")))
                      "A retargeted edit does not modify the buffer."))
-      (emacs-server-evaluate
+      (lisp-em:evaluate
        socket (format nil "(with-current-buffer \"notes.lisp\" (setq buffer-file-name ~S))"
                       (uiop:native-namestring file)))))
   nil)
@@ -295,7 +295,7 @@
 (defun emacs-test-resource-visibility (socket context)
   "Exercise bounded windows and carried edit authority through real buffer resources."
   (let ((uri (emacs-buffer-uri "*autolith visibility*")))
-    (emacs-server-evaluate
+    (lisp-em:evaluate
      socket "(with-current-buffer (get-buffer-create \"*autolith visibility*\") (erase-buffer) (dotimes (index 200) (insert (format \"line %d\\n\" (1+ index)))) (goto-char (point-min)) (narrow-to-region (point-min) (line-beginning-position 2)))")
     (flet ((read-window (start)
              (let ((result (emacs-test-invoke
@@ -321,10 +321,10 @@
           (test-assert (tool-result-success-p
                         (emacs-test-replace-line context uri :revision revision :line 181 :content "carried tail"))
                        "A previously visible unchanged suffix remains editable at its shifted line.")))
-      (test-assert (equal "t" (emacs-server-evaluate
+      (test-assert (equal "t" (lisp-em:evaluate
                                socket "(with-current-buffer \"*autolith visibility*\" (buffer-narrowed-p))"))
                    "Resource windows and edits restore the buffer's restriction.")))
-  (emacs-server-evaluate
+  (lisp-em:evaluate
    socket "(with-current-buffer (get-buffer-create \"*autolith overlong*\") (erase-buffer) (insert (make-string 10000 ?x)))")
   (let* ((conversation (tool-context-conversation context))
          (before       (fifo-cache-count (conversation-resource-observations conversation)))
@@ -361,8 +361,8 @@
                                      :output nil :error-output nil)
                    (test-assert (probe-file socket) "The Emacs daemon listens on its socket.")
                    (setf daemon-process-id
-                         (parse-integer (emacs-server-evaluate socket "(emacs-pid)")))
-                   (emacs-server-evaluate
+                         (parse-integer (lisp-em:evaluate socket "(emacs-pid)")))
+                   (lisp-em:evaluate
                     socket
                     (format nil "(progn (with-current-buffer (find-file-noselect ~S) (goto-char (point-max)) (insert \"; λ unsaved\\n\")) (find-file-noselect ~S) (with-current-buffer (get-buffer-create \"*autolith notes*\") (insert \"scratch\")))"
                             (uiop:native-namestring file) (uiop:native-namestring outside)))
@@ -384,7 +384,7 @@
                                                                :revision (emacs-test-revision text)
                                                                :line     1
                                                                :content  "(defun greet (name)"))
-                              (buffer (emacs-server-evaluate
+                              (buffer (lisp-em:evaluate
                                        socket "(with-current-buffer \"notes.lisp\" (buffer-string))")))
                          (test-assert (tool-result-success-p edited)
                                       (format nil "A buffer edit applies: ~A" (tool-result-content edited)))
@@ -394,7 +394,7 @@
                                       "The edit keeps the person's unsaved text.")
                          (test-assert (not (search "(name)" (uiop:read-file-string file)))
                                       "The edit leaves the file on disk unsaved.")
-                         (emacs-server-evaluate
+                         (lisp-em:evaluate
                           socket "(with-current-buffer \"notes.lisp\" (goto-char (point-max)) (insert \";; typed\\n\"))")
                          (let ((stale (emacs-test-replace-line
                                        context uri
@@ -405,7 +405,7 @@
                                              (search "stale" (tool-result-content stale)))
                                         "An edit after the person typed is stale.")
                            (test-assert (search "(defun greet (name)"
-                                                (emacs-server-evaluate
+                                                (lisp-em:evaluate
                                                  socket "(with-current-buffer \"notes.lisp\" (buffer-string))"))
                                         "A stale edit leaves the buffer alone."))))
                      (test-assert (search "scratch" (emacs-test-read
@@ -431,10 +431,10 @@
                                         (emacs-test-invoke denied "emacs" "eval"
                                                            :arguments (json-object "form" "(setq autolith-test-ran t)"))))
                                   "emacs.eval without full access fails.")
-                     (let ((ran (emacs-server-evaluate socket "(boundp 'autolith-test-ran)")))
+                     (let ((ran (lisp-em:evaluate socket "(boundp 'autolith-test-ran)")))
                        (test-assert (equal ran "nil")
                                     (format nil "A denied form never reaches Emacs: ~S" ran)))))
-              (ignore-errors (emacs-server-evaluate socket "(kill-emacs)" :timeout 2))
+              (ignore-errors (lisp-em:evaluate socket "(kill-emacs)" :timeout 2))
               (when (and daemon-process-id
                          (not (emacs-test-await-exit daemon-process-id 10)))
                 (error 'emacs-server-error
