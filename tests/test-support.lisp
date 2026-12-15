@@ -46,12 +46,12 @@
 (defun side-status-tests--records (conversation)
   "Return the display records from the fixture's durable history."
   (let ((records nil))
-    (conversation-map-records
+    (conversation-map-records-reverse
      conversation
      (lambda (record)
        (when (eq (first record) ':side-status)
          (push record records))))
-    (nreverse records)))
+    records))
 
 (-> test-terminal-row-text (list) string)
 (defun test-terminal-row-text (row)

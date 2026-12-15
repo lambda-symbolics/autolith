@@ -192,12 +192,12 @@
       (flet ((tool-results ()
                "Return the durable tool results of the reopened conversation in chronological order."
                (let ((records nil))
-                 (conversation-map-records
+                 (conversation-map-records-reverse
                   (conversation-replay-load-identity (conversation-pathname conversation))
                   (lambda (record)
                     (when (eq (first record) ':tool-result)
                       (push record records))))
-                 (nreverse records))))
+                 records)))
         (conversation-append-tool-result
          conversation "shell-log-call" :tool-name "shell.run" :output "Bounded preview"
          :success-p t :details details)
