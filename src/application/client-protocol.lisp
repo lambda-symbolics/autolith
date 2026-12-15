@@ -131,6 +131,41 @@
                                      :description (provider-registration-description registration)
                                      :methods     (provider-registration-sign-in-methods registration)))))
 
+(-> application-client--authenticate (application string &key (:key (option string)) (:method (option keyword)) (:challenge (option function))) list)
+(defun application-client--authenticate (application name &key key method challenge)
+  "Authenticate NAME privately and return the provider and default model on success."
+  (let* ((configuration (application-configuration application))
+         (input         (make-string-input-stream ""))
+         (output        (make-broadcast-stream))
+         (io            (make-two-way-stream input output))
+         (*standard-input*  input)
+         (*standard-output* output)
+         (*error-output*    output)
+         (*trace-output*    output)
+         (*terminal-io*     io)
+         (*query-io*        io)
+         (*debug-io*        io)
+         (*provider-authentication-read-key-function* (constantly key))
+         (*provider-authentication-challenge-function* challenge))
+    (handler-case
+        (let ((provider (provider-authentication-provider
+                         configuration name :reasoning-summaries-p (application-reasoning-traces-p application))))
+          (provider-authenticate-with-method provider method :stream output :open-browser-p nil)
+          (let ((model (provider-authenticated-model configuration provider)))
+            (when model
+              (application-set-model application model :provider name))
+            (list :status ':authenticated :provider name :model model)))
+      (error ()
+        (list :status ':failed)))))
+
+(-> application-client-auth-set-key (application t t) list)
+(defun application-client-auth-set-key (application name key)
+  "Supply KEY only to a registered API key provider."
+  (let ((registration (and (non-empty-string-p name) (provider-registration-find name))))
+    (unless (and registration (member ':api-key (provider-registration-sign-in-methods registration))
+                 (non-empty-string-p key))
+      (world-mux-reject ':invalid-arguments "Choose an API key provider and supply a key."))
+    (application-client--authenticate application (provider-registration-name registration) :key key)))
 (-> application-client-dispatch
     (application keyword list &key (:channel-id (option string)) (:interactions list)
                                   (:upload-store t) (:admit-function (option function))
@@ -154,6 +189,8 @@
            (application-client-settings application))
           (:auth-providers
            (application-client-auth-providers application))
+          (:auth-set-key
+           (application-client-auth-set-key application (getf arguments :provider) (getf arguments :key)))
           (:models
            (application-client-models application))
           (:set-setting

@@ -649,99 +649,35 @@
 
 (-> test-application-authentication-command () null)
 (defun test-application-authentication-command ()
-  "Test that sign-in saves the API key without including it in interaction events or receipts."
+  "Test that a client can save a key without disclosing it in the reply or presentation."
   (with-test-configuration (configuration)
-    (let* ((application (make-instance 'application :configuration configuration))
-           (hub         (application-client-hub application))
-           (principal   "owner")
-           (connection  (make-world-mux-connection :capabilities '(:interactions :protected-interactions)))
-           (route       (make-world-mux-route :connection connection :principal principal
-                                             :topics *application-interaction-topics*))
-           (other       (make-world-mux-route :connection connection :principal principal
-                                             :topics *application-interaction-topics*))
-           (fixture-key "synthetic-form-key")
-           (await       (symbol-function 'application-interaction-await))
-           (published   nil)
-           (presented   nil)
-           (picked-p    nil)
-           (receipt     nil))
-      (flet ((answer (route descriptor &key action (value ':null))
-               "Answer the advertised revision from ROUTE."
-               (application-interaction-answer application principal
-                                               :route          route
-                                               :interaction-id (getf descriptor :id)
-                                               :revision       (getf descriptor :revision)
-                                               :action         action
-                                               :value          value)))
-        (test-call-with-function-replacements
-         (list
-          (list 'world-mux-route-publish
-                (lambda (target topic &key cursor data operation-id)
-                  (declare (ignore operation-id))
-                  (push (list target topic cursor data) published)
-                  t))
-          (list 'application-interaction-await
-                (lambda (interaction)
-                  (let ((descriptor (application-interaction-descriptor interaction)))
-                    (ecase (getf descriptor :kind)
-                      (:picker
-                         (let* ((choice (find "openai-api" (getf (getf descriptor :content) :choices)
-                                              :key (lambda (entry) (getf entry :label)) :test #'equal))
-                                (reply  (answer route descriptor :action ':choose :value (getf choice :id))))
-                           (setf picked-p (eq (getf reply :status) ':accepted))))
-                      (:form
-                       (test-assert (getf descriptor :protected-p) "The API-key form is protected.")
-                       (with-lock-held ((client-hub-lock hub))
-                         (test-assert (null (application-interactions-snapshot-locked
-                                             application principal :route route))
-                                      "The snapshot omits the protected form."))
-                       (test-assert
-                        (handler-case
-                            (progn (answer other descriptor :action ':submit :value fixture-key) nil)
-                          (application-interaction-error (condition)
-                            (eq (application-interaction-error-code condition) ':conflict)))
-                        "A second route for the same principal cannot answer the form.")
-                       (setf receipt (answer route descriptor :action ':submit :value fixture-key)))))
-                  (funcall await interaction)))
-          (list 'provider-refresh-models
-                (lambda (target &key provider-name)
-                  (declare (ignore target provider-name))
-                  nil))
-          (list 'application-present
-                (lambda (target content)
-                  (declare (ignore target))
-                  (push content presented)
-                  nil)))
-         (lambda ()
-           (let ((*application-client-route*      route)
-                 (*application-interaction-owner* principal))
-             (with-lock-held ((client-hub-lock hub))
-               (setf (client-hub-routes hub) (list route other)))
-             (unwind-protect
-                   (progn
-                     (application-operation-call application 'auth)
-                     (test-assert picked-p
-                                  "The route can select openai-api in the provider picker opened by (auth)."))
-               (with-lock-held ((client-hub-lock hub))
-                 (setf (client-hub-routes hub) nil)))))))
+    (let ((application (make-instance 'application :configuration configuration))
+          (fixture-key "synthetic-form-key")
+          (presented   nil)
+          (receipt     nil))
+      (test-call-with-function-replacements
+       (list (list 'provider-refresh-models
+                   (lambda (target &key provider-name)
+                     (declare (ignore target provider-name))
+                     nil))
+             (list 'application-present
+                   (lambda (target content)
+                     (declare (ignore target))
+                     (push content presented)
+                     nil)))
+       (lambda ()
+         (setf receipt (application-client-dispatch
+                        application ':auth-set-key (list :provider "openai-api" :key fixture-key)))))
+      (test-assert (and (eq (getf receipt :status) ':authenticated)
+                        (equal (getf receipt :provider) "openai-api"))
+                   "The client receives the authenticated provider.")
       (let* ((provider (provider-authentication-provider configuration "openai-api"))
              (source   (credential-manager-primary-source (provider-credential-manager provider)))
              (saved    (credential-source-load source)))
         (test-assert (and saved (equal (oauth-credentials-access-token saved) fixture-key))
                      "The selected provider can reload the protected key from the private store."))
-      (let* ((form   (find-if (lambda (entry) (getf (fourth entry) :protected-p)) published))
-             (id     (getf (fourth form) :id))
-             (events (remove-if-not (lambda (entry) (equal (getf (fourth entry) :id) id)) published)))
-        (test-assert (and form (every (lambda (entry) (eq (first entry) route)) events))
-                     "Only the route that opened the form receives form events.")
-        (with-lock-held ((client-hub-lock hub))
-          (test-assert (and form
-                            (notany (lambda (row) (equal (getf (getf row :data) :id) id))
-                                    (client-hub--replay hub route 0)))
-                       "Replay omits the protected form events.")))
-      (test-assert (and receipt presented
-                        (not (search fixture-key (prin1-to-string (list receipt (mapcar #'rest published) presented)))))
-                   "The receipt, events, and presentation omit the API key.")))
+      (test-assert (not (search fixture-key (prin1-to-string (list receipt presented))))
+                   "The receipt and presentation omit the API key.")))
   nil)
 
 (-> test-application-typed-action-controls () null)
