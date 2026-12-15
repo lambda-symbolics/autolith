@@ -1573,7 +1573,7 @@ Idle cache compaction is enabled by default. After a completed request with at
 least 32,768 prompt tokens and 131,072 characters of summarizable history, an
 idle session can compact two minutes before its estimated cache expiry. The
 timer starts when the request starts, not when its response finishes. User
-input, drafts, active work and shutdown take priority. Each opportunity is used
+input, active work and shutdown take priority. Each opportunity is used
 once, including after failure. Resumed sessions need a new completed request
 before scheduling one.
 
