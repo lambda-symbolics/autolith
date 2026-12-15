@@ -161,17 +161,8 @@ open through JOIN and retain SBCL's timer-thread binding and error semantics."
 
 ;;;; -- Win32 Constants --
 
-(defparameter *win32-generic-read* #x80000000
-  "GENERIC_READ, which includes READ_CONTROL for security queries.")
-
-(defparameter *win32-open-existing* 3
-  "The CreateFileW disposition that fails when the file is absent.")
-
 (defparameter *win32-file-attribute-directory* #x10
   "FILE_ATTRIBUTE_DIRECTORY.")
-
-(defparameter *win32-file-flag-backup-semantics* #x02000000
-  "FILE_FLAG_BACKUP_SEMANTICS, required to open a directory handle.")
 
 (defparameter *win32-invalid-file-attributes* #xFFFFFFFF
   "The GetFileAttributesW result meaning failure.")
@@ -181,9 +172,6 @@ open through JOIN and retain SBCL's timer-thread binding and error semantics."
 
 (defparameter *win32-process-synchronize* #x100000
   "The OpenProcess access right that allows waiting for process termination.")
-
-(defparameter *win32-standard-input-handle* #xFFFFFFF6
-  "STD_INPUT_HANDLE as the unsigned argument GetStdHandle takes.")
 
 (defparameter *win32-standard-output-handle* #xFFFFFFF5
   "STD_OUTPUT_HANDLE as the unsigned argument GetStdHandle takes.")

@@ -14,10 +14,6 @@
   "The filesystem object kinds a platform file status distinguishes."
   '(member :file :directory :symbolic-link :socket :other))
 
-(deftype platform-root-kind ()
-  "The kinds of per-user directory Autolith keeps."
-  '(member :config :data :state :cache))
-
 (deftype platform-failure-reason ()
   "The portable discriminators a platform failure carries."
   '(member :missing :exists :not-regular :not-directory :symbolic-link
@@ -323,13 +319,6 @@ variable does not name one portable directory."
 With FOLLOW-LINKS-P a symbolic link is reported as its target and a dangling
 link as absent; otherwise the link itself is reported with kind :SYMBOLIC-LINK.
 Signal PLATFORM-ERROR with operation :STATUS for any other failure."))
-
-(defgeneric platform-stream-status (platform stream)
-  (:documentation
-   "Return the PLATFORM-FILE-STATUS of the open file behind STREAM.
-
-STREAM must have been returned by PLATFORM-OPEN-REGULAR-FILE or
-PLATFORM-CREATE-PRIVATE-FILE."))
 
 (defgeneric platform-open-regular-file (platform pathname &key follow-links-p)
   (:documentation
@@ -648,14 +637,6 @@ PLATFORM-CAPABILITY-UNAVAILABLE without the :LOCAL-SOCKETS capability."))
       (if (eq (file-operation-failed-reason condition) ':missing)
           nil
           (platform--file-failure ':status pathname condition)))))
-
-(defmethod platform-stream-status ((platform platform) stream)
-  "Observe the open file behind STREAM through ls-compat."
-  (declare (ignore platform))
-  (handler-case
-      (platform--file-status (stream-file-information stream))
-    (file-error (condition)
-      (platform--file-failure ':status nil condition))))
 
 (defmethod platform-open-regular-file ((platform platform) pathname &key follow-links-p)
   "Open regular file PATHNAME through ls-compat for non-blocking octet input."
