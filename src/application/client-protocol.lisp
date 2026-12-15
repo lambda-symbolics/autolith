@@ -317,7 +317,7 @@
           (:set-setting
            (apply #'application-client-set-setting application arguments))
           (:facts
-           (apply #'application-client-facts application arguments))
+           (apply #'application-client-facts application :request-id request-id arguments))
           (:fact-get
            (apply #'application-client-fact-get application arguments))
           (:fact-save
