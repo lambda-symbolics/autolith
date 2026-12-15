@@ -20,7 +20,7 @@
    (owner :initarg :owner :reader application-interaction-owner
           :documentation "The principal for an owned interaction or :CHANNEL for a shared approval.")
    (route :initarg :route :reader application-interaction-route
-          :documentation "The originating route for an owned interaction or NIL for a shared approval.")
+          :documentation "The route that opened the interaction. An owned interaction is delivered only to this route.")
    (operation-id :initarg :operation-id :reader application-interaction-operation-id
                  :documentation "The operation that opened the interaction.")
    (picker-token :initform *application-interaction-picker-token* :reader application-interaction-picker-token
@@ -128,7 +128,7 @@ Return NIL if no client is eligible or the picker claim was cancelled."
                                       (when protected-p (list :protected-p t))))
                  (interaction (make-instance 'application-interaction
                                              :application application :owner owner
-                                             :route (unless (eq owner ':channel) route)
+                                             :route route
                                              :operation-id operation-id :descriptor descriptor
                                              :validate-answer validate-answer :protected-p protected-p)))
             (setf (gethash identifier (client-hub-interactions hub)) interaction)
