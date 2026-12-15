@@ -2,9 +2,6 @@
 
 ;;;; -- Application Input Queues --
 
-(defparameter *application-interrupted-queue-notice-seconds* 8
-  "Seconds to show a turn cancellation or queued-work pause notice.")
-
 (defparameter *application-turn-cancellation-deliverable-p* nil
   "Whether to deliver turn cancellation. :OWNED-WORK also permits exact cancellation.")
 
@@ -934,13 +931,10 @@ Return NIL without scheduling if the main thread is absent, dead, or the current
     boolean)
 (defun application-input-controller--enqueue (controller kind input)
   "Append one work item of KIND carrying INPUT and report acceptance."
-  (let ((queued-p  nil)
-        (resumed-p nil))
+  (let ((queued-p nil))
     (with-lock-held ((application-input-controller-lock controller))
         (unless (application-input-controller-stopping-p controller)
-         (setf resumed-p
-               (application-input-controller-queued-work-paused-p controller)
-               (application-input-controller-queued-work-paused-p controller) nil
+         (setf (application-input-controller-queued-work-paused-p controller) nil
                queued-p t
                (application-input-controller-live-vault-sync-p controller) t)
          (deque-push-back
@@ -951,10 +945,6 @@ Return NIL without scheduling if the main thread is absent, dead, or the current
                     (list :submission (user-message-input-submission input)))))
          (sb-thread:condition-broadcast
           (application-input-controller-condition-variable controller))))
-    (when resumed-p
-      (terminal-ui-set-notice
-       (application-ui (application-input-controller-application controller))
-       nil))
     (application-input-controller--publish-counts controller)
     queued-p))
 
@@ -2811,11 +2801,9 @@ External tools cannot receive a local command sandbox grant. ASK owns the UI."
     null)
 (defun application-input-controller--finish-work (controller)
   "Finish current work and promote unconsumed steering after a primary turn."
-  (let ((application    (application-input-controller-application controller))
-        (clear-notice-p nil)
-        (pause-notice   nil)
-        (status         0)
-        (observed-p     nil))
+  (let ((application (application-input-controller-application controller))
+        (status      0)
+        (observed-p  nil))
     (with-lock-held ((application-input-controller-lock controller))
       (sb-sys:without-interrupts
         (when (and (not (application-input-controller-stopping-p controller))
@@ -2842,10 +2830,7 @@ External tools cannot receive a local command sandbox grant. ASK owns the UI."
                   (+ queued-prefix-count promoted-count))))
         (when (application-input-controller-turn-cancellation-p controller)
           (setf (application-input-controller-work-status controller) 130))
-        (setf clear-notice-p
-              (application-input-controller-turn-cancellation-p controller)
-              status
-              (application-input-controller-work-status controller))
+        (setf status (application-input-controller-work-status controller))
         (when (and (application-input-controller-completed-turn-p controller)
                    (zerop status)
                    (application-input-controller-project-adaptation-offer-p controller)
@@ -2869,30 +2854,10 @@ External tools cannot receive a local command sandbox grant. ASK owns the UI."
               (application-input-controller-exact-turn-cancellation-p controller) nil
               (application-input-controller--turn-cancellation-delivery controller) nil
               (application-input-controller--turn-observation controller) nil))
-      (when (and
-             (application-input-controller-queued-work-paused-p controller)
-             (not
-              (deque-empty-p
-               (application-input-controller-work-items controller))))
-        (setf pause-notice
-              (format nil
-                      "interrupted; ~D queued item~:P held; submit input to resume"
-                      (deque-count
-                       (application-input-controller-work-items controller)))))
       (sb-thread:condition-broadcast
        (application-input-controller-condition-variable controller)))
     (when observed-p
       (application-input-controller--publish-turn-state controller))
-    (cond (pause-notice
-           (when-let ((ui (application-ui
-                           (application-input-controller-application controller))))
-             (terminal-ui-set-notice
-              ui pause-notice
-              :duration-seconds *application-interrupted-queue-notice-seconds*)))
-          (clear-notice-p
-           (when-let ((ui (application-ui
-                           (application-input-controller-application controller))))
-             (terminal-ui-set-notice ui nil))))
     (application-input-controller--publish-counts controller))
   nil)
 
