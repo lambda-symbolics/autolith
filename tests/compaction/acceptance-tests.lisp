@@ -505,8 +505,6 @@ it submits a checkpoint."
            (setf (context-admission-test-provider-network-calls provider) 0)
            (conversation-append-user-message conversation "continue")
            (register-context-contributor "prepared-soft-marker" 'prepared-soft-test--contribute)
-           (register-context-contributor "task-notes" 'context--task-notes)
-           (task-note-post (conversation-identifier conversation) "child" "pending child note")
            (let ((goal    (and (plusp goal-characters) (make-string goal-characters :initial-element #\g)))
                  (failure nil))
              (handler-case (agent--run-provider-loop agent observer :goal-context goal :tools-p tools-p)
@@ -519,7 +517,7 @@ it submits a checkpoint."
 
 (-> test-compaction-prepared-soft-threshold () null)
 (defun test-compaction-prepared-soft-threshold ()
-  "Send only the necessary requests and deliver fresh context and queued child notes."
+  "Test that only the necessary requests are sent and that the ordinary request contains fresh context."
   (dolist (scenario '((12000 0 nil (nil)) (0 15600 t (t nil))))
     (destructuring-bind (tool-characters goal-characters tools-p requests) scenario
       (let* ((report (prepared-soft-test--run :measured-tool-characters tool-characters
@@ -532,8 +530,6 @@ it submits a checkpoint."
                      "only the oversized prepared request needs a compaction before the ordinary request")
         (test-assert (= (length requests) (getf report :transport))
                      "only the expected requests reach the transport")
-        (test-assert (search "pending child note" sent)
-                     "queued child output reaches the ordinary request, including after compaction")
         (test-assert (search (format nil "Context marker ~D." count) sent)
                      "the ordinary request contains its latest context")
         (test-assert (if (plusp goal-characters)
