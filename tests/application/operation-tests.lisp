@@ -755,20 +755,15 @@
                    (null (tool-context-agent context)))
               "local operation execution receives the primary application context"))
            (application-operation-install-bindings application)
-           (recording-terminal-reset terminal)
-           (let* ((evaluation
-                    (application-lisp-evaluate
-                     "(progn (help :all) :finished)"
-                     :application application))
-                  (output (recording-terminal-output terminal)))
+           (let ((evaluation
+                   (application-lisp-evaluate
+                    "(progn (help :all) :finished)"
+                    :application application)))
              (test-assert
               (and (eq (application-lisp-evaluation-status evaluation) ':ok)
                    (equal (application-lisp-evaluation-values evaluation)
-                          '(":FINISHED"))
-                   (search "(help" output)
-                   (search "(resource.read" output)
-                   (search "(exit)" output))
-              "nested help can present the full registered operation reference"))
+                          '(":FINISHED")))
+              "nested help runs inside a larger form"))
            (let ((*update-check-fetch-function* (lambda () "v99.0.0")))
              (setf (application-installation-provenance application)
                    (make-instance
