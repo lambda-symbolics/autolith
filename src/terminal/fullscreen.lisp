@@ -120,25 +120,6 @@
   (terminal-screen-invalidate (terminal-ui-terminal ui) (fullscreen-terminal-ui-painter ui))
   nil)
 
-(defmethod terminal-ui-reset-transcript ((ui fullscreen-terminal-ui))
-  "Replace the fullscreen transcript and repaint a fresh, tail-following view."
-  (with-terminal-ui-locked (ui)
-    (setf (fullscreen-terminal-ui-viewport ui)
-          (terminal-ui-fullscreen--make-viewport
-           ui (max 1 (terminal-columns (terminal-ui-terminal ui))))
-          (terminal-ui-compact-tail-group ui) nil
-          (terminal-ui-pending-action ui) nil
-          (terminal-ui-notice ui) nil
-          (terminal-ui-notice-deadline ui) nil)
-    (clrhash (fullscreen-terminal-ui-presentation-records ui))
-    (setf (fullscreen-terminal-ui-deferred-operations ui) nil
-          (fullscreen-terminal-ui-deferred-base-group ui) nil)
-    (terminal-ui--clear-finalized ui)
-    (terminal-ui-fullscreen-invalidate ui)
-    (when (terminal-ui-started-p ui)
-      (terminal-ui--paint-live ui)))
-  nil)
-
 (-> terminal-ui-fullscreen-leave (fullscreen-terminal-ui) null)
 (defun terminal-ui-fullscreen-leave (ui)
   "Leave only an owned alternate buffer and restore native state on every exit."

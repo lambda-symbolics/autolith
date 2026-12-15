@@ -90,7 +90,7 @@
                       (not (terminal-ui--finalized-p ui '(:conversation "owner" 2))))
                  "eviction removes call and job aliases together with their outcomes")
     (fullscreen-test--present ui (list (tool-outcome-test--call 100 "new")))
-    (terminal-ui-reset-transcript ui)
+    (terminal-channel-records-reset (terminal-channel-records-create ui) nil nil)
     (test-assert (and (zerop (fullscreen-test--chunk-count ui))
                       (zerop (hash-table-count (fullscreen-terminal-ui-presentation-records ui))))
                  "reset clears resident aliases"))

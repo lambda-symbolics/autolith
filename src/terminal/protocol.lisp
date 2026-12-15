@@ -560,9 +560,6 @@ screen will ever show it."))
 (defgeneric terminal-ui-transcript-position (ui)
   (:documentation "Return where UI's view of its transcript is, as modeline text, or NIL."))
 
-(defgeneric terminal-ui-reset-transcript (ui)
-  (:documentation "Discard UI's application-owned transcript for a fresh conversation."))
-
 (defgeneric terminal-ui--note-finalized-output (ui identifiers)
   (:documentation
    "Associate finalized IDENTIFIERS with UI's newest committed output.
