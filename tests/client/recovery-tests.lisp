@@ -107,7 +107,7 @@
     (test-assert (and (equal notices (subseq live 0 3))
                       (not (search "private" (prin1-to-string notices))))
                  "The live and replayed notices contain the same public data.")
-    (with-terminal-ui (ui (terminal-ui-create :terminal terminal :fullscreen-p t))
+    (with-terminal-ui (ui (terminal-ui-create :terminal terminal))
       (terminal-ui-connect-transcript-actions ui)
       (terminal-channel-records-reset (terminal-channel-records-create ui) notices nil)
       (let* ((viewport (fullscreen-terminal-ui-viewport ui))

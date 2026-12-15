@@ -255,11 +255,8 @@ exit reason of the controller."
   (let* ((ui               (application-ui application))
          (input-controller nil)
          (exit-reason      nil))
-    (unless (terminal-ui-fullscreen-p ui)
-      (change-class ui 'fullscreen-terminal-ui))
-    (when (terminal-ui-fullscreen-p ui)
-      (setf (terminal-ui-fullscreen-welcome-p ui) t))
-    (when (and (terminal-ui-fullscreen-p ui) (not resume-p))
+    (setf (terminal-ui-fullscreen-welcome-p ui) t)
+    (unless resume-p
       (setf (terminal-ui-live-output-suspended-p ui) t))
     (labels ((pause-resources ()
                "Stop only the session's own threads, keeping APPLICATION ready to serve again."
@@ -342,7 +339,7 @@ exit reason of the controller."
                       (when (non-empty-string-p selection-notice)
                         (configuration-unset configuration :saved-model-selection-notice)
                         (application-present application (terminal-notice-line selection-notice))))
-                    (when (and (terminal-ui-fullscreen-p ui) (not resume-p))
+                    (unless resume-p
                       (with-terminal-ui-locked (ui)
                         (setf (terminal-ui-live-output-suspended-p ui) nil)
                         (terminal-ui--paint-live ui)))

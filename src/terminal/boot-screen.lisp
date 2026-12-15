@@ -174,10 +174,9 @@ runtime label above the box when RUNTIME-LABEL-P is true."
 (-> terminal-ui--boot-tip-rows (terminal-ui integer) list)
 (defun terminal-ui--boot-tip-rows (ui columns)
   "Wrap and center one cached startup tip."
-  (when (terminal-ui-fullscreen-p ui)
-    (let ((tip (or (fullscreen-terminal-ui-welcome-tip ui)
-                   (setf (fullscreen-terminal-ui-welcome-tip ui) (application--startup-tip-spans)))))
-      (terminal-ui--boot-centered-rows ui tip columns))))
+  (let ((tip (or (fullscreen-terminal-ui-welcome-tip ui)
+                 (setf (fullscreen-terminal-ui-welcome-tip ui) (application--startup-tip-spans)))))
+    (terminal-ui--boot-centered-rows ui tip columns)))
 
 (-> terminal-ui--boot-screen-frame
     (terminal-ui &key (:phase (or string symbol)) (:detail (option string)) (:height integer))
@@ -228,8 +227,7 @@ the tip."
     (terminal-ui (or string symbol) &optional (option string)) null)
 (defun terminal-ui-boot-screen (ui phase &optional detail)
   "Paint the current startup or login phase, leaving room for direct provider prompts."
-  (when (and (terminal-ui-fullscreen-p ui)
-             (fullscreen-terminal-ui-active-p ui))
+  (when (fullscreen-terminal-ui-active-p ui)
     (with-terminal-ui-locked (ui)
       (multiple-value-bind (rows cursor-row)
           (terminal-ui--boot-screen-frame ui :phase phase :detail detail
@@ -380,9 +378,8 @@ DIRECT-INPUT-P-FUNCTION allows it. HALTED-FUNCTION checks for exit requests.
 Poll RESIZE-CALLBACK while waiting and repaint resized frames.
 Return :START, :LISTENER when Escape or typing bypasses the presentation,
 or :INTERRUPT when the wait is interrupted."
-  (when (and (terminal-ui-fullscreen-p ui)
-             (terminal-ui--await-interactive
-              (terminal-ui-terminal ui) wait-function 1.0))
+  (when (terminal-ui--await-interactive
+         (terminal-ui-terminal ui) wait-function 1.0)
     ;; TERMINAL-UI-START may have run before the detached client attached.
     (unless (fullscreen-terminal-ui-active-p ui)
       (terminal-ui-fullscreen-enter ui))

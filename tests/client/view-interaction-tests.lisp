@@ -6,7 +6,7 @@
   (with-test-configuration (configuration)
     (let* ((application (fact-manager-model-tests--application configuration))
            (terminal    (make-instance 'recording-terminal :columns 80 :rows 24))
-           (ui          (terminal-ui-create :terminal terminal :fullscreen-p t))
+           (ui          (terminal-ui-create :terminal terminal))
            (answers     nil)
            (reply       nil)
            (controller  (channel-view-interactions-create
@@ -101,7 +101,7 @@
 (defun test-channel-view-interaction-lifecycle ()
   "Test that native dialogs and restart argument input preserve drafts across revisions."
   (let* ((terminal (make-instance 'recording-terminal :columns 40 :rows 12))
-         (ui       (terminal-ui-create :terminal terminal :fullscreen-p t))
+         (ui       (terminal-ui-create :terminal terminal))
          (editor   (terminal-ui-editor ui))
          (answers  nil)
          (view     (channel-view-interactions-create ui (lambda (&rest answer) (push answer answers))))
@@ -350,7 +350,7 @@
   (let* ((terminal  (make-instance 'recording-terminal :columns 60 :rows 12 :styled-p t))
          (editor    (line-editor-create :text "Keep my draft." :history #("Earlier input.")))
          (draft     (clinedi:line-editor-snapshot editor))
-         (ui        (terminal-ui-create :terminal terminal :editor editor :fullscreen-p t))
+         (ui        (terminal-ui-create :terminal terminal :editor editor))
          (received  nil)
          (correct-p nil)
          (calls     0)
@@ -444,7 +444,7 @@
   (let* ((terminal  (make-instance 'recording-terminal :columns 60 :rows 12))
          (editor    (line-editor-create :text "Please keep my draft α界." :auto-pair-p t
                                         :history #("Earlier input from the transcript.")))
-         (ui        (terminal-ui-create :terminal terminal :editor editor :fullscreen-p t))
+         (ui        (terminal-ui-create :terminal terminal :editor editor))
          (draft     (clinedi:line-editor-snapshot editor))
          (answers   nil)
          (activated nil)

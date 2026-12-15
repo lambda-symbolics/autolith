@@ -3,17 +3,16 @@
 ;;;; -- Application Tool Outcomes --
 
 (-> application-tool-outcome-tests--application
-    (configuration &key (:identifier string) (:fullscreen-p boolean)) application)
+    (configuration &key (:identifier string)) application)
 (defun application-tool-outcome-tests--application
-    (configuration &key (identifier "outcomes") (fullscreen-p t))
+    (configuration &key (identifier "outcomes"))
   "Construct an application with an isolated conversation and deterministic UI."
   (make-instance 'application
                  :configuration configuration
                  :conversation  (conversation-create configuration :identifier identifier)
                  :tool-registry (make-default-tool-registry)
                  :ui            (terminal-ui-create
-                                 :terminal     (make-instance 'recording-terminal :columns 100 :rows 24)
-                                 :fullscreen-p fullscreen-p)))
+                                 :terminal (make-instance 'recording-terminal :columns 100 :rows 24))))
 
 (-> application-tool-outcome-tests--call (integer string &key (:name string)) list)
 (defun application-tool-outcome-tests--call (sequence call-id &key (name "read"))

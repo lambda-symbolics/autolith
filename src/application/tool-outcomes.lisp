@@ -132,8 +132,7 @@ METADATA-ONLY-P suppresses formatted outcome bodies during history selection."
 (defun application--record-tool-outcome (application record entry)
   "Retain the logical outcome source alongside its current fullscreen metadata."
   (let ((metadata (application--record-tool-outcome-basic application record entry)))
-    (when (and entry (getf metadata :retain-output-p)
-               (terminal-ui-fullscreen-p (application-ui application)))
+    (when (and entry (getf metadata :retain-output-p))
       (let ((layout (application--record-layout application record)))
         (setf (getf metadata :body-source-characters) (application--record-source-weight record)
               (getf metadata :body-layout)

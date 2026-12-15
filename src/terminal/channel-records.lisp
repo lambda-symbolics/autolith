@@ -717,7 +717,7 @@ GAP-COUNT and SUFFIX-COUNT count the original chunks in the gap and suffix."
     (let* ((width                                   (clinedi:transcript-viewport-width viewport))
            (*fullscreen-transcript-character-limit* nil)
            (*application-transcript-layout-columns* width)
-           (page                                    (terminal-ui-create :terminal (terminal-ui-terminal ui) :fullscreen-p t))
+           (page                                    (terminal-ui-create :terminal (terminal-ui-terminal ui)))
            (blocks                                  nil))
       (clinedi:transcript-viewport-resize (fullscreen-terminal-ui-viewport page) width)
       (setf (terminal-ui-compact-tail-group page) (terminal-ui-compact-tail-group ui))
@@ -936,7 +936,7 @@ With INITIAL-P, preserve follow mode and newer rows. Accept one oversized record
           (when (and limit bounded-p
                      (terminal-channel-records--page-source-exceeds-p incoming limit))
             (return nil))
-          (let* ((page    (terminal-ui-create :terminal (terminal-ui-terminal ui) :fullscreen-p t))
+          (let* ((page    (terminal-ui-create :terminal (terminal-ui-terminal ui)))
                  (prefix  (terminal-channel-records-create
                            page (application-tool-registry (terminal-channel-records-presenter renderer))))
                  (notices nil))

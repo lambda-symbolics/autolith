@@ -67,18 +67,10 @@
   (:documentation "An alternate-screen transcript viewport and bottom-pinned composer."))
 
 (defmethod shared-initialize :after ((ui fullscreen-terminal-ui) slot-names &key)
-  "Give UI its bounded transcript viewport, also when another UI changes class into it."
+  "Give UI its bounded transcript viewport."
   (declare (ignore slot-names))
   (unless (fullscreen-terminal-ui-viewport ui)
     (setf (fullscreen-terminal-ui-viewport ui) (terminal-ui-fullscreen--make-viewport ui 80))))
-
-(defmethod terminal-ui-fullscreen-p ((ui fullscreen-terminal-ui))
-  "Use application-owned transcript scrolling for this UI."
-  t)
-
-(defmethod terminal-ui-pages-p ((ui fullscreen-terminal-ui))
-  "A fullscreen UI paints pages over its transcript."
-  t)
 
 (defmethod terminal-ui-transcript-position ((ui fullscreen-terminal-ui))
   "Return where the last frame's transcript window is."
@@ -136,9 +128,6 @@
     (setf (fullscreen-terminal-ui-viewport ui)
           (terminal-ui-fullscreen--make-viewport
            ui (max 1 (terminal-columns (terminal-ui-terminal ui))))
-          (terminal-ui-deferred-live-appended-text ui) ""
-          (terminal-ui-deferred-live-appended-display ui) ""
-          (terminal-ui-deferred-live-appended-regions ui) nil
           (terminal-ui-compact-tail-group ui) nil
           (terminal-ui-pending-action ui) nil
           (terminal-ui-notice ui) nil
@@ -461,7 +450,7 @@ row that still overruns instead of scrolling."
       (terminal-ui-fullscreen--forget-evicted ui (list identifier))
       (when (and next (zerop (length (getf next :prefix "")))
                  (terminal-ui--separated-p group (getf next :group)))
-        (let ((page (terminal-ui-create :terminal (terminal-ui-terminal ui) :fullscreen-p t)))
+        (let ((page (terminal-ui-create :terminal (terminal-ui-terminal ui))))
           (clinedi:transcript-viewport-resize
            (fullscreen-terminal-ui-viewport page) (clinedi:transcript-viewport-width viewport))
           (terminal-ui-fullscreen--append-history-separator ui page :identifier identifier :next-id next-id :group group)
@@ -704,11 +693,10 @@ drag is a click: the selection ends and the transcript action there runs."
 
 ;;;; -- Presentation Transactions --
 
-(defmethod terminal-ui--append-output :around
+(defmethod terminal-ui--append-output
     ((ui fullscreen-terminal-ui) text display
      &key regions compact-first-group compact-last-group)
   "Queue unseparated output so deferred record batches keep their exact ordering."
-  ;; Do not call the native-scrollback separator method: apply separators at publication.
   (terminal-ui-fullscreen--submit
    ui (list ':output text display regions compact-first-group compact-last-group)))
 
@@ -741,14 +729,9 @@ drag is a click: the selection ends and the transcript action there runs."
     (push operation (fullscreen-terminal-ui-deferred-operations ui))
     (handler-case
         (if (terminal-ui-live-output-suspended-p ui)
-            (case (first operation)
-              (:output
-               (multiple-value-bind (text display regions)
-                   (terminal-ui-fullscreen--separate-output ui operation)
-                 (terminal-ui--defer-live-append ui text display :regions regions)))
-              (:raw
-               (terminal-ui--defer-live-append
-                ui (second operation) (third operation) :regions (fourth operation))))
+            ;; Later output reads the tail group before the suspended output is published.
+            (when (eq (first operation) ':output)
+              (terminal-ui-fullscreen--separate-output ui operation))
             (terminal-ui--present-live ui))
       (error (condition)
         (setf (fullscreen-terminal-ui-deferred-operations ui) previous
@@ -779,22 +762,13 @@ drag is a click: the selection ends and the transcript action there runs."
          (terminal-ui-fullscreen--separate-output ui operation)
        (terminal-ui-fullscreen--append ui text display :regions regions)
        display))
-    (:raw
-     (terminal-ui-fullscreen--append
-      ui (second operation) (third operation) :regions (fourth operation))
-     (third operation))
     (:tag
      (terminal-ui-fullscreen--tag-last ui (second operation))
      "")))
 
-(defmethod terminal-ui--present-live
-    ((ui fullscreen-terminal-ui) &key status-now (appended-text "") (appended-display "")
-                                 appended-regions)
+(defmethod terminal-ui--present-live ((ui fullscreen-terminal-ui) &key status-now)
   "Publish ordered output and semantic replacements atomically with their bookkeeping."
   (cond
-    ((plusp (length appended-text))
-     (terminal-ui-fullscreen--submit
-      ui (list ':raw appended-text appended-display appended-regions)))
     ((terminal-ui-live-output-suspended-p ui)
      nil)
     (t
@@ -804,8 +778,7 @@ drag is a click: the selection ends and the transcript action there runs."
                         (loop for slot in '(presentation-records
                                             finalized-identifiers finalized-order finalized-stamp
                                             compact-tail-group welcome-p deferred-operations
-                                            deferred-base-group deferred-live-appended-text
-                                            deferred-live-appended-display deferred-live-appended-regions)
+                                            deferred-base-group)
                               collect (cons slot (slot-value ui slot)))))
             (done     nil))
        (let ((checkpoint (when pending
@@ -842,10 +815,7 @@ drag is a click: the selection ends and the transcript action there runs."
                         (when (and (plusp (length display)) (terminal-plain-output-p terminal))
                           (clinedi:terminal-write-text terminal display)
                           (terminal-flush terminal)))))
-                (setf (terminal-ui-deferred-live-appended-text ui) ""
-                      (terminal-ui-deferred-live-appended-display ui) ""
-                      (terminal-ui-deferred-live-appended-regions ui) nil
-                      (fullscreen-terminal-ui-deferred-operations ui) nil
+                (setf (fullscreen-terminal-ui-deferred-operations ui) nil
                       (fullscreen-terminal-ui-deferred-base-group ui) nil
                       done t))
            (unless done

@@ -69,7 +69,7 @@ Return the navigation request with its first input, or NIL when the user leaves.
          (pane     (change-class (pane-terminal-create screen) 'welcome-pane-terminal
                                  :banner-function banner-function))
          (ui       (terminal-ui-create
-                    :terminal pane :fullscreen-p t :prompt *terminal-prompt*
+                    :terminal pane :prompt *terminal-prompt*
                     :message-header-prefixes *terminal-message-header-prefixes*
                     :placeholder             *terminal-placeholder*
                     :completion-root         (config :working-directory configuration)

@@ -158,7 +158,7 @@
     (test-assert (command-view-tests--role-p entry ':dim "conversations") "count labels are subordinate metadata")
     (test-assert (command-view-tests--role-p entry ':plain "11") "transfer counts remain visible data")
     (let ((terminal (make-instance 'recording-terminal :columns 90 :rows 12)))
-      (with-terminal-ui (ui (terminal-ui-create :terminal terminal :fullscreen-p t))
+      (with-terminal-ui (ui (terminal-ui-create :terminal terminal))
         (terminal-ui-append-finalized ui ':transfer-receipt entry)
         (dolist (width '(12 37 90))
           (terminal-ui-resize ui width :rows 12)

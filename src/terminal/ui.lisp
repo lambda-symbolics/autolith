@@ -141,7 +141,7 @@ offered only while the typed prefix no longer matches its primary."
 
 (-> terminal-ui-create
     (&key (:terminal terminal) (:editor (option line-editor)) (:prompt string)
-     (:placeholder string) (:completions list) (:fullscreen-p boolean)
+     (:placeholder string) (:completions list)
      (:completion-function (option function))
      (:completion-root (option pathname))
      (:path-search-function (option function))
@@ -152,12 +152,12 @@ offered only while the typed prefix no longer matches its primary."
 (defun terminal-ui-create
     (&key terminal editor (prompt "> ") (placeholder "") completions
        completion-function completion-root path-search-function mention-function
-       fullscreen-p message-header-prefixes
+       message-header-prefixes
        (clock-function #'internal-real-time-seconds))
-  "Create a stream UI or a fullscreen viewport for TERMINAL.
+  "Create a UI for TERMINAL.
 
-MESSAGE-HEADER-PREFIXES name the transcript lines the fullscreen viewport
-jumps between as messages. MENTION-FUNCTION completes @ participant names."
+MESSAGE-HEADER-PREFIXES name the transcript lines the viewport jumps between
+as messages. MENTION-FUNCTION completes @ participant names."
   (unless (typep terminal 'terminal)
     (error 'terminal-error
            :message   "TERMINAL-UI-CREATE requires a terminal instance."
@@ -194,39 +194,28 @@ jumps between as messages. MENTION-FUNCTION completes @ participant names."
            :message   "The mention provider must be a function or NIL."
            :operation ':create-ui
            :cause     nil))
-  (let ((live-region
-          (make-live-region
-           :columns        (terminal-columns terminal)
-           :maximum-rows   (terminal-ui--maximum-live-rows terminal)
-           :write-function (lambda (text)
-                             (terminal--write terminal text))
-           :flush-function (lambda ()
-                             (terminal-flush terminal)))))
-    (make-instance (if fullscreen-p
-                       'fullscreen-terminal-ui
-                       'terminal-ui)
-                   :terminal                terminal
-                   :editor                  (or editor
-                                                (line-editor-create
-                                                 :history-limit           *terminal-history-limit*
-                                                 :history-character-limit *terminal-history-character-limit*
-                                                 :auto-pair-p             t))
-                   :live-region             live-region
-                   :clock-function          clock-function
-                   :prompt                  prompt
-                   :message-header-prefixes message-header-prefixes
-                   :placeholder             placeholder
-                   :completions             completions
-                   :completion-function     completion-function
-                   :completion-root
-                   (and completion-root
-                        (uiop:ensure-directory-pathname completion-root))
-                   :path-search-function    path-search-function
-                   :mention-function        mention-function
-                   :completion-selector
-                   (make-selector
-                    :visible-count *terminal-ui-visible-completions*
-                    :arrangement   ':vertical))))
+  (make-instance 'fullscreen-terminal-ui
+                 :terminal                terminal
+                 :editor                  (or editor
+                                              (line-editor-create
+                                               :history-limit           *terminal-history-limit*
+                                               :history-character-limit *terminal-history-character-limit*
+                                               :auto-pair-p             t))
+                 :clock-function          clock-function
+                 :prompt                  prompt
+                 :message-header-prefixes message-header-prefixes
+                 :placeholder             placeholder
+                 :completions             completions
+                 :completion-function     completion-function
+                 :completion-root
+                 (and completion-root
+                      (uiop:ensure-directory-pathname completion-root))
+                 :path-search-function    path-search-function
+                 :mention-function        mention-function
+                 :completion-selector
+                 (make-selector
+                  :visible-count *terminal-ui-visible-completions*
+                  :arrangement   ':vertical)))
 
 (-> terminal-ui--call-with-lock (terminal-ui function) (values &rest t))
 (defun terminal-ui--call-with-lock (ui function)
@@ -421,11 +410,6 @@ emergency terminal input responsive while another thread owns presentation."
    (terminal-ui-editor ui)
    (sanitize-text (user-message-input-text input)))
   nil)
-
-(-> terminal-ui-live-row-count (terminal-ui) (integer 0))
-(defun terminal-ui-live-row-count (ui)
-  "Return the number of live physical rows currently painted for UI."
-  (live-region-row-count (terminal-ui-live-region ui)))
 
 (-> terminal--spans-text (list) string)
 (defun terminal--spans-text (spans)
@@ -2116,7 +2100,7 @@ compaction label and annealing progress are right-aligned, in that order."
                  (incf plain-length))))
     (unless cursor-index
       (error 'terminal-error
-             :message   "The live-region cursor row is outside its content."
+             :message   "The cursor row is outside the content."
              :operation ':render
              :cause     nil))
     (values (get-output-stream-string plain-stream)
@@ -2199,16 +2183,6 @@ compaction label and annealing progress are right-aligned, in that order."
                  row-width))))))
     rows))
 
-(-> terminal-ui--live-prefix-rows (terminal-ui &optional (option real)) list)
-(defun terminal-ui--live-prefix-rows (ui &optional status-now)
-  "Return the live activity rows before the composer."
-  (let ((rows (terminal-ui--prompt-prefix-rows ui status-now)))
-    (when (and rows (terminal-ui-selector ui))
-      (setf rows (append rows (list nil))))
-    (if (terminal-ui-compact-tail-group ui)
-        (cons nil rows)
-        rows)))
-
 (-> terminal-ui--composer-rows (terminal-ui &key (:columns (integer 1))) (values list integer integer))
 (defun terminal-ui--composer-rows (ui &key (columns (max 1 (terminal-columns (terminal-ui-terminal ui)))))
   "Return composer rows at COLUMNS, the cursor row, and its character offset."
@@ -2234,19 +2208,6 @@ compaction label and annealing progress are right-aligned, in that order."
            (terminal-ui--prompt-content ui :columns columns)
          (values (cons prompt-spans (terminal-ui--completion-rows ui columns))
                  0 cursor-offset))))))
-
-(-> terminal-ui--live-content
-    (terminal-ui &optional (option real))
-    (values string string integer))
-(defun terminal-ui--live-content (ui &optional status-now)
-  "Return UI's complete plain and styled live content plus its cursor index."
-  (multiple-value-bind (composer cursor-row cursor-offset)
-      (terminal-ui--composer-rows ui)
-    (let ((prefix (terminal-ui--live-prefix-rows ui status-now)))
-      (terminal-ui--rows-content
-       (terminal-ui-terminal ui) (append prefix composer)
-       :cursor-row    (+ (length prefix) cursor-row)
-       :cursor-offset cursor-offset))))
 
 
 ;;;; -- Semantic Markdown Publications --
@@ -2477,28 +2438,6 @@ Every row ends on a fresh line and regions index the plain output."
         t)
       nil))
 
-(-> terminal-ui--defer-live-append
-    (terminal-ui string string &key (:regions list))
-    null)
-(defun terminal-ui--defer-live-append (ui text display &key regions)
-  "Retain appended plain TEXT, styled DISPLAY, and REGIONS until live output resumes."
-  (when (plusp (length text))
-    (setf (terminal-ui-deferred-live-appended-regions ui)
-          (append (terminal-ui-deferred-live-appended-regions ui)
-                  (termdown:shift-regions
-                   regions
-                   (length (terminal-ui-deferred-live-appended-text ui))))
-          (terminal-ui-deferred-live-appended-text ui)
-          (concatenate 'string
-                       (terminal-ui-deferred-live-appended-text ui)
-                       text)))
-  (when (plusp (length display))
-    (setf (terminal-ui-deferred-live-appended-display ui)
-          (concatenate 'string
-                       (terminal-ui-deferred-live-appended-display ui)
-                       display)))
-  nil)
-
 (-> terminal-ui--note-command-paint (terminal-ui list) null)
 (defun terminal-ui--note-command-paint (ui activities)
   "Mark ACTIVITIES visible and release painted pending command completions."
@@ -2518,65 +2457,11 @@ Every row ends on a fresh line and regions index the plain output."
            (terminal-ui-command-pending-completions ui))))
   nil)
 
-(defmethod terminal-ui--present-live
-    ((ui terminal-ui) &key status-now (appended-text "") (appended-display "")
-                        appended-regions)
-  "Present UI live content, atomically preceding it with appended scrollback.
-
-Native scrollback has no mouse reporting, so APPENDED-REGIONS are kept only
-while output is deferred and otherwise dropped."
-  (if (terminal-ui-live-output-suspended-p ui)
-      (terminal-ui--defer-live-append ui appended-text appended-display
-                                      :regions appended-regions)
-      (let* ((appended-text
-               (concatenate 'string
-                            (terminal-ui-deferred-live-appended-text ui)
-                            appended-text))
-             (appended-display
-               (concatenate 'string
-                            (terminal-ui-deferred-live-appended-display ui)
-                            appended-display))
-             (status-now
-               (or status-now
-                   (and (or (terminal-ui--status-row-visible-p ui)
-                            (terminal-ui-notice ui))
-                        (funcall (terminal-ui-clock-function ui)))))
-             (terminal (terminal-ui-terminal ui)))
-        (terminal-ui--expire-notice-at ui status-now)
-        (setf (terminal-ui-status-rendered-signature ui)
-              (and status-now
-                   (terminal-ui--animation-signature-at ui status-now)))
-        (when (terminal-interactive-p terminal)
-          (unless (terminal-ui-theme-defaults-current-p ui)
-            (terminal-ui--enter-theme ui))
-          (let ((painted-command-activities
-                  (terminal-ui--command-visible-activities ui)))
-            (multiple-value-bind (text display cursor)
-                (terminal-ui--live-content ui status-now)
-              (if (plusp (length appended-text))
-                  (live-region-append-and-present
-                   (terminal-ui-live-region ui)
-                   appended-text
-                   text
-                   :appended-display appended-display
-                   :cursor           cursor
-                   :display          display)
-                  (live-region-present (terminal-ui-live-region ui)
-                                       text
-                                       :cursor  cursor
-                                       :display display)))
-            (terminal-ui--note-command-paint
-             ui painted-command-activities)
-            (setf (terminal-ui-deferred-live-appended-text ui) ""
-                  (terminal-ui-deferred-live-appended-display ui) ""
-                  (terminal-ui-deferred-live-appended-regions ui) nil)))))
-  nil)
-
 (-> terminal-ui--paint-live
     (terminal-ui &optional (option real))
     null)
 (defun terminal-ui--paint-live (ui &optional status-now)
-  "Present UI's unfinished content below ordinary terminal scrollback."
+  "Paint the frame of UI."
   (terminal-ui--present-live ui :status-now status-now)
   nil)
 
@@ -2725,11 +2610,9 @@ indicator with a completion marker."
     (terminal-ui clinedi:selection-session &key (:title string) (:hint (or string list))
      (:visible-count (integer 1)) (:match-count (option integer))) null)
 (defun terminal-ui--show-picker (ui session &key title hint (visible-count *terminal-ui-visible-completions*) match-count)
-  "Show SESSION in the composer. Reserve one row for the transcript in fullscreen mode."
+  "Show SESSION in the composer. Reserve one row for the transcript."
   (let* ((selector (clinedi:selection-session-selector session))
-         (count    (if (terminal-ui-fullscreen-p ui)
-                       (min visible-count (max 1 (- (terminal-rows (terminal-ui-terminal ui)) 4)))
-                       visible-count)))
+         (count    (min visible-count (max 1 (- (terminal-rows (terminal-ui-terminal ui)) 4)))))
     (unless (= count (selector-visible-count selector))
       (reinitialize-instance selector :visible-count count))
     (setf (terminal-ui-selector ui) selector
@@ -2894,8 +2777,7 @@ logical theme installed and the physical frame invalid for the next repaint."
     (terminal-theme-install name)
     (setf (terminal-ui-prompt-render-cache ui) nil
           (terminal-ui-theme-defaults-current-p ui) nil)
-    (when (terminal-ui-fullscreen-p ui)
-      (terminal-ui-fullscreen-invalidate ui))
+    (terminal-ui-fullscreen-invalidate ui)
     (when (terminal-ui-started-p ui)
       (terminal-ui--enter-theme ui)
       (terminal-ui--paint-live ui)))
@@ -2918,9 +2800,7 @@ logical theme installed and the physical frame invalid for the next repaint."
       (terminal-ui-report-program-status
        ui (first (terminal-ui-program-status ui))
        :kind (second (terminal-ui-program-status ui)))
-      (if (terminal-ui-fullscreen-p ui)
-          (terminal-ui-fullscreen-enter ui)
-          (terminal-ui--enter-theme ui))
+      (terminal-ui-fullscreen-enter ui)
       (terminal-ui--paint-live ui)))
   ui)
 
@@ -2933,17 +2813,13 @@ logical theme installed and the physical frame invalid for the next repaint."
            (when (or (eq (first (terminal-ui-program-status ui)) ':working)
                      (and (eq (first (terminal-ui-program-status ui)) ':blocked)
                           (not (eq (second (terminal-ui-program-status ui)) ':auth))))
-             (terminal-ui-report-program-status ui ':error))
-           (unless (terminal-ui-fullscreen-p ui)
-             (live-region-dismiss (terminal-ui-live-region ui))))
+             (terminal-ui-report-program-status ui ':error)))
       (setf (terminal-ui-started-p ui) nil
             (terminal-ui-notice ui) nil
             (terminal-ui-notice-deadline ui) nil
             (terminal-ui-live-output-suspended-p ui) nil)
       (unwind-protect
-           (if (terminal-ui-fullscreen-p ui)
-               (terminal-ui-fullscreen-leave ui)
-               (terminal-ui--leave-theme ui))
+           (terminal-ui-fullscreen-leave ui)
         (terminal-stop (terminal-ui-terminal ui)))))
   ui)
 
@@ -2956,11 +2832,6 @@ logical theme installed and the physical frame invalid for the next repaint."
             (locally
                 ,@body))
        (terminal-ui-stop ,variable))))
-
-(defmethod terminal-ui--note-finalized-output ((ui terminal-ui) identifiers)
-  "Native scrollback is never evicted, so nothing is associated."
-  (declare (ignore identifiers))
-  nil)
 
 (-> terminal-ui--finalized-p (terminal-ui t) boolean)
 (defun terminal-ui--finalized-p (ui identifier)
@@ -2996,46 +2867,6 @@ logical theme installed and the physical frame invalid for the next repaint."
   "Forget every finalized identifier UI remembers."
   (clrhash (terminal-ui-finalized-identifiers ui))
   (deque-clear (terminal-ui-finalized-order ui))
-  nil)
-
-(defmethod terminal-ui--append-output :around
-    ((ui terminal-ui) text display &key regions compact-first-group compact-last-group)
-  "Separate groups at committed output boundaries.
-
-An annotation attaches to the entry above it and inherits its group, and a
-multi-row call is always set off from whatever else follows it."
-  (if (zerop (length text))
-      (call-next-method)
-      (let* ((previous    (terminal-ui-compact-tail-group ui))
-             (gap-p       (terminal-ui--separated-p previous compact-first-group))
-             (prefix      (if gap-p (string #\Newline) ""))
-             (completed-p nil))
-        (setf (terminal-ui-compact-tail-group ui)
-              (if (eq compact-last-group ':attached) previous compact-last-group))
-        (unwind-protect
-             (prog1
-                 (call-next-method
-                  ui (concatenate 'string prefix text)
-                  (concatenate 'string prefix display)
-                  :regions             (termdown:shift-regions regions (length prefix))
-                  :compact-first-group compact-first-group
-                  :compact-last-group  compact-last-group)
-               (setf completed-p t))
-          (unless completed-p
-            (setf (terminal-ui-compact-tail-group ui) previous))))))
-
-(defmethod terminal-ui--append-output
-    ((ui terminal-ui) text display &key regions compact-first-group compact-last-group)
-  "Append output to native scrollback, deferring it during direct terminal I/O.
-
-REGIONS only matter to the fullscreen viewport, which owns mouse reporting."
-  (declare (ignore compact-first-group compact-last-group))
-  (if (terminal-interactive-p (terminal-ui-terminal ui))
-      (terminal-ui--present-live ui :appended-text text :appended-display display
-                                  :appended-regions regions)
-      (progn
-        (clinedi:terminal-write-text (terminal-ui-terminal ui) display)
-        (terminal-flush (terminal-ui-terminal ui))))
   nil)
 
 (-> terminal-ui--separated-p
@@ -3627,30 +3458,18 @@ Keep the observation time of unchanged rows. Do not queue completion rows."
 (defun terminal-ui-set-cursor-visible (ui visible-p)
   "Set whether UI leaves its input cursor visible between terminal updates."
   (with-terminal-ui-locked (ui)
-    (if (terminal-ui-fullscreen-p ui)
-        (progn
-          (setf (fullscreen-terminal-ui-cursor-visible-p ui) visible-p)
-          (terminal-ui--paint-live ui))
-        (when (terminal-interactive-p (terminal-ui-terminal ui))
-          (live-region-set-cursor-visible (terminal-ui-live-region ui) visible-p))))
+    (setf (fullscreen-terminal-ui-cursor-visible-p ui) visible-p)
+    (terminal-ui--paint-live ui))
   ui)
 
 (-> terminal-ui-resize
     (terminal-ui integer &key (:rows (option integer)))
     terminal-ui)
 (defun terminal-ui-resize (ui columns &key rows)
-  "Set UI terminal dimensions and repaint only unfinished rows."
+  "Set the dimensions of the terminal of UI and repaint."
   (with-terminal-ui-locked (ui)
-    (let* ((new-columns (max 1 columns))
-           (terminal    (terminal-ui-terminal ui))
-           (region      (terminal-ui-live-region ui)))
-      (terminal-set-dimensions terminal new-columns :rows rows)
-      (live-region-resize
-       region
-       new-columns
-       :maximum-rows (terminal-ui--maximum-live-rows terminal)
-       :repaint-p    nil)
-      (terminal-ui--paint-live ui)))
+    (terminal-set-dimensions (terminal-ui-terminal ui) (max 1 columns) :rows rows)
+    (terminal-ui--paint-live ui))
   ui)
 
 (-> terminal-ui-read-event (terminal-ui) t)
@@ -3795,8 +3614,7 @@ NIL after delivering any other action."
        nil)
       ((and (eq (first action) ':submit) (stringp (second action)))
        (second action))
-      ((and (eq (first action) ':transcript-history)
-            (terminal-ui-fullscreen-p ui))
+      ((eq (first action) ':transcript-history)
        (let ((function (fullscreen-terminal-ui-history-function ui)))
          (when function (funcall function (rest action))))
        nil)
@@ -3811,8 +3629,7 @@ NIL after delivering any other action."
     (ui event &key queue-completion-p queue-editing-p)
   "Apply EVENT under UI's presentation lock and return its action and payload."
   (with-terminal-ui-locked (ui)
-    (when (and (terminal-ui-fullscreen-p ui)
-               (terminal-ui-fullscreen-handle-event ui event))
+    (when (terminal-ui-fullscreen-handle-event ui event)
       (return-from terminal-ui--process-locked-event (values ':changed nil)))
     (let* ((editor      (terminal-ui-editor ui))
            ;; The editor installs a fresh string on every text change, so

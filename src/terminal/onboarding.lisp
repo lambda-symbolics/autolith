@@ -15,7 +15,7 @@
                                        :history-character-limit (clinedi:line-editor-history-character-limit original)
                                        :auto-pair-p             t))
          (composer (terminal-ui-create :terminal (terminal-ui-terminal ui)
-                                       :editor editor :prompt (terminal-ui-prompt ui) :fullscreen-p t)))
+                                       :editor editor :prompt (terminal-ui-prompt ui))))
     (setf (terminal-ui-completion-dismissed-p composer) t
           (terminal-ui-live-output-suspended-p composer) t)
     (onboarding-client--make :descriptor descriptor :ui composer :host-ui ui :source (onboarding-source--read))))

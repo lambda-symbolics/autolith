@@ -694,8 +694,7 @@ structural discriminator as a readable heading instead."
               :fields         (when arguments
                                 (application--argument-fields arguments :excluded-keys (list argument-name "restart-value")))
               :restart-value  (and (stringp restart-value) restart-value)
-              :input-key      (when (terminal-ui-fullscreen-p (application-ui application))
-                                (application--tool-outcome-key application ':call (getf call :call-id)))
+              :input-key      (application--tool-outcome-key application ':call (getf call :call-id))
               :invocation     *application-tool-call-invocation*
               :detail         (application--turn-timestamp-text application nil)
               :line-limit     *application-tool-call-lines*

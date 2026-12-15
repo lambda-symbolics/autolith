@@ -262,7 +262,7 @@
   (multiple-value-bind (application root) (application-operation-tests--application)
     (unwind-protect
          (let ((terminal (make-instance 'recording-terminal :columns 100 :rows 12)))
-           (with-terminal-ui (ui (terminal-ui-create :terminal terminal :fullscreen-p t :prompt "> "))
+           (with-terminal-ui (ui (terminal-ui-create :terminal terminal :prompt "> "))
              (setf (application-ui application) ui)
              (application-connect-transcript-actions application)
              (terminal-ui-append-finalized

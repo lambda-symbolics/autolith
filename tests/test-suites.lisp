@@ -1466,31 +1466,19 @@
     test-windows-shell-sandbox-missing-helper-fails-closed))
 
 (define-test-suite terminal
-  test-terminal-primary-screen-controls
   test-terminal-nonblocking-lock-interrupt
   test-terminal-job-status-records
   test-application-job-program-status
   test-terminal-window-title
-  test-terminal-untrusted-text
   test-terminal-finalized-scrollback
   test-terminal-resize-frame
-  test-terminal-pending-resize
   test-terminal-resize-lock-contention
-  test-terminal-line-editor
   test-terminal-history-replacement
   test-terminal-image-attachments
   test-terminal-input-decoding
-  test-terminal-status-worked-time
   test-terminal-context-meter
-  test-terminal-bounded-editor-repaint
-  test-terminal-transient-notice
   test-terminal-notice-lock-contention
-  test-terminal-timed-status
   test-terminal-compaction-indicator
-  test-terminal-agent-activities
-  test-terminal-rlm-activities
-  test-terminal-command-activities
-  test-terminal-pending-input-shortcuts
   test-terminal-command-completion
   test-terminal-lisp-operation-completion
   test-terminal-path-completion

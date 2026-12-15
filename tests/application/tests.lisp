@@ -2503,10 +2503,7 @@ For each interaction, call SELECT with the offered choices and answer by label."
             (test-assert (search "steering 1/1  steer this turn" output)
                          "the live region previews pending steering")
             (test-assert (search "follow-up 1/1  queued follow-up" output)
-                         "the live region previews post-turn follow-up input")
-            (test-assert
-             (live-region-cursor-visible-p (terminal-ui-live-region ui))
-             "responsive model turns leave the input cursor visible")))
+                         "the live region previews post-turn follow-up input")))
       (platform-delete-directory-tree *platform* root :validate t :if-does-not-exist ':ignore)))
   nil)
 

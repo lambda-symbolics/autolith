@@ -540,7 +540,7 @@ highlight AGENT-NAME when known."
     (when (or start-p (world-terminal-screen-active-p screen))
       (when boot-p
         (setf (world-terminal-screen-boot-ui screen)
-              (terminal-ui-create :terminal (world-terminal-screen-terminal screen) :fullscreen-p t)))
+              (terminal-ui-create :terminal (world-terminal-screen-terminal screen))))
       (unless (world-terminal-screen-active-p screen)
         (world-terminal-screen--enter screen))
       (setf (world-terminal-screen-drawer-open-p screen) nil

@@ -38,8 +38,7 @@
   (with-test-configuration (configuration)
     (let* ((*annealing-progress* (make-hash-table :test #'equal))
            (directory            (config :working-directory configuration))
-           (client               (terminal-ui-create :terminal     (make-instance 'recording-terminal)
-                                                     :fullscreen-p t))
+           (client               (terminal-ui-create :terminal (make-instance 'recording-terminal)))
            (peer                 (terminal-ui-create :terminal (make-instance 'recording-terminal))))
       (setf (terminal-ui-completion-root client) directory
             (terminal-ui-completion-root peer) directory)
@@ -104,8 +103,7 @@
 (-> test-annealing-client-progress () null)
 (defun test-annealing-client-progress ()
   "Test that a hosted client installs and clears shared annealing progress."
-  (let ((client (terminal-ui-create :terminal     (make-instance 'recording-terminal)
-                                    :fullscreen-p t)))
+  (let ((client (terminal-ui-create :terminal (make-instance 'recording-terminal))))
     (test-assert (null (terminal-ui--annealing-progress client))
                  "a client without progress renders no annealing label")
     (terminal-ui-set-annealing-progress

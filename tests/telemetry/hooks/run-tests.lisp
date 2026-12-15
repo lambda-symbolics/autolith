@@ -103,7 +103,7 @@
      (lambda (configuration)
        (let* ((output   (make-string-output-stream))
               (terminal (make-instance 'shared-output-terminal :output output :columns 80 :rows 24))
-              (ui       (terminal-ui-create :terminal terminal :fullscreen-p t)))
+              (ui       (terminal-ui-create :terminal terminal)))
          (unwind-protect
               (let ((bodies
                       (test-telemetry-hooks--capture

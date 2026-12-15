@@ -19,14 +19,6 @@ If ONBOARDING-P is true, include a choice to keep the current account."
                                                   "registered provider")
                                               (if (equal name current) " (current provider)" "")))))))
 
-(-> application-authentication--provider-visible-count (application) (integer 1))
-(defun application-authentication--provider-visible-count (application)
-  "Return the native provider list height for local or hosted clients."
-  (let ((ui (and (slot-boundp application 'ui) (application-ui application))))
-    (if (and ui (not (terminal-ui-fullscreen-p ui)))
-        *terminal-ui-visible-completions*
-        20)))
-
 (-> application-authentication--pick (application boolean) (values (option string) t keyword))
 (defun application-authentication--pick (application onboarding-p)
   "Return the provider, method and outcome of the authentication pickers."
@@ -35,7 +27,7 @@ If ONBOARDING-P is true, include a choice to keep the current account."
         (application--pick-identifier
          application :title "pick the provider to authenticate"
          :items             (application-authentication--provider-items application onboarding-p)
-         :visible-count     (application-authentication--provider-visible-count application)
+         :visible-count     20
          :initial-name      (if onboarding-p
                                 "skip"
                                 (configuration-model-provider-name (application-configuration application)))

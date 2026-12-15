@@ -788,21 +788,7 @@
                 #:url-at
                 #:web-url-p
                 #:ansi-link-urls
-                #:screen-position
-                #:live-region
-                #:make-live-region
-                #:live-region-maximum-rows
-                #:live-region-row-count
-                #:live-region-cursor-row
-                #:live-region-cursor-column
-                #:live-region-cursor-visible-p
-                #:live-region-set-cursor-visible
-                #:live-region-present
-                #:live-region-append-and-present
-                #:live-region-append
-                #:live-region-suspend
-                #:live-region-dismiss
-                #:live-region-resize)
+                #:screen-position)
   (:import-from #:clingon
                 #:command-arguments
                 #:command-handler

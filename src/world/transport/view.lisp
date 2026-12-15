@@ -277,7 +277,6 @@ The caller must hold the presentation lock of UI."
          (terminal (pane-terminal-create screen :request-function (lambda (request)
                                                                    (channel-view--finish view request))))
          (ui       (terminal-ui-create :terminal              terminal
-                                       :fullscreen-p          t
                                      :prompt                  *terminal-prompt*
                                      :message-header-prefixes *terminal-message-header-prefixes*
                                      :placeholder             *terminal-placeholder*)))

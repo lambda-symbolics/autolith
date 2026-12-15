@@ -36,7 +36,7 @@
                                 (not (find #\Newline text)))
                            "A request-local notice is one safe logical line."))
             (dolist (width '(40 80))
-              (let* ((ui       (terminal-ui-create :terminal terminal :fullscreen-p t))
+              (let* ((ui       (terminal-ui-create :terminal terminal))
                      (viewport (fullscreen-terminal-ui-viewport ui)))
                 (terminal-ui-fullscreen--ensure-width ui width)
                 (multiple-value-bind (text display regions) (terminal-ui--finalized-content ui presented)

@@ -129,11 +129,6 @@ hide its side panel while such frames show, as during the boot screen."))
     :reader        terminal-ui-editor
     :type          line-editor
     :documentation "The Unicode-aware multiline user input editor.")
-   (live-region
-    :initarg       :live-region
-    :reader        terminal-ui-live-region
-    :type          live-region
-    :documentation "Clinedi region anchoring unfinished content below scrollback.")
    (default-color-theme
     :initform      nil
     :accessor      terminal-ui-default-color-theme
@@ -181,7 +176,7 @@ hide its side panel while such frames show, as during the boot screen."))
     :initform      nil
     :accessor      terminal-ui-live-output-suspended-p
     :type          boolean
-    :documentation "Whether transient live-region repaint is suspended for direct I/O.")
+    :documentation "Whether repainting is suspended for direct I/O.")
    (boot-waiting-p
     :initform      nil
     :accessor      terminal-ui-boot-waiting-p
@@ -192,21 +187,6 @@ hide its side panel while such frames show, as during the boot screen."))
     :accessor      terminal-ui-boot-request
     :type          (member nil :start :listener)
     :documentation "The requested boot action: begin the presentation or open the listener.")
-   (deferred-live-appended-text
-    :initform      ""
-    :accessor      terminal-ui-deferred-live-appended-text
-    :type          string
-    :documentation "Plain scrollback deferred while direct terminal I/O owns the display.")
-   (deferred-live-appended-display
-    :initform      ""
-    :accessor      terminal-ui-deferred-live-appended-display
-    :type          string
-    :documentation "Styled scrollback deferred while direct terminal I/O owns the display.")
-   (deferred-live-appended-regions
-    :initform      nil
-    :accessor      terminal-ui-deferred-live-appended-regions
-    :type          list
-    :documentation "Click regions of the deferred scrollback, offset within its plain text.")
    (action-function
     :initform nil
     :accessor terminal-ui-action-function
@@ -537,7 +517,7 @@ within this recent window.")
     :type          boolean
     :documentation "Whether the UI lifecycle has started."))
   (:documentation
-   "A scrollback-preserving UI with immutable transcript output and a bounded live region."))
+   "The composer, status and activity state of a terminal UI."))
 
 
 ;;;; -- Terminal Conditions --
@@ -618,26 +598,8 @@ screen will ever show it."))
 
 ;;;; -- Presentation Modes --
 
-(defgeneric terminal-ui-fullscreen-p (ui)
-  (:documentation "Return true when UI owns an application-scrolled fullscreen layout."))
-
-(defmethod terminal-ui-fullscreen-p ((ui terminal-ui))
-  "Use native scrollback for the ordinary terminal UI."
-  nil)
-
-(defgeneric terminal-ui-pages-p (ui)
-  (:documentation "Return true when UI can give a page, such as the fact manager, its whole screen."))
-
-(defmethod terminal-ui-pages-p ((ui terminal-ui))
-  "An inline UI has only the terminal's scrollback."
-  nil)
-
 (defgeneric terminal-ui-transcript-position (ui)
   (:documentation "Return where UI's view of its transcript is, as modeline text, or NIL."))
-
-(defmethod terminal-ui-transcript-position ((ui terminal-ui))
-  "Leave the position to the terminal's own scrollback for inline sessions."
-  nil)
 
 (defgeneric terminal-ui-reset-transcript (ui)
   (:documentation "Discard UI's application-owned transcript for a fresh conversation."))
@@ -649,16 +611,9 @@ screen will ever show it."))
 A UI that evicts old output forgets these identifiers with it, so the
 evicted records can be presented again."))
 
-(defmethod terminal-ui-reset-transcript ((ui terminal-ui))
-  "Use native terminal scrollback for inline sessions."
-  nil)
-
-(defgeneric terminal-ui--present-live
-    (ui &key status-now appended-text appended-display appended-regions)
+(defgeneric terminal-ui--present-live (ui &key status-now)
   (:documentation
-   "Present live content and any newly committed transcript text in UI's mode.
-
-APPENDED-REGIONS are the (START END ACTION) click regions of APPENDED-TEXT."))
+   "Publish the queued transcript output of UI and paint the frame at STATUS-NOW."))
 
 (defgeneric terminal-ui--append-output
     (ui text display &key regions compact-first-group compact-last-group)
