@@ -118,8 +118,7 @@ Neither successful nor failed compaction can rearm this opportunity."
     (application-input-controller &key (:claimed-p boolean)) boolean)
 (defun application-input-controller--idle-compaction-ready-p (controller &key claimed-p)
   "Check idle ownership under the controller lock."
-  (let* ((application (application-input-controller-application controller))
-         (ui          (application-ui application)))
+  (let ((application (application-input-controller-application controller)))
     (and (not (application-input-controller-stopping-p controller))
          (not (application-input-controller-failure controller))
          (if claimed-p
@@ -134,15 +133,12 @@ Neither successful nor failed compaction can rearm this opportunity."
                       (application-input-controller-pending-apply-items controller)
                       (application-input-controller-steering-items controller)
                       (application-input-controller-steering-in-flight-items controller)))
-         ui
-         (zerop (length (line-editor-text (terminal-ui-editor ui))))
-         (null (terminal-ui-image-attachments ui))
          t)))
 
 (-> application-input-controller--idle-compaction-wait
     (application-input-controller) (option real))
 (defun application-input-controller--idle-compaction-wait (controller)
-  "Return the cache deadline delay, backing off while input or a draft blocks admission."
+  "Return the cache deadline delay, backing off while input blocks admission."
   (when-let ((delay (application-idle-compaction-delay
                      (application-input-controller-application controller))))
     (if (and (zerop delay)

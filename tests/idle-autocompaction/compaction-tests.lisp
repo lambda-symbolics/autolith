@@ -196,8 +196,8 @@
 
 (-> test-idle-compaction-input-races () null)
 (defun test-idle-compaction-input-races ()
-  "Give drafts, queued input, shutdown, changed settings, and superseding requests priority."
-  (dolist (race '(:draft :queue :stopping :disabled :superseded :expired))
+  "Give queued input, shutdown, changed settings, and superseding requests priority."
+  (dolist (race '(:queue :stopping :disabled :superseded :expired))
     (idle-compaction-tests--fixture
      (lambda (application controller configuration)
        (let ((now 1180))
@@ -205,8 +205,6 @@
            (idle-compaction-tests--prime application)
            (let ((work (application-input-controller--next-work controller)))
              (ecase race
-               (:draft
-                (terminal-ui-set-input (application-ui application) "User draft"))
                (:queue
                 (deque-push-back (application-input-controller-work-items controller)
                                  (list ':message "Pending user input")))
