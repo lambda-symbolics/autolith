@@ -1399,47 +1399,6 @@ same observation recorded twice is one piece of evidence."
                                (fact-supports fact))))
     (values (node-identifier fact) (getf support :support))))
 
-(-> knowledge-retract
-    (configuration string &key (:reason (option string)) (:source-conversation (option string)))
-    list)
-(defun knowledge-retract (configuration support &key reason source-conversation)
-  "Retract SUPPORT, or every active support of a claim when SUPPORT is a claim ID.
-
-Return the retracted support identifiers. Retracted supports stay inspectable,
-recent ones in the folded base and archived ones through
-KNOWLEDGE-BASE-CLAIM-HISTORY."
-  (when (and reason (> (length reason) *knowledge-reason-limit*))
-    (setf reason (subseq reason 0 *knowledge-reason-limit*)))
-  (knowledge-transact
-   configuration
-   (lambda (base)
-     (let* ((claim (knowledge-base-claim base support))
-            (targets
-              (remove-if (lambda (identifier)
-                           (getf (knowledge-base-support base identifier) :retracted-at))
-                         (cond
-                           (claim
-                            (getf claim :supports))
-                           ((knowledge-base-support base support)
-                            (list support))
-                           ((knowledge-base-archived-p base support)
-                            ;; Archived history was retracted long ago.
-                            nil)
-                           (t
-                            (knowledge--fail ':unknown-support support
-                                             "No claim or support ~A exists." support)))))
-            (time  (get-universal-time)))
-       (values (mapcar (lambda (identifier)
-                         (list :support-retracted
-                               :version *knowledge-format-version*
-                               :support             identifier
-                               :reason              reason
-                               :time                time
-                               :source-conversation source-conversation))
-                       targets)
-               targets
-               (and targets t))))))
-
 (-> knowledge--source-identity (list) list)
 (defun knowledge--source-identity (source)
   "Return SOURCE's stable producer identity, independent of observation details.

@@ -689,7 +689,7 @@
                                      "approve" :source source :evidence '("rule-review/1"))))))
         (test-assert (eq ':verification-failed (knowledge-tests--error-code #'review))
                      "A proposed conclusion conflicts with an established opposite fact.")
-        (knowledge-retract configuration dispute)
+        (test-knowledge-retract configuration dispute)
         (test-assert (eq ':published (review))
                      "The original trace supports the same rule once the conflict is resolved."))
       (let* ((base  (knowledge-tests--reread configuration))
@@ -728,7 +728,7 @@
         (test-assert (eq ':conflict (define-rule 3 "rule-review/1"
                                                 (lambda () (setf late-conflict (annealing-tests--observe configuration '(:not ("item.output" "B" 12)))))))
                      "A new fact that conflicts with live conclusions prevents publication.")
-        (knowledge-retract configuration late-conflict)
+        (test-knowledge-retract configuration late-conflict)
         (test-assert (and (null (holds 12)) (eq ':published (define-rule 3 "rule-review/1")) (holds 12))
                      "The trace can be retried to publish a computed rule.")
         (annealing-tests--trace configuration 2 "Use four times the input amounts instead.")

@@ -47,7 +47,7 @@
             (shell-log-legacy-tests--persist configuration source late-output)
           (let* ((before (knowledge-base-read configuration))
                  (claim  (getf (knowledge-base-support before support) :claim)))
-            (knowledge-retract configuration support)
+            (test-knowledge-retract configuration support)
             (multiple-value-bind (count remaining) (shell-log-migrate-evidence configuration)
               (test-assert (and (= count 1) (equal remaining (list late-id)))
                            "Identical capture sets resolve once even if another result is missing."))

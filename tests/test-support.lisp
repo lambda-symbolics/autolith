@@ -694,6 +694,25 @@ Returns the identity pathname of the deleted conversation."
     capture-identifier))
 
 
+;;;; -- Knowledge Fixtures --
+
+(-> test-knowledge-retract (configuration string &key (:reason (option string))) list)
+(defun test-knowledge-retract (configuration identifier &key reason)
+  "Retract the support IDENTIFIER, or all active supports of the claim IDENTIFIER, through FACT-FORGET.
+Return the identifiers of the retracted supports."
+  (let* ((base    (knowledge-base-read configuration))
+         (claim   (knowledge-base-claim base identifier))
+         (targets (if claim
+                      (remove-if (lambda (support)
+                                   (getf (knowledge-base-support base support) :retracted-at))
+                                 (getf claim :supports))
+                      (list identifier))))
+    (dolist (support targets targets)
+      (fact-forget configuration (getf (knowledge-base-support base support) :claim)
+                   :support support
+                   :reason  reason))))
+
+
 ;;;; -- Papercut Fixtures --
 
 (-> test-papercut-assess
