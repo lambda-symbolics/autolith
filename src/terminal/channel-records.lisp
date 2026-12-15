@@ -590,8 +590,7 @@ Commit parser offsets after successful replacement."
            :width           (max 1 (terminal-columns (terminal-ui-terminal ui)))
            :character-limit *fullscreen-transcript-character-limit*
            :evict-function  (lambda (ids) (terminal-channel-records--forget renderer ids)))
-          (terminal-ui-compact-tail-group ui) nil
-          (terminal-ui-fullscreen-welcome-p ui) nil))
+          (terminal-ui-compact-tail-group ui) nil))
   nil)
 
 (-> terminal-channel-records--chunk-record (terminal-channel-records list) list)

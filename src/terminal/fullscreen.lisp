@@ -27,8 +27,6 @@
                      :type boolean :documentation "Requested composer cursor visibility.")
    (welcome-tip :initform nil :accessor fullscreen-terminal-ui-welcome-tip
                 :documentation "Startup advice retained across welcome repaints and resize.")
-   (welcome-p :initform nil :accessor terminal-ui-fullscreen-welcome-p :type boolean
-              :documentation "Whether the empty session shows the machine console panel.")
    (presentation-records :initform      (make-hash-table :test #'equal)
                          :accessor      fullscreen-terminal-ui-presentation-records
                          :documentation "Resident call spans indexed by chunk, call and job identity.")
@@ -131,8 +129,7 @@
           (terminal-ui-compact-tail-group ui) nil
           (terminal-ui-pending-action ui) nil
           (terminal-ui-notice ui) nil
-          (terminal-ui-notice-deadline ui) nil
-          (terminal-ui-fullscreen-welcome-p ui) nil)
+          (terminal-ui-notice-deadline ui) nil)
     (clrhash (fullscreen-terminal-ui-presentation-records ui))
     (setf (fullscreen-terminal-ui-deferred-operations ui) nil
           (fullscreen-terminal-ui-deferred-base-group ui) nil)
@@ -195,8 +192,7 @@
   "Extend the transcript with one committed output chunk and its click REGIONS."
   (when (plusp (length text))
     (clinedi:transcript-viewport-append (fullscreen-terminal-ui-viewport ui)
-                                        text display :regions regions)
-    (setf (terminal-ui-fullscreen-welcome-p ui) nil))
+                                        text display :regions regions))
   nil)
 
 (-> terminal-ui-fullscreen--display-rows (terminal-ui list integer) list)
@@ -301,10 +297,8 @@
               (unless (string= predicted (note-position top space))
                 (setf prefix (prefix limit)))
               (let ((visible
-                      (if (and (zerop total) (terminal-ui-fullscreen-welcome-p ui))
-                          (terminal-ui--welcome-rows ui space)
-                          (loop for index from top below (min total (+ top space))
-                                collect (clinedi:transcript-viewport-row-display viewport index)))))
+                      (loop for index from top below (min total (+ top space))
+                            collect (clinedi:transcript-viewport-row-display viewport index))))
                 (dolist (region (fullscreen-terminal-ui-pinned-actions ui))
                   (incf (first region) (1+ space)))
                 (setf (fullscreen-terminal-ui-transcript-space ui) space)
@@ -657,8 +651,6 @@ drag is a click: the selection ends and the transcript action there runs."
        (terminal-ui-fullscreen-invalidate ui)
        (terminal-ui--paint-live ui))
       (t
-       (when (and (consp event) (member (first event) '(:insert :paste :line)))
-         (setf (terminal-ui-fullscreen-welcome-p ui) nil))
        (return nil)))
     t))
 
@@ -749,7 +741,7 @@ drag is a click: the selection ends and the transcript action there runs."
             (saved    (when pending
                         (loop for slot in '(presentation-records
                                             finalized-identifiers finalized-order finalized-stamp
-                                            compact-tail-group welcome-p deferred-operations
+                                            compact-tail-group deferred-operations
                                             deferred-base-group)
                               collect (cons slot (slot-value ui slot)))))
             (done     nil))

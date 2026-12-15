@@ -215,14 +215,6 @@ the tip."
     (values (append (make-list top :initial-element "") visible)
             (min (max 0 (1- height)) (+ top (length visible))))))
 
-(-> terminal-ui--welcome-rows (terminal-ui integer) list)
-(defun terminal-ui--welcome-rows (ui height)
-  "Center the machine console and one stable, wrapped tip above the composer."
-  (nth-value 0 (terminal-ui--boot-screen-frame
-                ui :phase ':listener-ready
-                :detail   "Type a request. Use (login) to connect a provider."
-                :height   height)))
-
 (-> terminal-ui-boot-screen
     (terminal-ui (or string symbol) &optional (option string)) null)
 (defun terminal-ui-boot-screen (ui phase &optional detail)

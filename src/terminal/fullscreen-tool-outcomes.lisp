@@ -192,7 +192,6 @@
        :source-characters (terminal-ui-fullscreen--record-source-characters record))
       (unless (eq group ':attached)
         (setf (terminal-ui-compact-tail-group ui) group))
-      (setf (terminal-ui-fullscreen-welcome-p ui) nil)
       (terminal-ui--remember-finalized ui (list identifier) :note-output-p nil)
       display)))
 
