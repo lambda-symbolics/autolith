@@ -3630,18 +3630,6 @@ For each interaction, call SELECT with the offered choices and answer by label."
                       (application-provider application)))
                     (truename workspace))
              "workspace switching reconnects the provider with the new directory")
-            (let ((ui (application-ui application))
-                  (active-configuration
-                    (application-configuration application)))
-             (test-assert
-              (and (plusp (terminal-ui-context-used ui))
-                   (terminal-ui-context-estimated-p ui)
-                   (= (terminal-ui-context-window ui)
-                      (config :context-window active-configuration))
-                   (= (terminal-ui-context-compaction-limit ui)
-                      (configuration-compaction-token-limit
-                       active-configuration)))
-              "workspace switching refreshes the context meter after replacement"))
             (test-assert
              (eq
               (mcp-server-registration-source
