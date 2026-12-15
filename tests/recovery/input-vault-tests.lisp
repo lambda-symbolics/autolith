@@ -76,15 +76,13 @@
   "Test restore order, image preservation, recalled FIFO, and steering barriers."
   (let* ((configuration  (test-configuration))
          (root           (test-configuration-root configuration))
-         (terminal       (make-instance 'waiting-recording-terminal :columns 100))
-         (ui             (terminal-ui-create :terminal terminal))
          (conversation
            (conversation-create configuration :identifier "recovery-vault-restore"))
          (application
            (make-instance 'application
                           :configuration configuration
                           :conversation  conversation
-                          :ui            ui))
+                          :ui            nil))
          (image-pathname (merge-pathnames "queued-image.png" root))
          (image-input
             (user-message-input-create
@@ -102,7 +100,6 @@
          (progn
            (configuration-ensure-directories configuration)
            (conversation-append-user-message conversation "seed")
-           (terminal-ui-start ui)
            (setf controller
                  (application-input-controller-create
                   application :load-pending-p nil))
@@ -132,9 +129,10 @@
                     :steering           nil
                     :work               '((:lisp "(status)")))))
             :mode #o600)
-           (recording-terminal-reset terminal)
            (application-operation-call application 'vault)
-           (let ((output (recording-terminal-output terminal)))
+           (let* ((history (getf (application-client-history-snapshot application) :history))
+                  (record  (first (last (getf history :records))))
+                  (output  (test-entry-text (application-spans-decode (getf (getf record :data) :spans)))))
              (test-assert
               (and (search "recovery input vault" output)
                    (search "old follow-up" output)
@@ -170,7 +168,6 @@
                         "A second restore admits no input while the first deliveries are in flight."))
       (when controller
         (ignore-errors (application-input-controller-stop controller)))
-      (ignore-errors (terminal-ui-stop ui))
       (platform-delete-directory-tree *platform* root :validate t :if-does-not-exist ':ignore)))
   nil)
 
@@ -490,8 +487,6 @@
   "Test discard removes only exact blocked state and re-enables persistence."
   (let* ((configuration (test-configuration))
          (root          (test-configuration-root configuration))
-         (terminal      (make-instance 'waiting-recording-terminal :columns 80))
-         (ui            (terminal-ui-create :terminal terminal))
          (conversation
            (conversation-create configuration :identifier "recovery-vault-discard"))
          (other-conversation
@@ -500,7 +495,7 @@
            (make-instance 'application
                           :configuration configuration
                           :conversation  conversation
-                          :ui            ui))
+                          :ui            nil))
          (current-vault
            (configuration-recovery-input-vault-path
             configuration (conversation-pathname conversation)))
@@ -562,7 +557,6 @@
              (write-string "(:pending-inputs :version" stream))
            (setf legacy-octets
                  (read-file-into-byte-vector legacy-pathname))
-           (terminal-ui-start ui)
            (setf controller
                  (application-input-controller-create
                   application
@@ -574,11 +568,13 @@
                   :message   "corrupt recovery state"
                   :pathname  current-vault
                   :operation ':read-vault))
-           (recording-terminal-reset terminal)
            (application-operation-call application 'vault-discard)
+           (let* ((history (getf (application-client-history-snapshot application) :history))
+                  (record  (first (last (getf history :records))))
+                  (output  (test-entry-text (application-spans-decode (getf (getf record :data) :spans)))))
+             (test-assert (search "discarded" output) "The client receives the discard confirmation."))
            (test-assert
-            (and (search "discarded" (recording-terminal-output terminal))
-                 (not (probe-file current-vault))
+            (and (not (probe-file current-vault))
                  (not (probe-file pending-pathname))
                  (probe-file other-vault)
                  (probe-file legacy-pathname)
@@ -590,7 +586,6 @@
             "/vault-discard removes only attributed state and preserves corrupt global legacy bytes"))
       (when controller
         (ignore-errors (application-input-controller-stop controller)))
-      (ignore-errors (terminal-ui-stop ui))
       (platform-delete-directory-tree *platform* root :validate t :if-does-not-exist ':ignore)))
   nil)
 
@@ -599,36 +594,35 @@
   "Test blocked recovery storage admits only the exact vault controls."
   (let* ((configuration (test-configuration))
          (root          (test-configuration-root configuration))
-         (terminal      (make-instance 'waiting-recording-terminal :columns 80))
-         (ui            (terminal-ui-create :terminal terminal))
          (conversation
            (conversation-create configuration :identifier "recovery-vault-ingress"))
          (application
            (make-instance 'application
                           :configuration configuration
                           :conversation  conversation
-                          :ui            ui))
+                          :ui            nil))
          (controller    nil))
     (unwind-protect
          (progn
            (configuration-ensure-directories configuration)
            (conversation-append-user-message conversation "seed")
-           (terminal-ui-start ui)
            (setf controller
                  (application-input-controller-create
                   application
                   :load-pending-p                nil
                   :pending-persistence-enabled-p nil))
-           (recording-terminal-reset terminal)
            (test-input-controller-submit
             controller "ordinary message")
            (test-input-controller-submit controller "(status)")
+           (let* ((history (getf (application-client-history-snapshot application) :history))
+                  (record  (first (last (getf history :records))))
+                  (output  (test-entry-text (application-spans-decode (getf (getf record :data) :spans)))))
+             (test-assert (search "recovered input storage is unavailable" output)
+                          "The client receives the storage error."))
            (test-assert
             (and (null (application-input-controller--state controller :work-items))
                  (null (application-input-controller--state
-                        controller :steering-items))
-                 (search "recovered input storage is unavailable"
-                         (recording-terminal-output terminal)))
+                        controller :steering-items)))
             "disabled recovery storage rejects ordinary messages and commands")
            (test-assert
             (every
@@ -644,7 +638,6 @@
             "an admitted vault control reaches normal command scheduling"))
       (when controller
         (ignore-errors (application-input-controller-stop controller)))
-      (ignore-errors (terminal-ui-stop ui))
       (platform-delete-directory-tree *platform* root :validate t :if-does-not-exist ':ignore)))
   nil)
 
