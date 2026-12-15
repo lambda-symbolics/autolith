@@ -4250,12 +4250,14 @@
                               "MCP wire identifiers do not enter the displayed entry")))
              (let ((text
                      (terminal--spans-text
-                      (response-item-entry
+                      (application-tests--client-entry
                        application
-                       (json-object
-                        "type" "tool_search_output"
-                        "tools" (vector (json-object "type" "namespace"
-                                                     "name" (tool-namespace tool))))))))
+                       (list :provider-item :seq 1
+                             :wire-json (json-encode
+                                         (json-object
+                                          "type" "tool_search_output"
+                                          "tools" (vector (json-object "type" "namespace"
+                                                                       "name" (tool-namespace tool))))))))))
                (test-assert (search "Test Server" text)
                             "schema discovery displays the configured MCP server")
                (test-assert (not (search (tool-namespace tool) text))

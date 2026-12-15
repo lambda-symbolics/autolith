@@ -672,6 +672,7 @@ For =:notice= records, check =:name= in =:data=:
   pending jobs. Omit counts that are absent or =nil=.
 - For ="operation"=, display =:label= above the summary in =:text=.
 - For ="idle-subscription"=, link =:author= to =:participant-id=.
+- For ="tool-schemas"=, display the tool namespaces in =:names=.
 
 For styled notices, read =:spans= in order. Interactions use the same span
 format. Display the =:text= of each span in the given =:style=. For plain

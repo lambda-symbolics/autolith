@@ -295,6 +295,27 @@
                          "A click preserves null and false but skips an incomplete call."))))))
   nil)
 
+(-> channel-record-test--tool-schemas () null)
+(defun channel-record-test--tool-schemas ()
+  "Test that tool search outputs show one row of namespace names, which a later output extends."
+  (flet ((output (sequence &rest namespaces)
+           (application-transcript--durable
+            "scope" (list :provider-item :seq sequence :wire-json
+                          (json-encode
+                           (json-object "type"  "tool_search_output"
+                                        "tools" (map 'vector
+                                                     (lambda (namespace)
+                                                       (json-object "type" "namespace" "name" namespace))
+                                                     namespaces)))))))
+    (with-terminal-ui (ui (terminal-ui-create :terminal (make-instance 'recording-terminal :columns 100 :rows 20)))
+      (let ((renderer (terminal-channel-records-create ui)))
+        (terminal-channel-records-reset renderer (list (output 1 "resource")) nil)
+        (terminal-channel-records-apply renderer (list :op ':insert :records (list (output 2 "lisp" "resource"))))
+        (test-assert (equal (mapcar (partial #'string-right-trim '(#\Newline)) (channel-record-test--contents ui))
+                            (list "▸ tool schemas: resource, lisp"))
+                     "Adjacent tool search outputs share one row, which contains each namespace once."))))
+  nil)
+
 (-> channel-record-test--local-operations () null)
 (defun channel-record-test--local-operations ()
   "Test that a second view shows the same command heading, Lisp prompt and results as the first."
@@ -606,6 +627,7 @@
 (defun test-terminal-channel-record-history ()
   "Test that history recovers the exclusive cursor and preserves the visible row when it fits."
   (channel-record-test--tool-outcomes)
+  (channel-record-test--tool-schemas)
   (channel-record-test--local-operations)
   (channel-record-test--operation-history)
   (channel-record-test--paired-history)

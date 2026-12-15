@@ -14,6 +14,14 @@
                                    :terminal (make-instance 'recording-terminal
                                                             :columns columns)))))
 
+(-> application-tests--client-entry (application list) (option list))
+(defun application-tests--client-entry (application record)
+  "Return the transcript entry that a client of APPLICATION shows for journal RECORD, if there is one."
+  (when-let ((wire (application-transcript--durable "scope" record application)))
+    (conversation-record-entry application (if (eq (getf wire :kind) ':notice)
+                                               (terminal-channel-records--notice wire)
+                                               (terminal-channel-records--tool wire)))))
+
 (-> application-tests--render-tool-result (application list) list)
 (defun application-tests--render-tool-result (application record)
   "Exercise formatting independently of whether RECORD receives a transcript row."
@@ -1665,7 +1673,8 @@ For each interaction, call SELECT with the offered choices and answer by label."
                 (format nil "unsafe~%~C[31mnamespace"
                         *terminal-escape-character*)
                 "tools" (json-array)))))
-           (entry (response-item-entry application item))
+           (entry (application-tests--client-entry
+                   application (list :provider-item :seq 1 :wire-json (json-encode item))))
            (text  (test-terminal-row-text entry)))
       (test-assert
        (and (= (count (terminal-span ':tool "▸ tool schemas: ")
@@ -1691,7 +1700,8 @@ For each interaction, call SELECT with the offered choices and answer by label."
             (json-object "type" "tool_search_output"
                          "tools" (json-array))))
       (test-assert
-       (null (response-item-entry application empty-item))
+       (null (application-tests--client-entry
+              application (list :provider-item :seq 1 :wire-json (json-encode empty-item))))
        "empty tool discovery output has no transcript entry"))
     (let* ((narrow-application
              (application-tests--ui-application :columns 32))

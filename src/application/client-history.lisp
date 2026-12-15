@@ -98,9 +98,11 @@
       (world-frame--fail ':structure))
     (argo:json-syntax-error () ':null)))
 
-(-> application-transcript--provider (string list) (values (option keyword) list))
-(defun application-transcript--provider (scope properties)
-  "Project the visible content of a provider item without copying its envelope."
+(-> application-transcript--provider (string list (option application)) (values (option keyword) list))
+(defun application-transcript--provider (scope properties application)
+  "Project the visible content of a provider item without copying its envelope.
+
+Tool namespaces have the display names of APPLICATION if given."
   (let* ((wire (getf properties :wire-json))
          (item (and (stringp wire) (json-decode wire))))
     (when (json-object-p item)
@@ -124,7 +126,12 @@
                                                            :name "web_search" :call-id call-id :arguments (json-object))
                              (list :call-id   call-id
                                    :name      (or (function-call-canonical-name item) "tool")
-                                   :arguments (application-transcript--arguments (json-get item "arguments"))))))))))))))
+                                   :arguments (application-transcript--arguments (json-get item "arguments")))))))))
+          ((equal type "tool_search_output")
+           (when-let ((names (if application
+                                 (application--tool-search-display-names application item)
+                                 (application--tool-search-namespaces item))))
+             (values ':notice (application-transcript--text ':plain "" :name "tool-schemas" :names names)))))))))
 
 (-> application-transcript--operation-request (list) (values keyword list))
 (defun application-transcript--operation-request (request)
@@ -344,9 +351,11 @@ Evaluation fields contain strings and restart pairs. Execution metadata is priva
             (when shell (list :label "shell.run"))
             (when (and streams (not (getf data :truncated-p))) (list :details streams)))))
 
-(-> application-transcript--durable (string list) (option list))
-(defun application-transcript--durable (scope record)
-  "Project RECORD without reference to a terminal, its geometry or display policy."
+(-> application-transcript--durable (string list &optional (option application)) (option list))
+(defun application-transcript--durable (scope record &optional application)
+  "Project RECORD without reference to a terminal, its geometry or display policy.
+
+Tool namespaces have the display names of APPLICATION if given."
   (let ((fields   (rest record))
         (sequence (application--record-sequence record)))
     (unless (and sequence (plusp sequence))
@@ -377,7 +386,7 @@ Evaluation fields contain strings and restart pairs. Execution metadata is priva
                ((and (member role '(:user :assistant)) (stringp text))
                 (values ':message (application-transcript--text ':markdown text :role role))))))
           (:provider-item
-           (application-transcript--provider scope fields))
+           (application-transcript--provider scope fields application))
           (:tool-result
            (when-let ((data (application-transcript--tool-result scope record)))
              (values ':tool-result data)))
@@ -652,7 +661,7 @@ forward page reports the highest sequence that was verified within the cut."
                       ;; Local ordinals follow the durable record at the same sequence.
                       (setf locals (application-transcript--emit-locals
                                     locals emit (application--record-sequence raw)))
-                      (when-let ((record (application-transcript--durable scope raw)))
+                      (when-let ((record (application-transcript--durable scope raw application)))
                         (funcall emit record)))
                     :forward-p forward-p
                     :low       (if (and forward-p position) (1+ (first position)) 1)
@@ -1019,7 +1028,7 @@ and omit the records. Forward pages omit all volatile records."
                 (application-transcript--record scope :order (list (application--record-sequence raw) 0)
                                                      :kind (getf prototype :kind) :time (getf (rest raw) :time)
                                                      :data   (getf prototype :data))
-                (application-transcript--durable scope raw))
+                (application-transcript--durable scope raw application))
             preparation)))
 
 (-> application-transcript-record (application list) null)
@@ -1100,7 +1109,7 @@ and omit the records. Forward pages omit all volatile records."
                                   do (setf locals (application-transcript--emit-locals locals emit sequence))
                                      (when (<= sequence through)
                                        (when-let ((record (or (application-transcript-source-projection scope raw)
-                                                             (application-transcript--durable scope raw))))
+                                                             (application-transcript--durable scope raw application))))
                                          (funcall emit record))))
                             (application-transcript--emit-locals locals emit (1- tail-floor)))
                           :limit          64

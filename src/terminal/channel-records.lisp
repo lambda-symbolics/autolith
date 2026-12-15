@@ -286,6 +286,8 @@ Callers hold the lock of UI while they read or update this state."
                 :summary text :transcript-shell shell fields)))
       ((equal name "continuation")
        (list* :side-status :spans (application--continuation-entry (sanitize-text text)) fields))
+      ((equal name "tool-schemas")
+       (list* :tool-schemas :names (getf data :names) fields))
       ((eq (getf data :format) ':spans)
        (list* :side-status :spans (application-spans-decode (getf data :spans)) fields)))))
 

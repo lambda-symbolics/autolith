@@ -2361,7 +2361,7 @@ column is WIDTH cells, or otherwise wide enough for the longest label present."
            (application--tool-search-namespaces item))
    :test #'string= :from-end t))
 
-(-> application--tool-schema-entry (application list) (option list))
+(-> application--tool-schema-entry (transcript-presenter list) (option list))
 (defun application--tool-schema-entry (application names)
   "Return one width-bounded schema row for ordered namespace NAMES."
   (when names
@@ -2375,12 +2375,6 @@ column is WIDTH cells, or otherwise wide enough for the longest label present."
           row
           (append (termdown:fit-spans row (max 0 (1- maximum-width)))
                   (list (terminal-span ':dim "…")))))))
-
-(-> application--tool-search-entry (application json-object) (option list))
-(defun application--tool-search-entry (application item)
-  "Return one compact row naming namespaces expanded by tool search ITEM."
-  (application--tool-schema-entry
-   application (application--tool-search-display-names application item)))
 
 (-> application--visible-assistant-text (json-object) (option string))
 (defun application--visible-assistant-text (item)
@@ -2445,8 +2439,6 @@ column is WIDTH cells, or otherwise wide enough for the longest label present."
        (application--call-entry application (application--provider-call item) tool-label))
       ((string= (or type "") "web_search_call")
        (application--call-entry application (list :name "web_search" :text (web-search-call-detail item)) nil))
-      ((string= (or type "") "tool_search_output")
-       (application--tool-search-entry application item))
       (t
        nil))))
 
@@ -2556,6 +2548,8 @@ A channel message shows its sender and channel instead of an operation."
                                   (application--transcript-json wire-json)
                                  :timestamp  (getf (rest record) :time)
                                  :tool-label (getf (rest record) :tool-label)))))
+    (:tool-schemas
+     (application--tool-schema-entry application (getf (rest record) :names)))
     (:assistant-yield
      (let ((jobs   (getf (rest record) :job-count))
            (agents (getf (rest record) :agent-count)))
@@ -2674,8 +2668,6 @@ A channel message shows its sender and channel instead of an operation."
                   group (if single-row-p
                             (or (function-call-canonical-name item) "web search")
                             ':call)))
-           ((equal type "tool_search_output")
-            (setf kind ':tool-schemas))
            ((equal type "reasoning")
             (setf kind ':reasoning))
            (t
@@ -2770,8 +2762,7 @@ A channel message shows its sender and channel instead of an operation."
             (setf (getf metadata :expanded-entry-layout)
                   (application--record-layout application record :expanded-input-p t))))
         (when (and entry (eq (getf metadata :entry-kind) ':tool-schemas))
-          (let* ((item   (application--transcript-json (getf (rest record) :wire-json)))
-                 (names  (application--tool-search-display-names application item))
+          (let* ((names  (getf (rest record) :names))
                  (layout (lambda (names columns)
                            (let ((*application-transcript-layout-columns* columns))
                              (application--tool-schema-entry application names)))))
