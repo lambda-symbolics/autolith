@@ -27,7 +27,7 @@
 (defstruct (telemetry-run (:constructor telemetry--make-run))
   "Fresh run identity and counters; never holds prompts, arguments or native handles."
   controller epoch trace-id span-id start (tools 0) (models 0) previous-digest active upload-p
-  model-identity model-role ending-p owner borrower-outcome error-code
+  model-identity model-role ending-p owner error-code
   (tool-failures (make-hash-table :test #'equal))
   (repair-ids (make-hash-table :test #'equal)))
 
@@ -745,35 +745,6 @@ Retain one identity per catalog tool until run end. Never replace another report
                        ':internal)
                    nil)))))
 
-(-> telemetry-report-terminal ((option telemetry-run) list) null)
-(defun telemetry-report-terminal (run terminal)
-  "Keep the worst borrower outcome: error > cancelled > success.
-Equal outcomes use lexical error type/code order, independent of completion order.
-An owner's explicit terminal result always overrides these fallback candidates.
-Stale reports are silently ignored."
-  (when run
-    (bt:with-lock-held ((telemetry-controller-lock (telemetry-run-controller run)))
-      (if (or (telemetry-run-ending-p run) (not (telemetry--live-p run)))
-          nil
-          (let* ((candidate (multiple-value-list (telemetry--terminal-outcome terminal)))
-                 (previous  (telemetry-run-borrower-outcome run)))
-            (when (or (null previous)
-                      (string> (telemetry--outcome-order candidate)
-                               (telemetry--outcome-order previous)))
-              (setf (telemetry-run-borrower-outcome run) candidate))))))
-  nil)
-
-(-> telemetry--outcome-order (list) string)
-(defun telemetry--outcome-order (outcome)
-  "Return a stable ordering key for bounded borrower outcome metadata."
-  (format nil "~D/~A/~A" (ecase (first outcome) (:success
-                                                 0)
-                                                (:cancelled
-                                                 1)
-                                                (:error
-                                                 2))
-          (or (second outcome) "") (or (third outcome) "")))
-
 (-> telemetry-finish-run ((option telemetry-run) t &optional list) null)
 (defun telemetry-finish-run (run token &optional terminal)
   "Finish RUN exactly once for its creator's TOKEN; request a background flush."
@@ -792,11 +763,7 @@ Stale reports are silently ignored."
              (unless (and (telemetry--live-p run) (not (telemetry-run-ending-p run)))
                (return-from telemetry--end-run nil))
              (setf (telemetry-run-ending-p run) t claimed-p t)
-             (multiple-value-bind (outcome error-type error-code)
-                 (if terminal
-                     (telemetry--terminal-outcome terminal)
-                     (values-list (or (telemetry-run-borrower-outcome run)
-                                      (multiple-value-list (telemetry--terminal-outcome nil)))))
+             (multiple-value-bind (outcome error-type error-code) (telemetry--terminal-outcome terminal)
                (setf (telemetry-run-error-code run) error-code)
                (telemetry--export-run run outcome error-type)))
            (telemetry-flush run))

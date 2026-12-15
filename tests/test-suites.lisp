@@ -106,8 +106,6 @@
   ;; telemetry/hooks/run-tests.lisp
   test-telemetry-terminal-outcomes
   test-telemetry-run-owner-token
-  test-telemetry-late-report-presentation
-  test-telemetry-borrower-outcomes
   test-telemetry-finish-freezes-counters
   test-telemetry-run-unwind
   test-telemetry-run-protocol-failure
