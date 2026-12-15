@@ -76,16 +76,16 @@
                         configuration (knowledge-make-proposition schema '("future" "observed"))
                         :evidence evidence :basis ':observation :valid-from (+ (knowledge-now) 3600))))
         (shell-log-evidence-tests--age artifact)
-        (shell-log-prune configuration)
+        (shell-log-tests--sweep configuration)
         (test-assert (and (probe-file (merge-pathnames "output.bin" (shell-log-capture-directory artifact)))
                           (probe-file (merge-pathnames "error.bin" (shell-log-capture-directory artifact))))
                      "A foreign-workspace reference to one stream protects both raw streams")
         (test-knowledge-retract elsewhere first)
-        (shell-log-prune configuration)
+        (shell-log-tests--sweep configuration)
         (test-assert (eq ':closed (shell-log-evidence-tests--state artifact))
                      "Future-valid support retains evidence before its applicability window")
         (test-knowledge-retract configuration future)
-        (shell-log-prune configuration)
+        (shell-log-tests--sweep configuration)
         (test-assert (eq ':pruned (shell-log-evidence-tests--state artifact))
                      "Retraction of the final support releases the containing artifact"))))
   nil)
@@ -112,13 +112,13 @@
        (shell-log-evidence-tests--observation new :valid-until (+ now 10)))
       (shell-log-evidence-tests--age old)
       (shell-log-evidence-tests--age new)
-      (shell-log-prune configuration)
+      (shell-log-tests--sweep configuration)
       (test-assert (and (eq ':pruned (shell-log-evidence-tests--state old))
                         (eq ':closed (shell-log-evidence-tests--state new)))
                    "Source replacement releases superseded evidence but retains the replacement")
       (test-call-with-function-replacements
        (list (list 'knowledge-now (lambda () (+ now 11))))
-       (lambda () (shell-log-prune configuration)))
+       (lambda () (shell-log-tests--sweep configuration)))
       (test-assert (eq ':pruned (shell-log-evidence-tests--state new))
                    "Expired evidence releases its final raw dependency")))
   nil)
@@ -194,7 +194,7 @@
                                    :excerpt (shell-log-reference artifact) :adapter "copy/1")
                         :basis    ':observation)
       (shell-log-evidence-tests--age artifact)
-      (shell-log-prune configuration)
+      (shell-log-tests--sweep configuration)
       (test-assert (eq ':pruned (shell-log-evidence-tests--state artifact))
                    "A shell-log URI in an excerpt alone does not establish a dependency")))
   nil)
@@ -214,12 +214,12 @@
                                :error-capture  (shell-log-tests--capture artifact #(101))
                                :exit-code nil :timed-out-p nil :cancelled-p nil :status ':running)
        :closed-p nil)
-      (shell-log-prune configuration)
+      (shell-log-tests--sweep configuration)
       (test-assert (= 64 (getf (shell-log--read-manifest
                                   configuration (shell-log-capture-directory artifact)) :accounted-bytes))
                    "A real live capture lease retains the maximum separated-stream reservation")
       (shell-log--release-owner (shell-log-capture-directory artifact))
-      (shell-log-prune configuration)
+      (shell-log-tests--sweep configuration)
       (let ((metadata (shell-log--read-manifest configuration (shell-log-capture-directory artifact))))
         (test-assert (and (eq ':interrupted (getf metadata :state))
                           (zerop (getf metadata :reserved-bytes))
@@ -246,13 +246,12 @@
     response))
 
 (-> shell-log-evidence-tests--start-writer
-    (configuration list list &key (:pause-p boolean)) t)
-(defun shell-log-evidence-tests--start-writer (configuration proposition evidence &key pause-p)
-  "Start a separate-process writer; optionally pause after raw-reference validation."
-  (multiple-value-bind (rendered worker)
-      (test-conversation--worker-eval
-       configuration
-       (format nil
+    (&key (:worker t) (:configuration configuration) (:proposition list) (:evidence list) (:pause-p boolean)) list)
+(defun shell-log-evidence-tests--start-writer (&key worker configuration proposition evidence pause-p)
+  "Start a writer in WORKER. If PAUSE-P is true, pause after validation."
+  (shell-log-evidence-tests--worker-call
+   worker
+   (format nil
                "(let* ((configuration ~A)
                        (ready (sb-thread:make-semaphore))
                        (resume (sb-thread:make-semaphore))
@@ -283,9 +282,7 @@
                   (unless (sb-thread:wait-on-semaphore ready :timeout 30)
                     (error \"The evidence writer never reached its admission boundary\")))"
                (test-conversation--child-configuration-form configuration)
-               pause-p pause-p proposition evidence))
-    (declare (ignore rendered))
-    worker))
+               pause-p pause-p proposition evidence)))
 
 (-> test-shell-log-evidence-commit-prune-races () null)
 (defun test-shell-log-evidence-commit-prune-races ()
@@ -313,7 +310,7 @@
                            (make-thread
                             (lambda ()
                               (unwind-protect
-                                   (handler-case (progn (shell-log-prune configuration)
+                                   (handler-case (progn (shell-log-tests--sweep configuration)
                                                         (setf prune-result t))
                                      (error (condition) (setf prune-result condition)))
                                 (sb-thread:signal-semaphore done))))))
@@ -325,11 +322,14 @@
                      (join-thread pruner)
                      (test-assert (eq prune-result t)
                                   (format nil "Pruning completed without a lock or storage failure: ~A" prune-result))))
+            ;; Start the process before either contender holds the retention locks.
+            (setf worker (nth-value 1 (test-conversation--worker-eval configuration "nil")))
             (unwind-protect
                  (if commit-first-p
                      (progn
-                       (setf worker (shell-log-evidence-tests--start-writer
-                                     configuration proposition evidence :pause-p t))
+                       (shell-log-evidence-tests--start-writer
+                        :worker worker :configuration configuration :proposition proposition
+                        :evidence evidence :pause-p t)
                        (start-prune)
                        (shell-log-evidence-tests--worker-call
                         worker
@@ -358,8 +358,9 @@
                           (start-prune)
                           (test-assert (sb-thread:wait-on-semaphore ready :timeout 30)
                                        "Pruning reached the locked final eligibility decision")
-                          (setf worker (shell-log-evidence-tests--start-writer
-                                        configuration proposition evidence))
+                          (shell-log-evidence-tests--start-writer
+                           :worker worker :configuration configuration :proposition proposition
+                           :evidence evidence)
                           (sb-thread:signal-semaphore resume)
                           (finish-prune)
                           (shell-log-evidence-tests--worker-call
@@ -409,7 +410,9 @@
                           "Another allocation cannot overcommit a closed but live writer's reservation")
              (sb-thread:signal-semaphore resume)
              (join-thread owner)
-             (shell-log-prune configuration)
+             ;; The next reservation fits after reconciliation without eviction.
+             (let ((*shell-log-capture-byte-limit* 31))
+               (shell-log-tests--finish (shell-log-allocate context) #(121)))
              (test-assert (= 1 (getf (shell-log--read-manifest
                                       configuration (shell-log-capture-directory artifact))
                                     :accounted-bytes))

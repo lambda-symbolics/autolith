@@ -104,7 +104,7 @@
           (test-assert (and (zerop count) (equal remaining (sort ids #'string<)))
                        "The migration reports every row whose capture set is ambiguous or incomplete."))
         (let ((*shell-log-retention-age* -1))
-          (shell-log-prune configuration)
+          (shell-log-tests--sweep configuration)
           (test-assert (every (lambda (artifact)
                                 (probe-file (merge-pathnames "output.bin" (shell-log-capture-directory artifact))))
                               artifacts)

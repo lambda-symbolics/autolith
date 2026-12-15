@@ -784,36 +784,6 @@ an existing writer or pending publication retains its original reservation."
           collect (let ((reconciled (shell-log--reconcile-reservation configuration directory metadata)))
                     (list directory reconciled (getf reconciled :accounted-bytes 0)))))
 
-(-> shell-log--prune (configuration) null)
-(defun shell-log--prune (configuration)
-  "Prune eligible captures by age and size under the knowledge and artifact locks."
-  (let* ((*shell-log-receipt-cache*       (make-hash-table :test #'equal))
-         (*shell-log-sync-evidence-cache* (make-hash-table :test #'equal))
-         (inventory                       (shell-log--inventory configuration))
-         (entries                         (loop for entry in inventory
-                                                unless (eq (getf (second entry) :state) ':pruned) collect entry))
-         (total                           (loop for entry in entries sum (third entry))))
-    (dolist (entry (sort entries #'< :key (lambda (entry) (getf (second entry) :created-at 0))))
-      (destructuring-bind (directory metadata accounted-bytes) entry
-        (when (and (or (> total *shell-log-retention-byte-limit*)
-                       (> (- (get-universal-time) (getf metadata :created-at 0))
-                          *shell-log-retention-age*))
-                   (shell-log--prunable-p configuration directory metadata))
-          (setf (second entry) (shell-log--prune-artifact configuration directory metadata))
-          (decf total accounted-bytes))))
-    (shell-log--trim-tombstones configuration inventory)
-    (shell-log-accounting-rebuild configuration inventory total)
-    (when (> total *shell-log-retention-byte-limit*)
-      (shell-log--fail "Private shell log storage is full; protected captures cannot be pruned.")))
-  nil)
-
-(-> shell-log-prune (configuration) null)
-(defun shell-log-prune (configuration)
-  "Warm delivery indexes outside retention locks, then prune authoritative evidence."
-  (shell-log--backfill-delivery configuration)
-  (shell-log-call-with-retention-lock configuration
-                                      (lambda () (shell-log--prune configuration))))
-
 (-> shell-log-allocate
     (tool-context &key (:job t) (:merge-output-p boolean) (:receive (option function)))
     shell-log-artifact)

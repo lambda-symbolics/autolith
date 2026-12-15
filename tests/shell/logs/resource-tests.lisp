@@ -602,6 +602,13 @@
   (shell-log-tests--reference-handoff)
   nil)
 
+(-> shell-log-tests--sweep (configuration) null)
+(defun shell-log-tests--sweep (configuration)
+  "Run one complete maintenance sweep for CONFIGURATION without waiting for the interval."
+  (let ((*shell-log-maintenance-interval* 0))
+    (loop while (shell-log-maintenance-step configuration)))
+  nil)
+
 (-> test-shell-log-reopen-and-pruning () null)
 (defun test-shell-log-reopen-and-pruning ()
   "Reopen closed streams without replay and preserve missing/pruned diagnostics."
@@ -671,38 +678,18 @@
           (set-time expired :created-at (- now 40))
           (set-time existing :created-at (- now 30))
           (set-time candidate :created-at (- now 20))
-          (let ((*shell-log-retention-byte-limit* 16))
-            (with-shell-log-lock (configuration)
-              (shell-log--prune configuration)))
+          ;; The next reservation costs 32 bytes. Only two eight-byte captures fit beside it.
+          (let ((*shell-log-retention-byte-limit* 48))
+            (closed-capture))
           (set-time expired :pruned-at (- now *shell-log-tombstone-age* 1))
           (set-time existing :pruned-at (- now 10))
-          (set-time candidate :created-at (- now 20))
-          (with-shell-log-lock (configuration)
-            (shell-log--prune configuration))
+          (shell-log-tests--sweep configuration)
           (test-assert (and (not (probe-file (shell-log-capture-directory expired)))
                             (probe-file (shell-log-capture-directory existing)))
                        "Expired tombstones are removed even below the count allowance")
-          (let* ((*shell-log-retention-byte-limit*  8)
-                 (*shell-log-tombstone-count-limit* 1)
-                 (directories                       (symbol-function 'shell-log--directories))
-                 (scan                              (symbol-function 'shell-log--scan-manifest))
-                 (inventories                       0)
-                 (scans                             (make-hash-table :test #'equal)))
-            (test-call-with-function-replacements
-             (list (list 'shell-log--directories
-                         (lambda (configuration)
-                           (incf inventories)
-                           (funcall directories configuration)))
-                   (list 'shell-log--scan-manifest
-                         (lambda (configuration directory)
-                           (incf (gethash (namestring directory) scans 0))
-                           (funcall scan configuration directory))))
-             (lambda ()
-               (with-shell-log-lock (configuration)
-                 (shell-log--prune configuration))))
-            (test-assert (and (= 1 inventories) (= 3 (hash-table-count scans))
-                              (loop for count being the hash-values of scans always (= 1 count)))
-                         "One locked prune inventories and scans each candidate only once"))
+          (set-time candidate :created-at (- now *shell-log-retention-age* 1))
+          (let ((*shell-log-tombstone-count-limit* 1))
+            (shell-log-tests--sweep configuration))
           (let ((metadata (shell-log--read-manifest configuration
                                                   (shell-log-capture-directory candidate))))
             (test-assert (and (not (probe-file (shell-log-capture-directory existing)))
@@ -717,10 +704,7 @@
             (with-open-file (stream unexpected :direction ':output :if-exists ':error)
               (write-string "preserve" stream))
             (test-assert (handler-case
-                             (progn
-                               (with-shell-log-lock (configuration)
-                                 (shell-log--prune configuration))
-                               nil)
+                             (shell-log-tests--sweep configuration)
                            (shell-log-error () t))
                          "Tombstone deletion refuses unexpected files")
             (test-assert (and (probe-file unexpected)
@@ -1213,10 +1197,10 @@
                     (progn
                       (setf (getf (shell-log-artifact-metadata artifact) field) "foreign-identity")
                       (shell-log--write-manifest artifact)
-                      (let ((*shell-log-retention-byte-limit* 0))
+                      (let ((*shell-log-retention-age* -1))
                         (test-assert
                          (handler-case
-                             (progn (shell-log-prune configuration) nil)
+                             (shell-log-tests--sweep configuration)
                            (shell-log-error (condition)
                              (and (shell-log-error-path condition)
                                   (uiop:pathname-equal directory (shell-log-error-path condition)))))
@@ -1578,6 +1562,10 @@
              (test-assert (not (shell-log-tests--disk-prunable configuration (third captures)))
                           "Undelivered control has no authority before removal")
              (when backfill-p
+               ;; Record the closed result before simulating an interrupted manifest.
+               (when around-removal
+                 (setf (getf (shell-log-artifact-metadata (first captures)) :state) ':interrupted)
+                 (shell-log--write-manifest (first captures)))
                (dolist (job jobs)
                  (let* ((owner    (session-job-execution-identifier job))
                         (identity (shell-log--owner-identity configuration "Rmv1234" owner))
@@ -1918,7 +1906,7 @@
 
 (-> test-shell-log-owner-delivery-concurrency () null)
 (defun test-shell-log-owner-delivery-concurrency ()
-  "Serialize the owner removal handoff, a second marker and quota inspection."
+  "Test that owner removal and a second delivery mark are serialized with maintenance."
   (shell-log-tests--owner-fixture
    (lambda (configuration runtime parent job owner artifact)
      (declare (ignore runtime parent job owner))
@@ -1969,9 +1957,8 @@
                             (shell-log-persist-owner-delivery configuration "mark-root" (list "000Owner"))))
                    (start (lambda ()
                             (sb-thread:signal-semaphore started)
-                            (with-shell-log-lock (configuration)
-                              (let ((*shell-log-retention-age* most-positive-fixnum))
-                                (shell-log--prune configuration)))))
+                            (let ((*shell-log-retention-age* most-positive-fixnum))
+                              (shell-log-tests--sweep configuration))))
                    (dotimes (index 2)
                      (unless (sb-thread:wait-on-semaphore started :timeout 10)
                        (error "Concurrent fixture did not start.")))
@@ -2022,6 +2009,10 @@
               :details (list :shell-logs (list (shell-log--public-metadata metadata)))))
       (conversation-append-summary conversation (make-continuation :intent "Checkpoint before the receipt index existed"))
       (platform-delete-directory-tree *platform* receipts :validate t)
+      ;; The historical result must be closed. An interrupted manifest qualifies
+      ;; for backfill before the capture is old enough for deletion.
+      (setf (getf metadata :state) ':interrupted)
+      (shell-log--write-manifest artifact)
       (setf conversation (conversation-load identity))
       (test-assert (not (shell-log--sync-delivered-p configuration metadata))
                    "Already-rotated legacy delivery lacks active evidence and receipts")
@@ -2032,18 +2023,18 @@
         (unwind-protect
              (progn
                (sexp-store:log-write segment wrong)
-               (test-assert (handler-case (progn (shell-log-prune configuration) nil)
+               (test-assert (handler-case (shell-log-tests--sweep configuration)
                               (conversation-invariant-error () t))
                             "Backfill refuses a historical segment with a foreign owner header")
                (test-assert (not (probe-file cursor-path))
                             "Rejected historical identity publishes no cursor"))
           (sexp-store:log-write segment forms)))
-      (shell-log-prune configuration)
+      (shell-log-tests--sweep configuration)
       (let ((progress (task-continuity--read cursor-path)))
         (test-assert (and (plusp (getf progress :position))
                           (not (getf progress :complete-p))
                           (not (shell-log--sync-delivered-p configuration metadata)))
-                     "A direct prune persists a bounded incomplete batch, not negative authority")
+                     "After one sweep, the first batch is durable and delivery is unconfirmed.")
         (let ((write-record (symbol-function 'task-continuity--write)))
           (test-call-with-function-replacements
            (list (list 'task-continuity--write
@@ -2052,7 +2043,7 @@
                              (shell-log--fail "Injected cursor publication failure.")
                              (funcall write-record path record :require-absent require-absent)))))
            (lambda ()
-             (test-assert (handler-case (progn (shell-log-prune configuration) nil)
+             (test-assert (handler-case (shell-log-tests--sweep configuration)
                             (shell-log-error () t))
                           "Failed cursor publication aborts this pass")))
           (test-assert (equal progress (task-continuity--read cursor-path))
@@ -2085,7 +2076,7 @@
          (lambda ()
            (loop for before = (task-continuity--read cursor-path)
                  repeat 20
-                 do (handler-case (shell-log-prune configuration)
+                 do (handler-case (shell-log-tests--sweep configuration)
                       (shell-log-error ()
                         (setf failed-p t)
                         (test-assert (equal before (task-continuity--read cursor-path))
@@ -2117,6 +2108,7 @@
              (control-metadata (shell-log-artifact-metadata control)))
         (shell-log-tests--finish control #(66))
         (setf control-metadata (shell-log-artifact-metadata control)
+              (getf control-metadata :state) ':interrupted
               (getf control-metadata :completion-owner-conversation) "backfill"
               (getf control-metadata :job-id) "future-job"
               (getf control-metadata :parent-call-id) "future-call")
@@ -2127,7 +2119,9 @@
                        (declare (ignore arguments))
                        (error "Indexed historical segments were read again."))))
          (lambda ()
-           (dotimes (index 3) (shell-log-prune configuration))
+           (dotimes (index 3) (shell-log-tests--sweep configuration))
+           (setf (getf control-metadata :state) ':closed)
+           (shell-log--write-manifest control)
            (test-assert (not (shell-log--sync-delivered-p configuration control-metadata))
                         "Index completion does not acknowledge an unrecorded future call")
            (conversation-append-record conversation
@@ -2136,7 +2130,7 @@
            (test-assert (shell-log--sync-delivered-p configuration control-metadata)
                         "Future active results remain visible after historical index completion"))))
       (let ((*shell-log-retention-age* -1))
-        (shell-log-prune configuration))
+        (shell-log-tests--sweep configuration))
       (test-assert (eq ':pruned (getf (shell-log--read-manifest configuration
                                        (shell-log-capture-directory artifact) :measure-p nil) :state))
                    "Aged legacy captures are actually reclaimed after backfill")))
@@ -2231,7 +2225,7 @@
                        (wait-for allocation-start)
                        (let ((*shell-log-active* active))
                         (handler-case
-                            (progn (shell-log-prune configuration) (shell-log-allocate context))
+                            (progn (shell-log-tests--sweep configuration) (shell-log-allocate context))
                           (error (condition) condition))))
                      :name "allocation racing owner removal"))
               (sb-thread:signal-semaphore allocation-start)
