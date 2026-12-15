@@ -197,26 +197,3 @@ Replays and fixtures bind it to evaluate expiry deterministically.")
            (unless evidence (return (values ':missing ':missing-evidence)))
            (multiple-value-bind (state reason) (evidence-check-evidence check evidence)
              (unless (eq state ':current) (return (values state reason))))))))))
-
-(-> knowledge-observe-file
-    (pathname &key (:quote (option string)) (:workspace (option string)) (:time timestamp))
-    list)
-(defun knowledge-observe-file (pathname &key quote workspace (time (knowledge-now)))
-  "Return evidence for file PATHNAME, requiring QUOTE when supplied.
-
-Record files inside WORKSPACE using relative paths. Signal FACT-ERROR with
-a corrective message if no evidence can be obtained."
-  (let* ((observed (fact-source-observe-file pathname :quote quote :time time))
-         (relative (and workspace
-                        (uiop:subpathp pathname (uiop:ensure-directory-pathname workspace)))))
-    (knowledge-observe :source    (list :file
-                                        :path (if relative
-                                                  (uiop:unix-namestring relative)
-                                                  (getf (rest observed) :path))
-                                        :relative (and relative t)
-                                        :quote    quote)
-                       :workspace (and relative workspace)
-                       :digest    (getf (rest observed) :digest)
-                       :excerpt   quote
-                       :adapter   "file/1"
-                       :time      time)))

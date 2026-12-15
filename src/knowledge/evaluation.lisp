@@ -95,14 +95,6 @@ alternatives; a disputed derivation does not disqualify a clean observation."
                   :direct-support-p (lambda (candidate)
                                       (some #'accepted-support-p (fact-supports candidate))))))
 
-(-> fact-observed-p (fact &key (:accepted list)) boolean)
-(defun fact-observed-p (node &key (accepted '(:observation :user-assertion)))
-  "Return true when some path supporting NODE rests only on ACCEPTED bases.
-
-For decisions, use FACT-ADMISSIBLE-P to validate the view and every premise
-of a support path."
-  (and (some (lambda (set) (subsetp set accepted)) (node-bases node)) t))
-
 
 ;;;; -- Building the View --
 

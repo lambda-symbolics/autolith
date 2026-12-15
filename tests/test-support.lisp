@@ -696,6 +696,19 @@ Returns the identity pathname of the deleted conversation."
 
 ;;;; -- Knowledge Fixtures --
 
+(-> fact-observed-p (fact &key (:accepted list)) boolean)
+(defun fact-observed-p (node &key (accepted '(:observation :user-assertion)))
+  "Return true if some support path for NODE uses only ACCEPTED bases."
+  (and (some (lambda (set) (subsetp set accepted)) (node-bases node)) t))
+
+(-> knowledge-observe-file
+    (pathname &key (:quote (option string)) (:workspace (option string)) (:time timestamp))
+    list)
+(defun knowledge-observe-file (pathname &key quote workspace (time (knowledge-now)))
+  "Return fact resource evidence for PATHNAME in WORKSPACE at TIME."
+  (let ((source (fact-source-observe-file pathname :quote quote :time time)))
+    (values (fact-knowledge--evidence (make-instance 'tool-context) source workspace))))
+
 (-> test-knowledge-retract (configuration string &key (:reason (option string))) list)
 (defun test-knowledge-retract (configuration identifier &key reason)
   "Retract the support IDENTIFIER, or all active supports of the claim IDENTIFIER, through FACT-FORGET.
