@@ -161,12 +161,6 @@ hide its side panel while such frames show, as during the boot screen."))
     :accessor      terminal-ui-program-status-title-function
     :type          (option function)
     :documentation "The function returning the title root status reports carry, or NIL.")
-   (job-status-records
-    :initform      (make-instance 'clinedi:program-status-records
-                                  :application *terminal-program-status-application*)
-    :reader        terminal-ui-job-status-records
-    :type          clinedi:program-status-records
-    :documentation "The job records reported to the terminal, used under UI's lock.")
    (lisp-input-p
     :initform      nil
     :accessor      terminal-ui-lisp-input-p
@@ -565,8 +559,7 @@ screen will ever show it."))
 
 ;;;; -- Program Status Protocol --
 
-;;; Clinedi encodes OSC 7501 reports and keeps their record sets; this layer
-;;; decides what each report says.
+;;; Clinedi encodes OSC 7501 reports. This layer decides what each report says.
 
 (-> terminal--program-status-sequence
     (keyword &key (:kind (option keyword)) (:title (option string)))
@@ -575,14 +568,6 @@ screen will ever show it."))
   "Return the OSC 7501 root report of Autolith in STATE."
   (clinedi:program-status-sequence *terminal-program-status-application* state
                                    :kind kind :title title))
-
-(-> terminal--program-status-record-text (list) string)
-(defun terminal--program-status-record-text (record)
-  "Return the OSC 7501 report for job RECORD, a plist of :ID, :STATE, :TITLE and :MESSAGE."
-  (clinedi:program-status-sequence *terminal-program-status-application* (getf record :state)
-                                   :id      (getf record :id)
-                                   :title   (getf record :title)
-                                   :message (getf record :message)))
 
 (-> terminal--program-status-outcome ((integer 0)) keyword)
 (defun terminal--program-status-outcome (status)

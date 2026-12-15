@@ -1427,7 +1427,6 @@
   test-task-durable-job-lookup
   test-session-tool-execution-jobs
   test-shell-execution-jobs
-  test-execution-admission-presentation
   test-tool-execution-job-snapshot-bound
   test-tool-execution-overflow-binding
   test-tool-execution-retention)
@@ -1464,7 +1463,6 @@
 
 (define-test-suite terminal
   test-terminal-nonblocking-lock-interrupt
-  test-terminal-job-status-records
   test-terminal-window-title
   test-terminal-finalized-scrollback
   test-terminal-resize-frame

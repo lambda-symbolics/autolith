@@ -1593,46 +1593,6 @@ Resize tests drive size changes through COLUMNS and LINES."
 
 ;;;; -- Program Status Protocol --
 
-(-> terminal-tests--status-job (integer &key (:owner string)) tool-execution-job)
-(defun terminal-tests--status-job (index &key (owner "status-owner"))
-  "Create an inert tool job with a stable UUID for status transport tests."
-  (make-instance 'tool-execution-job
-                 :identifier (format nil "exec:~D" index) :index index
-                 :name "shell.run" :payload nil :pool nil :root-identifier owner
-                 :execution-identifier (format nil "00000000-0000-0000-0000-~12,'0D" index)
-                 :tool-name "shell.run" :description "Visible tool"))
-
-(-> test-terminal-job-status-records () null)
-(defun test-terminal-job-status-records ()
-  "Check record paths, lifecycle states, and bounded capacity."
-  (let ((job (terminal-tests--status-job 1)))
-    (dolist (case '((:queued :working) (:running :working) (:completed :done)
-                    (:failed :error) (:aborted :idle)))
-      (setf (job-state job) (first case))
-      (multiple-value-bind (report active-p)
-          (application--job-program-status-report job)
-        (let ((text (terminal--program-status-record-text report)))
-          (test-assert
-           (and (string= (getf report :id) "jobs/00000000000000000000000000000001")
-                (search (format nil ":state=~(~A~)" (second case)) text)
-                (eq active-p (eq (second case) ':working))
-                (equal (getf report :title) "Visible tool")
-                (not (search ":progress=" text)))
-           "job identity, state and short title form one independent record")))))
-  (let* ((active   (terminal-tests--status-job 1))
-         (finished (loop for index from 2 to 70
-                         for job = (terminal-tests--status-job index)
-                         do (setf (job-state job) ':completed)
-                         collect job))
-         (reports  (application--job-program-status-reports (cons active finished))))
-    (flet ((reported-p (id)
-             (find id reports :key (lambda (report) (getf report :id)) :test #'equal)))
-      (test-assert (and (= 63 (length reports))
-                        (reported-p "jobs/00000000000000000000000000000001")
-                        (not (reported-p "jobs/00000000000000000000000000000002")))
-                   "active work has capacity before old completed jobs")))
-  nil)
-
 (-> test-terminal-style-tables-cover-every-name () null)
 (defun test-terminal-style-tables-cover-every-name ()
   "Resolve every semantic style name through every shipped theme table."

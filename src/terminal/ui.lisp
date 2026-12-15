@@ -2514,25 +2514,6 @@ publisher leaves pending geometry available for the reader's next poll."
                      :cause     nil))))))
     (and acquired-p (not (null repainted-p)))))
 
-(-> terminal-ui-report-job-statuses (terminal-ui list) null)
-(defun terminal-ui-report-job-statuses (ui records)
-  "Clear any reported job status and report no per-job records.
-
-Autolith reports one root program status. Individual subtasks no longer
-reach the terminal, so a finished subtask cannot replace the working
-indicator with a completion marker."
-  (declare (ignore records))
-  (with-terminal-ui-locked (ui)
-    (let ((terminal (terminal-ui-terminal ui))
-          (set      (terminal-ui-job-status-records ui)))
-      (if (terminal-interactive-p terminal)
-          (let ((controls (clinedi:program-status-records-update set nil)))
-            (when (plusp (length controls))
-              (terminal--write terminal controls)
-              (terminal-flush terminal)))
-          (clinedi:program-status-records-reset set))))
-  nil)
-
 (defgeneric terminal-ui-report-program-status (ui state &key kind)
   (:documentation
    "Report the root program STATE, and the KIND of a blocked one, to UI's terminal."))

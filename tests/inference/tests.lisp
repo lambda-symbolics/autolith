@@ -228,30 +228,11 @@
                               (and (eq (getf activity :state) ':running)
                                    (string= (getf activity :description)
                                             "request 2 · 6 calls left")
-                                   (integerp (getf activity :activity-age-ms))
-                                   (equal (getf (first (terminal-ui-command-activities ui))
-                                                :description)
-                                          (getf activity :description)))
-                              "nested progress reaches the job and application listener")
+                                   (integerp (getf activity :activity-age-ms)))
+                              "nested progress reaches the job")
                              (test-assert
                               (not (search "private" (prin1-to-string activity)))
                               "the live projection excludes task and source contents"))
-                           (test-assert
-                            (string= (clinedi:ansi-strip (recording-terminal-output terminal)) "")
-                            "RLM progress never paints visible text from its worker")
-                           (terminal-ui-refresh-status active-ui)
-                           (test-assert
-                            (search "RLM" (recording-terminal-output terminal))
-                            "the reader paints a separate inference section")
-                           ;; Reattaching snapshots the running job, not an observer tail.
-                           (application-disconnect-task-presentation application)
-                           (application-connect-task-presentation application)
-                           (test-assert
-                            (search "request 2"
-                                    (getf (first (terminal-ui-command-activities ui))
-                                          :description))
-                            "reconnection recovers the current RLM phase")
-                           (terminal-ui-refresh-status active-ui)
                            (if (eq expected-state ':aborted)
                                (session-job-cancel job ':test)
                                (with-lock-held (lock)
@@ -264,12 +245,8 @@
                                      do (error "RLM terminal presentation did not finish.")))
                            (test-assert
                             (and (eq (job-state job) expected-state)
-                                 (null (session-job-live-activity job))
-                                 (null (terminal-ui-command-activities ui)))
-                            "completed, failed and cancelled inference rows clear")
-                           (funcall reporter "late progress")
-                           (test-assert (null (terminal-ui-command-activities ui))
-                                        "late callbacks cannot revive terminal jobs"))
+                                 (null (session-job-live-activity job)))
+                            "completed, failed and cancelled inference rows clear"))
                       (with-lock-held (lock)
                         (setf release-p t)
                         (sb-thread:condition-broadcast condition))

@@ -529,45 +529,6 @@ An explicit model selection for this launch overrides the recorded selection."
       (let ((runtime (tool-registry-runtime-binding registry 'task-orchestrator)))
         (when (typep runtime 'task-orchestrator) runtime)))))
 
-(-> application--job-program-status-report (session-job) (values list boolean))
-(defun application--job-program-status-report (job)
-  "Return JOB's status record plist and whether it is active, without result text."
-  (let* ((snapshot (job-snapshot job))
-         (state
-          (ecase (getf snapshot :state)
-            ((:queued :running)
-             ':working)
-            (:completed
-             ':done)
-            (:failed
-             ':error)
-            (:aborted
-             ':idle)))
-         (title
-          (or (tool-execution-job-description job)
-              (tool-execution-job-tool-name job)))
-         (id
-          (concatenate 'string "jobs/"
-                       (remove #\- (session-job-execution-identifier job)))))
-    (values
-     (list :id id :state state :title title :message
-           (when (eq (getf snapshot :state) ':queued) "Queued"))
-     (eq state ':working))))
-
-(-> application--job-program-status-reports (list) list)
-(defun application--job-program-status-reports (jobs)
-  "Return at most 63 reports, reserving capacity for the newest active jobs."
-  (let ((active   nil)
-        (finished nil))
-    (dolist (job jobs)
-      (multiple-value-bind (report active-p)
-          (application--job-program-status-report job)
-        (if active-p
-            (push report active)
-            (push report finished))))
-    (let ((active (last (nreverse active) 63)))
-      (append (last (nreverse finished) (- 63 (length active))) active))))
-
 (-> application--live-job-activities (application task-orchestrator) list)
 (defun application--live-job-activities (application orchestrator)
   "Return live rows visible in APPLICATION's current conversation."
@@ -584,36 +545,11 @@ An explicit model selection for this launch overrides the recorded selection."
     (with-lock-held ((application-task-presentation-lock application))
       (unless (equal activities (application-world-child-activities application))
         (setf (application-world-child-activities application) activities
-              changed-p t)
-        (terminal-ui-set-agent-activities (application-ui application) activities)))
+              changed-p t)))
     (when changed-p
       (application-client-publish-activities application)
       (application--wake-input-controller application)))
   nil)
-
-(-> application--refresh-task-presentation-locked
-    (application task-orchestrator)
-    boolean)
-(defun application--refresh-task-presentation-locked (application orchestrator)
-  "Refresh the local job rows and return true if ORCHESTRATOR is still attached."
-  (when (eq orchestrator
-            (application-task-presentation-orchestrator application))
-    (let ((ui (and (slot-boundp application 'ui)
-                   (application-ui application))))
-      (when (typep ui 'terminal-ui)
-        (terminal-ui-set-command-activities
-         ui (application--live-job-activities application orchestrator))
-        (let* ((conversation (and (slot-boundp application 'conversation)
-                                  (application-conversation application)))
-               (owner        (and conversation (conversation-identifier conversation)))
-               (jobs         (when owner
-                               (remove-if-not
-                                (lambda (job)
-                                  (equal owner (session-job-root-conversation-identifier job)))
-                                (task-orchestrator-list-jobs orchestrator)))))
-          (terminal-ui-report-job-statuses
-           ui (application--job-program-status-reports jobs)))))
-    t))
 
 (-> application--wake-input-controller (application) null)
 (defun application--wake-input-controller (application)
@@ -627,27 +563,22 @@ An explicit model selection for this launch overrides the recorded selection."
     (application task-orchestrator &key (:progress-p boolean))
     null)
 (defun application--refresh-task-presentation (application orchestrator &key progress-p)
-  "Refresh live job rows in the UI and publish the current client activity rows."
+  "Publish the current client activity rows of APPLICATION if ORCHESTRATOR is still attached."
   (when (with-lock-held ((application-task-presentation-lock application))
-          (application--refresh-task-presentation-locked application orchestrator))
+          (eq orchestrator (application-task-presentation-orchestrator application)))
     (application-client-publish-activities application :progress-p progress-p)
     (application--wake-input-controller application))
   nil)
 
 (-> application--disconnect-task-presentation-locked (application) null)
 (defun application--disconnect-task-presentation-locked (application)
-  "Disconnect the task observer and clear its UI rows and protocol records."
+  "Disconnect the task observer of APPLICATION."
   (let ((orchestrator (application-task-presentation-orchestrator application))
         (listener     (application-task-presentation-listener application)))
     (setf (application-task-presentation-orchestrator application) nil
           (application-task-presentation-listener application) nil)
     (when (and orchestrator listener)
-      (task-orchestrator-remove-listener orchestrator listener))
-    (let ((ui (and (slot-boundp application 'ui)
-                   (application-ui application))))
-      (when (typep ui 'terminal-ui)
-        (terminal-ui-clear-command-activities ui)
-        (terminal-ui-report-job-statuses ui nil))))
+      (task-orchestrator-remove-listener orchestrator listener)))
   nil)
 
 (-> application-disconnect-task-presentation (application) null)
@@ -662,7 +593,7 @@ An explicit model selection for this launch overrides the recorded selection."
 
 (-> application-connect-task-presentation (application) null)
 (defun application-connect-task-presentation (application)
-  "Atomically replace APPLICATION's task listener and active UI projection."
+  "Atomically replace the task listener of APPLICATION."
   (with-lock-held ((application-task-presentation-lock application))
     (application--disconnect-task-presentation-locked application)
     (let ((orchestrator (application--task-orchestrator application)))
@@ -678,9 +609,7 @@ An explicit model selection for this launch overrides the recorded selection."
                 orchestrator
                 (application-task-presentation-listener application)
                 listener)
-          (task-orchestrator-add-listener orchestrator listener)
-          (application--refresh-task-presentation-locked
-           application orchestrator)))))
+          (task-orchestrator-add-listener orchestrator listener)))))
   (application-job-completions-connect application)
   (application-client-publish-activities application)
   (application--wake-input-controller application)
