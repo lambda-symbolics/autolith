@@ -197,24 +197,12 @@ for =:detach=, send =:detach= with the channel identifier. If several such
 clients are attached, the result is a =:conflict= error.
 
 World mutations include =:open=, =:close=, =:pause=, =:resume=, =:park=,
-=:detach=, =:tell=, =:quiesce=, =:checkpoint= and =:stop=.
+=:detach=, =:quiesce= and =:stop=.
 
 Before sending =:stop=, read outstanding replies. If output is pending on
 the connection, you may receive =:busy=. Drain the pending output and retry
 with a new operation identifier. Check for =:status :stopped= in the result
 before EOF. EOF alone does not confirm shutdown.
-
-To schedule a checkpoint, send =:checkpoint= with =:operation-id=. You can
-include =:channel-id= to select an open channel. Otherwise the server uses
-the first open channel. If no such channel is open, the error is =:not-found=.
-You do not need a subscription. The =:message= in the reply confirms that
-the checkpoint was scheduled. Check the channel for the result of the save.
-
-Close any channels that use literal MCP environment variables or HTTP
-headers from an ACP client before scheduling a checkpoint. Otherwise the
-saved image could contain credentials. The server checks for these values
-before scheduling and again before saving. The first check can result in
-an immediate =:busy= error.
 
 ** Channel
 
