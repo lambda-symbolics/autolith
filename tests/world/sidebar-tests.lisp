@@ -557,6 +557,8 @@
 (-> test-world-sidebar-command-events () null)
 (defun test-world-sidebar-command-events ()
   "Test that opening a channel from the sidebar preserves the draft in the previous channel."
+  ;; Compile the Lisp highlighter before timing the channel switch.
+  (syntax--highlight-spans "(new)" :language *application-common-lisp-language*)
   (world-server-tests--call
    (lambda (server configuration root)
      (let* ((workspace  (world-tests--workspace root "sidebar-commands"))
