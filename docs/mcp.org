@@ -221,4 +221,3 @@ A load failure restores the previous registry.
 - An optional overflow marks that server failed and clears its tools
 
 Shared connections are closed after the last channel releases them.
-Checkpoint preparation waits for discovery and cleanup workers to finish.

@@ -268,7 +268,7 @@ autolith_uninstall()
   config_root=$(autolith_xdg_directory "${XDG_CONFIG_HOME:-}" "$home/.config")/$directory_name
   bin_directory=${AUTOLITH_BIN_DIR:-$home/.local/bin}
 
-  # Built images, managed runtimes, retained generation cores, worker images,
+  # Built images, managed runtimes, legacy generation cores, worker images,
   # Nix image and cache trees, release markers, and the packaged installation.
   for entry in active recovery generations lisp-images runtimes nix native \
                asdf-cache recovery-worktrees release-images images.built-for \
@@ -283,7 +283,7 @@ autolith_uninstall()
     targets+=("$install_root")
   fi
   # Crash capsules, launcher pointers, session sockets and leases, the
-  # selected-generation pointer, and provider caches. Credentials, settings,
+  # legacy generation pointer, and provider caches. Credentials, settings,
   # the mutation journal, and the mutation history stay.
   for entry in crashes crash-pointers recovery-session-pointers \
                restart-pointers world/endpoints conversation-leases \
