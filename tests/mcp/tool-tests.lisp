@@ -1256,15 +1256,15 @@
                                  application))
                               "cleanup failure leaves the replacement runtime live")
                              (test-assert
-                              (let ((ui (application-ui application))
+                              (let ((usage (application-client--usage application nil))
                                     (configuration
                                       (application-configuration application)))
                                 (and
-                                  (plusp (terminal-ui-context-used ui))
-                                  (terminal-ui-context-estimated-p ui)
-                                  (= (terminal-ui-context-window ui)
+                                  (plusp (getf usage :context-used))
+                                  (not (getf usage :context-measured-p))
+                                  (= (getf usage :context-limit)
                                      (config :context-window configuration))
-                                  (= (terminal-ui-context-compaction-limit ui)
+                                  (= (getf usage :compaction-limit)
                                      (configuration-compaction-token-limit
                                       configuration))))
                               "committed MCP reload refreshes the context meter")
