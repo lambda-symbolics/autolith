@@ -37,6 +37,17 @@
       (world-terminal-screen-close screen)))
   nil)
 
+(-> world-tests--delivery-record (configuration world-delivery) list)
+(defun world-tests--delivery-record (configuration delivery)
+  "Return the record that clients receive for DELIVERY. The participant names come from CONFIGURATION."
+  (let ((record (application-transcript--durable
+                 "scope" (list :message :seq 1 :time 1000 :role ':user :content (world-delivery-label delivery)
+                                        :operation-request (world-delivery-request delivery)))))
+    (first (getf (application-transcript--annotate (list :records (list record))
+                                                   :world   (world-load configuration)
+                                                   :channel (world-delivery-target delivery))
+                 :records))))
+
 (-> test-world-persistence () null)
 (defun test-world-persistence ()
   "Test participants and channels persist with derived residents and subscribers."
@@ -1429,27 +1440,24 @@
     (world-tests--persisted-conversation configuration "bsecnd2" 2000)
     (multiple-value-bind (human first-agent second-agent) (world-tests--agents configuration)
       (declare (ignore human second-agent))
-      (let* ((terminal    (make-instance 'recording-terminal :columns 80))
-             (application (make-instance 'application
-                                         :configuration configuration
-                                         :ui            (terminal-ui-create :terminal terminal)))
+      (let* ((application (make-instance 'application :configuration configuration))
              (result      (world-message-send configuration
                                               :sender   (participant-identifier first-agent)
                                               :channel  "bsecnd2"
                                               :text     "look at **this**"
                                               :notify-p nil))
-             (delivery    (first (world-inbox-deliveries configuration "bsecnd2")))
-             (entry       (conversation-record-entry
-                           application (list* :operation-request :time 1000 (world-delivery-request delivery))))
-             (text        (format nil "~{~A~}"
-                                  (loop for span in entry
-                                        when (and (consp span) (stringp (rest span)))
-                                          collect (rest span)))))
+             (delivery    (first (world-inbox-deliveries configuration "bsecnd2"))))
         (test-assert (getf result :id) "sending returns the delivery identifier")
-        (test-assert (and (search (participant-name first-agent) text)
-                          (search "[channel b-secnd2]" text)
-                          (search "look at" text))
-                     "a channel message shows its sender and channel, then its text")
+        (world-tests--call-with-mention-view
+         configuration "bsecnd2"
+         (lambda (view ui)
+           (terminal-channel-records-reset (channel-view-records view)
+                                           (list (world-tests--delivery-record configuration delivery)) nil)
+           (let ((text (first (channel-record-test--contents ui))))
+             (test-assert (and (search (participant-name first-agent) text)
+                               (search "[channel b-secnd2]" text)
+                               (search "look at" text))
+                          "a channel message shows its sender and channel, then its text"))))
         (test-assert (zerop (application-world-deliver application))
                      "without an input controller, deliveries stay in the inbox")
         (test-assert (= (length (world-inbox-deliveries configuration "bsecnd2")) 1)
@@ -1462,25 +1470,24 @@
                               :text     (format nil "@~A please look at the secret plan"
                                                 (participant-name first-agent))
                               :notify-p nil)
-          (let* ((copy  (first (world-inbox-deliveries configuration "bfirst1")))
-                 (entry (conversation-record-entry
-                         application (list* :operation-request :time 1001 (world-delivery-request copy))))
-                 (text  (format nil "~{~A~}" (mapcar #'termdown:item-text entry))))
-            (test-assert (and (eq (world-delivery-kind copy) ':mention)
-                              (search (format nil "@~A mentioned from #b-secnd2 by ~A"
-                                              (participant-name first-agent)
-                                              (participant-name second-agent))
-                                      text)
-                              (not (search "secret plan" text))
-                              (search "secret plan" (world-delivery-label copy)))
-                         "a copy from another channel shows as one line without its text, which the model still gets")
+          (let* ((copy   (first (world-inbox-deliveries configuration "bfirst1")))
+                 (record (world-tests--delivery-record configuration copy)))
             (world-participant-rename configuration (participant-identifier first-agent) "renamed-first")
             (world-participant-rename configuration (participant-identifier second-agent)
                                       (participant-name first-agent))
             (world-tests--call-with-mention-view
              configuration "bsecnd2"
              (lambda (view ui)
-               (terminal-ui-append-finalized ui ':mention entry)
+               (terminal-channel-records-reset (channel-view-records view) (list record) nil)
+               (let ((text (first (channel-record-test--contents ui))))
+                 (test-assert (and (eq (world-delivery-kind copy) ':mention)
+                                   (search (format nil "@~A mentioned from #b-secnd2 by ~A"
+                                                   (participant-name first-agent)
+                                                   (participant-name second-agent))
+                                           text)
+                                   (not (search "secret plan" text))
+                                   (search "secret plan" (world-delivery-label copy)))
+                              "a copy from another channel shows as one line without its text, which the model still gets"))
                (terminal-ui-process-event ui '(:click 3 1))
                (terminal-ui-process-event ui '(:release 3 1))
                (test-assert (equal (channel-view-exit view) '(:switch :session-id "bfirst1"))

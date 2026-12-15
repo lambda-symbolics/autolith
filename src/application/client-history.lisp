@@ -133,6 +133,18 @@ Tool namespaces have the display names of APPLICATION if given."
                                  (application--tool-search-namespaces item))))
              (values ':notice (application-transcript--text ':plain "" :name "tool-schemas" :names names)))))))))
 
+(-> application-transcript--delivery (list) list)
+(defun application-transcript--delivery (message)
+  "Return the delivery kind, the channels and the mentioned participants of channel MESSAGE as record data."
+  (append (when-let ((kind (getf message :kind)))
+            (list :delivery kind))
+          (when-let ((target (getf message :target)))
+            (list :channel-id target))
+          (when-let ((source (getf message :source)))
+            (list :source-channel-id source))
+          (when-let ((mentions (getf message :mentions)))
+            (list :mentioned (mapcar (lambda (identifier) (list :participant-id identifier)) mentions)))))
+
 (-> application-transcript--operation-request (list) (values keyword list))
 (defun application-transcript--operation-request (request)
   "Project the visible summary of REQUEST instead of its model-facing wrapper."
@@ -150,7 +162,9 @@ Tool namespaces have the display names of APPLICATION if given."
                           (when (stringp author)
                             (list :author author))
                           (when (stringp sender)
-                            (list :participant-id sender)))))
+                            (list :participant-id sender))
+                          (unless idle-p
+                            (application-transcript--delivery message)))))
         (let ((label (getf request :operation)))
           (values ':notice
                   (application-transcript--text
@@ -482,6 +496,17 @@ Tool namespaces have the display names of APPLICATION if given."
                (not (getf data :active-p)) (stringp text) (find #\@ text))
       text)))
 
+(-> application-transcript--mentioned (world list) list)
+(defun application-transcript--mentioned (world mentioned)
+  "Return MENTIONED with the label and the kind of all participants that WORLD contains."
+  (loop for mention in mentioned
+        for participant = (world-participant-find world (getf mention :participant-id))
+        collect (if participant
+                    (list* :label (format nil "@~A" (participant-name participant))
+                           :kind  (participant-kind participant)
+                           mention)
+                    mention)))
+
 (-> application-transcript--annotate (list &key (:world (option world)) (:channel string)) list)
 (defun application-transcript--annotate (packet &key world channel)
   "Add participant names and mentions from one world snapshot."
@@ -497,16 +522,18 @@ Tool namespaces have the display names of APPLICATION if given."
                   for data = (getf record :data)
                   for mentions = (and text (not (getf data :mentions))
                                       (application-transcript--mentions world text :resolve resolve))
+                  for mentioned = (application-transcript--mentioned world (getf data :mentioned))
                   for author = (when (and (not (getf data :author))
                                           (or (eq (getf record :kind) ':message)
                                               (and (eq (getf record :kind) ':notice) (equal (getf data :name) "yield"))))
                                  (if (eq (getf data :role) ':user) person agent))
-                  collect (if (or mentions author)
+                  collect (if (or mentions mentioned author)
                               (let ((annotated (copy-list record)))
                                 (setf changed t
                                       (getf annotated :data)
                                       (append (when author (list :author (participant-name author)))
-                                              (when mentions (list :mentions mentions)) data))
+                                              (when mentions (list :mentions mentions))
+                                              (when mentioned (list :mentioned mentioned)) data))
                                 annotated)
                               record)))
       (when changed

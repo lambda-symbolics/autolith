@@ -364,7 +364,7 @@
 
 (-> channel-record-test--operation-history () null)
 (defun channel-record-test--operation-history ()
-  "Test that reopened history shows public operation summaries and links idle notices to the sender."
+  "Test that reopened history shows public operation summaries and links idle notices and delivered notices to the sender."
   (with-test-configuration (configuration)
     (let ((conversation (conversation-create configuration))
           (terminal     (make-instance 'recording-terminal :columns 80 :rows 24 :styled-p t)))
@@ -375,16 +375,26 @@
        conversation "private delivery"
        :operation-request '(:operation "channel" :summary "done"
                             :message (:event :idle-subscription :sender "bfirst1" :sender-name "Lee")))
+      (conversation-append-user-message
+       conversation "private notice"
+       :operation-request '(:operation "channel" :summary "ready for review"
+                            :message (:kind :notice :sender "bfirst1" :sender-name "Lee"
+                                      :source "bfirst1" :target "bsecnd2")))
       (with-terminal-ui (ui (terminal-ui-create :terminal terminal))
         (terminal-ui-connect-transcript-actions ui)
         (let* ((renderer (terminal-channel-records-create ui))
                (records  (getf (application-client-history-load conversation) :records)))
-          (test-assert (and (= 2 (length records)) (not (search "private" (prin1-to-string records))))
+          (test-assert (and (= 3 (length records)) (not (search "private" (prin1-to-string records))))
                        "History omits private requests, delivery text and local operation logs.")
           (terminal-channel-records-reset renderer (rest records) nil)
           (test-assert (and (search "◇ @Lee" (first (channel-record-test--contents ui)))
                             (equal '(:open-mention "bfirst1") (terminal-ui-fullscreen--click-action ui 4 1)))
                        "The idle notice links to the sender by ID.")
+          (let ((entry (second (channel-record-test--contents ui))))
+            (test-assert (and (search "Lee to you, from #b-first1" entry)
+                              (search "ready for review" entry)
+                              (search "(open \"b-first1\")" entry))
+                         "A notice shows the sender, the text and a link to the channel of the sender."))
           (terminal-channel-records-prepend renderer (list (first records)))
           (let ((entry (first (channel-record-test--contents ui))))
             (test-assert (and (search "▸ inspect" entry) (search "public summary" entry))

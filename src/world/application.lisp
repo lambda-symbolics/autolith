@@ -569,9 +569,12 @@ With DELIVER-P NIL, commit the send and leave delivery and admission to the call
         (when (and served deliver-p)
           (application-world-deliver application))))))
 
-(-> application--channel-message-entry (transcript-presenter list (option timestamp)) (values list &optional list))
-(defun application--channel-message-entry (application request timestamp)
-  "Return the transcript entry for a message or runtime lifecycle notice."
+(-> application--channel-message-entry
+    (transcript-presenter list (option timestamp) &key (:mentions list)) (values list &optional list))
+(defun application--channel-message-entry (application request timestamp &key mentions)
+  "Return the transcript entry for a message or runtime lifecycle notice.
+
+MENTIONS are the Markdown bindings of the mentions in the text."
   (let* ((message        (getf request :message))
          (name           (sanitize-text (or (getf message :sender-name) "participant")
                                         :single-line-p t))
@@ -585,25 +588,23 @@ With DELIVER-P NIL, commit the send and leave delivery and admission to the call
                                    (list ':open-mention (getf message :sender)))
              (terminal-span ':dim (format nil " finished working~%"))))
       ((member kind '(:mention :subscription))
-       (let ((world (application--transcript-world application)))
-         (append
-          (list (terminal-span ':brand "● "))
-          (when (eq kind ':mention)
-            (loop for identifier in (getf message :mentions)
-                  for mentioned in (application--mentioned-names application (getf message :mentions))
-                  for first-p = t then nil
-                  for participant = (world-participant-find world identifier)
-                  unless first-p collect (terminal-span ':dim ", ")
-                  collect (termdown:make-widget
-                           (if (and participant (eq (participant-kind participant) ':human))
-                               ':user
-                               ':legend-accent)
-                           (format nil "@~A" mentioned)
-                           (list ':open-mention identifier))))
-          (list (terminal-span ':dim
-                               (format nil "~A from #~A by ~A~@[ ~A~]~%"
-                                       (if (eq kind ':mention) " mentioned" "subscribed message")
-                                       channel name timestamp-text))))))
+       (append
+        (list (terminal-span ':brand "● "))
+        (when (eq kind ':mention)
+          (loop for mentioned in (getf message :mentioned)
+                for first-p = t then nil
+                for identifier = (getf mentioned :participant-id)
+                unless first-p collect (terminal-span ':dim ", ")
+                collect (termdown:make-widget
+                         (if (eq (getf mentioned :kind) ':human) ':user ':legend-accent)
+                         (sanitize-text (or (getf mentioned :label)
+                                            (format nil "@~A" (conversation-identifier-display identifier)))
+                                        :single-line-p t)
+                         (list ':open-mention identifier))))
+        (list (terminal-span ':dim
+                             (format nil "~A from #~A by ~A~@[ ~A~]~%"
+                                     (if (eq kind ':mention) " mentioned" "subscribed message")
+                                     channel name timestamp-text)))))
       (t
        (application--render-message
         application (or (getf request :summary) "")
@@ -616,9 +617,10 @@ With DELIVER-P NIL, commit the send and leave delivery and admission to the call
                                                timestamp-text)
                                        (format nil " [channel ~A]~@[ ~A~]" channel timestamp-text)))
               (terminal-span ':plain (string #\Newline)))
-        :footer (when (eq kind ':notice)
-                  (application--channel-link-spans
-                   (or (getf message :source) (getf message :target)))))))))
+        :mentions mentions
+        :footer   (when (eq kind ':notice)
+                    (application--channel-link-spans
+                     (or (getf message :source) (getf message :target)))))))))
 
 (-> application--channel-link-spans ((option string)) list)
 (defun application--channel-link-spans (channel)
@@ -637,15 +639,3 @@ fullscreen each of its tokens is a widget that submits it when clicked."
                       (or (syntax--highlight-spans form :language *application-common-lisp-language*)
                           (list (terminal-span ':code form))))
               (list (terminal-span ':plain (format nil "~%")))))))
-
-(-> application--mentioned-names (application list) list)
-(defun application--mentioned-names (application identifiers)
-  "Return the names of the participants IDENTIFIERS, or their display identifiers when the world has no name for one."
-  (let ((world (handler-case (application-world application)
-                 (error ()
-                   nil))))
-    (loop for identifier in identifiers
-          for participant = (and world (world-participant-find world identifier))
-          collect (if participant
-                      (participant-name participant)
-                      (conversation-identifier-display identifier)))))

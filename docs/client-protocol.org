@@ -697,6 +697,27 @@ Names take precedence over IDs during lookup. The result depends on the
 participants at the time of the request or event. If the bindings would
 exceed the size limit, the page or event includes only the original records.
 
+A message that arrived through a channel has =:delivery= in =:data=. The
+sender is in =:author= and =:participant-id=. The channel that received the
+message is in =:channel-id=. The channel of the sender is in
+=:source-channel-id=. Check =:delivery=:
+
+- For =:post=, display the sender and the channel above the text.
+- For =:notice=, display the sender and the channel of the sender above the
+  text. Link the message to that channel.
+- For =:subscription=, display one line that contains the channel and the
+  sender. Leave out the text.
+- For =:mention=, display one line that contains the mentioned participants,
+  the channel and the sender. Leave out the text.
+
+The mentioned participants are in =:mentioned=. Each entry contains
+=:participant-id=. An entry also contains =:label= and =:kind= if the
+participant exists:
+
+#+begin_src lisp
+(:mentioned ((:label "@sam" :kind :human :participant-id "p17")))
+#+end_src
+
 Link complete labels in prose to the corresponding participant IDs. Skip
 code and links. Display labels without a binding as ordinary text.
 
