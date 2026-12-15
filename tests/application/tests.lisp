@@ -616,12 +616,10 @@ For each interaction, call SELECT with the offered choices and answer by label."
 (-> test-active-turn-interrupt-events () null)
 (defun test-active-turn-interrupt-events ()
   "Test that turn cancellation preserves FIFO steering."
-  (let* ((now         10)
-         (terminal    (make-instance 'recording-terminal :columns 80))
-         (ui          (terminal-ui-create
-                       :terminal       terminal
-                       :clock-function (lambda () now)))
-         (application (make-instance 'application :ui ui))
+  (let* ((configuration (test-configuration))
+         (application   (make-instance 'application :configuration configuration
+                                                    :conversation  (conversation-create configuration)
+                                                    :ui            nil))
          (controller
            (make-instance
             'application-input-controller
@@ -720,21 +718,28 @@ For each interaction, call SELECT with the offered choices and answer by label."
 (-> test-cancellation-before-work-handler () null)
 (defun test-cancellation-before-work-handler ()
   "Test that cancellation requested before the work handler is left pending."
-  (let* ((application (make-instance 'application :ui nil))
-         (controller  (make-instance 'application-input-controller
-                                     :application                   application
-                                     :initial-work-items            (make-deque :initial-contents (list (list ':probe)))
-                                     :pending-persistence-enabled-p nil
-                                     :main-thread                   (current-thread)))
-         (ready       (sb-thread:make-semaphore))
-         (release     (sb-thread:make-semaphore))
-         (delivered   (sb-thread:make-semaphore)))
+  (let* ((configuration (test-configuration))
+         (application   (make-instance 'application :configuration configuration
+                                                    :conversation  (conversation-create configuration)
+                                                    :ui            nil))
+         (controller    (make-instance 'application-input-controller
+                                       :application                   application
+                                       :initial-work-items            (make-deque :initial-contents (list (list ':probe)))
+                                       :pending-persistence-enabled-p nil
+                                       :main-thread                   (current-thread)))
+         (held-p        nil)
+         (ready         (sb-thread:make-semaphore))
+         (release       (sb-thread:make-semaphore))
+         (delivered     (sb-thread:make-semaphore)))
     (setf (application-input-controller application) controller
           (client-hub-change-function (application-client-hub application))
           (lambda (domains)
             (declare (ignore domains))
-            (when (and (eq (current-thread) (application-input-controller-main-thread controller))
+            ;; Hold the main thread once, at the first change after it took the work.
+            (when (and (not held-p)
+                       (eq (current-thread) (application-input-controller-main-thread controller))
                        (application-input-controller-active-p controller))
+              (setf held-p t)
               (sb-thread:signal-semaphore ready)
               (sb-thread:wait-on-semaphore release :timeout 10))))
     (let ((thread (make-thread
@@ -2652,10 +2657,12 @@ For each interaction, call SELECT with the offered choices and answer by label."
     (test-assert (terminal-owner-p "open") "the channel selector owns its terminal")
     (test-assert (not (terminal-owner-p "compact")) "nonmodal commands retain responsive input")
     (test-assert (terminal-owner-p "auth") "authentication owns terminal mode"))
-  (let* ((terminal    (make-instance 'waiting-recording-terminal :columns 60))
-         (ui          (terminal-ui-create :terminal terminal))
-         (application (make-instance 'application :ui ui))
-         (controller  nil))
+  (let* ((configuration (test-configuration))
+         (terminal      (make-instance 'waiting-recording-terminal :columns 60))
+         (ui            (terminal-ui-create :terminal terminal))
+         (application   (make-instance 'application :ui ui :configuration configuration
+                                       :conversation (conversation-create configuration)))
+         (controller    nil))
     (with-terminal-ui (active-ui ui)
       (setf controller
             (application-input-controller-create
