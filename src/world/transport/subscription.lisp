@@ -315,3 +315,28 @@ If supplied, AWAIT-FUNCTION processes dialogs until admission and settlement."
 (define-condition channel-subscription-unavailable (autolith-error)
   ()
   (:documentation "A channel subscription cannot admit or complete a request."))
+
+
+(-> channel-subscription-interaction-detail (channel-subscription list) string)
+(defun channel-subscription-interaction-detail (subscription descriptor)
+  "Read the complete plain detail at the exact revision in DESCRIPTOR."
+  (let ((id (getf descriptor :id))
+        (revision (getf descriptor :revision))
+        (offset 0))
+    (with-output-to-string (stream)
+      (loop
+        (let* ((window (channel-subscription-call subscription ':interaction-detail
+                                                  :interaction-id id :revision revision :offset offset))
+               (text (getf window :text))
+               (end (getf window :end))
+               (next (getf window :next)))
+          (unless (and (equal id (getf window :interaction-id)) (eql revision (getf window :revision))
+                       (eql offset (getf window :start)) (stringp text)
+                       (eql end (+ offset (length text)))
+                       (typep (getf window :length) '(integer 0))
+                       (<= end (getf window :length))
+                       (if next (and (eql next end) (> next offset)) (= end (getf window :length))))
+            (error 'channel-subscription-unavailable :message "The interaction detail window is invalid."))
+          (write-string text stream)
+          (unless next (return))
+          (setf offset next))))))

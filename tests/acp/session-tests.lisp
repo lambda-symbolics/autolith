@@ -369,20 +369,29 @@
                         (apply begin connection method arguments))))
           (lambda ()
             (unwind-protect
-                 (loop for revision in '(1 2)
-                       for approval = (list :id "approval" :kind ':approval :revision revision :title "Allow?"
-                                            :content '(:entry "request" :choices ((:id "once" :label "Allow once"))))
-                       do (channel-subscription-event session (list :event :topic ':interaction-opened :data approval))
-                          (test-assert (sb-thread:wait-on-semaphore entered :timeout 5)
+                 (loop for attempt in '(1 2)
+                       for interaction = (application-interaction-open
+                                          (acp-session-test--application session) :owner ':channel
+                                          :kind ':approval :title "Allow?"
+                                          :content (list :entry (make-string 8192 :initial-element #\x)
+                                                         :choices '((:id "once" :label "Allow once")))
+                                          :actions '((:id :choose :label "Choose"))
+                                          :answer-schema '((:action :choose :schema (:type :string :enum ("once")))))
+                       do (test-assert (sb-thread:wait-on-semaphore entered :timeout 5)
                                        "The editor receives the approval request.")
-                          (case revision
+                          (let* ((permission (rest (find ':permission (acp-session-test-wire-events client) :key #'first)))
+                                 (request (agentcomms:json-get (agentcomms:json-get permission "rawInput") "request")))
+                            (test-assert (and (stringp request) (search (make-string 8192 :initial-element #\x) request))
+                                         "The editor receives the full request through the native detail read."))
+                          (case attempt
                             (1
-                             (channel-subscription-event session '(:event :topic :interaction-settled :data (:id "approval"))))
+                             (application-interaction-close interaction))
                             (2
                              (agentcomms:channel-close
                               (agentcomms::acp-connection-channel (agentcomms:acp-client-connection client)))))
                           (test-assert (sb-thread:wait-on-semaphore finished :timeout 5)
                                        "The approval worker exits while the editor has not answered.")
+                          (application-interaction-close interaction)
                           (sb-thread:signal-semaphore release))
               (sb-thread:signal-semaphore release))
             (test-assert (null answers) "Withdrawal and editor close send no native answer.")))))))

@@ -572,6 +572,13 @@
                        (not (world-mux-route-close-reason route))
                        (equal connection-id (getf (world-mux-connection-hello connection) :connection-id))))))
       (return-from acp-session--approve nil))
+    (when (getf approval :detail-available-p)
+      (let ((text (handler-case (channel-subscription-interaction-detail session approval)
+                    (world-mux-request-error () nil)
+                    (channel-subscription-unavailable () nil)
+                    (world-mux-interrupted () nil))))
+        (unless text (return-from acp-session--approve nil))
+        (setf (gethash "rawInput" report) (agentcomms:json-object "request" text))))
     (multiple-value-bind (action choice)
         (acp-session--request-approval session :id id :offer offer :report report :choices choices)
       (when action

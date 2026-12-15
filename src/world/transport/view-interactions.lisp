@@ -3,11 +3,12 @@
 (defstruct (channel-view-interaction (:constructor channel-view-interaction--make))
   "The client state for one semantic interaction across revisions."
   descriptor hidden-input (top 0) anchor notice waiting-p picker revising-p onboarding
-  ui composer-p composer-active-p saved-input saved-lisp-input-p)
+  ui composer-p composer-active-p saved-input saved-lisp-input-p detail)
 
-(defstruct (channel-view-interactions (:constructor channel-view-interactions-create (ui answer-function)))
+(defstruct (channel-view-interactions
+            (:constructor channel-view-interactions-create (ui answer-function &key detail-function)))
   "The terminal dialogs for one channel view. ANSWER-FUNCTION takes ID, REVISION, ACTION and VALUE."
-  ui answer-function entries local-picker selection tour local-fact-manager
+  ui answer-function detail-function entries local-picker selection tour local-fact-manager
   owns-display-p saved-cursor-visible-p showing-picker-p saved-program-status)
 
 (-> channel-view-interactions-open-p (channel-view-interactions) boolean)
@@ -25,20 +26,152 @@
        (getf (find action (getf descriptor :answer-schema) :key (lambda (item) (getf item :action)))
              :schema)))
 
+(-> channel-view-interactions--detail-event (channel-view-interactions t) boolean)
+(defun channel-view-interactions--detail-event (controller event)
+  "Read prompt details outside the UI lock and handle local detail navigation."
+  (let ((ui (channel-view-interactions-ui controller))
+        (entry nil)
+        (descriptor nil))
+    (with-terminal-ui-locked (ui)
+      (setf entry (first (channel-view-interactions-entries controller)))
+      (unless (and entry (not (terminal-ui-boot-waiting-p ui)) (not (member event '(:stream-end :resize))))
+        (return-from channel-view-interactions--detail-event nil))
+      (setf descriptor (channel-view-interaction-descriptor entry))
+      (cond
+        ((channel-view-interaction-detail entry)
+         (case event
+           ((:escape :submit :interrupt :end-of-input)
+            (setf (channel-view-interaction-detail entry) nil (channel-view-interaction-top entry) 0))
+           (otherwise
+            (let* ((height (max 1 (- (terminal-rows (terminal-ui-terminal ui)) 2)))
+                   (delta (case event
+                           ((:up :scroll-up)
+                            -1)
+                           ((:down :scroll-down)
+                            1)
+                           (:page-up
+                            (- height))
+                           (:page-down
+                            height)
+                           (otherwise
+                            0))))
+              (setf (channel-view-interaction-top entry)
+                    (max 0 (+ (channel-view-interaction-top entry) delta))))))
+         (channel-view-interactions-paint controller)
+         (return-from channel-view-interactions--detail-event t))
+        ((not (and (getf descriptor :detail-available-p)
+                   (channel-view-interaction-picker entry)
+                   (not (channel-view-interaction-waiting-p entry))
+                   (equal event '(:insert "?"))))
+         (return-from channel-view-interactions--detail-event nil))))
+    (multiple-value-bind (text notice)
+        (handler-case
+            (if-let ((reader (channel-view-interactions-detail-function controller)))
+              (values (funcall reader descriptor) nil)
+              (values nil "Full details are unavailable."))
+          (world-mux-request-error () (values nil "The interaction changed. Open the current details."))
+          (channel-subscription-unavailable () (values nil "Full details are unavailable."))
+          (world-mux-interrupted () (values nil "The connection was interrupted.")))
+      (with-terminal-ui-locked (ui)
+        (when (and (eq entry (first (channel-view-interactions-entries controller)))
+                   (eql (getf descriptor :revision) (getf (channel-view-interaction-descriptor entry) :revision)))
+          (setf (channel-view-interaction-detail entry) text
+                (channel-view-interaction-top entry) 0
+                (channel-view-interaction-notice entry) notice)
+          (channel-view-interactions-paint controller))))
+    t))
+
+(-> channel-view-interaction--choice-spans (list) list)
+(defun channel-view-interaction--choice-spans (choice)
+  "Return the local styles for a semantic debugger CHOICE."
+  (let ((style (case (getf choice :role)
+                 ((:abort :cancel)
+                  ':failure)
+                 (:diagnose
+                  ':brand)
+                 (:diagnosis
+                  ':notice)
+                 (:recovery
+                  ':success)
+                 (otherwise
+                  ':code))))
+    (append (list (terminal-span style (sanitize-text (or (getf choice :name) (getf choice :label)) :single-line-p t)))
+            (when-let ((report (getf choice :report)))
+              (list (terminal-span ':dim (format nil "  ~A" (sanitize-text report :single-line-p t))))))))
+
+(-> channel-view-interaction--condition-spans (list) list)
+(defun channel-view-interaction--condition-spans (condition)
+  "Return the local condition report, typed details and source location."
+  (when condition
+    (append
+     (list (terminal-span ':failure "! restart debugger") (terminal-span ':dim "  ")
+           (terminal-span ':code (sanitize-text (getf condition :type) :single-line-p t))
+           (terminal-span ':plain (string #\Newline))
+           (terminal-span ':notice (format nil "  ~A" (sanitize-text (getf condition :report) :single-line-p t))))
+     (loop for field in (getf condition :fields)
+           append (list (terminal-span ':plain (string #\Newline))
+                        (terminal-span ':notice (format nil "~A: " (sanitize-text (getf field :name) :single-line-p t)))
+                        (terminal-span ':code (sanitize-text (getf field :value) :single-line-p t))))
+     (when-let ((location (getf condition :location)))
+       (list (terminal-span ':plain (string #\Newline)) (terminal-span ':notice "location: ")
+             (terminal-span ':code
+                            (sanitize-text
+                             (format nil "~A~A" (or (getf location :pathname) "input")
+                                     (cond
+                                       ((getf location :line)
+                                        (format nil ":~D~@[:~D~]" (getf location :line) (getf location :column)))
+                                       ((getf location :position)
+                                        (format nil " at stream position ~D" (getf location :position)))
+                                     (t
+                                      "")))
+                             :single-line-p t)))))))
+
+(-> channel-view-interaction--approval-spans (list) list)
+(defun channel-view-interaction--approval-spans (content)
+  "Return colored approval identity and argument previews from CONTENT."
+  (let* ((fields (getf content :fields))
+         (width (min 24 (loop for field in fields
+                             maximize (text-cell-width (sanitize-text (getf field :name) :single-line-p t)) into width
+                             finally (return (or width 0))))))
+    (append
+     (when (eq (getf content :kind) ':external-tool)
+       (list (terminal-span ':tool "◇ external tool permission") (terminal-span ':plain (string #\Newline))))
+     (if fields
+         (loop for field in fields
+               for label = (sanitize-text (getf field :name) :single-line-p t)
+               for separate-label-p = (> (text-cell-width label) width)
+               append (append
+                       (when separate-label-p
+                         (list (terminal-span ':dim (format nil "  ~A~%" label))))
+                       (loop for line in (uiop:split-string (getf field :value) :separator '(#\Newline))
+                             for first-p = t then nil
+                             append (list (terminal-span ':dim
+                                                         (concatenate 'string "  "
+                                                                      (termdown:fit-text
+                                                                       (if (and first-p (not separate-label-p)) label "") width)
+                                                                      "  "))
+                                          (terminal-span ':code (sanitize-text line :single-line-p t))
+                                          (terminal-span ':plain (string #\Newline))))))
+         (list (terminal-span ':plain (sanitize-text (or (getf content :entry) "")))))
+     (when (eq (getf content :kind) ':external-tool)
+       (list (terminal-span ':dim "  external execution is not confined by the local command sandbox"))))))
+
 (-> channel-view-interaction--picker (list) clinedi:selection-session)
 (defun channel-view-interaction--picker (descriptor)
   "Restore the selected choice and search query for a complete list or a page."
   (let* ((content (getf descriptor :content))
          (query   (getf content :query))
          (items   (loop for choice in (getf content :choices)
-                        for spans = (getf choice :description-spans)
+                        for spans = (if (eq (getf descriptor :kind) ':restart)
+                                        (channel-view-interaction--choice-spans choice)
+                                        (application-spans-decode (getf choice :description-spans)))
                         collect (let ((item (copy-list choice)))
                                   (setf (getf item :name) (getf choice :label)
                                         (getf item :value) (getf choice :id)
                                         (getf item :description) (application-client-choice-description choice))
                                   (when spans
                                     (setf (getf item :description-spans)
-                                          (application-spans-decode spans)))
+                                          spans))
                                   item)))
          (session (terminal-ui--picker-session
                    items :initial-value (getf content :default-id)
@@ -76,7 +209,7 @@
                   :test #'equal :key (lambda (item) (getf item :id)))
         (clinedi:selection-session-select-id picker id))
       (return-from channel-view-interaction--create
-        (channel-view-interaction--make :descriptor descriptor :picker picker))))
+        (channel-view-interaction--make :descriptor descriptor :picker picker :ui ui))))
   (channel-view-interaction--make
    :descriptor descriptor :ui ui
    :hidden-input (if (eq (getf descriptor :kind) ':form)
@@ -177,8 +310,11 @@
                                 :waiting-p (channel-view-interaction-waiting-p entry))))
   (let* ((content (getf (channel-view-interaction-descriptor entry) :content))
          (body    (getf content :body-spans))
-         (spans   (or (application-spans-decode body)
-                      (list (terminal-span ':plain (sanitize-text (or (getf content :body) ""))))))
+         (spans   (if (channel-view-interaction-detail entry)
+                      (list (terminal-span ':hint (format nil "Esc: back · ↑/↓: scroll · PgUp/PgDn: page~%"))
+                            (terminal-span ':plain (sanitize-text (channel-view-interaction-detail entry))))
+                      (or (application-spans-decode body)
+                          (list (terminal-span ':plain (sanitize-text (or (getf content :body) "")))))))
          (notice  (channel-view-interaction-notice entry))
          (ui      (channel-view-interaction-ui entry)))
     (if notice
@@ -196,8 +332,9 @@
           (setf (channel-view-interaction-top entry) top)
           (values (subseq rows top (min (+ top height) (length rows)))
                   (min (1- height) (max 0 (- cursor-row top))) column
-                  (and input-p (<= top cursor-row) (< cursor-row (+ top height))
-                       (not (channel-view-interaction-waiting-p entry)))))))))
+                       (and input-p (null (channel-view-interaction-detail entry))
+                            (<= top cursor-row) (< cursor-row (+ top height))
+                            (not (channel-view-interaction-waiting-p entry)))))))))
 
 (-> channel-view-interaction--show-picker (terminal-ui channel-view-interaction) null)
 (defun channel-view-interaction--show-picker (ui entry)
@@ -212,6 +349,15 @@
      :hint          (or (channel-view-interaction-notice entry)
                         (when-let ((spans (getf content :hint-spans)))
                           (application-spans-decode spans))
+                        (when (eq (getf content :kind) ':channel-deletion)
+                          (list (terminal-span ':legend-accent "Enter")
+                                (terminal-span ':legend-dim " confirm ")
+                                (terminal-span ':legend-accent "Escape")
+                                (terminal-span ':legend-dim " return · ")
+                                (terminal-span ':legend-accent "?")
+                                (terminal-span ':legend-dim " full details")))
+                        (when (getf descriptor :detail-available-p)
+                          (format nil "~@[~A · ~]?: full details" (getf content :hint)))
                         (getf content :hint)
                         (and (getf content :search-p
                                    (channel-view-interaction--action-schema descriptor ':search))
@@ -246,7 +392,7 @@
                            (channel-view-interactions-local-picker controller)
                            (channel-view-interactions-tour controller)))
          (manager      (unless entry (channel-view-interactions-local-fact-manager controller)))
-         (picker       (and entry (channel-view-interaction-picker entry)))
+         (picker       (and entry (not (channel-view-interaction-detail entry)) (channel-view-interaction-picker entry)))
          (restore      (channel-view-interactions-showing-picker-p controller))
          (previous     (channel-view-interactions-saved-program-status controller))
          (blocked-kind (and picker (not (terminal-ui-boot-waiting-p ui))
@@ -291,11 +437,15 @@
                  (terminal-ui-live-output-suspended-p ui) nil
                  restore t)
            (terminal-ui-fullscreen-invalidate ui))
-         (when (and entry (eq (getf (channel-view-interaction-descriptor entry) :kind) ':restart))
-           (when-let ((notice (getf (getf (channel-view-interaction-descriptor entry) :content) :description-spans)))
-             (terminal-ui-append-finalized
-              ui (format nil "debugger-condition/~A" (getf (channel-view-interaction-descriptor entry) :id))
-              (application-spans-decode notice))))
+        (when (and entry (eq (getf (channel-view-interaction-descriptor entry) :kind) ':restart))
+          (when-let ((notice (channel-view-interaction--condition-spans
+                             (getf (getf (channel-view-interaction-descriptor entry) :content) :condition))))
+            (terminal-ui-append-finalized
+             ui (format nil "debugger-condition/~A" (getf (channel-view-interaction-descriptor entry) :id)) notice)))
+        (when (and entry (eq (getf (channel-view-interaction-descriptor entry) :kind) ':approval))
+          (terminal-ui-append-finalized
+           ui (format nil "approval-request/~A" (getf (channel-view-interaction-descriptor entry) :id))
+           (channel-view-interaction--approval-spans (getf (channel-view-interaction-descriptor entry) :content))))
          (when (and entry (channel-view-interaction-composer-p entry))
            (channel-view-interaction--show-composer ui entry))
          (when picker
@@ -464,6 +614,8 @@
       (fact-manager-dispatch manager event)
       (with-terminal-ui-locked (ui) (channel-view-interactions-paint controller))
       (return-from channel-view-interactions-dispatch t)))
+  (when (channel-view-interactions--detail-event controller event)
+    (return-from channel-view-interactions-dispatch t))
   (let* ((ui       (channel-view-interactions-ui controller))
          (terminal (terminal-ui-terminal ui))
          (entry    nil)

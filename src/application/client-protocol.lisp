@@ -4,6 +4,7 @@
   '((:state () () nil (:lane :query :input-required-p nil))
     (:settings () () nil (:lane :query :input-required-p nil))
     (:models () () nil (:lane :query :input-required-p nil))
+    (:interaction-detail (:interaction-id :revision) (:offset :limit) nil (:lane :query :input-required-p nil))
     (:facts () (:scope :query :offset :limit) nil (:lane :query :input-required-p nil))
     (:fact-get (:fact-id) () nil (:lane :query :input-required-p nil))
     (:fact-save () (:fact-id :revision :scope :title :tags :content) t)
@@ -103,7 +104,7 @@
                                (second declaration) (third declaration))))
     (loop for (name value) on fields by #'cddr
           for type = (case name
-                       ((:operation :job-id :uri :name :operation-id :subscription-id :resource-id :fact-id)
+                       ((:operation :job-id :uri :name :operation-id :subscription-id :resource-id :fact-id :interaction-id)
                         'non-empty-string)
                        (:title
                         '(option string))
@@ -116,7 +117,7 @@
                        (:content
                         (if (eq method ':fact-save) '(option string) 'string))
                        (:revision
-                        '(option string))
+                        (if (eq method ':interaction-detail) '(integer 1) '(option string)))
                        (:mime
                         '(option non-empty-string))
                        ((:cursor :limit :offset :start-line :line-count :byte-offset :byte-count)
@@ -314,6 +315,8 @@
            (application-client-auth-status application (getf arguments :auth-id) :cancel-p (eq method ':auth-cancel)))
           (:models
            (application-client-models application))
+          (:interaction-detail
+           (apply #'application-client-interaction-detail application arguments))
           (:set-setting
            (apply #'application-client-set-setting application arguments))
           (:facts

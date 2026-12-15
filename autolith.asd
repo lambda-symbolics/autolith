@@ -370,6 +370,7 @@
                                           (:file "application/operation")
                                           (:file "application/client-history")
                                           (:file "application/transcript-sources")
+                                          (:file "application/interaction-data")
                                           (:file "application/mission-schedules")
                                           (:file "application/mission-schedule-tools")
                                           (:file "application/help")

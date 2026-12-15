@@ -8,11 +8,12 @@
   (application-interaction-available-p application ':approval :owner ':channel))
 
 (-> application-select-approval
-    (application &key (:kind keyword) (:title string) (:items list) (:entry string) (:hint (or string list)))
+    (application &key (:kind keyword) (:title string) (:items list) (:entry string) (:hint (option string))
+     (:tool-name (option string)) (:description (option string)) (:fields list))
     (or null string keyword))
-(defun application-select-approval (application &key kind title items entry hint)
+(defun application-select-approval (application &key kind title items entry hint tool-name description fields)
   "Ask admitted clients to choose from ITEMS for the approval described by KIND,
-TITLE and ENTRY in APPLICATION. HINT contains plain text or terminal spans.
+TITLE and ENTRY in APPLICATION. FIELDS contain named plain values.
 Return the chosen value, or NIL if no choice is made."
   (if (and *application-local-user-evaluation-p* (not *application-command-interactive-p*))
       (error 'configuration-error :message "This operation requires interactive approval."))
@@ -31,8 +32,8 @@ Return the chosen value, or NIL if no choice is made."
                      (application-interaction-open
                       application :owner owner :kind ':approval :title title
                       :content       (list :kind kind :entry entry :choices choices
-                                           :hint       (when (stringp hint) hint)
-                                           :hint-spans (when (consp hint) (application-spans-encode hint)))
+                                           :hint hint
+                                           :tool-name tool-name :description description :fields fields)
                       :actions       '((:id :choose :label "Choose") (:id :cancel :label "Dismiss"))
                       :answer-schema (list (list :action ':choose :schema (list :type ':string :enum ids))
                                            '(:action :cancel :schema (:type :null))))))

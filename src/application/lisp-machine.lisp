@@ -293,63 +293,38 @@ journaling or provider conversation projection."
             "unknown local evaluation failure")))))))
 
 (-> application-lisp--debugger-choice
-    (string string &key (:group string) (:spans list) (:action (option keyword)) (:argument-schema list)) list)
-(defun application-lisp--debugger-choice (id label &key group spans action argument-schema)
-  "Return a portable debugger row with opaque ID and styled SPANS."
-  (append (list :id id :label label :group group
-                :description-spans (application-spans-encode spans))
+    (string string &key (:group string) (:name (option string)) (:report (option string))
+     (:action (option keyword)) (:argument-schema list) (:role keyword)) list)
+(defun application-lisp--debugger-choice (id label &key group name report action argument-schema (role ':restart))
+  "Return a semantic debugger choice with an opaque ID and optional argument schema."
+  (append (list :id id :label label :group group :name name :report report :role role)
           (when action (list :action action))
           (when argument-schema (list :argument-schema argument-schema))))
 
 (-> application-lisp--restart-items (list) list)
 (defun application-lisp--restart-items (restarts)
-  "Return numeric, styled choices for the ordered live RESTARTS."
+  "Return numeric choices for the ordered live RESTARTS."
   (loop for restart in restarts
         for index from 0
         for name = (restart-name restart)
         collect (application-lisp--debugger-choice
                  (make-identifier) (format nil "~D" index)
-                 :group           "live restarts"
-                 :spans           (list (terminal-span (if (eq name 'abort-user-operation) ':failure ':code)
-                                                       (format nil "~(~A~)" name))
-                                        (terminal-span ':dim (format nil "  ~A" (application-lisp--restart-report restart))))
+                 :group "live restarts" :name (format nil "~(~A~)" name)
+                 :report (application-lisp--restart-report restart)
+                 :role (if (eq name 'abort-user-operation) ':abort ':restart)
                  :argument-schema (when (member name *application-lisp-value-restart-names*)
                                     '(:type :string)))))
 
-(-> application-lisp--debugger-condition-entry (condition) list)
-(defun application-lisp--debugger-condition-entry (condition)
-  "Return the condition report, typed details and source location as terminal spans."
+(-> application-lisp--debugger-condition-data (condition) list)
+(defun application-lisp--debugger-condition-data (condition)
+  "Return the plain condition report, typed fields and source location."
   (let* ((snapshot *application-debugger-snapshot*)
-         (metadata (or (getf snapshot :condition-metadata) (condition-metadata condition)))
-         (location (getf metadata :location)))
-    (flet ((display-text (text)
-             "Sanitize one debugger field for terminal presentation."
-             (sanitize-text text :single-line-p t)))
-      (append
-       (list (terminal-span ':failure "! restart debugger")
-             (terminal-span ':dim "  ")
-             (terminal-span ':code (display-text (or (getf snapshot :condition-type)
-                                                     (string-downcase (string (type-of condition))))))
-             (terminal-span ':plain (string #\Newline))
-             (terminal-span ':notice (format nil "  ~A" (display-text (or (getf snapshot :condition-report)
-                                                                         (princ-to-string condition))))))
-       (loop for field in (getf metadata :fields)
-             append (list (terminal-span ':plain (string #\Newline))
-                          (terminal-span ':notice (format nil "~A: " (display-text (getf field :label))))
-                          (terminal-span ':code (display-text (getf field :value)))))
-       (when location
-         (list (terminal-span ':plain (string #\Newline))
-               (terminal-span ':notice "location: ")
-               (terminal-span ':code
-                              (display-text
-                               (format nil "~A~A" (or (getf location :pathname) "input")
-                                       (cond
-                                         ((getf location :line)
-                                          (format nil ":~D~@[:~D~]" (getf location :line) (getf location :column)))
-                                         ((getf location :position)
-                                          (format nil " at stream position ~D" (getf location :position)))
-                                         (t
-                                          "")))))))))))
+         (metadata (or (getf snapshot :condition-metadata) (condition-metadata condition))))
+    (list :type (or (getf snapshot :condition-type) (string-downcase (string (type-of condition))))
+          :report (or (getf snapshot :condition-report) (princ-to-string condition))
+          :fields (loop for field in (getf metadata :fields)
+                        collect (list :name (getf field :label) :value (getf field :value)))
+          :location (copy-list (getf metadata :location)))))
 
 (-> application-lisp--read-restart-value (application-interaction) (option string))
 (defun application-lisp--read-restart-value (interaction)
@@ -384,7 +359,7 @@ Return the selected restart or recovery and any Lisp argument source, or two NIL
     (return-from application-lisp--select-restart (values nil nil)))
   (let* ((live-items      (application-lisp--restart-items restarts))
          (default-id      (getf (nth (application-lisp--preferred-restart-index restarts) live-items) :id))
-         (condition-entry (application-spans-encode (application-lisp--debugger-condition-entry condition)))
+         (condition-data  (application-lisp--debugger-condition-data condition))
          (recovery-ids    (loop repeat (length *application-debugger-recovery-names*) collect (make-identifier)))
          (diagnose-id     (make-identifier))
          (cancel-id       (make-identifier))
@@ -404,26 +379,23 @@ Return the selected restart or recovery and any Lisp argument source, or two NIL
                               (if running-p
                                   (application-lisp--debugger-choice
                                    cancel-id "cancel-diagnosis" :group "Autolith diagnosis" :action ':cancel-diagnosis
-                                   :spans (list (terminal-span ':failure "cancel diagnosis")))
+                                   :name "cancel diagnosis" :role ':cancel)
                                   (application-lisp--debugger-choice
                                    info-id "diagnosis" :group "Autolith diagnosis" :action ':back
-                                   :spans (list (terminal-span ':notice "diagnosis")
-                                                (terminal-span ':dim
-                                                               (format nil "  ~A" (or (getf snapshot :failure)
-                                                                                      (getf snapshot :explanation)
-                                                                                      "Diagnosis completed without an explanation."))))))
+                                   :name "diagnosis" :role ':diagnosis
+                                   :report (or (getf snapshot :failure) (getf snapshot :explanation)
+                                               "Diagnosis completed without an explanation.")))
                               (application-lisp--debugger-choice
                                diagnose-id "ask-autolith" :group "Autolith diagnosis" :action ':diagnose
-                               :spans (list (terminal-span ':brand "Ask Autolith why this failed")))))
+                               :name "Ask Autolith why this failed" :role ':diagnose)))
                          (when diagnosing-p
                            (loop for proposal in (reverse (getf snapshot :proposals))
                                  for id in recovery-ids
                                  for name in *application-debugger-recovery-names*
                                  collect (application-lisp--debugger-choice
                                           id name :group "Autolith recoveries"
-                                          :spans         (list (terminal-span ':success name)
-                                                               (terminal-span ':dim (format nil "  ~A" (recovery-report proposal))))))))))
-                 (values (list :choices items :default-id default-id :description-spans condition-entry :search-p nil)
+                                          :name name :role ':recovery :report (recovery-report proposal)))))))
+                 (values (list :choices items :default-id default-id :condition condition-data :search-p nil)
                          (append '((:id :choose :label "Choose") (:id :cancel :label "Dismiss"))
                                  (if diagnosing-p
                                      '((:id :cancel-diagnosis :label "Cancel diagnosis") (:id :back :label "Back"))

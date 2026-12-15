@@ -276,7 +276,8 @@ The caller must hold the presentation lock of UI."
                    (world-mux-reject ':unavailable "The channel is not ready to accept the answer."))
                  (channel-view--physical-call view ':answer-interaction
                                               :connection-id *channel-view-answer-connection-id*
-                                              :fields        (list :interaction-id id :revision revision :action action :value value))))
+                                               :fields        (list :interaction-id id :revision revision :action action :value value)))
+           :detail-function (lambda (descriptor) (channel-subscription-interaction-detail view descriptor)))
           (terminal-ui-action-function ui) (lambda (action) (channel-view--transcript-action view action))
           (fullscreen-terminal-ui-history-function ui)
           (lambda (navigation) (channel-view--navigate-history view navigation)))

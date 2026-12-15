@@ -93,7 +93,7 @@ protected connection."
          application topic (if status
                                (list :id (getf descriptor :id) :revision (getf descriptor :revision)
                                      :status status)
-                               descriptor)
+                                (application-interaction-public-descriptor descriptor))
          :operation-id     (application-interaction-operation-id interaction)
          :audience         audience
          :interaction-kind (getf descriptor :kind)
@@ -330,7 +330,8 @@ The hub lock must be held."
                             (application-interaction-revises-p (application-interaction-descriptor interaction) action))
                         (application-interaction--route-matches-p interaction route principal))
                   collect interaction)))
-    (mapcar #'application-interaction-descriptor
+    (mapcar (lambda (interaction)
+              (application-interaction-public-descriptor (application-interaction-descriptor interaction)))
             (stable-sort interactions
                          (lambda (left right)
                            (and (null (application-interaction-action left))

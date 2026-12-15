@@ -1925,6 +1925,8 @@ user messages."
                                    (sanitize-text command :single-line-p t)
                                    56))
                    :entry (format nil "Run ~A in ~A" command (namestring directory))
+                   :fields (list (list :name "command" :value command)
+                                 (list :name "directory" :value (namestring directory)))
                    :items (application--command-authorization-items
                            command directory
                            :sandbox-available-p sandbox-available-p))))))
@@ -2029,46 +2031,6 @@ External tools cannot receive a local command sandbox grant. ASK owns the UI."
   "Return ARGUMENTS as structurally pretty JSON."
   (json-encode-pretty arguments :indentation 2))
 
-(-> application--tool-authorization-request-entry (tool json-object) list)
-(defun application--tool-authorization-request-entry (tool arguments)
-  "Return colored identity and complete arguments aligned by terminal cells."
-  (let* ((fields
-           (loop for (label value) in
-                 (append
-                  (tool-authorization-identity-fields tool)
-                  (loop for key in (sort (loop for key being the hash-keys of arguments
-                                              collect key)
-                                        #'string<)
-                        collect (list key (application--pretty-tool-arguments
-                                           (json-get arguments key)))))
-                 collect (list (sanitize-text label :single-line-p t) value)))
-         (width (min 24 (loop for (label nil) in fields
-                             maximize (text-cell-width label)))))
-    (append
-     (list (terminal-span ':tool "◇ external tool permission")
-           (terminal-span ':plain (string #\Newline)))
-     (loop for (label value) in fields
-           for separate-label-p = (> (text-cell-width label) width)
-           append
-           (append
-            (when separate-label-p
-              (list (terminal-span ':dim (format nil "  ~A~%" label))))
-            (loop for line in (uiop:split-string value :separator '(#\Newline))
-                  for first-p = t then nil
-                  append
-                  (list (terminal-span
-                         ':dim
-                         (concatenate 'string "  "
-                                      (termdown:fit-text
-                                       (if (and first-p (not separate-label-p)) label "")
-                                       width)
-                                      "  "))
-                        (terminal-span ':code (sanitize-text line :single-line-p t))
-                        (terminal-span ':plain (string #\Newline))))))
-     (when (zerop (hash-table-count arguments))
-       (list (terminal-span ':dim (format nil "  no arguments~%"))))
-     (list (terminal-span ':dim "  external execution is not confined by the local command sandbox")))))
-
 (-> application--ask-tool-permission
     (application tool json-object)
     keyword)
@@ -2083,14 +2045,18 @@ External tools cannot receive a local command sandbox grant. ASK owns the UI."
            (application-input-controller-call-with-exclusive-input
             controller
             (lambda ()
-              (application-present
-               application
-               (application--tool-authorization-request-entry tool arguments))
               (application-select-approval
                application
                :kind  ':external-tool
                :title (application--tool-authorization-title tool)
                :entry (application--tool-authorization-request tool arguments)
+               :tool-name (format nil "~{~A~^.~}" (mapcar #'second (tool-authorization-identity-fields tool)))
+               :description (tool-description tool)
+               :fields (append (loop for (name value) in (tool-authorization-identity-fields tool)
+                                     collect (list :name name :value value))
+                               (loop for key being the hash-keys of arguments
+                                     using (hash-value value)
+                                     collect (list :name key :value (application--pretty-tool-arguments value))))
                :items (application--command-authorization-items
                        key directory :external-tool-p t))))))
     (application--apply-command-authorization-choice

@@ -197,6 +197,11 @@ Test that channel deletion is owned by the submitting route if an owner is prese
               "Ask for an approval of KIND."
               (application-select-approval application :kind kind :title "Approve"
                                            :entry (make-string 8192 :initial-element #\x)
+                                           :fields (loop for index below 20
+                                                         collect (list :name (format nil "argument ~D" index)
+                                                                       :value (if (zerop index)
+                                                                                  (make-string 8192 :initial-element #\x)
+                                                                                  (format nil "value ~D" index))))
                                            :items '((:name "Allow" :value :allow)))))
        (test-assert
         (equal '(:allow)
@@ -205,9 +210,29 @@ Test that channel deletion is owned by the submitting route if an owner is prese
                 (lambda ()
                   (let* ((descriptor (funcall event ':interaction-opened))
                          (hub        (application-client-hub application)))
-                    (test-assert (string= (make-string 8192 :initial-element #\x)
-                                          (getf (getf descriptor :content) :entry))
-                                 "Approvers receive the complete request beyond 4096 characters.")
+                    (test-assert (and (< (length (getf (getf descriptor :content) :entry)) 8192)
+                                      (getf descriptor :detail-available-p)
+                                      (= 20 (getf (getf descriptor :content) :field-count))
+                                      (< (length (getf (getf descriptor :content) :fields)) 20)
+                                      (< (length (getf (first (getf (getf descriptor :content) :fields)) :value)) 8192))
+                                 "Approvers receive a preview with access to the full request.")
+                    (let ((subscription (make-instance 'channel-subscription :identifier "test" :connection nil :topics nil)))
+                      (test-call-with-function-replacements
+                       (list (list 'channel-subscription-call
+                                   (lambda (target method &rest fields)
+                                     (declare (ignore target))
+                                     (world-frame-decode
+                                      (world-frame-encode
+                                      (application-client-dispatch application method fields))))))
+                       (lambda ()
+                        (let ((text (channel-subscription-interaction-detail subscription descriptor)))
+                          (test-assert (and (search (make-string 8192 :initial-element #\x) text)
+                                            (search "argument 19: value 19" text))
+                                       "The exact-revision reader retrieves the complete request and omitted fields.")))))
+                    (test-assert (= 64 (length (getf (application-client-dispatch
+                                                     application ':interaction-detail
+                                                     (list :interaction-id (getf descriptor :id) :revision 1 :limit 64)) :text)))
+                                 "A detail read obeys the requested text window.")
                     (with-lock-held ((client-hub-lock hub))
                       (test-assert (equal (list descriptor) (application-interactions-snapshot-locked
                                                              application "approver" :route (interaction-tests--route "approver")))
@@ -218,6 +243,11 @@ Test that channel deletion is owned by the submitting route if an owner is prese
                     (funcall admit '("approver"))
                     (test-assert (eq ':conflict (interaction-tests--answer application descriptor ':choose :value "allow"))
                                  "a departed approver cannot settle the revision")
+                    (test-assert (handler-case
+                                     (progn (application-client-interaction-detail
+                                             application :interaction-id (getf descriptor :id) :revision 1) nil)
+                                   (world-mux-request-error () t))
+                                 "A departed approver cannot read the full request.")
                     (let ((route (with-lock-held ((client-hub-lock hub)) (first (client-hub-routes hub)))))
                       (test-assert (eq ':accepted (interaction-tests--answer application descriptor ':choose
                                                                             :principal "approver" :route route :value "allow"))
@@ -253,6 +283,13 @@ Test that channel deletion is owned by the submitting route if an owner is prese
                            (interaction-tests--answer application descriptor ':choose
                                                       :route second-route :value "allow"))
                        "Only approvals without a submitting owner are accepted from the second route.")
+                      (when owner
+                        (let ((*application-client-route* second-route))
+                          (test-assert (handler-case
+                                           (progn (application-client-interaction-detail
+                                                   application :interaction-id (getf descriptor :id) :revision 1) nil)
+                                         (world-mux-request-error () t))
+                                       "A sibling route cannot read an owned deletion request.")))
                       (if owner
                           (test-assert
                            (eq ':accepted
@@ -287,7 +324,7 @@ Test that channel deletion is owned by the submitting route if an owner is prese
                     (test-assert (equal (getf choice :id) (getf (getf opened :content) :default-id))
                                  "Prefer the live restart that expects arguments.")
                     (test-assert (search "Restart argument probe"
-                                         (application-spans-text (getf (getf opened :content) :description-spans)))
+                                         (getf (getf (getf opened :content) :condition) :report))
                                  "Include the condition in the owned debugger descriptor.")
                     (test-assert (eq ':accepted (interaction-tests--answer application opened ':choose
                                                                           :value (getf choice :id)))
@@ -297,6 +334,11 @@ Test that channel deletion is owned by the submitting route if an owner is prese
                       (test-assert (and (equal (getf arguments :id) (getf opened :id))
                                         (= 2 (getf arguments :revision)))
                                    "the argument form is the next revision of the restart dialog")
+                      (test-assert (handler-case
+                                       (progn (application-client-interaction-detail
+                                               application :interaction-id (getf opened :id) :revision 1) nil)
+                                     (world-mux-request-error () t))
+                                   "The full detail read rejects the previous restart revision.")
                       (test-assert (eq ':accepted (if cancel-p
                                                       (interaction-tests--answer application arguments ':cancel)
                                                       (interaction-tests--answer application arguments ':submit
@@ -371,7 +413,7 @@ Test that channel deletion is owned by the submitting route if an owner is prese
                (funcall event ':interaction-settled)
                (let* ((ordinary (funcall event ':interaction-updated))
                       (abort    (find-if (lambda (item)
-                                           (search "abort-user-operation" (application-client-choice-description item)))
+                                           (eq (getf item :role) ':abort))
                                          (getf (getf ordinary :content) :choices))))
                  (interaction-tests--answer application ordinary ':choose :value (getf abort :id)))
                (funcall event ':interaction-settled))))
