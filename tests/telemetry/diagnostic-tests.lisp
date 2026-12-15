@@ -230,8 +230,8 @@
            (list (list 'defingerprinter:load-library
                        (lambda (path) (declare (ignore path)) (incf loads)))
                  (list 'defingerprinter:make-redactor
-                       (lambda (&key model-directory)
-                         (declare (ignore model-directory))
+                       (lambda (&key model-directory runtime-library)
+                         (declare (ignore model-directory runtime-library))
                          (incf creates)
                          context))
                  (list 'defingerprinter:redact
@@ -255,7 +255,7 @@
                          (incf closes))))
            (lambda ()
              (let ((result (telemetry--worker-redact
-                            (list ':redact input "en" nil (namestring library)))))
+                            (list ':redact input "en" nil nil (namestring library)))))
                (if (eq case ':success)
                    (test-assert (and (equal result input) (> (length pieces) 1))
                                 "Chunk concatenation preserves the complete narrative in order.")

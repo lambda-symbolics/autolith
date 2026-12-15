@@ -260,5 +260,5 @@
   :version "git-5c9ce50452db35aedccd21eb7144be66bcd9b5f8"))
 ("defingerprinter" .
  (:class qlot/source/git:source-git
-  :initargs (:remote-url "https://github.com/chakanysystems/defingerprinter.git" :ref "2f418fc83ed1923a2607984632f3e0b6689e8c7f")
-  :version "git-2f418fc83ed1923a2607984632f3e0b6689e8c7f"))
+  :initargs (:remote-url "https://github.com/chakanysystems/defingerprinter.git" :ref "20ff2c26a89ce18fad0dc8bb4fdfd97f3d98327d")
+  :version "git-20ff2c26a89ce18fad0dc8bb4fdfd97f3d98327d"))

@@ -3,19 +3,20 @@
 ;;;; -- Local Model Redaction --
 
 (-> redact (string &key (:language string)
-                       (:model-directory (or null string pathname)))
+                       (:model-directory (or null string pathname))
+                       (:runtime-library (or null string pathname)))
     (values (option string) keyword))
-(defun redact (text &key (language "en") model-directory)
+(defun redact (text &key (language "en") model-directory runtime-library)
   "Redact TEXT with the local censorship model. Return the complete string and :OK,
 or NIL and a failure status. No partial text is returned. LANGUAGE defaults to en.
-Omit MODEL-DIRECTORY for the immutable packaged model. An explicit path must
-be absolute. Each call closes its native context.
+Use immutable packaged model paths unless MODEL-DIRECTORY and RUNTIME-LIBRARY
+are both supplied as absolute paths. Each call closes its native context.
 This function runs locally, independently of telemetry consent, and sends no data."
   (handler-case
       (progn
         (when-let ((library (uiop:getenv "AUTOLITH_DEFINGERPRINTER_LIBRARY"))) (defingerprinter:load-library library))
         (let ((redactor (defingerprinter:make-redactor
-                         :model-directory model-directory)))
+                         :model-directory model-directory :runtime-library runtime-library)))
           (unwind-protect
                (redaction--text redactor text language)
             (defingerprinter:close-redactor redactor))))
