@@ -82,9 +82,7 @@ are recorded only when a terminal shows the person's inbox."
         (queued        0))
     (when (and channel
                (or (not (application-world-inbox-p application))
-                   (application-clients-interactive-p application)
-                   (and (slot-boundp application 'ui) (application-ui application)
-                        (terminal-interactive-p (terminal-ui-terminal (application-ui application))))))
+                   (application-clients-interactive-p application)))
       (loop
         (world-message-resume configuration :local-channel channel)
         (multiple-value-bind (pending settled) (application-world--unsettled application channel)

@@ -96,15 +96,6 @@ Durable catalogues and channel writer leases are shared across selections."
         (task-orchestrator-session-live-count orchestrator))
       0))
 
-(-> application-terminal-attached-p (application) boolean)
-(defun application-terminal-attached-p (application)
-  "Return true if a terminal or a structured client is attached to APPLICATION."
-  (or (application-clients-attached-p application)
-      (let ((terminal (and (slot-boundp application 'ui)
-                           (application-ui application)
-                           (terminal-ui-terminal (application-ui application)))))
-        (and terminal (terminal-interactive-p terminal) t))))
-
 (-> world-terminal-working-state-p (keyword) boolean)
 (defun world-terminal-working-state-p (state)
   "Return whether STATE shows a working orb in the sidebar."
@@ -209,7 +200,7 @@ Durable catalogues and channel writer leases are shared across selections."
             (if-let ((person (application-world-human-identifier application)))
                 (gethash person (conversation-channel-mention-counts conversation) 0)
                 0)
-            :terminal-attached-p  (application-terminal-attached-p application)
+            :terminal-attached-p  (application-clients-attached-p application)
             :terminal-client-pids (world-terminal--client-pids application)
             :created-at           (channel-endpoint-created-at session) activity)))
 
