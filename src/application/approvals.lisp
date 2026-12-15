@@ -16,7 +16,10 @@ TITLE and ENTRY in APPLICATION. HINT contains plain text or terminal spans.
 Return the chosen value, or NIL if no choice is made."
   (if (and *application-local-user-evaluation-p* (not *application-command-interactive-p*))
       (error 'configuration-error :message "This operation requires interactive approval."))
-  (let* ((values  (mapcar (lambda (item) (or (getf item :value) (getf item :name))) items))
+  (let* ((owner   (if (eq kind ':channel-deletion)
+                      (or *application-interaction-owner* ':channel)
+                      ':channel))
+         (values  (mapcar (lambda (item) (or (getf item :value) (getf item :name))) items))
          (ids     (mapcar #'string-downcase values))
          (choices (mapcar (lambda (id item)
                             (list :id id :label (getf item :name)
@@ -26,7 +29,7 @@ Return the chosen value, or NIL if no choice is made."
              "Wait for an answer to the approval and return the native choice."
              (let ((interaction
                      (application-interaction-open
-                      application :owner ':channel :kind ':approval :title title
+                      application :owner owner :kind ':approval :title title
                       :content       (list :kind kind :entry entry :choices choices
                                            :hint       (when (stringp hint) hint)
                                            :hint-spans (when (consp hint) (application-spans-encode hint)))
