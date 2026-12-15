@@ -2697,7 +2697,7 @@ the version the client says it is, when it says one."
                              (test-assert (null (world-frame-read stream))
                                           "The server closes the stream after the stop reply.")))))))))
            (sb-thread:signal-semaphore release)))))
-    (test-assert (null (world-startup-status configuration))
+    (test-assert (null (world-startup-connect configuration))
                  "No world answers after shutdown."))
   nil)
 

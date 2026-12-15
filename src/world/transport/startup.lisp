@@ -105,12 +105,6 @@
           (world-startup-spawn-fresh configuration :permission-mode permission-mode
                                                    :immutable-p     immutable-p)))))
 
-(-> world-startup-status (configuration) (option list))
-(defun world-startup-status (configuration)
-  "Query status for the local world, or return NIL if unavailable."
-  (handler-case (world-startup-call configuration ':status)
-    ((or world-terminal-error world-mux-request-error world-mux-interrupted sb-bsd-sockets:socket-error) () nil)))
-
 (-> world-startup--locator-status (list) (option list))
 (defun world-startup--locator-status (locator)
   "Return the portable status of the world identified by LOCATOR."
