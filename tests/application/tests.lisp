@@ -5498,29 +5498,21 @@ For each interaction, call SELECT with the offered choices and answer by label."
 (defun test-provider-exhaustion-presentation ()
   "Test exhausted retries present the count and provider reason immediately."
   (with-test-configuration (configuration)
-    (let* ((terminal    (make-instance 'recording-terminal :columns 100))
-           (application
-             (make-instance 'application
-                            :configuration configuration
-                            :conversation  (conversation-create configuration :identifier "exhaustion")
-                            :ui            (terminal-ui-create :terminal terminal)))
+    (let* ((application (make-instance 'application
+                                       :configuration configuration
+                                       :conversation  (conversation-create configuration :identifier "exhaustion")
+                                       :ui            nil))
            (observer    (application-agent-observer application))
            (send-status (callback-agent-observer-status-callback observer)))
-      (unwind-protect
-           (progn
-             (terminal-ui-start (application-ui application))
-             (funcall send-status :provider-request-started nil)
-             (recording-terminal-reset terminal)
-             (funcall send-status :provider-retries-exhausted
-                      (list :attempts 7 :code "service_unavailable_error"))
-             (let ((output (recording-terminal-output terminal)))
-               (test-assert (and (search "7" output)
-                                 (search "service_unavailable_error" output))
-                            "retry exhaustion visibly includes attempts and reason"))
-             (recording-terminal-reset terminal)
-             (funcall send-status :provider-request-started nil)
-             (test-assert (not (search "service_unavailable_error"
-                                      (recording-terminal-output terminal)))
-                          "a later request does not inherit an exhaustion notice"))
-        (terminal-ui-stop (application-ui application)))))
+      (funcall send-status :provider-request-started nil)
+      (funcall send-status :provider-retries-exhausted
+               (list :attempts 7 :code "service_unavailable_error"))
+      (let* ((notices (test-client-notices application))
+             (output  (first (last notices))))
+        (test-assert (and (search "7" output) (search "service_unavailable_error" output))
+                     "retry exhaustion visibly includes attempts and reason")
+        (funcall send-status :provider-request-started nil)
+        (test-assert (notany (lambda (text) (search "service_unavailable_error" text))
+                             (nthcdr (length notices) (test-client-notices application)))
+                     "a later request does not inherit an exhaustion notice"))))
   nil)

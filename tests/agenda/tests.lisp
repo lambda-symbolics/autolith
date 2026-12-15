@@ -19,28 +19,21 @@
                          :text             "inspect the current agenda"
                          :status           ':doing
                          :fact-identifiers (list (node-identifier fact))))
-           (terminal    (make-instance 'recording-terminal :columns 80))
-           (ui          (terminal-ui-create :terminal terminal))
-           (application (make-instance 'application
-                                       :configuration configuration
-                                       :ui            ui)))
-      (unwind-protect
-           (progn
-             (terminal-ui-start ui)
-             (test-assert (eq ':ok (application-lisp-evaluation-status
-                                    (application-lisp-evaluate "(agenda)" :application application)))
-                          "agenda runs from the Lisp prompt")
-             (let ((output (recording-terminal-output terminal)))
-               (test-assert
-                (and (search "agenda" output)
-                     (search "[doing]" output)
-                     (search "inspect the current agenda" output)
-                     (search (agenda-item-identifier item) output)
-                     (search (node-identifier fact) output))
-                "agenda shows complete current-workspace entry information"))
-             (test-assert (search "(agenda)" (application-operation-help application "agenda"))
-                          "interactive help documents agenda"))
-        (ignore-errors (terminal-ui-stop ui)))))
+           (application (make-instance 'application :configuration configuration
+                                                    :conversation (conversation-create configuration)
+                                                    :ui nil)))
+      (test-assert (eq ':ok (application-lisp-evaluation-status
+                             (application-lisp-evaluate "(agenda)" :application application)))
+                   "agenda runs from the Lisp prompt")
+      (let ((output (format nil "~{~A~%~}" (test-client-notices application))))
+        (test-assert (and (search "agenda" output)
+                          (search "[doing]" output)
+                          (search "inspect the current agenda" output)
+                          (search (agenda-item-identifier item) output)
+                          (search (node-identifier fact) output))
+                     "agenda shows complete current-workspace entry information"))
+      (test-assert (search "(agenda)" (application-operation-help application "agenda"))
+                   "interactive help documents agenda")))
   nil)
 
 (-> test-agenda-persistence-and-transport () null)

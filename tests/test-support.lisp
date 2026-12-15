@@ -42,6 +42,14 @@
   "Return the plain text of a presented transcript ENTRY."
   (if (stringp entry) entry (terminal--spans-text entry)))
 
+(-> test-client-notices (t) list)
+(defun test-client-notices (application)
+  "Return the text of the notices in the client history of APPLICATION."
+  (let ((history (getf (application-client-history-snapshot application) :history)))
+    (loop for record in (getf history :records)
+          for spans = (getf (getf record :data) :spans)
+          when spans collect (test-entry-text (application-spans-decode spans)))))
+
 (-> side-status-tests--records (conversation) list)
 (defun side-status-tests--records (conversation)
   "Return the display records from the fixture's durable history."

@@ -128,11 +128,9 @@
             (conversation  (conversation-create configuration :identifier "qualified-model"))
             (registry      (make-default-tool-registry))
             (worker        (lisp-worker-create configuration))
-            (terminal      (make-instance 'scripted-terminal :columns 80))
-            (ui            (terminal-ui-create :terminal terminal))
             (application   (make-instance 'application :configuration configuration
                                           :conversation conversation :provider (provider-create configuration)
-                                          :tool-registry registry :worker worker :ui ui)))
+                                          :tool-registry registry :worker worker :ui nil)))
        (unwind-protect
             (progn
               (application-operation-call application "model" "shared" :provider "selection-a")
@@ -155,9 +153,9 @@
                 (test-assert (every (lambda (item) (equal (getf item :provider) "selection-a"))
                                     (application--model-items application :provider "selection-a"))
                              "the model picker filters by provider"))
-              (let ((start (length (recording-terminal-output terminal))))
+              (let ((start (length (test-client-notices application))))
                 (application-operation-call application "models" :provider "selection-a")
-                (let ((listing (subseq (recording-terminal-output terminal) start)))
+                (let ((listing (format nil "~{~A~%~}" (nthcdr start (test-client-notices application)))))
                   (test-assert (and (search "selection-a/shared" listing)
                                     (not (search "selection-b/shared" listing)))
                                "the callable models command filters by provider")))
@@ -201,7 +199,6 @@
                 (test-assert (and (equal (getf saved :model) "shared")
                                   (equal (getf saved :model-provider) "selection-a"))
                              "effort selection persists the accompanying provider/model pair")))
-         (ignore-errors (terminal-ui-stop ui))
          (ignore-errors (tool-registry-close-runtime-state registry))
          (platform-delete-directory-tree *platform* root :validate t :if-does-not-exist ':ignore)))))
   nil)

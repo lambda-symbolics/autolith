@@ -503,37 +503,37 @@
          (root          (test-configuration-root configuration))
          (conversation
            (conversation-create configuration :identifier "cache-miss-ui"))
-         (terminal      (make-instance 'recording-terminal :columns 40 :styled-p t))
-         (ui            (terminal-ui-create :terminal terminal))
+         (start         0)
          (application   (make-instance 'application
                                        :configuration configuration
                                        :conversation  conversation
-                                       :ui            ui)))
+                                       :ui            nil)))
     (unwind-protect
          (let* ((observer (application-agent-observer application))
                 (send-status
                   (callback-agent-observer-status-callback observer)))
-           (labels ((notice-p ()
-                     "Return whether the terminal painted a cache-miss notice."
-                     (let ((output (clinedi:ansi-strip (recording-terminal-output terminal))))
-                       (not (null (or (search "cache miss" output)
-                                      (search "cache stalled" output))))))
+           (labels ((output ()
+                      (format nil "~{~A~%~}" (nthcdr start (test-client-notices application))))
+
+                    (notice-p ()
+                      (let ((output (output)))
+                        (not (null (or (search "cache miss" output)
+                                       (search "cache stalled" output))))))
 
                     (notice-counts-p (lost total)
                       "Return whether the rendered notice includes the lost and total token counts."
-                      (let ((output (clinedi:ansi-strip (recording-terminal-output terminal))))
+                      (let ((output (output)))
                         (and (notice-p)
                              (search (application--token-count-description lost) output)
                              (search (application--token-count-description total) output))))
 
                     (request (usage)
                       "Run one request lifecycle completing with USAGE."
-                      (recording-terminal-reset terminal)
+                      (setf start (length (test-client-notices application)))
                       (funcall send-status :provider-request-started nil)
                       (funcall send-status
                                :provider-request-completed
                                (list :request-number 1 :usage usage))))
-             (terminal-ui-start ui)
              (conversation-append-user-message conversation "history")
              (conversation-append-provider-metadata
               conversation
@@ -642,6 +642,5 @@
                (request (prompt-cache-tests--usage 24000 0))
                (test-assert (notice-counts-p 22000 24000)
                             "same-conversation resume suppresses only its first request"))))
-      (ignore-errors (terminal-ui-stop ui))
       (platform-delete-directory-tree *platform* root :validate t :if-does-not-exist ':ignore)))
   nil)

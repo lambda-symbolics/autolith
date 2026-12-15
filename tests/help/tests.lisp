@@ -266,12 +266,12 @@
       (dolist (source '("(help)" "(help :workspace)" "(help :resume)" "(help 'open)" "(help :keybinds)"
                         "(help \"test-operation.echo\")" "(help 42)"
                         "(help \"definitely-unknown\")"))
-        (recording-terminal-reset terminal)
-        (let ((evaluation (application-lisp-evaluate source :application application)))
+        (let* ((start      (length (test-client-notices application)))
+               (evaluation (application-lisp-evaluate source :application application)))
           (test-assert (eq (application-lisp-evaluation-status evaluation) ':ok)
                        "help subjects and invalid-subject guidance finish without a debugger")
-          (test-assert (plusp (length (recording-terminal-output terminal)))
-                       "help presents its result in the terminal")))
+          (test-assert (> (length (test-client-notices application)) start)
+                       "The client receives the help result.")))
       (test-assert (= before (conversation-next-sequence conversation))
                    "help output does not append provider conversation records")
       (test-assert (zerop (application-operation-test-tool-calls
