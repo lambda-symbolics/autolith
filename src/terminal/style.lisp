@@ -10,6 +10,12 @@
       :annealing-fade-13 :annealing-fade-14 :annealing-fade-15 :annealing-fade-16)
     "The annealing label styles from fully faded into the status background to full annealing blue.")
 
+  (defparameter *terminal-context-gradient-names*
+    '(:context-gray :context-1 :context-2 :context-3 :context-4 :context-5
+      :context-6 :context-7 :context-8 :context-9 :context-10 :context-11
+      :context-12 :context-13 :context-14 :context-red)
+    "The context count styles run from gray to red.")
+
   (defparameter *terminal-style-names*
     `(:plain :brand :brand-gradient-1 :brand-gradient-2 :brand-gradient-3
       :brand-gradient-4 :brand-gradient-5 :brand-gradient-6 :recovery-gradient-1
@@ -24,6 +30,7 @@
       :legend-dim :legend-accent :sidebar-action :sidebar-workspace :status-model
       :status-effort :status-branch :model :effort :compaction-label :progress-track
       :progress-fill :status-progress-track :status-progress-fill
+      ,@*terminal-context-gradient-names*
       ,@*terminal-annealing-fade-names* :annealing-notice :syntax-comment
       :syntax-keyword :syntax-string :syntax-escape :syntax-number :syntax-type
       :syntax-function :syntax-property :syntax-parenthesis-1 :syntax-parenthesis-2
@@ -91,24 +98,29 @@ Each specification is (NAME MAKE-STYLE-ARGUMENTS)."
 (defparameter *terminal-annealing-color* "#0087d7"
   "The annealing blue, which is xterm color 32, as six hexadecimal digits.")
 
-(-> terminal--annealing-fade-styles (color string) list)
-(defun terminal--annealing-fade-styles (background background-hex)
-  "Return the annealing label ramp on BACKGROUND, whose sRGB value BACKGROUND-HEX gives.
-
-The first style blends fully into BACKGROUND and the last style shows the
-annealing blue. The styles between blend the two colors in equal steps."
-  (let ((from  (color-value (hex-color background-hex)))
-        (to    (color-value (hex-color *terminal-annealing-color*)))
-        (steps (1- (length *terminal-annealing-fade-names*))))
-    (loop for name in *terminal-annealing-fade-names*
+(-> terminal--status-gradient (list color &key (:from string) (:to string) (:bold boolean)) list)
+(defun terminal--status-gradient (names background &key from to bold)
+  "Return styles for NAMES on BACKGROUND with equal sRGB steps from FROM to TO."
+  (let ((start-color (color-value (hex-color from)))
+        (end-color   (color-value (hex-color to)))
+        (steps       (1- (length names))))
+    (loop for name in names
           for step from 0
+          for rgb = (mapcar (lambda (start end)
+                               (round (+ start (* (- end start) (/ step steps)))))
+                             start-color end-color)
           collect (cons name
-                        (make-style :foreground (apply #'rgb-color
-                                                       (mapcar (lambda (start end)
-                                                                 (round (+ start (* (- end start) (/ step steps)))))
-                                                               from to))
+                        (make-style :foreground (apply #'rgb-color rgb)
                                     :background background
-                                    :bold       t)))))
+                                    :bold       bold)))))
+
+(-> terminal--status-gradients (color string) list)
+(defun terminal--status-gradients (background background-hex)
+  "Return the context and annealing styles for the status BACKGROUND and its sRGB value BACKGROUND-HEX."
+  (append (terminal--status-gradient *terminal-context-gradient-names* background
+                                     :from "#bcbcbc" :to "#ff5050")
+          (terminal--status-gradient *terminal-annealing-fade-names* background
+                                     :from background-hex :to *terminal-annealing-color* :bold t)))
 
 (defparameter *terminal-autolith-status-background* "#303030"
   "The status background of the default theme, which is xterm color 236, as six hexadecimal digits.")
@@ -168,7 +180,7 @@ use the neutral bright black because basic terminals cannot tint a row."
     (cons ':child-name (make-style :foreground (indexed-color 78 :fallback ':green)))
     (cons ':annealing-notice
           (make-style :foreground (indexed-color 32 :fallback ':bright-blue) :bold t)))
-   (terminal--annealing-fade-styles (terminal--autolith-status-background) *terminal-autolith-status-background*)
+   (terminal--status-gradients (terminal--autolith-status-background) *terminal-autolith-status-background*)
    (loop for name in *terminal-brand-gradient-names*
          for index in '(193 157 121 85 84 83)
          collect (cons name
@@ -274,7 +286,7 @@ quiet text uses soft blue."
         (:syntax-link (:foreground ,secondary :underline t))))
      (list (cons ':annealing-notice
                  (make-style :foreground (indexed-color 32 :fallback ':bright-blue) :bold t)))
-     (terminal--annealing-fade-styles canvas-darker (rest (assoc ':canvas-darker *almighty-palette*)))
+     (terminal--status-gradients canvas-darker (rest (assoc ':canvas-darker *almighty-palette*)))
      (loop for name in *terminal-brand-gradient-names*
            for hex in *almighty-gradient*
            collect (cons name (make-style :foreground (hex-color hex) :bold t)))

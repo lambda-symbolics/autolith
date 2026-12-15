@@ -16,9 +16,6 @@
 (defparameter *terminal-ui-status-spinner-frames-per-second* 4
   "The number of live status animation frames painted each second.")
 
-(defparameter *terminal-ui-context-track-cells* 12
-  "The preferred number of context-capacity cells.")
-
 (defparameter *terminal-ui-compaction-label* "COMPACTING"
   "The text shown while conversation compaction runs.")
 
@@ -1878,67 +1875,30 @@ selects the phase origin."
           (terminal-ui--context-count-text (terminal-ui-context-used ui))
           (terminal-ui--context-count-text (terminal-ui-context-window ui))))
 
-(-> terminal-ui--context-track-spans (terminal-ui (integer 1)) list)
-(defun terminal-ui--context-track-spans (ui track-width)
-  "Return the context capacity track and compaction marker for UI."
-  (let ((window (terminal-ui-context-window ui)))
-    (clinedi:progress-bar-spans
-     track-width 0 (round (* (terminal-ui-context-used ui) track-width) window)
-     :appearance   ':equals
-     :bracketed-p  t
-     :track-style  ':status-dim
-     :fill-style   ':status-accent
-     :marker-at    (round (* (terminal-ui-context-compaction-limit ui) track-width) window)
-     :marker-style ':status-plain)))
+(-> terminal-ui--context-used-style ((integer 0) (integer 1)) terminal-style)
+(defun terminal-ui--context-used-style (used limit)
+  "Return gray through 75% of LIMIT, then blend toward red as USED approaches LIMIT."
+  (let* ((start    3/4)
+         (position (max 0 (min 1 (/ (- (/ used limit) start) (- 1 start)))))
+         (blend    (* position position (- 3 (* 2 position))))
+         (steps    (1- (length *terminal-context-gradient-names*))))
+    (nth (round (* blend steps)) *terminal-context-gradient-names*)))
 
 (-> terminal-ui--context-meter-spans (terminal-ui integer) list)
 (defun terminal-ui--context-meter-spans (ui maximum-width)
-  "Return UI's largest context meter variant fitting MAXIMUM-WIDTH cells."
+  "Return the context counts for UI. Use compact spacing on narrow rows."
   (let ((used   (terminal-ui-context-used ui))
         (window (terminal-ui-context-window ui))
         (limit  (terminal-ui-context-compaction-limit ui)))
     (when (and used window limit (plusp maximum-width))
-      (let* ((used-text      (terminal-ui--context-count-text used))
-             (window-text    (terminal-ui--context-count-text window))
-             (full-prefix    "ctx ")
-             (full-suffix
-               (format nil " ~A / ~A used" used-text window-text))
-             (compact-prefix "")
-             (compact-suffix
-               (format nil " ~A" (terminal-ui--context-compact-text ui)))
-             (full-fixed-width
-               (+ (text-cell-width full-prefix)
-                  3
-                  (text-cell-width full-suffix)))
-             (compact-fixed-width
-               (+ 3 (text-cell-width compact-suffix))))
-        (labels ((meter-spans (prefix suffix fixed-width)
-                   "Return a context meter using its available track width."
-                   (let ((track-width
-                           (min *terminal-ui-context-track-cells*
-                                (- maximum-width fixed-width))))
-                     (append
-                      (when (plusp (length prefix))
-                        (list (terminal-span ':status-dim prefix)))
-                      (terminal-ui--context-track-spans ui track-width)
-                      (list (terminal-span ':status-dim suffix))))))
-          (cond
-            ((>= maximum-width (+ full-fixed-width 4))
-             (meter-spans full-prefix full-suffix full-fixed-width))
-            ((>= maximum-width (+ compact-fixed-width 4))
-             (meter-spans compact-prefix compact-suffix compact-fixed-width))
-            ((>= maximum-width
-                 (text-cell-width (format nil "ctx~A" compact-suffix)))
-             (list (terminal-span ':status-dim
-                                  (format nil "ctx~A" compact-suffix))))
-            ((>= maximum-width (1- (text-cell-width compact-suffix)))
-             (list (terminal-span ':status-dim
-                                  (subseq compact-suffix 1))))
-            (t
-             (termdown:fit-spans
-              (list (terminal-span ':status-dim
-                                   (format nil "ctx~A" compact-suffix)))
-              maximum-width))))))))
+      (let* ((used-text   (terminal-ui--context-count-text used))
+             (window-text (terminal-ui--context-count-text window))
+             (suffix      (format nil " / ~A used" window-text))
+             (full-p      (<= (+ (text-cell-width used-text) (text-cell-width suffix)) maximum-width)))
+        (termdown:fit-spans
+         (list (terminal-span (terminal-ui--context-used-style used limit) used-text)
+               (terminal-span ':context-gray (if full-p suffix (format nil "/~A" window-text))))
+         maximum-width)))))
 
 (-> terminal-ui--compaction-row-at (terminal-ui real integer) list)
 (defun terminal-ui--compaction-row-at (ui now row-width)

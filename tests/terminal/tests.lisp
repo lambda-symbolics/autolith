@@ -683,153 +683,64 @@
                  "the paste consumes exactly its buffered input"))
   nil)
 
+(-> test-terminal--context-colors (terminal-ui keyword integer) null)
+(defun test-terminal--context-colors (ui theme width)
+  "Test that only the used count changes color in THEME at WIDTH cells."
+  (let ((table (terminal-theme-style-table (terminal-theme-find theme))))
+    (labels ((foreground (span)
+               "Return the sRGB foreground of SPAN in THEME."
+               (color-value (style-foreground (rest (assoc (terminal-span-style span) table)))))
+
+             (used-color (used)
+               "Check the window color and return the color of the USED count."
+               (terminal-ui-set-context-usage ui :used used :window 272000 :compaction-limit 200000)
+               (destructuring-bind (count suffix) (last (terminal-ui--status-row-at ui 0 width) 2)
+                 (test-assert (equal (foreground suffix) '(188 188 188))
+                              "The window and separator are gray.")
+                 (foreground count))))
+      (destructuring-bind (low start early late limit over)
+          (mapcar #'used-color '(100000 150000 160000 180000 200000 265000))
+        (test-assert (and (equal low start) (equal start '(188 188 188))
+                          (< (first start) (first early) (first late) (first limit))
+                          (> (second start) (second early) (second late) (second limit))
+                          (equal limit '(255 80 80)) (equal limit over))
+                     (format nil "The ~A count turns red near compaction at ~D columns." theme width)))))
+  nil)
+
 (-> test-terminal-context-meter () null)
 (defun test-terminal-context-meter ()
-  "Test the persistent context meter, threshold marker, and narrow presentation."
-  (flet ((row-text (ui width)
-           (format nil "~{~A~}"
-                   (mapcar #'terminal-span-text
-                           (terminal-ui--status-row-at ui 0 width)))))
-    (let* ((terminal (make-instance 'recording-terminal :columns 120))
-           (ui       (terminal-ui-create :terminal terminal)))
-      (with-terminal-ui (active-ui ui)
-        (terminal-ui-set-context-usage active-ui
-                                       :used             0
-                                       :window           1050000
-                                       :compaction-limit 840000)
-        (test-assert (terminal-ui--status-row-visible-p active-ui)
-                     "context usage keeps the modeline visible while idle")
-        (test-assert
-         (search "ctx [..........|..] 0 / 1.05M used"
-                 (row-text active-ui 120))
-         "an empty context meter shows its full window and compaction marker")
-        (terminal-ui-set-idle-status-details
-         active-ui
-         (list (terminal-span ':status-model "gpt-5.6-sol")
-               (terminal-span ':status-dim " · high · git ")
-               (terminal-span ':status-branch "master")))
-        (let ((idle (row-text active-ui 120)))
-          (test-assert
-           (and (search "gpt-5.6-sol · high · git master" idle)
-                (search "ctx [..........|..] 0 / 1.05M used" idle))
-           "the idle context row fills its left side with static runtime details"))
-        (terminal-ui-set-context-usage active-ui
-                                       :used             262500
-                                       :window           1050000
-                                       :compaction-limit 840000)
-        (test-assert
-         (search "ctx [===.......|..] 263K / 1.05M used"
-                 (row-text active-ui 120))
-         "a quarter-full context meter shows used and window tokens")
-        (dolist (width '(12 24 30 40))
-          (let ((compact (row-text active-ui width)))
-            (test-assert (and (search "263K/1.05M" compact)
-                              (<= (text-cell-width compact) width))
-                         "compact meters retain complete counts")))
-        (terminal-ui-set-context-usage active-ui
-                                       :used             840000
-                                       :window           1050000
-                                       :compaction-limit 840000)
-        (test-assert
-         (search "ctx [==========|..] 840K / 1.05M used"
-                 (row-text active-ui 120))
-         "the meter marks the automatic compaction threshold")
-        (terminal-ui-set-context-usage active-ui
-                                       :used             262500
-                                       :window           1050000
-                                       :compaction-limit 840000)
+  "Test that only the used count turns red near compaction and that narrow rows fit."
+  (let* ((terminal (make-instance 'recording-terminal :columns 120))
+         (ui       (terminal-ui-create :terminal terminal :clock-function (lambda () 0))))
+    (with-terminal-ui (active-ui ui)
+      (flet ((row-text (width)
+               "Return the modeline text at WIDTH cells."
+               (terminal-ui--raw-spans-text (terminal-ui--status-row-at active-ui 0 width))))
+        (terminal-ui-set-context-usage active-ui :used 0 :window 1050000 :compaction-limit 840000)
+        (test-assert (and (terminal-ui--status-row-visible-p active-ui)
+                          (string= (string-left-trim " " (row-text 120)) "0 / 1.05M used"))
+                     "An idle modeline shows both counts without a track.")
+        (terminal-ui-set-idle-status-details active-ui (list (terminal-span ':status-model "model")))
+        (terminal-ui-set-context-usage active-ui :used 262500 :window 1050000 :compaction-limit 840000)
+        (let ((idle (row-text 120)))
+          (test-assert (and (uiop:string-prefix-p "model" idle)
+                            (uiop:string-suffix-p idle "263K / 1.05M used"))
+                       "The idle modeline shows the model and right-aligned context counts."))
         (terminal-ui-set-status active-ui "working")
-        (let ((wide (row-text active-ui 120)))
-          (test-assert (search "REPL ∙ 00:00" wide)
-                       "a wide context row retains live activity")
-          (test-assert
-           (search "ctx [===.......|..] 263K / 1.05M used" wide)
-           "a wide context row retains the full meter")
-          (test-assert
-           (let ((start (search "ctx [===.......|..] 263K / 1.05M used" wide)))
-             (and start
-                  (= (+ start (length "ctx [===.......|..] 263K / 1.05M used"))
-                     (length wide))))
-           "a wide context meter is right-aligned"))
-        (dolist (width '(25 30 33))
-          (let ((intermediate (row-text active-ui width)))
-            (test-assert (search "REPL ∙ 00:00" intermediate)
-                         (format nil
-                                 "an active ~D-column meter retains minimum activity"
-                                 width))
-            (test-assert (search "263K/1.05M" intermediate)
-                         (format nil
-                                 "an active ~D-column meter retains complete counts"
-                                 width))
-            (test-assert (<= (text-cell-width intermediate) width)
-                         (format nil
-                                 "an active ~D-column meter never overflows its row"
-                                 width))))
-        (let ((intermediate (row-text active-ui 30)))
-          (test-assert (search "ctx 263K/1.05M" intermediate)
-                       "a 30-column meter retains labelled compact context"))
-        (let ((intermediate (row-text active-ui 32)))
-          (test-assert (search "[=..|.] 263K/1.05M" intermediate)
-                       "a 32-column meter selects the largest compact bar"))
-        (terminal-ui-set-context-usage active-ui
-                                       :used             1050000
-                                       :window           1050000
-                                       :compaction-limit 840000)
-        (dolist (width '(24 25 26 27 28 29 30 31 32 33))
-          (let ((high-usage (row-text active-ui width)))
-            (test-assert (search "1.05M/1.05M" high-usage)
-                         (format nil
-                                 "a high-usage ~D-column meter retains complete counts"
-                                 width))
-            (test-assert (<= (text-cell-width high-usage) width)
-                         (format nil
-                                 "a high-usage ~D-column meter never overflows its row"
-                                 width))))
-        (let ((too-narrow (row-text active-ui 23))
-              (minimum    (row-text active-ui 24))
-              (preferred  (row-text active-ui 25)))
-          (test-assert (not (search "REPL ∙ 00:00" too-narrow))
-                       "below the combined minimum, context displaces activity")
-          (test-assert
-           (string= minimum "REPL ∙ 00:00 1.05M/1.05M")
-           "the combined minimum uses a one-cell activity and context gap")
-          (test-assert
-           (string= preferred "REPL ∙ 00:00  1.05M/1.05M")
-           "the next width restores the preferred two-cell gap"))
-        (dolist (width '(24 25 26 27 28 29 30 31 32 33))
-          (test-assert (search "REPL ∙ 00:00" (row-text active-ui width))
-                       (format nil
-                               "a high-usage ~D-column meter retains activity"
-                               width)))
-        (terminal-ui-set-context-usage active-ui
-                                       :used             262500
-                                       :window           1050000
-                                       :compaction-limit 840000)
-        (dolist (width '(12 13))
-          (let ((narrow (row-text active-ui width)))
-            (test-assert (and (search "263K/1.05M" narrow)
-                              (not (search "ctx" narrow)))
-                         (format nil
-                                 "an active ~D-column meter retains used and window tokens"
-                                 width))
-            (test-assert (<= (text-cell-width narrow) width)
-                         (format nil
-                                 "an active ~D-column meter never overflows its row"
-                                 width))))
-        (let ((narrow (row-text active-ui 14)))
-          (test-assert (string= narrow "ctx 263K/1.05M")
-                       "an active 14-column meter retains its context label")
-          (test-assert (<= (text-cell-width narrow) 14)
-                       "an active 14-column meter never overflows its row"))
-        (let ((narrow (row-text active-ui 10)))
-          (test-assert (string= narrow "263K/1.05M")
-                       "an active 10-column meter retains its complete counts"))
-        (dolist (width '(1 2 9))
-          (let ((narrow (row-text active-ui width)))
-            (test-assert (<= (text-cell-width narrow) width)
-                         (format nil
-                                 "only sub-count widths clip an active meter at ~D columns"
-                                 width)))))))
+        (loop for width from 1 to 40
+              for text = (row-text width)
+              do (test-assert (and (<= (text-cell-width text) width)
+                                   (or (< width 10) (search "263K/1.05M" text) (search "263K / 1.05M used" text))
+                                   (or (< width 23) (search "REPL ∙ 00:00" text)))
+                              (format nil "The ~D-column modeline fits counts before activity." width)))
+        (terminal-ui-set-context-usage active-ui :used 1050000 :window 1050000 :compaction-limit 840000)
+        (test-assert (and (not (search "REPL ∙ 00:00" (row-text 23)))
+                          (string= (row-text 24) "REPL ∙ 00:00 1.05M/1.05M")
+                          (string= (row-text 25) "REPL ∙ 00:00  1.05M/1.05M"))
+                     "The gap narrows by one cell before the activity disappears.")
+        (dolist (theme '(:autolith :almighty))
+          (dolist (width '(9 120))
+            (test-terminal--context-colors active-ui theme width))))))
   nil)
 
 (-> test-terminal-async-lisp-prompt () null)

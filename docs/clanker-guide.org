@@ -1496,13 +1496,14 @@ Rules share the ordinary advice budget, priority, lifetime and deduplication
 policy. Inspect delivery with =context-status=; remove a registered rule with
 =unregister-context-rule= and its original ID.
 
-The status line keeps a context meter visible while idle. It shows used tokens
-and the full model window. =|= marks the automatic compaction point. The
-ChatGPT subscription catalog currently reports a 272K-token window for the
-GPT-6.1, GPT-6, and GPT-5.6 models, which compact at about 218K tokens by default:
+The status bar shows the used token count and the full context window, even
+when idle. The used count is gray up to 75% of the automatic compaction
+threshold. It then changes gradually to red at the threshold. For example,
+with a 272K window and the default 80% threshold, the color starts to change
+at about 163K tokens and reaches red at about 218K:
 
 #+BEGIN_EXAMPLE
-ctx [==========|..] 218K / 272K used
+218K / 272K used
 #+END_EXAMPLE
 
 Before provider usage is available, the count uses four characters per token
