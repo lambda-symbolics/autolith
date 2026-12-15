@@ -12,9 +12,6 @@
 (defparameter *application-tool-output-lines* 12
   "The maximum tool output lines shown in the terminal transcript.")
 
-(defparameter *application-tool-inspection-lines* 24
-  "The maximum introspection lines shown in the terminal transcript.")
-
 (-> application--preview-rows
     (string terminal-style integer &key (:gutter (option string)))
     list)

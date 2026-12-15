@@ -22,12 +22,6 @@
                      (world-session-warning-cause condition))))
   (:documentation "An optional world state operation failed."))
 
-(defparameter *world-server-identifier* "world"
-  "The endpoint identifier under which a world server answers.")
-
-(defparameter *world-server-status-version* 1
-  "The world status wire version.")
-
 (defparameter *world-server-sweep-seconds* 60
   "How often the server looks for channels gone cold.")
 

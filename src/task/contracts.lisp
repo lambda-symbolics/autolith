@@ -18,12 +18,6 @@
   "Return TEXT without surrounding horizontal or line whitespace."
   (serapeum:trim-whitespace text))
 
-(-> task--unique-list-p (list &key (:test function)) boolean)
-(defun task--unique-list-p (values &key (test #'equal))
-  "Return true when VALUES has no duplicate elements under TEST."
-  (loop for tail on values
-        always (not (member (first tail) (rest tail) :test test))))
-
 
 ;;;; -- Structured Output Adapters --
 

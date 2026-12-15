@@ -155,13 +155,6 @@ reason, or :SETTLED if the answer was already taken and the interaction is open.
         (t
          (values nil nil (or (application-interaction-reason interaction) ':settled)))))))
 
-(-> application-interaction-live-p (application-interaction) boolean)
-(defun application-interaction-live-p (interaction)
-  "Return true if INTERACTION has not closed or been dismissed."
-  (with-lock-held ((client-hub-lock (application-client-hub (application-interaction-application interaction))))
-    (and (not (application-interaction-reason interaction))
-         (not (eq (application-interaction-action interaction) ':cancel)))))
-
 (-> application-interaction-revise
     (application-interaction &key (:title string) (:content list) (:actions list)
      (:answer-schema list) (:validate-answer (option function)) (:pending-p boolean)

@@ -2,23 +2,6 @@
 
 ;;;; -- Optional Independent Mission Checkpoints --
 
-(defparameter *mission-review-output-schema*
-  '(:type :object
-    :properties
-    (("findings" (:type :array :max-items 32
-                   :items (:type                  :object
-                           :properties
-                           (("id" (:type :string))
-                            ("severity" (:type :string :enum ("info" "warning" "critical")))
-                            ("confidence" (:type :string :enum ("low" "medium" "high")))
-                            ("summary" (:type :string))
-                            ("evidence" (:type :array :items (:type :string) :max-items 16)))
-                           :required              ("id" "severity" "confidence" "summary" "evidence")
-                           :additional-properties nil)))
-     ("summary" (:type :string)))
-    :required ("findings" "summary") :additional-properties nil)
-  "Native reviewer result contract. Findings are advice, not acceptance evidence.")
-
 (defvar *mission-review-conversations* (make-hash-table :test #'eq :weakness ':key)
   "Reviewer conversation identities mapped to their durable checkpoint state.")
 

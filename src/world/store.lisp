@@ -914,16 +914,6 @@ nothing. No match signals an error unless ERROR-P is NIL."
                                                  :key #'participant-identifier)))
                   (and (= (length matches) 1) (first matches))))))))
 
-(-> world-participant-named (world string) (option participant))
-(defun world-participant-named (world name)
-  "Return the one participant of WORLD named NAME, ignoring case, or NIL when none or several are."
-  (let ((named nil))
-    (loop for participant being the hash-values of (world--participant-table world)
-          when (and (participant-residence participant)
-                    (string-equal (participant-name participant) name))
-            do (push participant named))
-    (and (= (length named) 1) (first named))))
-
 (-> world-channel-designated
     (world string &key (:error-p boolean) (:sender (option participant))) (option channel))
 (defun world-channel-designated (world designator &key (error-p t) sender)

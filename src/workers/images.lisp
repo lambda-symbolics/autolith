@@ -100,11 +100,6 @@ only while that core still matches the source."
    (format nil "~A/" (lisp-image--validate-identifier identifier))
    (configuration-lisp-image-root configuration)))
 
-(-> lisp-image--plausible-core-p (pathname) boolean)
-(defun lisp-image--plausible-core-p (pathname)
-  "Return true when PATHNAME names a plausibly sized SBCL worker core."
-  (sbcl-worker-image-plausible-core-p pathname))
-
 (-> lisp-image-publish-manifest
     (configuration
      &key (:identifier string)

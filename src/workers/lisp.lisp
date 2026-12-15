@@ -83,13 +83,6 @@
   "Terminate WORKER and discard its process streams and heap state."
   (sbcl-worker-stop worker))
 
-(-> lisp-worker-reset (lisp-worker) lisp-worker)
-(defun lisp-worker-reset (worker)
-  "Restart WORKER from the same pristine or saved image."
-  (lisp-worker--call
-   (lambda ()
-     (sbcl-worker-reset worker))))
-
 (-> lisp-worker-request (lisp-worker keyword list) list)
 (defun lisp-worker-request (worker operation arguments)
   "Send OPERATION to WORKER, cancelling only an interrupted protocol request."

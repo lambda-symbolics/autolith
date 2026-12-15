@@ -118,20 +118,6 @@ BABEL-UTF8-P preserves the encoding of keys originally written with Babel."
                  nil))))
        t))
 
-(-> fact-premise-record-p (t) boolean)
-(defun fact-premise-record-p (record)
-  "Return true when RECORD names one premise and its observed digest.
-
-A premise is another fact, or with :KIND :CLAIM a structured knowledge claim."
-  (and (plist-schema-p record :keyword-keys-p nil :allow-duplicate-keys t)
-       (non-empty-string-p (getf record :id))
-       (fact-source-digest-p (getf record :digest))
-       (member (getf record :kind) '(nil :claim))
-       (or (null (getf record :text))
-           (and (stringp (getf record :text))
-                (<= (length (getf record :text)) *fact-content-limit*)))
-       t))
-
 (-> fact-sources-valid-p (t fact-scope) boolean)
 (defun fact-sources-valid-p (sources scope)
   "Return true when SOURCES is a bounded source list valid for SCOPE.
@@ -145,18 +131,6 @@ Global facts apply in every workspace, so their file sources are absolute."
                      (and (eq (first source) :file)
                           (getf (rest source) :relative)))
                    sources))
-       t))
-
-(-> fact-premises-valid-p (t) boolean)
-(defun fact-premises-valid-p (premises)
-  "Return true when PREMISES is a bounded list of distinct premise records."
-  (and (proper-list-p premises)
-       (<= (length premises) *fact-premise-count-limit*)
-       (every #'fact-premise-record-p premises)
-       (= (length premises)
-          (length (remove-duplicates premises
-                                     :key  (lambda (premise) (getf premise :id))
-                                     :test #'string=)))
        t))
 
 
@@ -300,28 +274,6 @@ when a read exceeds the remaining text budget, retain only its limit failure."
                       (make-instance 'source-observation :text text :failure failure
                                      :status status
                                      :digest (and text (fact-source-text-digest text))))))))))
-
-(-> fact-source-file-holds
-    (list (option string) (option keyword) &key (:digest (option string)))
-    (values keyword (option keyword)))
-(defun fact-source-file-holds (source text failure &key digest)
-  "Return whether file SOURCE holds for file TEXT read with FAILURE.
-
-The first value is :HOLDS, :FAILED, or :UNVERIFIED; the second names the
-reason for any other outcome: :CHANGED, :MISSING, or the read FAILURE."
-  (cond
-    (text
-     (let ((quote (getf (rest source) :quote)))
-       (if (if quote
-               (fact-source-quote-found-p quote text)
-               (string= (or digest (fact-source-text-digest text))
-                       (getf (rest source) :digest)))
-           (values ':holds nil)
-           (values ':failed ':changed))))
-    ((eq failure ':missing)
-     (values ':failed ':missing))
-    (t
-     (values ':unverified failure))))
 
 (define-condition fact-source-unverified (fact-error) ()
   (:documentation "A cited file could not substantiate a well-formed source request."))

@@ -11,9 +11,6 @@
           :documentation "The queued note objects included in this contribution."))
   (:documentation "Child notes awaiting acknowledgement after a completed provider response."))
 
-(defparameter *task-note-maximum-characters* 2000
-  "The most characters one child task note may carry.")
-
 (defparameter *task-note-maximum-pending* 16
   "The most undelivered notes retained per parent conversation.")
 

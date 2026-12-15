@@ -317,19 +317,6 @@ relative to it; every other file path becomes absolute."
       (t
        (values nil ':missing nil)))))
 
-(-> fact--disambiguation-reference (fact list) string)
-(defun fact--disambiguation-reference (fact matches)
-  "Return a short stable reference distinguishing FACT from MATCHES."
-  (let ((identifier (node-identifier fact)))
-    (or (loop for length from (min 8 (length identifier)) to (length identifier)
-              for prefix = (subseq identifier 0 length)
-              when (= 1 (count-if
-                         (lambda (match)
-                           (uiop:string-prefix-p prefix (node-identifier match)))
-                         matches))
-                return prefix)
-        identifier)))
-
 (-> fact--generate-identifier (configuration list) string)
 (defun fact--generate-identifier (configuration active)
   "Allocate a native fact identity within the common log namespace."

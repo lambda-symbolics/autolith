@@ -24,16 +24,6 @@
    content
    :label label))
 
-(-> rlm-context-intern-pathname
-    (configuration pathname &key (:label (option string)))
-    rlm-context-object)
-(defun rlm-context-intern-pathname (configuration pathname &key label)
-  "Intern PATHNAME in CONFIGURATION's provider API context store."
-  (cl-llm-provider-api:rlm-context-intern-pathname
-   (rlm-context--store configuration)
-   pathname
-   :label label))
-
 (-> rlm-context-object-find
     (configuration string)
     (values (option rlm-context-object) (option string)))

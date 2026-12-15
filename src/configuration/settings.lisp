@@ -52,12 +52,6 @@
 (defparameter *chatgpt-oauth-callback-timeout* 900
   "The maximum seconds to wait for the ChatGPT browser callback.")
 
-(defparameter *chatgpt-oauth-request-timeout* 5
-  "The maximum seconds allowed to read one local callback request line.")
-
-(defparameter *chatgpt-oauth-request-line-limit* 8192
-  "The maximum characters accepted in one local callback request line.")
-
 (-> configuration-environment-value (string) (option string))
 (defun configuration-environment-value (name)
   "Return the original value of NAME unless it is unset or blank."
@@ -381,25 +375,6 @@ Return NIL if MODEL is NIL or empty."
          pathname
          fallback))))
 
-(-> environment-boolean (string boolean) boolean)
-(defun environment-boolean (variable fallback)
-  "Return boolean VARIABLE, or FALLBACK when it is unset."
-  (if-let ((value (configuration-environment-value variable)))
-      (let ((normalized (string-downcase value)))
-        (cond
-          ((member normalized '("1" "true" "yes" "on") :test #'string=)
-           t)
-          ((member normalized '("0" "false" "no" "off") :test #'string=)
-           nil)
-          (t
-           (error 'configuration-error
-                  :message
-                  (format nil
-                          "~A must be on or off, not ~S."
-                          variable
-                          value)))))
-      fallback))
-
 (-> environment-positive-integer (string (integer 1)) (integer 1))
 (defun environment-positive-integer (variable fallback)
   "Return positive integer VARIABLE, or FALLBACK when it is unset."
@@ -416,11 +391,6 @@ Return NIL if MODEL is NIL or empty."
           (error 'configuration-error
                  :message (format nil "~A must be a positive integer." variable))))
       fallback))
-
-(-> configuration--default-config-root () pathname)
-(defun configuration--default-config-root ()
-  "Return Autolith's default configuration directory for this host."
-  (platform-application-root *platform* ':config))
 
 (-> configuration--default-grok-bootstrap-path () pathname)
 (defun configuration--default-grok-bootstrap-path ()
@@ -526,20 +496,6 @@ selected provider's registry window. Use the default if no window is known."
          (and (fboundp 'provider-model-context-window-for)
               (provider-model-context-window-for model :provider provider))
          *default-context-window*))))
-
-(-> configuration--compaction-threshold () integer)
-(defun configuration--compaction-threshold ()
-  "Return the validated compaction threshold percentage from the environment."
-  (let ((override (uiop:getenv "AUTOLITH_COMPACTION_THRESHOLD")))
-    (if (non-empty-string-p override)
-        (let ((parsed (parse-integer override :junk-allowed t)))
-          (unless (and parsed (<= 1 parsed 95))
-            (error 'configuration-error
-                   :message (format nil "AUTOLITH_COMPACTION_THRESHOLD must be ~
-                                         a percentage between 1 and 95, not ~S."
-                                    override)))
-          parsed)
-        *default-compaction-threshold-percent*)))
 
 
 ;;;; -- Product Identity --

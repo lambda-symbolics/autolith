@@ -203,33 +203,6 @@ Oversized text ends with an explicit truncation marker whenever LIMIT permits it
   "Return one compact textual result for successful command ACTION."
   (format nil "loop action: ~(~A~)" action))
 
-(-> application-user-operation-record-command-outcome
-    (t application-command-invocation
-       &key (:action (option keyword)) (:condition (option string)))
-    null)
-(defun application-user-operation-record-command-outcome
-    (application invocation &key action condition)
-  "Persist the final outcome of a registered interactive command that failed or was aborted."
-  (when (and (member action '(:aborted :failed) :test #'eq)
-             (application-command-invocation-command invocation)
-             (not *application-user-operation-recording-suppressed-p*))
-    (when-let ((conversation
-                 (application-user-operation--conversation application)))
-      (conversation-append-user-operation
-       conversation
-       :kind   ':command
-       :source (application-command-invocation-input invocation)
-       :status (if (eq action ':aborted) ':aborted ':error)
-       :result
-       (if (non-empty-string-p condition)
-           (format nil "~A: ~A"
-                   (if (eq action ':aborted) "aborted" "error")
-                   (sanitize-text condition :single-line-p t))
-           (if (eq action ':aborted)
-               "aborted by local restart debugger"
-               "command failed; details were presented locally")))))
-  nil)
-
 (defmethod application-command-execute :around
     ((command application-command)
      application

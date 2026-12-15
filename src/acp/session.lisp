@@ -174,11 +174,6 @@ If CLOSING-P, stop further admissions first. Ignore refusal or loss of the route
          (acp-session-await-cancel session ticket))
     (channel-subscription-close session)))
 
-(define-condition acp-operation-busy (agentcomms:acp-method-error)
-  ()
-  (:default-initargs :code -32603 :message "Another primary operation is active.")
-  (:documentation "The channel works on something that does not admit this operation now."))
-
 (define-condition acp-request-interrupted (agentcomms:acp-state-error agentcomms:acp-method-error)
   ()
   (:default-initargs :code -32603)

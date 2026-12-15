@@ -28,14 +28,6 @@
   (loop for entry in (application--banner-logo-lines)
         maximize (text-cell-width (rest entry))))
 
-(-> application--banner-columns (application) (integer 1))
-(defun application--banner-columns (application)
-  "Return APPLICATION's current terminal width or the restrained default."
-  (if-let ((ui (and (slot-boundp application 'ui)
-                    (application-ui application))))
-      (terminal-columns (terminal-ui-terminal ui))
-      *terminal-default-columns*))
-
 (-> application--banner-metadata-field (string string) list)
 (defun application--banner-metadata-field (label value)
   "Return one aligned metadata LABEL and VALUE row without a newline."
@@ -196,18 +188,6 @@ presents the warning in the first channel it opens only."
   (when initial-command
     (when-let ((work (input-work-from-input initial-command)))
       (list work))))
-
-(-> application-call-with-session-quiesced (application function) t)
-(defun application-call-with-session-quiesced (application function)
-  "Preempt submission pickers and join the update check before calling FUNCTION."
-  (let ((controller (application-input-controller application)))
-    (flet ((quiesced ()
-             "Join the update check before running FUNCTION."
-             (application--quiesce-update-check application)
-             (funcall function)))
-      (if controller
-          (application-input-controller-call-with-exclusive-input controller #'quiesced)
-          (quiesced)))))
 
 (-> application--fatal-debugger-hook (application) function)
 (defun application--fatal-debugger-hook (application)

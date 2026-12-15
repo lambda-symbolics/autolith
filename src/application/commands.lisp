@@ -542,19 +542,6 @@ if notices are disabled."
       (application--calendar-parts universal-time)
     (format nil "~A ~A" date time)))
 
-(defparameter *conversation-preview-width* 48
-  "The cell width of the newest-message excerpt in pickers.")
-
-(-> application--conversation-preview-from-metadata
-    (conversation-picker-metadata)
-    (option string))
-(defun application--conversation-preview-from-metadata (metadata)
-  "Return a one-line excerpt from compact picker METADATA."
-  (when-let ((preview (conversation-picker-metadata-preview metadata)))
-    (text-cell-prefix
-     (sanitize-text preview :single-line-p t)
-     *conversation-preview-width*)))
-
 (defvar *application-picker-configuration* nil
   "Prospective configuration used only to build picker choices.")
 

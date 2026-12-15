@@ -1150,11 +1150,6 @@ predicates, version 0, are visible everywhere."
   "Return the identifiers of claims about PREDICATE."
   (values (gethash predicate (knowledge-base-predicate-index base))))
 
-(-> knowledge-base-claims-mentioning (knowledge-base string) list)
-(defun knowledge-base-claims-mentioning (base term)
-  "Return the identifiers of claims with string argument TERM, such as an entity."
-  (values (gethash term (knowledge-base-term-index base))))
-
 
 ;;;; -- Writing --
 

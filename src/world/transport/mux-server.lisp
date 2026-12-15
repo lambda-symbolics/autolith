@@ -683,13 +683,6 @@ Retire ROUTE if the event cannot be encoded or queued."
             (handler-case (sb-bsd-sockets:socket-close socket)
               (error () nil)))))))
 
-(-> world-mux-serve (world-mux-server sb-bsd-sockets:socket) null)
-(defun world-mux-serve (server socket)
-  "Accept SOCKET and wait for its connection owner to finish."
-  (when-let ((connection (world-mux-accept server socket)))
-    (world-mux-await-closed connection))
-  nil)
-
 (-> world-mux-quiesce (world-mux-server &key (:reconnect-id (option string))
                                              (:except (option world-mux-connection))) list)
 (defun world-mux-quiesce (server &key reconnect-id except)

@@ -1275,18 +1275,6 @@ The revision is durable source coordination, not a regenerable search payload."
                      (= (conversation-picker-search-index-message-count index)
                         (conversation-picker-metadata-search-message-count metadata))))))
 
-(-> conversation-picker-search-write
-    (pathname conversation-picker-search-index)
-    conversation-picker-search-index)
-(defun conversation-picker-search-write (pathname index)
-  "Publish searchable text only while its source revision is current."
-  (sexp-store:sidecar-write
-   (conversation-picker-search-pathname pathname) index
-   :encode       #'conversation-picker-search-index-record
-   :source-token (lambda () (conversation-picker-search-revision-read pathname))
-   :value-token  #'conversation-picker-search-index-source-revision)
-  index)
-
 (-> conversation-create
     (configuration &key (:identifier (option string)) (:prompt-cache-key (option string))
      (:storage-root (option pathname)) (:created-at (option timestamp))
@@ -4090,13 +4078,6 @@ malformed current evidence returns NIL. Legacy format-one samples are unchanged.
     (error ()
       nil)))
 
-(-> conversation--pathname-non-empty-p (pathname) boolean)
-(defun conversation--pathname-non-empty-p (pathname)
-  "Return true when PATHNAME's active segment has a header and durable record."
-  (let ((active (conversation-storage-active-pathname pathname)))
-    (and active
-         (conversation--active-pathname-non-empty-p active))))
-
 (-> conversation-list (configuration) list)
 (defun conversation-list (configuration)
   "Return non-empty stable conversation identities, newest first."
@@ -4109,37 +4090,6 @@ malformed current evidence returns NIL. Legacy format-one samples are unchanged.
           (push (list identity (or (file-write-date active) 0)) summaries))))
     (mapcar #'first
             (sort summaries #'> :key #'second))))
-
-(-> conversation-task-identity-pathname (configuration string string) pathname)
-(defun conversation-task-identity-pathname (configuration root-identifier execution-identifier)
-  "Return the identity of child conversation EXECUTION-IDENTIFIER run for ROOT-IDENTIFIER."
-  (merge-pathnames
-   (make-pathname :name execution-identifier :type "sexp")
-   (merge-pathnames (format nil "tasks/~A/~A/"
-                            (or (conversation-identifier-path-fragment root-identifier)
-                                (string-downcase root-identifier))
-                            execution-identifier)
-                    (config :data-root configuration))))
-
-(-> conversation-task-identities (configuration) list)
-(defun conversation-task-identities (configuration)
-  "Return every child task conversation with its root, as (IDENTITY ROOT-IDENTIFIER) pairs.
-
-Children live under tasks/<root>/<execution>/ in the data root; only those
-with durable storage are listed."
-  (let ((tasks (merge-pathnames "tasks/" (config :data-root configuration))))
-    (when (uiop:directory-exists-p tasks)
-      (loop for group in (uiop:subdirectories tasks)
-            for root = (lastcar (pathname-directory group))
-            when (stringp root)
-              append (loop for execution in (uiop:subdirectories group)
-                           for name = (lastcar (pathname-directory execution))
-                           for identity = (and (stringp name)
-                                               (merge-pathnames
-                                                (make-pathname :name name :type "sexp")
-                                                execution))
-                           when (and identity (conversation-storage-active-pathname identity))
-                             collect (list identity root))))))
 
 (-> conversation-activity-summary (pathname)
     (values (integer 0) (integer 0)))

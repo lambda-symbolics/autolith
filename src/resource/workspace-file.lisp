@@ -371,14 +371,6 @@ Directories and missing files keep their ordinary observation."
 
 ;;;; -- Bounded Observation Rendering --
 
-(-> workspace-file--read-result
-    (workspace-file-observation-state string
-     &key (:total-lines (integer 0)) (:truncated-p boolean))
-    string)
-(defun workspace-file--read-result (state body &key total-lines truncated-p)
-  "Render a file observation using the shared text result pipeline."
-  (text-resource--read-result state body :total-lines total-lines :truncated-p truncated-p))
-
 
 ;;;; -- Atomic Publication --
 

@@ -63,16 +63,6 @@
                  :failure-response        "ChatGPT authorization failed. Return to Autolith."
                  :mismatch-response       "ChatGPT authorization did not match this login."))
 
-(-> chatgpt-oauth-create-pkce () (values string string))
-(defun chatgpt-oauth-create-pkce ()
-  "Return a fresh ChatGPT PKCE verifier and S256 challenge."
-  (cl-rfc8252:browser-authentication-create-pkce :verifier-octets 64))
-
-(-> chatgpt-oauth--state () string)
-(defun chatgpt-oauth--state ()
-  "Return a fresh browser OAuth state value."
-  (cl-rfc8252:browser-authentication-state))
-
 (-> chatgpt-oauth-authorization-url
     (&key (:redirect-uri string) (:state string) (:code-challenge string)
           (:issuer string) (:client-id string) (:originator string))
@@ -85,12 +75,6 @@
    (chatgpt-oauth--rfc8252-client :issuer issuer :client-id client-id
                                   :originator originator)
    :redirect-uri redirect-uri :state state :code-challenge code-challenge))
-
-(-> chatgpt-oauth-loopback-open () (values t string))
-(defun chatgpt-oauth-loopback-open ()
-  "Open the ChatGPT RFC 8252 loopback listener."
-  (cl-rfc8252:browser-authentication-loopback-open
-   (chatgpt-oauth--rfc8252-client)))
 
 (-> chatgpt-oauth-await-loopback (t string &key (:timeout real)) string)
 (defun chatgpt-oauth-await-loopback

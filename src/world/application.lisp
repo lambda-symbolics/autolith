@@ -145,25 +145,6 @@ are recorded only when a terminal shows the person's inbox."
           (application-world-show-person-unread application))))
   nil)
 
-(-> application-world-notify-person (configuration) null)
-(defun application-world-notify-person (configuration)
-  "Tell the world server that the person's inbox changed, so every channel it serves shows the unread count.
-
-Inside the server, where the active application knows it, the change is
-shown directly; elsewhere the server is asked over its endpoint. Without a
-server nothing shows the count, and the next channel a terminal opens counts
-again."
-  (let* ((application *active-application*)
-         (server      (and application (application-world-server application))))
-    (if server
-        (world-server-person-unread-changed server)
-        (handler-case
-            (world-startup-call configuration ':person-unread)
-          (autolith-error ()
-            ;; A checkpointing or stopping server counts again on the next attach.
-            nil))))
-  nil)
-
 (-> application-world-show-person-unread (application) null)
 (defun application-world-show-person-unread (application)
   "Publish the current unread count to the attached clients of APPLICATION."

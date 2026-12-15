@@ -492,10 +492,6 @@ the number of definitions. Otherwise return all definitions."
 
 ;;;; -- Operations --
 
-(defparameter *fact-knowledge-type-names*
-  '("entity" "string" "number" "boolean" "instant" "date" "duration" "quantity")
-  "The argument type names a predicate definition accepts.")
-
 (-> fact-knowledge--fields
     (hash-table string &key (:allowed list) (:required list))
     null)

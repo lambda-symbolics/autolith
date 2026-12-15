@@ -18,10 +18,6 @@ Replays and fixtures bind it to evaluate expiry deterministically.")
   "Return the current time from *KNOWLEDGE-CLOCK*."
   (funcall *knowledge-clock*))
 
-(deftype knowledge-applicability ()
-  "Whether evidence or a support applies now."
-  '(member :current :changed :missing :expired :retracted :pending :unverified))
-
 (defclass evidence-check ()
   ((now
     :initarg       :now
@@ -97,11 +93,6 @@ Replays and fixtures bind it to evaluate expiry deterministically.")
     (dolist (fact facts)
       (setf (gethash (node-identifier fact) table) fact))
     (make-instance 'evidence-check :now now :facts table :sources sources)))
-
-(-> knowledge-file-status-key (pathname) t)
-(defun knowledge-file-status-key (pathname)
-  "Return a value that changes whenever the file at PATHNAME changes, or :MISSING."
-  (source-observation-file-status pathname))
 
 (-> evidence-check--file-source
     (evidence-check list &key (:workspace (option string)) (:digest (option string)))

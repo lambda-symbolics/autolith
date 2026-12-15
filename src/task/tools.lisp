@@ -22,19 +22,6 @@
                  (error nil (return current))) else return current
             finally (return current))))
 
-(-> task--combine-context ((option string) (option string)) (option string))
-(defun task--combine-context (shared item)
-  "Combine optional SHARED and ITEM context without manufacturing instructions."
-  (cond
-    ((and (non-empty-string-p shared) (non-empty-string-p item))
-     (format nil "~A~2%~A" shared item))
-    ((non-empty-string-p shared)
-     shared)
-    ((non-empty-string-p item)
-     item)
-    (t
-     nil)))
-
 (-> task--validate-json-fields (json-object list string) null)
 (defun task--validate-json-fields (object allowed-fields location)
   "Reject fields outside ALLOWED-FIELDS in task JSON OBJECT at LOCATION."

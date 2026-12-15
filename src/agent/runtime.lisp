@@ -1421,41 +1421,6 @@ worker results become explicit unknown outcomes so provider history stays valid.
       (remhash pool *agent-tool-wave-pools*)))
   nil)
 
-(-> agent-tool-wave-cleanup-snapshot (job) list)
-(defun agent-tool-wave-cleanup-snapshot (ancestor)
-  "Inspect ANCESTOR's wave descendants and retire settled pools without waiting."
-  (let ((entries
-          (with-lock-held (*agent-tool-wave-pool-lock*)
-            (loop for pool being the hash-keys of *agent-tool-wave-pools*
-                    using (hash-value record)
-                  for parent = (getf record :parent)
-                  when (and parent
-                            (equal (cl-jobpond:job-root-identifier parent)
-                                   (cl-jobpond:job-root-identifier ancestor))
-                            (or (eq parent ancestor)
-                                (member (job-identifier ancestor)
-                                        (job-owner-identifiers parent) :test #'equal)))
-                    collect (cons pool (copy-list record))))))
-    (loop for (pool . record) in entries
-          for closed-p =
-          (and (getf record :closing-p)
-               (let ((cl-jobpond:*shutdown-timeout-seconds* 0))
-                 (job-pool-close pool)))
-          if closed-p
-          do (with-lock-held (*agent-tool-wave-pool-lock*)
-               (remhash pool *agent-tool-wave-pools*))
-          else
-            collect
-            (list :state     (cl-jobpond:job-pool-lifecycle-state pool)
-                  :closing-p (getf record :closing-p)
-                  :jobs
-                  (loop for job in (cl-jobpond:job-pool-list-jobs pool)
-                        for snapshot = (job-snapshot job)
-                        collect (list :id                  (job-identifier job)
-                                      :state               (getf snapshot :state)
-                                      :cancellation-reason (getf snapshot :cancellation-reason)
-                                      :condition-report    (getf snapshot :condition-report)))))))
-
 (-> agent--run-tool-wave
     (agent list &key (:observer agent-observer) (:tool-round integer)
                      (:tool-restriction-p boolean))

@@ -395,11 +395,6 @@
      (length (getf state :steering-items))
      (length (getf state :work-items))))
 
-(-> input-steering-content ((or agent-steering-input string user-message-input)) (or string user-message-input))
-(defun input-steering-content (entry)
-  "Return the user input from a queued or reserved steering entry."
-  (if (typep entry 'agent-steering-input) (agent-steering-input-content entry) entry))
-
 (-> input-message-with-identifier ((or string user-message-input) non-empty-string) user-message-input)
 (defun input-message-with-identifier (input identifier)
   "Return INPUT as a user message with delivery receipt IDENTIFIER."

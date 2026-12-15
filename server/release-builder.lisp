@@ -255,31 +255,6 @@ Lightweight tags only publish one line and keep that commit identity."
 
 ;;;; -- Source Checkout --
 
-(-> release-builder--checkout-path
-    (release-builder-configuration release-source-tag)
-    pathname)
-(defun release-builder--checkout-path (configuration source-tag)
-  "Return the private reusable checkout path for SOURCE-TAG."
-  (merge-pathnames
-   (format nil "checkouts/~A/" (release-source-tag-name source-tag))
-   (release-builder-configuration-state-root configuration)))
-
-(-> release-builder--checkout-valid-p
-    (pathname release-source-tag)
-    boolean)
-(defun release-builder--checkout-valid-p (checkout source-tag)
-  "Return true when CHECKOUT is clean and exactly matches SOURCE-TAG."
-  (handler-case
-      (and (uiop:directory-exists-p checkout)
-           (string= (release-server--git-output checkout '("rev-parse" "HEAD"))
-                    (release-source-tag-commit source-tag))
-           (zerop
-            (length
-             (release-server--git-output
-              checkout '("status" "--porcelain" "--untracked-files=no")))))
-    (error ()
-      nil)))
-
 (-> release-builder--source-version (pathname) string)
 (defun release-builder--source-version (checkout)
   "Read CHECKOUT's version through ASDF in an isolated Lisp process.

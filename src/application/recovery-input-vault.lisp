@@ -362,20 +362,6 @@ The caller must hold the active controller's publication lock when one exists."
               (or (getf existing :captured-at) (get-universal-time)))))))))
   nil)
 
-(-> application-recovery-input-vault-sync-pending
-    (application list &key (:create-p boolean))
-    null)
-(defun application-recovery-input-vault-sync-pending
-    (application state &key (create-p t))
-  "Mirror live pending STATE into APPLICATION's vault, or remove that capture.
-
-When CREATE-P is false, only an existing capture for the snapshot is updated."
-  (application-recovery-input-vault--call-with-publication-lock
-   application
-   (lambda ()
-     (application-recovery-input-vault--sync-pending-locked
-      application state :create-p create-p))))
-
 (-> application-recovery-input-vault-capture-message
     (application (or string user-message-input) &key (:identifier string))
     string)
@@ -681,34 +667,6 @@ When CREATE-P is false, only an existing capture for the snapshot is updated."
                            (length
                             (application-recovery-input-vault--capture-labeled-inputs capture)))
           :initial-value 0))
-
-(-> application-recovery-input-vault-description (application list) string)
-(defun application-recovery-input-vault-description (application captures)
-  "Return a bounded chronological description of validated CAPTURES."
-  (with-output-to-string (stream)
-    (let ((input-count (application-recovery-input-vault--input-count captures)))
-      (format stream
-              "Recovery input vault for ~A: ~D capture~:P, ~D input~:P.~%"
-              (conversation-identifier
-               (application-conversation application))
-              (length captures)
-              input-count))
-    (loop for capture in captures
-          for index from 1
-          for labeled-inputs =
-            (application-recovery-input-vault--capture-labeled-inputs capture)
-          do (format stream "~%~D. ~A, ~D input~:P~%"
-                     index
-                     (application--calendar-description
-                      (getf capture :captured-at))
-                     (length labeled-inputs))
-             (dolist (entry labeled-inputs)
-               (format stream "   ~A: ~A~%"
-                       (first entry)
-                       (application-recovery-input-vault--preview
-                        (rest entry)))))
-    (when-let ((failure (application-recovery-input-vault-failure application)))
-      (format stream "~%Storage warning: ~A~%" failure))))
 
 (-> application-recovery-input-vault--context-p (application) boolean)
 (defun application-recovery-input-vault--context-p (application)
