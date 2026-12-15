@@ -923,24 +923,42 @@ REQUESTS replaces the initial requests for mentions and paths."
     ((or file-error stream-error) ()
      (channel-view--upload-failure view "The local image could not be read."))))
 
-(-> channel-view--local-command (channel-view list) boolean)
-(defun channel-view--local-command (view form)
-  "Run a literal client command on VIEW. Return NIL if FORM requires server evaluation."
+(-> channel-view--local-action (channel-view list) (option function))
+(defun channel-view--local-action (view form)
+  "Return a local action for literal FORM or NIL for server evaluation."
   (cond
     ((equal form '(onboard))
-     (channel-view-onboard view))
+     (lambda () (channel-view-onboard view)))
     ((equal form '(settings))
-     (channel-view--settings view))
+     (lambda () (channel-view--settings view)))
     ((equal form '(model))
-     (channel-view-pick-model view :effort-p t))
+     (lambda () (channel-view-pick-model view :effort-p t)))
     ((equal form '(effort))
-     (channel-view-pick-effort view))
+     (lambda () (channel-view-pick-effort view)))
     ((and (eq (first form) 'auth) (<= (length form) 3)
           (typep (second form) '(or null string)) (typep (third form) '(or null keyword)))
-     (channel-view-sign-in view :provider (second form) :method (third form)))
-    (t
-     (return-from channel-view--local-command (channel-view--local-fact-command view form))))
-  t)
+     (lambda () (channel-view-sign-in view :provider (second form) :method (third form))))
+    ((equal form '(facts))
+     (lambda () (channel-view-facts view)))
+    ((and (= (length form) 2) (member (first form) '(fact why)) (stringp (second form)))
+     (lambda () (channel-view-facts view :identifier (second form))))))
+
+(-> channel-view--local-command (channel-view string) boolean)
+(defun channel-view--local-command (view source)
+  "Echo SOURCE and its result around a local action. Return true if handled."
+  (let* ((form   (application-client--read-invocation source))
+         (action (channel-view--local-action view form)))
+    (when action
+      (flet ((show (spans)
+               (terminal-ui-append-finalized (channel-view-ui view) (list ':local (make-identifier)) spans)))
+        (show (application-lisp--source-entry source))
+        (funcall action)
+        (show (cons (terminal-span ':success "⇒ ")
+                    (if (member (first form) '(model effort))
+                        (list (terminal-span ':dim "no values"))
+                        (application-lisp--value-spans "NIL")))))
+      t)))
+
 (-> channel-view--submit (channel-view (or string user-message-input) &key (:steer-p boolean) (:retained list)) list)
 (defun channel-view--submit (view payload &key steer-p retained)
   "Send PAYLOAD with retained and local attachments. Cache ready IDs until admission."
@@ -949,7 +967,7 @@ REQUESTS replaces the initial requests for mentions and paths."
          (images        (user-message-input-image-pathnames payload))
          (uploads       (getf retained :uploads)))
     (when (and (not uploads) (not images)
-               (channel-view--local-command view (application-client--read-invocation (user-message-input-text payload))))
+               (channel-view--local-command view (user-message-input-text payload)))
       (return-from channel-view--submit nil))
     (unless (equal connection-id (channel-view-upload-connection-id view))
       (clrhash ready)
@@ -1062,18 +1080,6 @@ REQUESTS replaces the initial requests for mentions and paths."
         (channel-view-interactions-paint dialogs))))
   nil)
 
-(-> channel-view--local-fact-command (channel-view t) boolean)
-(defun channel-view--local-fact-command (view form)
-  "Handle literal fact commands and return true if FORM was handled."
-  (cond
-    ((equal form '(facts))
-     (channel-view-facts view)
-     t)
-    ((and (proper-list-p form) (= (length form) 2) (member (first form) '(fact why)) (stringp (second form)))
-     (channel-view-facts view :identifier (second form))
-     t)
-    (t
-     nil)))
 
 (defmethod input-port-apply ((view channel-view) action &optional payload)
   "Translate ACTION to a semantic channel method or handle it locally."
