@@ -175,15 +175,15 @@
                        "a later loss is measured from the recovered reads")))))
   nil)
 
-(-> test-prompt-cache-baseline-from-conversation () null)
-(defun test-prompt-cache-baseline-from-conversation ()
-  "Test the baseline seeded from a conversation's newest persisted usage."
+(-> test-prompt-cache-saved-usage () null)
+(defun test-prompt-cache-saved-usage ()
+  "Test that a conversation keeps the newest usage that has a prompt size."
   (with-test-configuration (configuration)
     (let ((conversation
             (conversation-create configuration :identifier "cache-baseline")))
       (test-assert
-       (null (prompt-cache-baseline-from-conversation conversation))
-       "an empty conversation seeds no baseline")
+       (null (conversation-prompt-cache-usage conversation))
+       "an empty conversation has no saved usage")
       (conversation-append-user-message conversation "first")
       (conversation-append-provider-metadata
        conversation
@@ -194,13 +194,9 @@
       (conversation-append-provider-metadata
        conversation
        (list :request-number 3 :usage nil))
-      (let ((baseline (prompt-cache-baseline-from-conversation conversation)))
-        (test-assert
-         (and baseline
-              (= (prompt-cache-baseline-prompt-tokens baseline) 3000)
-              (null (prompt-cache-baseline-completed-at baseline))
-              (null (prompt-cache-baseline-model baseline)))
-         "the newest usage with a prompt size seeds an untimed baseline"))))
+      (test-assert
+       (eql 3000 (conversation--usage-field (conversation-prompt-cache-usage conversation) "input_tokens"))
+       "the newest usage with a prompt size is the saved usage")))
   nil)
 
 (-> test-prompt-cache-prefix-progression () null)

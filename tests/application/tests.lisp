@@ -4156,7 +4156,7 @@ For each interaction, call SELECT with the offered choices and answer by label."
                                      :if-exists         ':supersede)
                (write-string "(" stream)))
            (let* ((loaded   (conversation-load-by-id configuration "input-history"))
-                  (baseline (prompt-cache-baseline-from-conversation loaded))
+                  (usage    (conversation-prompt-cache-usage loaded))
                   (metadata (conversation-picker-metadata-scan
                              (conversation-pathname loaded))))
              (test-assert
@@ -4168,10 +4168,9 @@ For each interaction, call SELECT with the offered choices and answer by label."
               (null (conversation-input-history-page loaded :limit 0))
               "a disabled editor history returns no inputs")
              (test-assert
-              (and baseline
-                   (= (prompt-cache-baseline-prompt-tokens baseline) 3000)
-                   (= (prompt-cache-baseline-cached-tokens baseline) 1400))
-              "prompt-cache startup uses checkpointed usage without retired chunks")
+              (and (eql 3000 (conversation--usage-field usage "input_tokens"))
+                   (eql 1400 (conversation--usage-field usage "cached_input_tokens")))
+              "the saved usage loads without retired chunks")
              (test-assert
               (and metadata
                    (= (conversation-picker-metadata-user-turn-count metadata) 2)
@@ -4188,8 +4187,7 @@ For each interaction, call SELECT with the offered choices and answer by label."
                        '("first user" "help" "(+ 1 2)" "last user"))
                 "complete editable inputs survive repeated rotation without duplication")
                (test-assert
-                (= (prompt-cache-baseline-prompt-tokens
-                    (prompt-cache-baseline-from-conversation reloaded)) 3000)
+                (eql 3000 (conversation--usage-field (conversation-prompt-cache-usage reloaded) "input_tokens"))
                 "a provider response without usage preserves the previous checkpoint")
                (let ((older-header (copy-tree header)))
                  (remf (rest older-header) :input-history-last-sequence)
@@ -4201,7 +4199,7 @@ For each interaction, call SELECT with the offered choices and answer by label."
                    (test-assert
                     (and (equal (conversation-input-history older)
                                 '("first user" "help" "(+ 1 2)" "last user"))
-                         (null (prompt-cache-baseline-from-conversation older)))
+                         (null (conversation-prompt-cache-usage older)))
                     "older headers use the complete sidecar without archived replay")))
                (dolist (case '((:input-history-last-sequence -1)
                                (:input-history-last-sequence "invalid")

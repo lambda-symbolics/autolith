@@ -205,16 +205,6 @@ Preserve measured loss independently of the qualified stall reference."
       (t
        next))))
 
-(-> prompt-cache-baseline-from-conversation
-    (conversation)
-    (option prompt-cache-baseline))
-(defun prompt-cache-baseline-from-conversation (conversation)
-  "Return the baseline from CONVERSATION's checkpointed provider usage.
-
-Persisted usage carries neither time nor model. A report against this baseline
-can identify a resumed session, but cannot establish why cache reads were low."
-  (prompt-cache-baseline-create (conversation-prompt-cache-usage conversation)))
-
 (-> prompt-cache--miss-cause
     (&key (:model-changed-p boolean)
           (:idle-seconds (option (integer 0)))
