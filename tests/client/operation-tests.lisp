@@ -519,11 +519,14 @@ Test that active submission identities are private to their writable scope."
                (declare (ignore operation arguments))
                (unless queue-p
                  (error 'application-client-operation-busy))))
-        (let ((items (getf (application-client-dispatch application ':operations nil) :items)))
+        (let* ((catalogue (application-client-dispatch application ':operations nil))
+               (items     (getf catalogue :items)))
           (test-assert (getf (find tool-name items :key #'name :test #'equal) :admitted-p)
                        "a registered tool is admissible while idle")
           (test-assert (not (find "auth" items :key #'name :test #'equal))
-                       "a terminal-owned command is not offered for native invocation"))
+                       "a terminal-owned command is not offered for native invocation")
+          (test-assert (find "(help :commands)" (getf catalogue :completions) :key #'name :test #'equal)
+                       "the completions contain the help subjects"))
         (test-call-with-function-replacements
          (list (list 'application-input-controller-busy-p (constantly t)))
          (lambda ()

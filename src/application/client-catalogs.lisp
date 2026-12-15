@@ -35,7 +35,7 @@
   "Return one consistent catalogue of the operations in APPLICATION.
 
 :ITEMS describes the operations available for headless invocation.
-:COMPLETIONS lists the composer completions for those operations.
+:COMPLETIONS lists the composer completions for those operations and for the help subjects.
 :COMMAND-NAMES lists the names and aliases of all commands.
 :REVISION identifies the registry generation of the catalogue."
   (with-extension-registry-transaction
@@ -47,7 +47,9 @@
                               (application-operation-list application :include-aliases-p include-aliases-p))))
         (list :items         (loop for operation in (admitted)
                                    collect (application-client-catalog--operation-row operation busy-p))
-              :completions   (application-client--operation-completions (admitted :include-aliases-p t))
+              :completions   (append (application-client--operation-completions
+                                      (admitted :include-aliases-p t))
+                                     (application-help-completion-entries application))
               :command-names (loop for command in (application-command-list)
                                    append (cons (application-command-name command)
                                                 (application-command-aliases command)))

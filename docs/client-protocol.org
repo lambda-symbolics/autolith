@@ -284,7 +284,7 @@ with a larger =:limit= to read more candidates.
 Use =:operations= to read the operation catalogue in one reply:
 
 - =:items= contains the command and tool schemas.
-- =:completions= contains the entries used to complete operations locally.
+- =:completions= contains the entries used to complete operations and help subjects locally.
   Each entry has =:name=, =:argument= and =:description=. An entry with
   =:primary= is an alias or an option of the entry with that name. Offer it
   only if the input no longer matches the primary entry.
