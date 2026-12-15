@@ -1544,7 +1544,6 @@
          (runtime       nil)
          (manager       nil)
          (registry      nil)
-         (conversation  nil)
          (poisoned      nil)
          (input-runtime nil))
     (unwind-protect
@@ -1625,11 +1624,7 @@
              'mcp-manager
              :configuration configuration
              :runtimes      (list runtime))
-            registry (make-instance 'tool-registry)
-            conversation
-            (conversation-create
-             configuration
-             :identifier "mcp-metadata-boundary"))
+            registry (make-instance 'tool-registry))
            (mcp-server-runtime-connect runtime)
            (setf
             poisoned
@@ -2790,11 +2785,7 @@
             'mcp-manager
             :configuration configuration
             :runtimes      (list first-runtime second-runtime)))
-         (registry      (make-instance 'tool-registry))
-         (conversation
-           (conversation-create
-            configuration
-            :identifier "mcp-initialization-bounds")))
+         (registry      (make-instance 'tool-registry)))
     (unwind-protect
          (progn
            (with-lock-held ((mcp-manager-lock manager))

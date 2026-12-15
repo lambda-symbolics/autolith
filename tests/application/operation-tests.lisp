@@ -507,10 +507,11 @@
   (test-tool-boolean-argument)
   (test-application-operation-binding-conflicts)
   (test-completion-catalog-invalidation)
-  (multiple-value-bind (application root terminal tool)
+  (multiple-value-bind (application root)
       (application-operation-tests--application)
     (unwind-protect
-         (let* ((command-operation
+         (let* ((tool (tool-registry-find (application-tool-registry application) "test-operation" "echo"))
+                (command-operation
                   (application-operation-find application 'help))
                 (local-operation
                   (application-operation-find application 'eval-now))

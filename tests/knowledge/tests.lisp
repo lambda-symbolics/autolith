@@ -275,11 +275,8 @@
                                                                    (:name "event" :type :entity))))))
                           ':schema-in-use)
                        "archived positional claims prevent incompatible schema arguments")
-          (let* ((base      (knowledge-base-read configuration))
-                 (support   (getf (first (getf (knowledge-base-claim-history base claim) :supports))
-                                  :support))
-                 (retention (application-retention
-                             (make-instance 'application :configuration configuration :ui nil))))
+          (let ((retention (application-retention
+                            (make-instance 'application :configuration configuration :ui nil))))
             (test-assert (and (= (getf retention :knowledge-archived) 2)
                               (zerop (getf retention :knowledge-supports))
                               (zerop (getf retention :knowledge-evidence)))
