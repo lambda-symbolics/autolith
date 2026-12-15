@@ -329,7 +329,7 @@
              (deque-clear work-items)
              (setf (application-input-controller-active-p controller) t)
              (recording-terminal-reset terminal)
-             (application-input-controller--handle-submission
+             (test-input-controller-submit
               controller "(resource.read :uri \"workspace:.\")")
              (let ((output
                      (clinedi:ansi-strip
@@ -342,7 +342,7 @@
                 "a nonconflicting registered operation runs beside the active turn"))
              (recording-terminal-reset terminal)
              (setf *lisp-machine-test-value* nil)
-             (application-input-controller--handle-submission
+             (test-input-controller-submit
               controller
               "(eval-now (setf *lisp-machine-test-value* :immediate))")
              (let ((output
@@ -355,7 +355,7 @@
                      (search "⇒ :IMMEDIATE" output))
                 "eval-now explicitly forces arbitrary local evaluation immediately"))
              (recording-terminal-reset terminal)
-             (application-input-controller--handle-submission
+             (test-input-controller-submit
               controller "(self.eval :forms (vector \"(+ 1 2)\"))")
              (test-assert
               (and (equal (application-input-controller--state controller :work-items)
@@ -375,7 +375,7 @@
                          (incf authorization-calls)
                          ':sandboxed)))
                 (lambda ()
-                  (application-input-controller--handle-submission
+                  (test-input-controller-submit
                    controller "(shell.run :command \"true\")")))
                (test-assert
                 (and (zerop authorization-calls)
@@ -390,7 +390,7 @@
              (dolist (source '("(values :later)" "(close nil)"))
                (deque-clear work-items)
                (recording-terminal-reset terminal)
-               (application-input-controller--handle-submission controller source)
+               (test-input-controller-submit controller source)
                (test-assert
                 (and (equal (application-input-controller--state controller :work-items)
                             (list (list ':lisp source)))

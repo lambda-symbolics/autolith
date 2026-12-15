@@ -2504,11 +2504,11 @@ For each interaction, call SELECT with the offered choices and answer by label."
              (application-input-controller--enqueue
               controller ':message "active turn")
              (application-input-controller--next-work controller)
-             (application-input-controller--handle-submission
+             (test-input-controller-submit
                controller "(settings :turn-timestamps-p t)")
              (test-assert (zerop (length (line-editor-text (terminal-ui-editor ui))))
                           "a boundary application does not return source to the editor")
-             (application-input-controller--handle-submission
+             (test-input-controller-submit
                controller "(mission :status)")
              (application-input-controller--enqueue controller ':lisp "(+ 1 2)")
              (test-assert
@@ -2528,7 +2528,7 @@ For each interaction, call SELECT with the offered choices and answer by label."
                      controller))
                    (application-turn-timestamps-p application))
               "applying pending commands executes their effects")
-             (application-input-controller--handle-submission
+             (test-input-controller-submit
               controller "(model \"gpt-5.6-luna\")")
              (let ((picker-opened-p nil))
                (test-call-with-function-replacements
@@ -2584,7 +2584,7 @@ For each interaction, call SELECT with the offered choices and answer by label."
                                 (record choice))))
                   (lambda ()
                     (dolist (input '("(model)" "(effort)" "(permissions)"))
-                      (application-input-controller--handle-submission controller input))
+                      (test-input-controller-submit controller input))
                     (test-assert (null events) "no picker opens on the submission thread")
                     (application-input-controller--apply-pending-commands controller)))
                  (test-assert
@@ -2596,7 +2596,7 @@ For each interaction, call SELECT with the offered choices and answer by label."
                   (equal (application-input-controller--state controller :work-items)
                          (list (list ':lisp "(+ 1 2)")))
                   "applying boundary commands leaves the explicit follow-up queued")))
-             (application-input-controller--handle-submission
+             (test-input-controller-submit
                controller "(settings :turn-timestamps-p nil)")
              (test-assert
               (equal (deque->list
@@ -2607,7 +2607,7 @@ For each interaction, call SELECT with the offered choices and answer by label."
              (test-assert
               (not (application-turn-timestamps-p application))
               "canonical Lisp pending changes execute noninteractively")
-             (application-input-controller--handle-submission
+             (test-input-controller-submit
                controller "(settings :turn-timestamps-p t)")
              (application-input-controller--finish-work controller)
              (test-assert
@@ -2671,8 +2671,8 @@ For each interaction, call SELECT with the offered choices and answer by label."
                                                  :validate t :if-does-not-exist ':ignore)))))
     (call-with-busy-workspace
      (lambda (&key application controller agent root)
-       (application-input-controller--handle-submission controller "(cwd \"one/\")")
-       (application-input-controller--handle-submission controller "(cwd \"two/\")")
+       (test-input-controller-submit controller "(cwd \"one/\")")
+       (test-input-controller-submit controller "(cwd \"two/\")")
        (test-assert
         (and (equal root (config :working-directory (application-configuration application)))
              (deque-empty-p (application-input-controller-steering-items controller)))
@@ -2693,7 +2693,7 @@ For each interaction, call SELECT with the offered choices and answer by label."
                         (setf nested-turn-p t)
                         (error "A boundary command must not start another turn."))))
           (lambda ()
-            (application-input-controller--handle-submission controller "(goal \"Review the migration\")")
+            (test-input-controller-submit controller "(goal \"Review the migration\")")
             (application-input-controller--apply-pending-commands controller :agent agent)))
          (test-assert (and (not nested-turn-p)
                            (equal "Review the migration" (getf (application-goal application) :objective)))
@@ -2933,7 +2933,7 @@ For each interaction, call SELECT with the offered choices and answer by label."
                            (setf observed arguments)
                            (apply original-submit-prompt arguments))))
                  (lambda ()
-                   (application-input-controller--handle-submission
+                   (test-input-controller-submit
                     controller input :steer-p t)))
                 (let ((observed-input (second observed))
                       (steering-input
@@ -2969,7 +2969,7 @@ For each interaction, call SELECT with the offered choices and answer by label."
                     (setf observed arguments)
                     (apply original-submit-prompt arguments))))
           (lambda ()
-            (application-input-controller--handle-submission
+            (test-input-controller-submit
              controller "ordinary during local Lisp" :steer-p nil)))
          (test-assert
           (and (equal (second observed) "ordinary during local Lisp")
@@ -3099,9 +3099,9 @@ For each interaction, call SELECT with the offered choices and answer by label."
             (lambda ()
               (application-input-controller--enqueue controller ':message "active turn")
               (application-input-controller--next-work controller)
-              (application-input-controller--handle-submission controller "(model \"gpt-5.6-luna\")")
-              (application-input-controller--handle-submission controller "(effort)")
-              (application-input-controller--handle-submission controller "(effort)")
+              (test-input-controller-submit controller "(model \"gpt-5.6-luna\")")
+              (test-input-controller-submit controller "(effort)")
+              (test-input-controller-submit controller "(effort)")
               (test-assert
                (and (= calls 2)
                     (equal (loop for item in (deque->list (application-input-controller-pending-apply-items controller))

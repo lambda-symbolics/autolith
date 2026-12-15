@@ -599,3 +599,16 @@ Returns the identity pathname of the deleted conversation."
   (let ((records nil))
     (mutation-journal-query configuration (lambda (record) (push record records)))
     (nreverse records)))
+
+
+;;;; -- Input Fixtures --
+
+(-> test-input-controller-submit
+    (application-input-controller (or string user-message-input) &key (:steer-p boolean)) null)
+(defun test-input-controller-submit (controller input &key steer-p)
+  "Route INPUT through CONTROLLER as an admitted submission and record the outcome."
+  (application-input-controller--call-submitted-input
+   controller input
+   (lambda ()
+     (application-input-controller--route-submission controller input :steer-p steer-p)))
+  nil)

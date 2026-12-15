@@ -254,7 +254,7 @@ pending Lisp execution for IDENTIFIER."
               (result (application-input-controller--call-submitted-input
                        controller input
                        (lambda ()
-                         (application-input-controller--route-submission controller input :interactive-p t)))))
+                         (application-input-controller--route-submission controller input)))))
          (case result
            (:deferred
             ':queued)

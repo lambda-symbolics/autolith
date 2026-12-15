@@ -620,9 +620,9 @@
                   :load-pending-p                nil
                   :pending-persistence-enabled-p nil))
            (recording-terminal-reset terminal)
-           (application-input-controller--handle-submission
+           (test-input-controller-submit
             controller "ordinary message")
-           (application-input-controller--handle-submission controller "(status)")
+           (test-input-controller-submit controller "(status)")
            (test-assert
             (and (null (application-input-controller--state controller :work-items))
                  (null (application-input-controller--state
@@ -637,7 +637,7 @@
                 controller command))
              '("(vault)" "(vault-restore)" "(vault-discard)" "(vault-store)"))
             "disabled recovery storage admits every exact vault control")
-           (application-input-controller--handle-submission controller "(vault)")
+           (test-input-controller-submit controller "(vault)")
            (test-assert
             (equal (application-input-controller--state controller :work-items)
                    '((:lisp "(vault)")))

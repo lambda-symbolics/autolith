@@ -135,14 +135,14 @@
      (deque-push-back (application-input-controller-steering-in-flight-items controller)
                       (make-instance 'agent-steering-input :identifier "in-flight" :content "in-flight"))
      (application-input-controller--enqueue controller ':message "queued")
-     (application-input-controller--handle-submission controller "(vault-store)")
+     (test-input-controller-submit controller "(vault-store)")
      (test-assert (null (application-input-controller--state controller :work-items))
                   "store executes at submission, never queues behind the active turn")
      (test-assert (equal (vault-contents) '((:message "queued"))) "the queued task is parked immediately")
-     (application-input-controller--handle-submission
+     (test-input-controller-submit
       controller "(setf (vault-contents 0) (list :message (concatenate 'string \"new\" \" task\")))")
      (test-assert (equal (vault-contents 0) '(:message "new task")) "computed indexed SETF executes immediately")
-     (application-input-controller--handle-submission controller "(setf (vault-contents) nil)")
+     (test-input-controller-submit controller "(setf (vault-contents) nil)")
      (test-assert (equal (application-input-controller-active-work controller) '(:message "running"))
                   "active work is not moved or replaced")
      (test-assert (equal (mapcar #'agent-steering-input-content

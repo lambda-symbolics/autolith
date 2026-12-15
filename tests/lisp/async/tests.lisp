@@ -212,7 +212,7 @@
         (lambda ()
           (dolist (active-p '(nil t))
             (setf (application-input-controller-active-p controller) active-p)
-            (application-input-controller--handle-submission controller "? *package*")
+            (test-input-controller-submit controller "? *package*")
             (test-assert
              (and (deque-empty-p (application-input-controller-work-items controller))
                   (deque-empty-p (application-input-controller-steering-items controller)))

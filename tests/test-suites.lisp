@@ -700,7 +700,7 @@
  test-world-server-client-exit test-world-server-status-line
   test-world-client-stop-outcomes
   test-world-client-new-command
- test-world-server-new-channel test-world-server-tell test-world-server-tell-input-dispatch
+ test-world-server-new-channel test-world-server-tell test-world-server-tell-lisp
  test-world-server-hosting
  test-world-server-stop test-world-server-switch
  test-world-channel-command-admission

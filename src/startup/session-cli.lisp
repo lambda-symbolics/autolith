@@ -131,17 +131,15 @@
      (let ((arguments (command-arguments command)))
        (unless (= 2 (length arguments))
          (error 'configuration-error :message "tell takes a channel or agent designator and one quoted message."))
-       (let ((connection (world-startup-connect (main--world-configuration))))
+       (let ((connection (world-startup-connect (main--world-configuration) :capabilities '(:approvals))))
          (unless connection
            (error 'configuration-error :message "No world server is running; start it with autolith start."))
          (unwind-protect
-              (let ((reply (world-mux-call connection ':tell
-                                           :fields (list :channel (first arguments) :text (second arguments)))))
+              (let ((channel (world-client-tell connection (first arguments) (second arguments))))
                 (world-terminal--write-styled-line
                  *standard-output*
                  (list (terminal-span ':notice
-                                      (format nil "· sent to ~A"
-                                              (conversation-identifier-display (getf reply :channel-id)))))
+                                      (format nil "· sent to ~A" (conversation-identifier-display channel))))
                  (world-terminal--status-output-styled-p *standard-output*)))
            (world-mux-close connection)))))))
 

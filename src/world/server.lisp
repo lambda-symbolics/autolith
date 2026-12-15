@@ -1015,8 +1015,6 @@ The second value marks a reserved stop result as terminal."
        (world-server-quiesce server (getf fields :channels)))
       (:person-unread
        (world-server-person-unread-changed server))
-      (:tell
-       (world-server-tell server (or channel (getf fields :channel)) (getf fields :text)))
       (:stop
        (world-server--request-stop server connection))
       (otherwise
@@ -1066,25 +1064,6 @@ The second value marks a reserved stop result as terminal."
            source cursor
            (loop for (key value) on fields by #'cddr
                  when (member key '(:before :after :limit)) append (list key value)))))
-
-(-> world-server-tell (world-server t t) list)
-(defun world-server-tell (server channel text)
-  "Send prose as the person, or submit Lisp to CHANNEL's input controller."
-  (unless (and (stringp channel) (stringp text))
-    (error 'world-error :message "A tell names the channel and the message." :operation ':tell))
-  (let* ((configuration (world-server-configuration server))
-         (target        (world-channel-designated (world-load configuration) channel))
-         (identifier    (channel-identifier target)))
-    (if (input-lisp-p text)
-        (let* ((host        (world-server--start-host
-                             server :conversation-id identifier
-                                    :directory       (channel-workspace target)
-                                    :arguments       (list :switch-p t)))
-               (application (world-host-application (world-server--wait-ready server host))))
-          (application-input-controller--handle-submission
-           (application-input-controller application) text :interactive-p nil))
-        (world-message-send-human configuration :channel identifier :input text))
-    (list :channel-id identifier)))
 
 (-> world-server-status (world-server) list)
 (defun world-server-status (server)

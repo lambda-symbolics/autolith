@@ -1373,12 +1373,10 @@ is already cancelling. Return :ACCEPTED if a new cancellation was requested."
                             72)))))
   nil)
 
-(-> application-input-controller--schedule-lisp
-    (application-input-controller (or string user-message-input) &key (:interactive-p boolean))
-    boolean)
-(defun application-input-controller--schedule-lisp (controller source &key (interactive-p t))
+(-> application-input-controller--schedule-lisp (application-input-controller (or string user-message-input)) boolean)
+(defun application-input-controller--schedule-lisp (controller source)
   "Queue local Lisp SOURCE to run at the first idle opportunity."
-  (when (application-input-controller--enqueue controller (if interactive-p ':lisp ':native-lisp) source)
+  (when (application-input-controller--enqueue controller ':lisp source)
     (application-input-controller--present-scheduled-lisp controller (user-message-input-text source))
     t))
 
@@ -1561,13 +1559,10 @@ If REQUIRE-ACTIVE-P is true, require an active turn."
   "Return true when RESULT denotes a failed user interaction."
   (not (null (member result '(:aborted :failed) :test #'eq))))
 
-(-> application-input-controller--run-responsive-lisp
-    (application-input-controller string &key (:interactive-p boolean))
-    keyword)
-(defun application-input-controller--run-responsive-lisp (controller source &key (interactive-p t))
-  "Execute immediate local Lisp SOURCE with the submitting caller's interaction policy."
-  (application-run-lisp-input
-   (application-input-controller-application controller) source :interactive-p interactive-p))
+(-> application-input-controller--run-responsive-lisp (application-input-controller string) keyword)
+(defun application-input-controller--run-responsive-lisp (controller source)
+  "Execute local Lisp SOURCE at once."
+  (application-run-lisp-input (application-input-controller-application controller) source))
 
 (-> application-input-controller--picker-command (application-input-controller string) (option keyword))
 (defun application-input-controller--picker-command (controller source)
@@ -1931,29 +1926,15 @@ Publish the outcome if INPUT has a submission and the work was not deferred."
          (application-input-controller-application controller)
          (list :work-finished :kind ':submission :submission submission :outcome outcome))))))
 
-(-> application-input-controller--handle-submission
-    (application-input-controller (or string user-message-input)
-     &key (:steer-p boolean) (:interactive-p boolean))
-    null)
-(defun application-input-controller--handle-submission (controller input &key steer-p (interactive-p t))
-  "Route INPUT through canonical policy and preserve its exact terminal outcome."
-  (application-input-controller--call-submitted-input
-   controller input
-   (lambda ()
-     (application-input-controller--route-submission
-      controller input :steer-p steer-p :interactive-p interactive-p)))
-  nil)
-
 (-> application-input-controller--route-submission
-    (application-input-controller (or string user-message-input)
-     &key (:steer-p boolean) (:interactive-p boolean))
+    (application-input-controller (or string user-message-input) &key (:steer-p boolean))
     t)
-(defun application-input-controller--route-submission (controller input &key steer-p (interactive-p t))
+(defun application-input-controller--route-submission (controller input &key steer-p)
   "Apply canonical input policy, returning :DEFERRED only after accepting later work."
   (let* ((application (application-input-controller-application controller))
          (message     (input-message input))
          (text        (user-message-input-text input))
-         (picker      (and interactive-p (input-lisp-p text)
+         (picker      (and (input-lisp-p text)
                            (application-input-controller--picker-command controller text))))
     (flet ((deferred (accepted-p)
              (if accepted-p ':deferred ':failed)))
@@ -1982,20 +1963,14 @@ Publish the outcome if INPUT has a submission and the work was not deferred."
                (if (application-client--source-cancellation-p
                     application (getf (user-message-input-submission input) :id) :claim-p t)
                    ':aborted
-                   (application-input-controller--run-responsive-lisp
-                    controller text :interactive-p interactive-p)))
+                   (application-input-controller--run-responsive-lisp controller text)))
               (:apply
                (deferred (application-input-controller--schedule-apply controller input)))
               (:apply-interactive
-               (deferred
-                (if interactive-p
-                    (application-input-controller--schedule-interactive-apply controller input)
-                    (application-input-controller--schedule-lisp controller input :interactive-p nil))))
+               (deferred (application-input-controller--schedule-interactive-apply controller input)))
               (:defer
-               (deferred (application-input-controller--schedule-lisp
-                          controller input :interactive-p interactive-p))))
-             (deferred (application-input-controller--enqueue
-                        controller (if interactive-p ':lisp ':native-lisp) input))))
+               (deferred (application-input-controller--schedule-lisp controller input))))
+             (deferred (application-input-controller--enqueue controller ':lisp input))))
         (t
          ':done)))))
 

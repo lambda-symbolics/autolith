@@ -725,11 +725,11 @@ the version the client says it is, when it says one."
                       (test-assert (world-host-attached-p host)
                                    "the terminal client shows the channel")
                       ;; Compile cold native highlighting before timing the detach event.
-                      (application-input-controller--handle-submission controller "(values)" :steer-p nil)
+                      (test-input-controller-submit controller "(values)" :steer-p nil)
                       (test-assert (task-tests--wait-until
                                     (lambda () (not (application-input-controller-busy-p controller))) 60)
                                    "the host completes its initial Lisp presentation before timed input")
-                      (application-input-controller--handle-submission controller source :steer-p nil)
+                      (test-input-controller-submit controller source :steer-p nil)
                       (test-assert (sb-thread:wait-on-semaphore started :timeout 5)
                                    "the host runner starts the queued work")
                       (dolist (event events) (funcall type event))
@@ -890,9 +890,16 @@ the version the client says it is, when it says one."
                                "Pause selects the sole host or the explicit channel."))))))))))
   nil)
 
+(-> world-server-tests--tell (string string) string)
+(defun world-server-tests--tell (selector text)
+  "Run the tell command with SELECTOR and TEXT and return its output."
+  (with-output-to-string (*standard-output*)
+    (let ((command (parse-command-line (main--top-level-command) (list "tell" selector text))))
+      (funcall (command-handler command) command))))
+
 (-> test-world-server-tell () null)
 (defun test-world-server-tell ()
-  "Exercise CLI tells and interchannel messages through durable delivery and cold-host scheduling."
+  "Test that a tell submits prose to the designated channel and that a message from another channel schedules a cold recipient."
   (world-server-tests--call
    (lambda (server configuration root)
      (declare (ignore root))
@@ -900,158 +907,110 @@ the version the client says it is, when it says one."
      (world-tests--persisted-conversation configuration "btell22" 2000)
      (world-server--reconcile configuration)
      (world-participant-rename configuration "btell11" "receiver")
-     (let ((started nil))
-       (test-call-with-function-replacements
-        (list (list 'main--world-configuration (lambda () configuration))
-              (list 'world-server--start-host
-                    (lambda (candidate &key conversation-id directory arguments)
-                      (declare (ignore candidate directory arguments))
-                      (push conversation-id started)
-                      nil)))
-        (lambda ()
+     (test-call-with-function-replacements
+      (list (list 'main--world-configuration (lambda () configuration)))
+      (lambda ()
+        (test-call-with-function-replacements
+         (list (list 'world-startup-connect
+                     (lambda (candidate &key start-p &allow-other-keys)
+                       (declare (ignore candidate))
+                       (test-assert (not start-p) "Tell connects to an existing world.")
+                       nil)))
+         (lambda ()
+           (test-assert (test-caught-error 'configuration-error
+                                           (lambda () (world-server-tests--tell "receiver" "absent")))
+                        "Tell reports an absent world.")))
+        (let ((started nil))
           (test-call-with-function-replacements
-            (list (list 'world-startup-connect
-                        (lambda (candidate &key start-p &allow-other-keys)
-                          (declare (ignore candidate))
-                          (test-assert (not start-p) "Tell connects to an existing world.")
-                          nil)))
-            (lambda ()
-              (test-assert
-               (test-caught-error
-                'configuration-error
-                (lambda ()
-                  (with-open-stream (*standard-output* (make-broadcast-stream))
-                    (let ((command (parse-command-line (main--top-level-command) '("tell" "receiver" "absent"))))
-                      (funcall (command-handler command) command)))))
-               "Tell reports an absent world.")))
-          (labels ((drain-wakeups ()
-                     "Wait for the server's main thread to finish the queued wakeups."
-                     (let ((done-p nil))
-                       (world-server--enqueue server (lambda () (setf done-p t)))
-                       (test-assert (task-tests--wait-until (lambda () done-p) 10)
-                                    "message wakeups complete on the server's main thread")))
-
-                   (delivery (text)
-                     "Return the receiver's durable copy of TEXT."
-                     (find text (world-inbox-deliveries configuration "btell11")
-                           :key #'world-delivery-text :test #'string=)))
-            (loop for selector in '("btell11" "b-tell11" "tell11" "receiver" "@RECEIVER")
-                  for index from 1
-                  for text = (format nil "from CLI ~D" index)
-                  do (setf started nil)
-                     (let ((output
-                             (with-output-to-string (*standard-output*)
-                               (let ((command (parse-command-line
-                                               (main--top-level-command)
-                                               (list "tell" selector text))))
-                                 (funcall (command-handler command) command)))))
-                       (drain-wakeups)
-                       (test-assert
-                        (and (equal started '("btell11"))
-                             (search (conversation-identifier-display "btell11") output)
-                             (delivery text)
-                             (eq (world-delivery-sender-kind (delivery text)) ':human))
-                        "CLI IDs and agent designators deliver as the person and schedule the cold recipient")))
-            (dolist (case '(("receiver" "from another channel" :post)
-                            ("btell22" "@receiver please review" :mention)))
-              (destructuring-bind (channel text kind) case
-                (setf started nil)
-                (world-message-send configuration :sender "btell22" :channel channel :text text)
-                (drain-wakeups)
-                (test-assert (and (equal started '("btell11"))
-                                  (delivery text)
-                                  (eq (world-delivery-sender-kind (delivery text)) ':agent)
-                                  (eq (world-delivery-kind (delivery text)) kind))
-                             "a direct message or mention from another channel schedules its cold recipient")))))))))
+           (list (list 'world-server--start-host
+                       (lambda (candidate &key conversation-id directory arguments)
+                         (declare (ignore candidate directory arguments))
+                         (push conversation-id started)
+                         nil)))
+           (lambda ()
+             (dolist (case '(("receiver" "from another channel" :post)
+                             ("btell22" "@receiver please review" :mention)))
+               (destructuring-bind (channel text kind) case
+                 (setf started nil)
+                 (world-message-send configuration :sender "btell22" :channel channel :text text)
+                 (let ((done-p nil))
+                   (world-server--enqueue server (lambda () (setf done-p t)))
+                   (test-assert (task-tests--wait-until (lambda () done-p) 10)
+                                "message wakeups complete on the server's main thread"))
+                 (let ((delivery (find text (world-inbox-deliveries configuration "btell11")
+                                       :key #'world-delivery-text :test #'string=)))
+                   (test-assert (and (equal started '("btell11"))
+                                     delivery
+                                     (eq (world-delivery-sender-kind delivery) ':agent)
+                                     (eq (world-delivery-kind delivery) kind))
+                                "a direct message or mention from another channel schedules its cold recipient")))))))
+        (let ((turns nil)
+              (lock  (make-lock "Autolith tell test turns")))
+          (test-call-with-function-replacements
+           (list (list 'application--run-turn
+                       (lambda (application content &rest arguments)
+                         (declare (ignore arguments))
+                         (with-lock-held (lock)
+                           (push (list (application-world--served-channel application)
+                                       (user-message-input-text content))
+                                 turns))
+                         ':continue)))
+           (lambda ()
+             (loop for selector in '("btell11" "b-tell11" "tell11" "receiver" "@RECEIVER")
+                   for index from 1
+                   for text = (format nil "from CLI ~D" index)
+                   do (let ((output (world-server-tests--tell selector text)))
+                        (test-assert (search (conversation-identifier-display "btell11") output)
+                                     "tell acknowledges the designated channel")
+                        (test-assert
+                         (task-tests--wait-until
+                          (lambda ()
+                            (with-lock-held (lock)
+                              (loop for (channel content) in turns
+                                    thereis (and (equal channel "btell11") (search text content)))))
+                          20)
+                         "CLI IDs and agent designators submit the prose to the agent of the channel"))))))))))
   nil)
 
-(-> test-world-server-tell-input-dispatch () null)
-(defun test-world-server-tell-input-dispatch ()
-  "Dispatch CLI Lisp in cold and busy channels without sending it to a model or opening approvals."
+(-> test-world-server-tell-lisp () null)
+(defun test-world-server-tell-lisp ()
+  "Test that a tell runs Lisp in a cold channel and approves the channel deletion of its own input."
   (world-server-tests--call
    (lambda (server configuration root)
      (declare (ignore root))
      (world-tests--persisted-conversation configuration "btell31" 1000)
+     (world-tests--persisted-conversation configuration "btell32" 2000)
      (world-server--reconcile configuration)
      (world-participant-rename configuration "btell31" "cli-receiver")
-     (let ((application nil))
-       (test-call-with-function-replacements
-        (list (list 'main--world-configuration (lambda () configuration)))
-        (lambda ()
-          (labels ((send (selector source)
-                     "Submit SOURCE through the CLI and return its acknowledgment."
-                     (with-output-to-string (*standard-output*)
-                       (let ((command (parse-command-line (main--top-level-command)
-                                                          (list "tell" selector source))))
-                         (funcall (command-handler command) command))))
-
-                   (operations ()
-                     "Return the recipient's durable local evaluations."
-                     (conversation-user-operation-snapshot (application-conversation application)))
-
-                   (await-operation (source count)
-                     "Wait for the exact SOURCE after COUNT earlier evaluations and return its record."
-                     (let ((record nil))
-                       (test-assert
-                        (task-tests--wait-until
-                         (lambda ()
-                           (setf record (find source (nthcdr count (operations))
-                                              :key  (lambda (item) (getf (rest item) :source))
-                                              :test #'string=)))
-                         30)
-                        (format nil "~S completes in its destination; operations: ~S; turn: ~S"
-                                source (operations)
-                                (application-input-controller-turn-active-p
-                                 (application-input-controller application))))
-                       record)))
-            (let* ((source "(format t \"hello from autolith tell\")")
-                   (output (send "@CLI-RECEIVER" source)))
-              (setf application (world-host-application (world-server--find-host server "btell31")))
-              (let ((record (await-operation source 0)))
-                (test-assert (and (eq (getf (rest record) :status) ':ok)
-                                  (search "hello from autolith tell" (getf (rest record) :result)))
-                             "a tell to a cold channel evaluates Lisp and retains captured output"))
-              (test-assert (and (search (conversation-identifier-display "btell31") output)
-                                (not (search "hello from autolith tell" output)))
-                           "tell acknowledges routing without forwarding destination evaluation output"))
-            (let* ((source "(permissions :auto)")
-                   (count  (length (operations))))
-              (send "btell31" source)
-              (test-assert (eq (getf (rest (await-operation source count)) :status) ':ok)
-                           "an explicit authorized action executes without an interactive choice"))
-            (let* ((source "(delete)")
-                   (count  (length (operations))))
-              (send "tell31" source)
-              (let ((record (await-operation source count)))
-                (test-assert (and (eq (getf (rest record) :status) ':aborted)
-                                  (non-empty-string-p (getf (rest record) :result)))
-                             (format nil "bare delete aborts with a refusal explanation: ~S" record))))
-            (let* ((controller (application-input-controller application))
-                   (source     "(format t \"queued CLI Lisp\")")
-                   (count      (length (operations))))
-              (test-assert (task-tests--wait-until
-                            (lambda () (not (application-input-controller-busy-p controller))) 10)
-                           "earlier work finishes before the busy fixture takes ownership")
-              (application-input-controller-begin-external-work controller)
-              (test-assert (application-input-controller-turn-active-p controller)
-                           "the busy fixture owns an active turn")
-              (unwind-protect
-                   (progn
-                     (send "btell31" source)
-                     (test-assert (= (length (operations)) count)
-                                  "ordinary Lisp waits for the busy channel's idle boundary")
-                     (let ((before (length (operations))))
-                       (send "btell31" "(delete)")
-                       (let ((record (await-operation "(delete)" before)))
-                         (test-assert (and (eq (getf (rest record) :status) ':aborted)
-                                           (non-empty-string-p (getf (rest record) :result)))
-                                      (format nil "busy delete aborts with a refusal explanation: ~S" record)))))
-                (application-input-controller-finish-external-work controller))
-              (test-assert (eq (getf (rest (await-operation source (1+ count))) :status) ':ok)
-                           "deferred CLI Lisp executes through the ordinary work queue"))
-            (test-assert (and (world-channel-find (world-load configuration) "btell31")
-                              (null (world-inbox-deliveries configuration "btell31")))
-                         "Lisp deletes nothing without confirmation and does not enter message delivery")))))))
+     (test-call-with-function-replacements
+      (list (list 'main--world-configuration (lambda () configuration)))
+      (lambda ()
+        (flet ((operation (source)
+                 "Return the durable record of SOURCE in the recipient."
+                 (find source (conversation-user-operation-snapshot
+                               (application-conversation
+                                (world-host-application (world-server--find-host server "btell31"))))
+                       :key  (lambda (item) (getf (rest item) :source))
+                       :test #'string=)))
+          (let* ((source "(format t \"hello from autolith tell\")")
+                 (output (world-server-tests--tell "@CLI-RECEIVER" source))
+                 (record (operation source)))
+            (test-assert (and (eq (getf (rest record) :status) ':ok)
+                              (search "hello from autolith tell" (getf (rest record) :result)))
+                         "a tell to a cold channel evaluates Lisp before it returns")
+            (test-assert (and (search (conversation-identifier-display "btell31") output)
+                              (not (search "hello from autolith tell" output)))
+                         "tell acknowledges the channel and does not print the output of the evaluation"))
+          (world-server-tests--tell "btell31" "(delete \"btell32\")")
+          (test-assert (task-tests--wait-until
+                        (lambda () (null (world-channel-find (world-load configuration) "btell32"))) 20)
+                       "tell approves the deletion that its own input asks to confirm")
+          (test-assert (world-channel-find (world-load configuration) "btell31")
+                       "the deletion of another channel leaves the target of the tell in place")
+          (world-server-tests--tell "tell31" "(delete)")
+          (test-assert (task-tests--wait-until
+                        (lambda () (null (world-channel-find (world-load configuration) "btell31"))) 20)
+                       "a bare delete removes the target of the tell"))))))
   nil)
 
 (-> test-world-server-hosting () null)

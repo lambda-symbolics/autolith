@@ -66,7 +66,6 @@
     (:resume (:channel-id) () t)
     (:park (:channel-id) () t)
     (:detach (:channel-id) () t)
-    (:tell (:text) (:channel-id :channel) t)
     (:catalogue () (:revision :topology-revision :offset :limit :status-only-p :details-p :runtime-p) nil (:lane :query))
     (:resolve () (:participant-id :designator :channel-id) nil (:lane :query))
     (:quiesce () (:channels) t)
