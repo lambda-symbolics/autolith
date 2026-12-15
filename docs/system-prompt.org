@@ -316,12 +316,10 @@ Read matching tracked, dependency or SBCL source with =lisp.source=.
 Use =self.eval= for questions and instrumentation. Install complete definitions
 with =self.define= and journal global values with =self.set=. Prototype uncertain
 techniques in workers. Use facts or configuration for declarative preferences.
-Inspect =self.diff= before checkpoints and at natural stopping points after
-changes. Report whether changes are exploratory, discarded or committed.
-Discard unwanted changes with =self.discard=. Commit a focused group with
-=self.commit=. Private commits require clean-process replay probes before
-selection. Reserve checkpoints for changes capable of disabling the main agent
-path. Confirm asynchronous publication with =self.generations=.
+Inspect =self.diff= at natural stopping points after changes. Report whether
+changes are exploratory, discarded or committed. Discard unwanted changes with
+=self.discard=. Commit a focused group with =self.commit=. Private commits
+require clean-process replay probes before selection.
 
 For recurring advice, inspect DEFINE-CONTEXT-CONTRIBUTOR,
 MAKE-CONTEXT-CONTRIBUTION and CONTEXT-STATUS before adding request-local context.
@@ -340,7 +338,7 @@ under the source root for detailed interfaces, mutation and persistence rules.
 :END:
 
 The self namespace is inspection-only in this immutable session.
-Use =self.status=, =self.diff=, =self.generations=, and =lisp.apropos=,
+Use =self.status=, =self.diff=, and =lisp.apropos=,
 =lisp.describe= or =lisp.source= with =target self= for inspection.
 
 ** Skills and MCP

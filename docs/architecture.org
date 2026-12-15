@@ -42,8 +42,7 @@ developers, but I consider correct for self-modifiability.
   They live in separate Lisp images and cannot directly modify the agent.
 - *Durable records* live under reasonable XDG folders. This roughly includes
   conversations, facts, agendas, images, and credentials
-- The *recovery image* is a separate core for explicit =--recovery= and
-  retained-generation rollback.
+- The *recovery image* is a separate core for explicit =--recovery=
 
 * Configuration layers
 
@@ -118,8 +117,7 @@ The server publishes the last four catalogue revisions in a Clockfree snapshot
 cell. On systems without a supported backend, a mutex protects the reference
 to the same immutable list. Clients can continue reading a retained revision
 while the server gathers new status data. Requests for channel details use the
-build lock because the server caches file locations. After a checkpoint restart,
-the server rebuilds the catalogue at a higher revision.
+build lock because the server caches file locations.
 
 =src/world/removal.lisp= owns channel subtree planning, fresh-state validation,
 quiescence, all-channel leases and one batched world deletion. Every task root's
@@ -136,7 +134,7 @@ a partially live identity set, or resumes cleanup for a published deletion.
 |---------+------------------------+----------------------|
 | agentcomms | ACP v1 schema, symmetric JSON-RPC, owned request handlers and session lifecycle | Sessions as world-server channels, durable replay, event projection and editor approvals |
 | cl-llm-provider-api | Wire clients, request execution, context resolution, structured contracts, layered provider registry with model discovery | Builtin registrations, extension sources, the model cache file, subscription adapters, conversation projection, contributors |
-| cl-rfc8628 | Scoped credential use and coordinated refresh | Credential paths, bootstrap ownership, provider exchanges, checkpoint quiescence |
+| cl-rfc8628 | Scoped credential use and coordinated refresh | Credential paths, bootstrap ownership, provider exchanges                        |
 | mcparen/managed | Connection lifecycle, discovery snapshots and budgets | Configuration, authorization, tool registry and provider schema projection |
 | cl-lsp | Stdio JSON-RPC, language-server lifecycle, document synchronization and diagnostics | Trusted configuration, project selection, tool operations and edit hooks |
 | lisp-em | Bounded Emacs server protocol framing, socket ownership and quoting | Trusted socket configuration, base64-bound Emacs Lisp forms and JSON result decoding |
@@ -465,9 +463,9 @@ application; annotated confirmations use the command-authorization boundary.
 
 =src/slynk/endpoint.lisp= owns one process-wide Slynk server serving the active
 image on loopback, loaded by exact path from the person's own sly installation.
-ACP serving and the terminal session own its lifetime; checkpoints quiesce it
-and serve the same port again. Slynk's global debugger, stream redirection and
-log output stay off, so Autolith's threads never report into a sly connection.
+ACP serving and the terminal session own its lifetime. Slynk's global debugger,
+stream redirection and log output stay off, so Autolith's threads never report
+into a sly connection.
 =src/emacs/server.lisp= builds base64-argument forms and decodes JSON results;
 =lisp-em= provides the bounded Emacs server protocol client over the configured
 Unix socket.
@@ -520,7 +518,7 @@ a result at a page boundary until the call of the result arrives.
     width, so a theme fills panels, code, and diff rows without losing span colors
 - Ctrl-C on an empty prompt exits.
 
-* Live mutation and generations
+* Live mutation
 
 The =self.*= tools can inspect the active image and install a complete definition.
 
@@ -550,20 +548,8 @@ compile and install --> checks --> replay script and manifest
 - Replay entries record the tracked source they shadowed. Startup replay
   skips and reports an entry whose tracked definition moved since
   publication, so newer tracked code is never shadowed by a stale override
-- Checkpoints use =sbcl-generations=. Before the fork, Autolith quiesces
-  work, clears credentials, detaches workers, and checks provenance
-- Windows cannot fork. A checkpoint there saves the exact heap through
-  =save-lisp-and-die= and exits, and the stable Lisp launcher publishes the
-  saved core from the active image and boots it. The world server publishes a
-  marker with the launcher and generation before releasing its leases. A new
-  server must recheck that marker under the world lease. After the saved heap
-  boots, the server reclaims the leases for the matching restart and serves its
-  paused channels again.
-- Locks the saving thread held stay recorded in a saved heap, so each such
-  lock is freed when a saved heap boots
-- A worker saves its image the same way, by exiting through
-  =save-lisp-and-die= and restarting from the saved core instead of forking a
-  saver
+- A worker saves its image by exiting through =save-lisp-and-die= and
+  restarting from the saved core instead of forking a saver
 
 * Startup, update, and recovery
 
@@ -571,12 +557,10 @@ compile and install --> checks --> replay script and manifest
 stable launcher
    |
    +--> verify runtime and source provenance --> active image
-   |                                               |
-   |                                               +--> retained generation
    |
    +--> fatal exit --> crash capsule and exit status
    |
-   +--> explicit generation or rollback --> recovery --> retained generation
+   +--> explicit --recovery --> recovery image --> pristine committed source
 #+END_SRC
 
 - =active-image.lisp= builds the preloaded image for normal startup and for
@@ -608,7 +592,7 @@ Here's a rough, probably outdated map of the repository
 | Procedures                    | =src/knowledge/procedures.lisp=, =src/agent/procedure-context.lisp=, =src/tools/procedure.lisp= |
 | Workers and tasks             | =src/workers/=, =src/task/=, cl-jobpond, sbcl-workers                                            |
 | Live mutation                 | =src/self/=, =src/state/{durable-mutations,image-commits}.lisp=, surgeon                         |
-| Images and recovery           | =src/startup/active-image.lisp=, =src/state/generations.lisp=, =recovery/=, =bin/=, sbcl-generations |
+| Images and recovery           | =src/startup/active-image.lisp=, =recovery/=, =bin/=, sbcl-generations                               |
 | Configuration and startup     | =src/configuration/=, =src/world/transport/startup.lisp=, =src/state/updates.lisp=, sexp-config |
 | Channels and world server     | =src/world/=, image-daemon                                                                     |
 | Channel clients               | =src/world/transport/clients.lisp=, =src/application/{clients,approvals}.lisp=, =src/acp/=      |

@@ -166,8 +166,8 @@ See [[#source-development][Source development]] for checks and development comma
    as =./script/check=.
 4. In Windows Terminal, start =.\bin\autolith.cmd= or =.\bin\autolith.ps1=.
 
-Windows supports supervised detached sessions and exact-heap restart
-checkpoints. Fork-based image saves and filesystem sockets are unavailable.
+Windows supports supervised detached sessions. Fork-based image saves and
+filesystem sockets are unavailable.
 
 ** Uninstall
 
@@ -985,12 +985,7 @@ again or send its agent a message to serve it again. If you pipe a script into
 goes to standard output. A script cannot answer interactive approvals. The
 channel closes when input ends.
 
-*** Checkpoints and launch options
-
-Run =(checkpoint)= to save the shared process. Work already in progress finishes
-first, across all channels. New turns wait until after the save. Terminals
-reconnect automatically, and the requesting channel receives the generation
-ID. On Windows, the launcher restarts the server from the saved heap.
+*** Lost connections and launch options
 
 If you lose a connection unexpectedly, press =r= or Enter to retry the same
 channel, enter an ID to switch, or press =q= to detach. Retrying does not
@@ -1154,8 +1149,7 @@ loads these files in order:
    nearest one.
 3. Your personal =init.lisp=.
 
-This order also applies to =autolith models= and =autolith auth=. Your
-personal file reloads if you reconnect to a retained generation. Startup or
+This order also applies to =autolith models= and =autolith auth=. Startup or
 reload reports the pathname if a configuration file cannot be read or evaluated.
 
 Packagers can set a read-only site root with =--site-config-root DIRECTORY=
@@ -1450,10 +1444,6 @@ The =:values= list contains one string per return value. A condition response
 includes =:condition-type= and =:report=. A deadline returns =:status :timeout=.
 The connection can accept another request. The deadline is best effort because
 trusted forms can suppress interrupts.
-
-Autolith stops the endpoint before a checkpoint and restarts it afterward.
-If the evaluator cannot stop within two seconds, the checkpoint fails with
-=management-repl-error= and operation =:quiesce=.
 
 ** Context
 
@@ -2820,12 +2810,9 @@ can evaluate in the image. Your code shares the agent's heap: a fatal error or
 =(sb-ext:exit)= ends the session, which recovers like any crash.
 
 Slynk's debugger and output hooks stay off for Autolith's own threads, so your
-REPL sees only your evaluations. A checkpoint stops Slynk and closes sly
-connections, then restarts Slynk on the same port. Reconnect with
-=M-x autolith-ide-reconnect=. A checkpoint waits for in-flight sly evaluations
-and fails if they exceed the shutdown timeout.
+REPL sees only your evaluations.
 
-* Generations and recovery
+* Recovery
 
 To rebuild the installed pristine recovery image, run:
 
@@ -2833,29 +2820,11 @@ To rebuild the installed pristine recovery image, run:
 ./script/build-recovery
 #+END_SRC
 
-Use =(checkpoint)= to save the live image as a retained generation. The
-source checkout must be clean and pass =./script/check= on POSIX or
-=script\check.ps1= on Windows. To allow local changes, use
-=(checkpoint :allow-dirty t)=. Autolith marks the generation dirty because
-the recorded revision does not describe all of the source.
+Run =autolith --recovery= to start a pristine session from committed source.
+Recovery checks out the committed revision of the source tree into a private
+directory. Uncommitted changes of the source tree are not loaded.
 
-- *POSIX:* You can keep using the active session while the image is saved.
-- *Windows:* Autolith saves the live heap and restarts through the stable
-  launcher. It resumes the conversation after the saved image passes its probe.
-- *World server:* A checkpoint waits for running work and holds new turns.
-  Use =(checkpoint-cancel)= to cancel a waiting checkpoint and release turns.
-
-Run =(generations)= to list retained images. Run =(rollback "GENERATION-ID")=
-to select a compatible image and exit through recovery. In the terminal,
-=(rollback)= opens the picker. From the command line:
-
-#+BEGIN_SRC sh
-autolith --recovery --list
-autolith --recovery --generation GENERATION-ID
-#+END_SRC
-
-Pristine and retained-image sessions use separate world endpoints from the
-ordinary active image. A retained core must support world startup.
+Pristine sessions use separate world endpoints from the ordinary active image.
 
 After a fatal failure, Autolith restores the terminal, prints the path to the
 private crash capsule if one was written, and exits. If Autolith will not
@@ -2870,16 +2839,17 @@ A pristine session skips private image replay, mutation journal reconstruction
 and executable user initialization. Autolith enables =--immutable= and leaves
 mutation and conversation data on disk.
 
-Saved cores require the recorded SBCL version, OS build and architecture.
-To reconstruct without a core:
+To reconstruct the selected private image commit by hand:
 
-1. Check out the revision in the generation manifest.
+1. Read the path of the manifest in =current-image-commit.sexp= in the state
+   directory. Check out the revision that the manifest records as
+   =:source-commit=.
 2. Run =./script/bootstrap=.
-3. Load Autolith in Lisp, then load the ordered =reconstruct.lisp= from the
-   manifest in package =AUTOLITH=:
+3. Load Autolith in Lisp, then load the =reconstruct.lisp= that the manifest
+   records as =:script= in package =AUTOLITH=:
 
    #+BEGIN_SRC lisp
    (asdf:load-asd (truename "autolith.asd"))
    (asdf:load-system :autolith)
-   (load #P"/path/from/generation/manifest/reconstruct.lisp")
+   (load #P"/path/from/the/manifest/reconstruct.lisp")
    #+END_SRC

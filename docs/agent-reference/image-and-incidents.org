@@ -116,7 +116,6 @@ workspace repository.
 | =self.exercise=                                | Narrow assertion-style check against one change.                                                                 |
 | =self.discard=                                 | Discard unwanted changes.                                                                                        |
 | =self.commit=                                  | One focused group of pending definitions and settings.                                                           |
-| =self.generations=                             | Confirm asynchronous checkpoint publication.                                                                     |
 
 Private commits are clean-process replay-probed before selection.
 Use facts or configuration for declarative preferences and self-modification
@@ -134,9 +133,6 @@ work.
 Use defparameter for live state/defaults that should adopt a new
 definition on reload, reserve defvar for state that must survive
 reload.
-Inspect self.diff before checkpointing, reserve checkpoints for
-changes capable of disabling the main agent path, and confirm
-asynchronous publication with self.generations.
 At a natural stopping point after self.define or self.set, inspect
 self.diff and report whether the change remains exploratory, was
 discarded, or was committed.
@@ -154,11 +150,10 @@ The self namespace is inspection-only in this immutable session.
 
 | Tool                                         | Use                                            |
 |----------------------------------------------+------------------------------------------------|
-| =self.status=                                  | Concise active-image and recovery summary.     |
+| =self.status=                                  | Concise active-image summary.                  |
 | =lisp.apropos=                                 | Find defined names by fragments first.         |
 | =lisp.describe= / =lisp.source= with =target self= | Active bindings and exact tracked definitions. |
 | =self.diff=                                    | Effective pending changes.                     |
-| =self.generations=                             | Retained states.                               |
 
 * Self-modification versus the repository
 

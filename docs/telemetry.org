@@ -202,7 +202,7 @@ values also enter the exact membership set. IDs are printable ASCII, 1 through
 than 100,000 model entries or unique IDs, and bodies larger than 16 MiB.
 Requests refuse redirects, ask for a gzip-compressed body, and have a
 ten-second process deadline. AL publishes
-validated caches atomically. Revocation, shutdown and checkpoint quiescence
+validated caches atomically. Revocation and shutdown
 stop and join fetch work and the idle timer; results from an old consent epoch cannot publish.
 
 Research reference: https://github.com/anomalyco/models.dev.git, inspected fresh
@@ -213,8 +213,8 @@ and =packages/core/src/generate.ts= describe native =id= and inherited
 Tool spans
 contain the exact Seismograph catalog name when available, omitting external names,
 completion sequence, outcome, duration, correction flag and a consecutive
-argument-equality boolean. The local argument digest is discarded at run end
-and during checkpoint quiescence. Builtin tool schemas with client-controlled
+argument-equality boolean. The local argument digest is discarded at run end.
+Builtin tool schemas with client-controlled
 parameters accept an optional =corrects_previous= boolean: true explicitly marks
 a correction of the immediately preceding tool call. Provider-reserved =web.run=
 parameters use the provider's exact schema. The registry consumes the correction
@@ -297,16 +297,15 @@ deadline.
 Each operation uses a supervised one-shot SBCL subprocess, booted from the
 configured matching =:active-image-core=. The deadline supervisor terminates
 and reaps the process. Revocation terminates registered workers synchronously.
-Checkpoint quiescence also discards pending spans and joins the uploader before
-forking or saving. Clean process shutdown closes admissions and gives final
+Clean process shutdown closes admissions and gives final
 uploads at most three seconds to finish,
 then cancels and joins remaining work. Immediate shutdown with =:drain-p nil=
-skips that grace period. Revocation, checkpointing and replacement of the owning
+skips that grace period. Revocation and replacement of the owning
 configuration cancel uploads instead of draining them.
 The main image never loads native redactor handles or token contents. Worker
 failures are isolated from the user's values, errors and cancellation exits.
 
-* Hook and checkpoint interfaces
+* Hook interfaces
 
 After constructing the owning application configuration, call
 =telemetry-attach=. Secondary application roots receive revocation-only listeners;
@@ -377,14 +376,6 @@ offline regression below covers that failure path:
 #+begin_src sh
 ./script/check --test test-telemetry-unlisted-provider-model --jobs 1
 #+end_src
-
-Before a checkpoint fork, enclose the entire fork admission interval in
-=telemetry-call-with-quiescence=. It excludes diagnostic acquisition, discards
-queued/active runs and terminates children while holding the privacy guard.
-Call =telemetry-detach= in the fork child before saving the core; this removes
-inherited process-owned controller/listener state without signalling parent
-processes. The parent resumes fresh admissions after the wrapper returns.
-One-shot =telemetry-quiesce= is also available for shutdown-style callers.
 
 * Tests
 

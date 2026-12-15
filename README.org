@@ -14,7 +14,7 @@
 Autolith (or AL), is an agent plopped into a live [[https://en.wikipedia.org/wiki/Common_Lisp][Common Lisp]] image:
 
 - *Live self-modification:* Inspect, modify, and extend its own code and running state,
-  with checkpointing and recovery mechanisms to survive failed modifications.
+  with recovery mechanisms to survive failed modifications.
 - *Symbolic reasoning and memory:* Retain knowledge, derive facts, and minimize
   unnecessary LLM involvement through persistent memory, symbolic inference, and compaction.
 - *Large-scale data processing:* Use [[https://arxiv.org/abs/2512.24601][Recursive Language Models (RLM)]] to process
