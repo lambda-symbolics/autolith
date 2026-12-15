@@ -1287,7 +1287,8 @@
   test-recovery-conversation-identifiers
   test-recovery-status-boundary
   test-recovery-source-failure-reporting
-  test-recovery-generation-revision-boundary)
+  test-recovery-jj-source-checkout
+  test-recovery-pristine-source-boot)
 
 (define-test-suite device-authentication
   device-authentication-test--complete-flow

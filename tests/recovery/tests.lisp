@@ -25,37 +25,10 @@
 (-> recovery-tests--context (pathname) recovery-context)
 (defun recovery-tests--context (root)
   "Return a recovery context isolated below test ROOT."
-  (let ((state-root (merge-pathnames "state/autolith/" root)))
-    (make-instance
-     'recovery-context
-     :source-root      (asdf:system-source-directory :autolith)
-     :generation-root  (merge-pathnames "data/autolith/generations/" root)
-     :worktree-root    (merge-pathnames "data/autolith/recovery-worktrees/" root)
-     :state-root       state-root
-     :current-pathname (merge-pathnames "current-generation.sexp" state-root))))
-
-(-> recovery-tests--generation
-    (pathname string &key (:commit string) (:created-at integer) (:world-entry (or null integer)))
-    recovery-generation)
-(defun recovery-tests--generation (root identifier &key commit created-at (world-entry 1))
-  "Return a synthetic retained generation below ROOT."
-  (let ((directory
-          (merge-pathnames (format nil "~A/" identifier) root)))
-    (make-instance
-     'sbcl-generations:generation
-     :identifier        identifier
-     :directory         directory
-     :core-pathname     (merge-pathnames "autolith.core" directory)
-     :temporary-core-pathname
-     (merge-pathnames ".autolith.core.tmp" directory)
-     :manifest-pathname (merge-pathnames "manifest.sexp" directory)
-     :metadata          (append (when world-entry (list :world-entry world-entry))
-                                (list :git-commit               commit
-                                      :sbcl-version             (lisp-implementation-version)
-                                      :operating-system         (software-type)
-                                      :operating-system-version (software-version)
-                                      :architecture             (machine-type)))
-     :created-at        created-at)))
+  (make-instance
+   'recovery-context
+   :source-root   (asdf:system-source-directory :autolith)
+   :worktree-root (merge-pathnames "data/autolith/recovery-worktrees/" root)))
 
 (-> recovery-tests--restore-environment (string (or null string)) null)
 (defun recovery-tests--restore-environment (name previous)
@@ -71,42 +44,25 @@
   (let* ((configuration (test-configuration))
          (root          (test-configuration-root configuration))
          (source-root   (asdf:system-source-directory :autolith))
-         (saved-data    (uiop:getenv "XDG_DATA_HOME"))
-         (saved-state   (uiop:getenv "XDG_STATE_HOME")))
+         (saved-data    (uiop:getenv "XDG_DATA_HOME")))
     (unwind-protect
          (progn
            (dolist (invalid '("" "relative/xdg-home"))
              (platform-setenv "XDG_DATA_HOME" invalid)
-             (platform-setenv "XDG_STATE_HOME" invalid)
-             (let ((context    (recovery-context-create source-root))
-                   (data-root  (platform-application-root *platform* ':data))
-                   (state-root (platform-application-root *platform* ':state)))
-               (test-assert
-                (equal (recovery-context-generation-root context)
-                       (merge-pathnames "generations/" data-root))
-                "recovery ignores an invalid XDG data home")
+             (let ((context   (recovery-context-create source-root))
+                   (data-root (platform-application-root *platform* ':data)))
                (test-assert
                 (equal (recovery-context-worktree-root context)
                        (merge-pathnames "recovery-worktrees/" data-root))
-                "recovery worktrees use the default data home")
-               (test-assert
-                (equal (recovery-context-state-root context) state-root)
-                "recovery ignores an invalid XDG state home")))
-           (let ((data-home  (merge-pathnames "xdg-data/" root))
-                 (state-home (merge-pathnames "xdg-state/" root)))
+                "recovery worktrees use the default data home")))
+           (let ((data-home (merge-pathnames "xdg-data/" root)))
              (platform-setenv "XDG_DATA_HOME" (namestring data-home))
-             (platform-setenv "XDG_STATE_HOME" (namestring state-home))
              (let ((context (recovery-context-create source-root)))
                (test-assert
-                (equal (recovery-context-generation-root context)
-                       (merge-pathnames "autolith/generations/" data-home))
-                "recovery accepts an absolute XDG data home")
-               (test-assert
-                (equal (recovery-context-state-root context)
-                       (merge-pathnames "autolith/" state-home))
-                "recovery accepts an absolute XDG state home"))))
+                (equal (recovery-context-worktree-root context)
+                       (merge-pathnames "autolith/recovery-worktrees/" data-home))
+                "recovery accepts an absolute XDG data home"))))
       (recovery-tests--restore-environment "XDG_DATA_HOME" saved-data)
-      (recovery-tests--restore-environment "XDG_STATE_HOME" saved-state)
       (platform-delete-directory-tree *platform* root
                                       :validate          t
                                       :if-does-not-exist ':ignore)))
@@ -230,14 +186,11 @@ exit 64
   "Exercise an unexported committed parent from a dirty non-colocated workspace."
   (let* ((source     (merge-pathnames "jj-source/" root))
          (worktrees  (merge-pathnames "jj-checkouts/" root))
-         (state      (merge-pathnames "jj-state/" root))
          (marker     (merge-pathnames "fixture.txt" source))
          (executable (merge-pathnames "fixture.sh" source))
          (link       (merge-pathnames "fixture-link" source))
          (context    (make-instance 'recovery-context
-                                   :source-root source :worktree-root worktrees
-                                   :generation-root worktrees :state-root state
-                                   :current-pathname (merge-pathnames "current.sexp" state))))
+                                   :source-root source :worktree-root worktrees)))
     (uiop:run-program (list "jj" "git" "init" "--no-colocate" (namestring source))
                       :output ':string :error-output ':string)
     (recovery-tests--write-form marker :committed)
@@ -289,235 +242,39 @@ exit 64
                    "recovery leaves source edits, committed parent and operation untouched")))
   nil)
 
-(-> recovery-tests--check-sbcl-version-selection (recovery-context string) null)
-(defun recovery-tests--check-sbcl-version-selection (context commit)
-  "Test that automatic rollback skips checkpoints from another SBCL version."
-  (let* ((root    (recovery-context-generation-root context))
-         (foreign (recovery-tests--generation root "foreign" :commit commit :created-at 20))
-         (current (recovery-tests--generation root "current" :commit commit :created-at 10)))
-    (flet ((write-generation (generation sbcl-version)
-             (let ((core       (recovery-generation-core-pathname generation))
-                   (properties (copy-list (sbcl-generations:generation-metadata generation))))
-               (setf (getf properties :sbcl-version) sbcl-version)
-               (recovery-tests--write-form
-                (recovery-generation-manifest-pathname generation)
-                (list* :generation :version 1
-                       :id         (recovery-generation-identifier generation)
-                       :created-at (recovery-generation-created-at generation)
-                       :core       (namestring core)
-                       properties))
-               (with-open-file (stream core :direction ':output :element-type '(unsigned-byte 8))
-                 (file-position stream 1048576)
-                 (write-byte 0 stream)))))
-      (write-generation foreign "2.6.4-test")
-      (recovery-tests--write-form
-       (recovery-context-current-pathname context)
-       (list :current-generation :id "foreign"
-             :manifest           (namestring (recovery-generation-manifest-pathname foreign))))
-      (let ((*error-output* (make-string-output-stream)))
-        (test-assert (null (recovery-selected-generation-or-fallback context))
-                     "automatic rollback finds no candidate in a foreign-only store")
-        (test-assert (zerop (length (get-output-stream-string *error-output*)))
-                     "a foreign selection does not emit a recovery warning")
-        (write-generation current (lisp-implementation-version))
-        (let ((candidate (recovery-selected-generation-or-fallback context)))
-          (test-assert (and candidate (string= "current" (recovery-generation-identifier candidate)))
-                       "automatic rollback chooses the compatible checkpoint over the newer foreign selection"))
-        (test-assert (zerop (length (get-output-stream-string *error-output*)))
-                     "selecting the compatible fallback does not emit a warning about the foreign checkpoint"))))
+(-> test-recovery-jj-source-checkout () null)
+(defun test-recovery-jj-source-checkout ()
+  "Test that recovery checks out the committed parent of a jj workspace."
+  (when (recovery-jj-p (asdf:system-source-directory :autolith))
+    (with-test-configuration (configuration root)
+      (declare (ignore configuration))
+      (let ((*error-output* (make-broadcast-stream)))
+        (recovery-tests--jj-source-checkout root))))
   nil)
 
-(-> test-recovery-generation-revision-boundary () null)
-(defun test-recovery-generation-revision-boundary ()
-  "Test automatic recovery revision matching and explicit rollback exceptions."
-  (let* ((configuration  (test-configuration))
-         (root           (test-configuration-root configuration))
-         (context        (recovery-tests--context root))
-         (current-commit "1111111111111111111111111111111111111111")
-         (stale-commit   "2222222222222222222222222222222222222222")
-         (stale
-           (recovery-tests--generation root "stale" :commit stale-commit :created-at 30))
-         (current-a
-           (recovery-tests--generation root "current-a" :commit current-commit :created-at 20))
-         (current-b
-           (recovery-tests--generation root "current-b" :commit current-commit :created-at 10))
-         (legacy
-           (recovery-tests--generation root "legacy" :commit current-commit :created-at 15
-                                        :world-entry nil))
-         (selected       stale)
-         (generations    (list stale current-a current-b)))
-    (unwind-protect
-         (let ((*error-output* (make-broadcast-stream)))
-           (recovery-tests--check-sbcl-version-selection context current-commit)
-           (when (recovery-jj-p (asdf:system-source-directory :autolith))
-             (recovery-tests--jj-source-checkout root))
-           (test-call-with-function-replacements
-            (list
-             (list 'recovery-generation-compatible-p
-                   (lambda (generation)
-                     (declare (ignore generation))
-                     t))
-             (list 'recovery-selected-generation
-                   (lambda (active-context)
+(-> test-recovery-pristine-source-boot () null)
+(defun test-recovery-pristine-source-boot ()
+  "Test that recovery boots committed source as a pristine session."
+  (with-test-configuration (configuration root)
+    (declare (ignore configuration))
+    (let ((context          (recovery-tests--context root))
+          (source-arguments :unset)
+          (*error-output*   (make-broadcast-stream)))
+      (test-call-with-function-replacements
+       (list (list 'recovery-context-create
+                   (lambda (source-root)
+                     (declare (ignore source-root))
+                     context))
+             (list 'recovery-boot-source-with-report
+                   (lambda (active-context arguments)
                      (declare (ignore active-context))
-                     selected))
-             (list 'recovery-generation-list
-                   (lambda (active-context)
-                     (declare (ignore active-context))
-                     generations)))
-            (lambda ()
-              (test-assert
-               (eq
-                (recovery-selected-generation-or-fallback
-                 context
-                 :source-commit current-commit)
-                current-a)
-               "automatic recovery skips a selected cross-revision generation")
-              (setf selected current-b)
-              (test-assert
-               (eq
-                (recovery-selected-generation-or-fallback
-                 context
-                 :source-commit current-commit)
-                current-b)
-               "automatic recovery preserves a selected same-revision generation")
-              (setf selected stale)
-              (test-assert
-               (eq (recovery-selected-generation-or-fallback context)
-                   stale)
-               "manual recovery may use an explicitly selected older generation")
-              (setf generations (list stale))
-              (test-assert
-               (null
-                (recovery-selected-generation-or-fallback
-                 context
-                 :source-commit current-commit))
-               "automatic recovery returns to source when no matching core exists")))
-           (let ((selection-source   :unset)
-                 (boot-source        :unset)
-                 (source-arguments   :unset)
-                 (selection-called-p nil))
-             (test-call-with-function-replacements
-              (list
-               (list 'recovery-context-create
-                     (lambda (source-root)
-                       (declare (ignore source-root))
-                       context))
-               (list 'recovery-normalize-forwarded-arguments
-                     #'identity)
-               (list 'recovery-print-introduction
-                     (lambda ()
-                       nil))
-               (list 'recovery-source-commit
-                     (lambda (active-context)
-                       (declare (ignore active-context))
-                       current-commit))
-               (list 'recovery-selected-generation-or-fallback
-                     (lambda (active-context &key source-commit)
-                       (declare (ignore active-context))
-                       (setf selection-called-p t
-                             selection-source source-commit)
-                       current-a))
-               (list 'recovery-load-generation
-                     (lambda (active-context pathname
-                              &key expected-identifier)
-                       (declare
-                        (ignore active-context pathname expected-identifier))
-                       stale))
-               (list 'recovery-boot-with-source-fallback
-                      (lambda (active-context generation arguments &key source-commit)
-                        (declare (ignore active-context generation arguments))
-                       (setf boot-source source-commit)
-                       0))
-               (list 'recovery-boot-source-with-report
-                      (lambda (active-context arguments)
-                        (declare (ignore active-context))
-                       (setf source-arguments arguments)
-                       0)))
-              (lambda ()
-                 (test-assert
-                  (= (recovery-run (list (namestring root) "--")) 0)
-                  "manual recovery reaches the source boundary")
-                 (test-assert
-                  (and (not selection-called-p)
-                       (eq selection-source :unset)
-                       (eq boot-source :unset)
-                       (equal source-arguments '("--pristine")))
-                  "manual recovery boots pristine source without retained state")
-                 (setf source-arguments :unset)
-                (test-assert
-                 (= (recovery-run
-                     (list (namestring root) "--status" "75" "--"))
-                    0)
-                 "rollback recovery reaches the boot boundary")
-                (test-assert
-                 (and (null selection-source)
-                      (null boot-source))
-                 "rollback leaves selection and boot revision-unconstrained")
-                (setf selection-called-p nil
-                      boot-source :unset)
-                (test-assert
-                 (= (recovery-run
-                     (list (namestring root)
-                           "--generation" "stale"
-                           "--"))
-                    0)
-                 "explicit generation recovery reaches the boot boundary")
-                (test-assert
-                 (and (not selection-called-p)
-                      (null boot-source))
-                 "explicit generation selection bypasses automatic revision policy"))))
-           (let ((booted      nil)
-                 (generations (list stale current-a legacy current-b)))
-             (test-call-with-function-replacements
-              (list
-               (list 'recovery-generation-compatible-p
-                     (lambda (generation)
-                       (declare (ignore generation))
-                       t))
-               (list 'recovery-generation-list
-                     (lambda (active-context)
-                       (declare (ignore active-context))
-                       generations))
-               (list 'recovery-terminal-state-capture
-                     (lambda ()
-                       (make-instance 'recovery-terminal-state
-                                      :settings nil)))
-               (list 'recovery-terminal-state-restore
-                     (lambda (state)
-                       (declare (ignore state))
-                       nil))
-               (list 'recovery-boot-generation
-                     (lambda (active-context generation arguments)
-                       (declare (ignore active-context arguments))
-                       (push (recovery-generation-identifier generation)
-                             booted)
-                      64)))
-              (lambda ()
-                (test-assert
-                 (= (recovery-boot-with-fallback
-                     context
-                     current-a
-                     nil
-                     :source-commit current-commit)
-                    64)
-                 "the retained generation's status is returned")
-                (test-assert (equal (nreverse booted) '("current-a"))
-                             "a started generation's failure does not trigger another boot"))))
-           (dolist (generation (list legacy
-                                     (recovery-tests--generation
-                                      root "unknown-entry" :commit current-commit :created-at 5
-                                      :world-entry 2)))
-             (dolist (boot (list #'recovery-boot-generation #'recovery-boot-with-source-fallback))
-               (let ((condition (handler-case (funcall boot context generation nil)
-                                  (error (condition) condition))))
-                 (test-assert
-                  (and (typep condition 'error)
-                       (search current-commit (princ-to-string condition)))
-                  "old or unsupported entry is refused with its source revision")))))
-      (platform-delete-directory-tree *platform* root
-                                      :validate          t
-                                      :if-does-not-exist ':ignore)))
+                     (setf source-arguments arguments)
+                     0)))
+       (lambda ()
+         (test-assert (= (recovery-run (list (namestring root) "--")) 0)
+                      "recovery reaches the source boundary")
+         (test-assert (equal source-arguments '("--pristine"))
+                      "recovery boots pristine source")))))
   nil)
 
 (-> test-recovery-object-store-copy () null)

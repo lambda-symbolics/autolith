@@ -167,8 +167,10 @@
               test "$(stat -c %a "$XDG_CACHE_HOME/autolith")" = 700
               chmod 750 "$XDG_CACHE_HOME/autolith"
               recovery_output="$TMPDIR/recovery-output"
-              autolith --recovery --list > "$recovery_output" 2>&1
-              grep -Fxq 'No retained generations exist.' "$recovery_output"
+              # The store has no revision history. Recovery therefore stops
+              # after the recovery image has started.
+              autolith --recovery --version > "$recovery_output" 2>&1 || true
+              grep -Fxq 'RECOVERY IMAGE' "$recovery_output"
               if grep -F 'Pristine recovery image is missing or invalid' \
                    "$recovery_output"; then
                 exit 1

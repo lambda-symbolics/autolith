@@ -19,7 +19,6 @@
       (error "Recovery bootstrap needs Quicklisp at ~A." user-setup))
     (load user-setup))
   (autolith-script-load-system :serapeum)
-  (autolith-script-load-system :sbcl-generations)
   (let ((package (or (find-package "AUTOLITH")
                      (make-package "AUTOLITH" :use '("CL")))))
     (export (mapcar (lambda (name) (intern name package))

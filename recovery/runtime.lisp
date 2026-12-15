@@ -7,135 +7,35 @@
 (defparameter *recovery-image-protocol-version* 2
   "The launcher handshake version implemented by this pristine recovery image.")
 
-(defparameter *recovery-rollback-status* 75
-  "The active-process status requesting an explicitly selected rollback.")
-
 (defclass recovery-context ()
   ((source-root
     :initarg       :source-root
     :reader        recovery-context-source-root
     :type          pathname
     :documentation "The stable Autolith source checkout containing revision history.")
-   (generation-root
-    :initarg       :generation-root
-    :reader        recovery-context-generation-root
-    :type          pathname
-    :documentation "The retained generation directory.")
    (worktree-root
     :initarg       :worktree-root
     :reader        recovery-context-worktree-root
     :type          pathname
-    :documentation "The directory for exact-commit recovery worktrees.")
-   (state-root
-    :initarg       :state-root
-    :reader        recovery-context-state-root
-    :type          pathname
-    :documentation "The Autolith state directory containing selection and journals.")
-   (current-pathname
-    :initarg       :current-pathname
-    :reader        recovery-context-current-pathname
-    :type          pathname
-    :documentation "The atomically selected generation record."))
+    :documentation "The directory for exact-commit recovery worktrees."))
   (:documentation "Stable paths available to the pristine recovery image."))
-
-(deftype recovery-generation ()
-  "One retained generation as this image sees it."
-  'sbcl-generations:generation)
-
-(serapeum:-> recovery-generation-identifier (recovery-generation) string)
-(defun recovery-generation-identifier (generation)
-  "Return GENERATION's validated retained identifier."
-  (sbcl-generations:generation-identifier generation))
-
-(serapeum:-> recovery-generation-core-pathname (recovery-generation) pathname)
-(defun recovery-generation-core-pathname (generation)
-  "Return GENERATION's contained saved core pathname."
-  (sbcl-generations:generation-core-pathname generation))
-
-(serapeum:-> recovery-generation-manifest-pathname (recovery-generation) pathname)
-(defun recovery-generation-manifest-pathname (generation)
-  "Return GENERATION's validated manifest pathname."
-  (sbcl-generations:generation-manifest-pathname generation))
-
-(serapeum:-> recovery-generation-created-at (recovery-generation) integer)
-(defun recovery-generation-created-at (generation)
-  "Return the universal time at which GENERATION was created."
-  (sbcl-generations:generation-created-at generation))
-
-(serapeum:-> recovery-generation-property (recovery-generation symbol) t)
-(defun recovery-generation-property (generation key)
-  "Return GENERATION's manifest property KEY."
-  (getf (sbcl-generations:generation-metadata generation) key))
-
-(serapeum:-> recovery-generation-reconstruction-pathname
-    (recovery-generation)
-    (or null pathname))
-(defun recovery-generation-reconstruction-pathname (generation)
-  "Return GENERATION's contained reconstruction script, when it has one."
-  (let ((value (recovery-generation-property generation :reconstruction)))
-    (and (stringp value) (pathname value))))
-
-(serapeum:-> recovery-generation-image-commit-identifier
-    (recovery-generation)
-    (or null string))
-(defun recovery-generation-image-commit-identifier (generation)
-  "Return the private image commit GENERATION captured, when it captured one."
-  (recovery-generation-property generation :image-commit))
-
-(serapeum:-> recovery-generation-mutation-history-commit
-    (recovery-generation)
-    (or null string))
-(defun recovery-generation-mutation-history-commit (generation)
-  "Return the private Git commit retaining GENERATION's captured image state."
-  (recovery-generation-property generation :mutation-history-commit))
-
-(serapeum:-> recovery-generation-git-commit (recovery-generation) string)
-(defun recovery-generation-git-commit (generation)
-  "Return the exact source revision paired with GENERATION's core."
-  (recovery-generation-property generation :git-commit))
-
-(serapeum:-> recovery-generation-sbcl-version (recovery-generation) string)
-(defun recovery-generation-sbcl-version (generation)
-  "Return the SBCL version that wrote GENERATION's core."
-  (recovery-generation-property generation :sbcl-version))
-
-(serapeum:-> recovery-generation-operating-system (recovery-generation) string)
-(defun recovery-generation-operating-system (generation)
-  "Return the operating system type that wrote GENERATION's core."
-  (recovery-generation-property generation :operating-system))
-
-(serapeum:-> recovery-generation-operating-system-version
-    (recovery-generation)
-    string)
-(defun recovery-generation-operating-system-version (generation)
-  "Return the operating system build that wrote GENERATION's core."
-  (recovery-generation-property generation :operating-system-version))
-
-(serapeum:-> recovery-generation-architecture (recovery-generation) string)
-(defun recovery-generation-architecture (generation)
-  "Return the machine architecture that wrote GENERATION's core."
-  (recovery-generation-property generation :architecture))
 
 (defclass recovery-terminal-state ()
   ((settings
     :initarg       :settings
     :reader        recovery-terminal-state-settings
     :type          (or null string)
-    :documentation "The trusted STTY settings captured before a retained core starts."))
-  (:documentation "Terminal state restored between retained-generation attempts."))
+    :documentation "The trusted STTY settings captured before a recovered session starts."))
+  (:documentation "Terminal state restored after a recovered session ends."))
 
 (serapeum:-> recovery-context-create (pathname) recovery-context)
 (defun recovery-context-create (source-root)
   "Return recovery context rooted at SOURCE-ROOT and XDG user directories."
-  (let* ((data-root  (autolith-application-root :data))
-         (state-root (autolith-application-root :state)))
-    (make-instance
-     'recovery-context
-     :source-root      (uiop:ensure-directory-pathname source-root)
-     :generation-root  (merge-pathnames "generations/" data-root)
-     :worktree-root    (merge-pathnames "recovery-worktrees/" data-root)
-     :state-root       state-root
-     :current-pathname (merge-pathnames "current-generation.sexp" state-root))))
+  (make-instance
+   'recovery-context
+   :source-root   (uiop:ensure-directory-pathname source-root)
+   :worktree-root (merge-pathnames "recovery-worktrees/"
+                                   (autolith-application-root :data))))
 
 (serapeum:-> recovery-terminal-state-capture () recovery-terminal-state)
 (defun recovery-terminal-state-capture ()
@@ -157,7 +57,7 @@
 
 (serapeum:-> recovery-terminal-state-restore (recovery-terminal-state) null)
 (defun recovery-terminal-state-restore (state)
-  "Restore trusted terminal STATE and disable presentation modes left by a failed core."
+  "Restore trusted terminal STATE and disable presentation modes left by a failed session."
   (let ((settings (recovery-terminal-state-settings state)))
     (when settings
       (ignore-errors
@@ -195,7 +95,7 @@
 
 (serapeum:-> recovery-print-introduction () null)
 (defun recovery-print-introduction ()
-  "Explain the explicit pristine and retained-generation boot choices."
+  "Print the recovery banner to the error output."
   (let ((styled-p
           (and (interactive-stream-p *error-output*)
                (null (uiop:getenv "NO_COLOR")))))
@@ -205,24 +105,13 @@
     (when styled-p
       (format *error-output* "~C[0m" #\Escape))
     (format *error-output*
-            "Recovery boots pristine committed source.~%Explicit generation selection and rollback can boot retained state.~2%")
+            "Recovery boots pristine committed source.~2%")
     (finish-output *error-output*))
   nil)
 
-(serapeum:-> recovery-read-form (pathname) t)
-(defun recovery-read-form (pathname)
-  "Read exactly one portable form from PATHNAME with reader evaluation disabled."
-  (with-open-file (stream pathname :direction ':input :external-format ':utf-8)
-    (let ((*read-eval* nil)
-          (end-marker  (cons nil nil)))
-      (let ((form (read stream t nil)))
-        (unless (eq (read stream nil end-marker) end-marker)
-          (error "Recovery record ~A contains trailing forms." pathname))
-        form))))
-
 (serapeum:-> recovery-identifier-p (t) boolean)
 (defun recovery-identifier-p (value)
-  "Return true for a bounded path-component-safe generation identifier."
+  "Return true for a bounded path-component-safe checkout identifier."
   (and (stringp value)
        (plusp (length value))
        (<= (length value) 128)
@@ -238,305 +127,6 @@
        (= (length value) 40)
        (every (lambda (character) (digit-char-p character 16)) value)
        t))
-
-(serapeum:-> recovery-image-commit-identifier-p (t) boolean)
-(defun recovery-image-commit-identifier-p (value)
-  "Return true when VALUE is a safe private image-commit identifier."
-  (and (stringp value)
-       (plusp (length value))
-       (<= (length value) 128)
-       (every (lambda (character)
-                (or (alphanumericp character)
-                    (find character "-_")))
-              value)
-       t))
-
-(serapeum:-> recovery-history-commit-p (t) boolean)
-(defun recovery-history-commit-p (value)
-  "Return true when VALUE is one full private Git object identifier."
-  (and (stringp value)
-       (member (length value) '(40 64))
-       (every (lambda (character) (digit-char-p character 16)) value)
-       t))
-
-
-;;;; -- Generation Validation --
-
-(serapeum:-> recovery-manifest-pathname
-    (recovery-context string)
-    pathname)
-(defun recovery-manifest-pathname (context identifier)
-  "Return IDENTIFIER's contained manifest pathname in CONTEXT."
-  (unless (recovery-identifier-p identifier)
-    (error "Invalid generation identifier ~A."
-           (recovery-sanitize-text identifier)))
-  (merge-pathnames
-   "manifest.sexp"
-   (merge-pathnames (format nil "~A/" identifier)
-                    (recovery-context-generation-root context))))
-
-(serapeum:-> recovery-validate-manifest-properties
-    (list pathname &key (:expected-identifier t))
-    null)
-(defun recovery-validate-manifest-properties
-    (properties pathname &key expected-identifier)
-  "Re-check every Autolith field PROPERTIES must carry at PATHNAME.
-
-This image cannot trust its own state directory, because the active image that
-wrote it may be the thing that broke. Nothing is assumed from the fact that a
-manifest parsed: the identifier must be a safe path component naming its own
-directory, every recorded identity must have the right shape, and every runtime
-field must be present."
-  (let* ((identifier              (getf properties :id))
-         (version                 (getf properties :version))
-         (directory               (uiop:pathname-directory-pathname pathname))
-         (reconstruction-value    (getf properties :reconstruction))
-         (reconstruction-pathname
-           (and (stringp reconstruction-value) (pathname reconstruction-value)))
-         (image-commit-identifier (getf properties :image-commit))
-         (mutation-history-commit (getf properties :mutation-history-commit)))
-    (unless (and (recovery-identifier-p identifier)
-                 (or (null expected-identifier)
-                     (string= identifier expected-identifier))
-                 (string= identifier
-                          (first (last (pathname-directory directory))))
-                 (or (= version 1)
-                     (and reconstruction-pathname
-                          (uiop:subpathp reconstruction-pathname directory)
-                          (probe-file reconstruction-pathname)))
-                 (or (/= version 3)
-                     (if image-commit-identifier
-                         (and (recovery-image-commit-identifier-p
-                               image-commit-identifier)
-                              (recovery-history-commit-p
-                               mutation-history-commit))
-                         (null mutation-history-commit)))
-                 (recovery-git-commit-p (getf properties :git-commit))
-                 (stringp (getf properties :sbcl-version))
-                 (stringp (getf properties :operating-system))
-                 (stringp (getf properties :operating-system-version))
-                 (stringp (getf properties :architecture))
-                 (integerp (getf properties :created-at)))
-      (error "Invalid retained generation manifest at ~A."
-             (recovery-sanitize-text pathname))))
-  nil)
-
-(serapeum:-> recovery-generation-store
-    (recovery-context &key (:expected-identifier t))
-    sbcl-generations:generation-store)
-(defun recovery-generation-store (context &key expected-identifier)
-  "Return a generation store for CONTEXT using recovery's reader and validator.
-The plain-Lisp reader needs no foreign-function or filesystem library.
-The validator applies recovery's stricter checks to each manifest."
-  (sbcl-generations:make-generation-store
-   :root                       (recovery-context-generation-root context)
-   :current-pathname           (recovery-context-current-pathname context)
-   :core-name                  "autolith.core"
-   :temporary-core-name        ".autolith.core.tmp"
-   :manifest-version           3
-   :accepted-manifest-versions '(1 2 3)
-   :manifest-validator
-   (lambda (properties manifest-pathname)
-     (recovery-validate-manifest-properties
-      properties manifest-pathname
-      :expected-identifier expected-identifier))))
-
-(serapeum:-> recovery-load-generation
-    (recovery-context pathname &key (:expected-identifier t))
-    recovery-generation)
-(defun recovery-load-generation (context pathname &key expected-identifier)
-  "Load and validate one generation at PATHNAME inside CONTEXT."
-  (unless (and (uiop:subpathp pathname
-                              (recovery-context-generation-root context))
-               (probe-file pathname))
-    (error "Generation manifest is absent or outside the retained root."))
-  (handler-case
-      (sbcl-generations:generation-load-manifest
-       pathname
-       (recovery-generation-store context
-                                  :expected-identifier expected-identifier))
-    (sbcl-generations:checkpoint-error (condition)
-      (error "~A"
-             (recovery-sanitize-text
-              (sbcl-generations:checkpoint-error-message condition))))))
-
-(serapeum:-> recovery-generation-compatible-p (recovery-generation) boolean)
-(defun recovery-generation-compatible-p (generation)
-  "Return true when GENERATION has a plausible core for this exact SBCL host."
-  (sbcl-generations:generation-compatible-p generation))
-
-(serapeum:-> recovery-generation-world-entry-p (recovery-generation) boolean)
-(defun recovery-generation-world-entry-p (generation)
-  "Return true when GENERATION can start as a world server."
-  (eql (recovery-generation-property generation :world-entry) 1))
-
-(serapeum:-> recovery-require-generation-world-entry (recovery-generation) null)
-(defun recovery-require-generation-world-entry (generation)
-  "Refuse cores without the world entry point before starting any process."
-  (unless (recovery-generation-world-entry-p generation)
-    (error "Cannot boot generation ~A as a world server. Use the Autolith version matching source ~A to recover it."
-           (recovery-sanitize-text (recovery-generation-identifier generation))
-           (recovery-sanitize-text (recovery-generation-git-commit generation))))
-  nil)
-
-(serapeum:-> recovery-generation-bootable-p
-    (recovery-generation &key (:source-commit (or null string)))
-    boolean)
-(defun recovery-generation-bootable-p (generation &key source-commit)
-  "Return true when GENERATION supports world entry and matches this runtime and source."
-  (and (recovery-generation-world-entry-p generation)
-       (recovery-generation-compatible-p generation)
-       (or (null source-commit)
-           (string= (recovery-generation-git-commit generation)
-                    source-commit))
-       t))
-
-(serapeum:-> recovery-generation-list (recovery-context) list)
-(defun recovery-generation-list (context)
-  "Return valid retained generations in CONTEXT, newest first."
-  (let ((generations nil)
-        (root        (recovery-context-generation-root context)))
-    (when (probe-file root)
-      (dolist (directory (uiop:subdirectories root))
-        (let ((pathname (merge-pathnames "manifest.sexp" directory)))
-          (when (probe-file pathname)
-            (handler-case
-                (push (recovery-load-generation context pathname) generations)
-              (error (condition)
-                (format *error-output* "Skipping invalid manifest ~A: ~A~%"
-                        (recovery-sanitize-text pathname)
-                        (recovery-sanitize-text condition))))))))
-    (sort generations #'> :key #'recovery-generation-created-at)))
-
-(serapeum:-> recovery-selected-generation (recovery-context) recovery-generation)
-(defun recovery-selected-generation (context)
-  "Return the generation named by CONTEXT's atomic selection record."
-  (let ((pathname (recovery-context-current-pathname context)))
-    (unless (probe-file pathname)
-      (error "No retained generation is selected."))
-    (let* ((record (recovery-read-form pathname))
-           (identifier
-             (and (listp record)
-                  (eq (first record) :current-generation)
-                  (getf (rest record) :id)))
-           (manifest
-             (and (listp record)
-                  (eq (first record) :current-generation)
-                  (getf (rest record) :manifest))))
-      (unless (and (recovery-identifier-p identifier)
-                   (stringp manifest)
-                   (uiop:subpathp (pathname manifest)
-                                  (recovery-context-generation-root context)))
-        (error "The selected-generation record is invalid."))
-      (recovery-load-generation context
-                                (pathname manifest)
-                                :expected-identifier identifier))))
-
-(serapeum:-> recovery-newest-compatible-generation
-    (recovery-context &key (:source-commit (or null string)))
-    (or null recovery-generation))
-(defun recovery-newest-compatible-generation (context &key source-commit)
-  "Return CONTEXT's newest bootable generation for SOURCE-COMMIT, if any."
-  (find-if
-   (lambda (generation)
-     (recovery-generation-bootable-p
-      generation
-      :source-commit source-commit))
-   (recovery-generation-list context)))
-
-(serapeum:-> recovery-selected-generation-or-fallback
-    (recovery-context &key (:source-commit (or null string)))
-    (or null recovery-generation))
-(defun recovery-selected-generation-or-fallback (context &key source-commit)
-  "Return the selected or newest bootable generation for SOURCE-COMMIT, if any."
-  (let ((selected
-          (handler-case
-              (recovery-selected-generation context)
-            (error (condition)
-              (format *error-output*
-                      "Could not load the selected generation: ~A~%"
-                      (recovery-sanitize-text condition))
-              nil))))
-    (when selected
-      (when (sbcl-generations:generation-foreign-sbcl-version-p selected)
-        (return-from recovery-selected-generation-or-fallback
-          (recovery-newest-compatible-generation context :source-commit source-commit)))
-      (recovery-require-generation-world-entry selected))
-    (if (and selected
-             (recovery-generation-bootable-p
-              selected
-              :source-commit source-commit))
-        selected
-        (let ((fallback
-                (recovery-newest-compatible-generation
-                 context
-                 :source-commit source-commit)))
-          (cond
-            ((and selected
-                  source-commit
-                  (recovery-generation-compatible-p selected)
-                  (not
-                   (string=
-                    (recovery-generation-git-commit selected)
-                    source-commit)))
-             (format *error-output*
-                     "Selected generation ~A belongs to source ~A, not current source ~A.~%"
-                     (recovery-sanitize-text
-                      (recovery-generation-identifier selected))
-                     (recovery-sanitize-text
-                      (recovery-generation-git-commit selected))
-                     (recovery-sanitize-text source-commit)))
-            (selected
-             (format *error-output*
-                     "Selected generation ~A is incompatible or corrupt.~%"
-                     (recovery-sanitize-text
-                      (recovery-generation-identifier selected))))
-            (t
-             (format *error-output*
-                     "The selected-generation record is unusable.~%")))
-          (if fallback
-              (format *error-output*
-                      "Using the newest compatible retained generation~:[.~; for current source.~]~%"
-                      (not (null source-commit)))
-              (format *error-output*
-                      "No compatible retained generation~:[~; for current source~] is available.~%"
-                      (not (null source-commit))))
-          fallback))))
-
-(serapeum:-> recovery-print-generations (recovery-context) null)
-(defun recovery-print-generations (context)
-  "Print retained generation identifiers, revisions, and replay scripts."
-  (let ((generations (recovery-generation-list context)))
-    (if generations
-        (dolist (generation generations)
-          (format t
-                  "~A  ~A  source ~A~@[~%  image ~A~]~@[~%  history ~A~]~@[~%  replay ~A~]~%"
-                  (recovery-sanitize-text
-                   (recovery-generation-identifier generation))
-                  (cond
-                    ((not (recovery-generation-world-entry-p generation))
-                     "requires matching Autolith version")
-                    ((recovery-generation-compatible-p generation)
-                     "compatible")
-                    (t
-                     "incompatible"))
-                  (recovery-sanitize-text
-                   (recovery-generation-git-commit generation))
-                  (and (recovery-generation-image-commit-identifier generation)
-                       (recovery-sanitize-text
-                        (recovery-generation-image-commit-identifier
-                         generation)))
-                  (and (recovery-generation-mutation-history-commit generation)
-                       (recovery-sanitize-text
-                        (recovery-generation-mutation-history-commit
-                         generation)))
-                  (and (recovery-generation-reconstruction-pathname generation)
-                       (recovery-sanitize-text
-                        (namestring
-                         (recovery-generation-reconstruction-pathname
-                          generation))))))
-        (format t "No retained generations exist.~%")))
-  nil)
 
 
 ;;;; -- Conversation Identifiers --
@@ -598,7 +188,7 @@ The validator applies recovery's stricter checks to each manifest."
     normalized))
 
 
-;;;; -- Exact Source and Core Boot --
+;;;; -- Exact Source Boot --
 
 (serapeum:-> recovery-git-output (pathname list) string)
 (defun recovery-git-output (repository arguments)
@@ -750,16 +340,6 @@ Colocation lets older committed source use its original Git provenance code."
                                         :if-does-not-exist ':ignore)))))
     checkout))
 
-(serapeum:-> recovery-source-worktree
-    (recovery-context recovery-generation)
-    pathname)
-(defun recovery-source-worktree (context generation)
-  "Return a private clean checkout of GENERATION's exact source revision."
-  (recovery-source-checkout
-   context
-   (recovery-generation-git-commit generation)
-   (recovery-generation-identifier generation)))
-
 (serapeum:-> recovery-project-setup (recovery-context) (or null pathname))
 (defun recovery-project-setup (context)
   "Return the usable locked dependency setup for recovery children, if any."
@@ -788,35 +368,6 @@ Colocation lets older committed source use its original Git provenance code."
                         1)
         (sb-posix:unsetenv "AUTOLITH_PROJECT_SETUP")))
   nil)
-
-(serapeum:-> recovery-boot-generation
-    (recovery-context recovery-generation list)
-    integer)
-(defun recovery-boot-generation (context generation forwarded-arguments)
-  "Boot GENERATION with FORWARDED-ARGUMENTS and return its process status."
-  (recovery-require-generation-world-entry generation)
-  (unless (recovery-generation-compatible-p generation)
-    (error "Generation ~A is incompatible with this SBCL runtime."
-           (recovery-sanitize-text
-            (recovery-generation-identifier generation))))
-  (let* ((worktree     (recovery-source-worktree context generation))
-         (sbcl-command (or (uiop:getenv "AUTOLITH_SBCL") "sbcl")))
-    (recovery-prepare-source-environment context worktree)
-    (let ((process
-            (uiop:launch-program
-             (append
-              (list sbcl-command
-                    "--noinform"
-                    "--core"
-                    (namestring (recovery-generation-core-pathname generation))
-                    "--end-runtime-options")
-              forwarded-arguments)
-             :directory    worktree
-             :input        ':interactive
-             :output       ':interactive
-             :error-output ':interactive
-             :wait         nil)))
-      (uiop:wait-process process))))
 
 (serapeum:-> recovery-boot-source
     (recovery-context list)
@@ -859,68 +410,15 @@ Colocation lets older committed source use its original Git provenance code."
       (format *error-output* "Clean committed source exited with status ~D.~%" status))
     status))
 
-(serapeum:-> recovery-boot-with-fallback
-    (recovery-context recovery-generation list &key (:source-commit (or null string)))
-    integer)
-(defun recovery-boot-with-fallback (context selected forwarded-arguments &key source-commit)
-  "Boot the first compatible retained generation, returning its actual exit status."
-  (let ((candidates     (cons selected
-                              (remove (recovery-generation-identifier selected)
-                                      (recovery-generation-list context)
-                                      :key #'recovery-generation-identifier :test #'string=)))
-        (terminal-state (recovery-terminal-state-capture)))
-    (dolist (generation candidates)
-      (when (recovery-generation-bootable-p generation :source-commit source-commit)
-        (return-from recovery-boot-with-fallback
-          (unwind-protect
-               (recovery-boot-generation context generation forwarded-arguments)
-            (recovery-terminal-state-restore terminal-state)))))
-    (error "No retained generation could be booted.")))
-
-(serapeum:-> recovery-boot-with-source-fallback
-    (recovery-context (or null recovery-generation) list
-     &key (:source-commit (or null string)))
-    integer)
-(defun recovery-boot-with-source-fallback (context selected forwarded-arguments &key source-commit)
-  "Boot a compatible selected generation or pristine committed source."
-  (when selected
-    (recovery-require-generation-world-entry selected))
-  (let ((candidate
-          (and selected
-               (find-if (lambda (generation)
-                          (recovery-generation-bootable-p generation :source-commit source-commit))
-                        (cons selected
-                              (remove (recovery-generation-identifier selected)
-                                      (recovery-generation-list context)
-                                      :key #'recovery-generation-identifier :test #'string=))))))
-    (if candidate
-        (recovery-boot-with-fallback context candidate forwarded-arguments :source-commit source-commit)
-        (recovery-boot-source-with-report
-         context (adjoin "--pristine" forwarded-arguments :test #'string=)))))
-
 
 ;;;; -- Argument Parsing and Entry --
 
-(serapeum:-> recovery-parse-arguments (list) *)
+(serapeum:-> recovery-parse-arguments (list) list)
 (defun recovery-parse-arguments (arguments)
-  "Return generation, list flag, rollback status, and forwarded arguments."
-  (let ((generation nil) (list-p nil) (status nil) (forwarded nil) (remaining arguments))
-    (loop while remaining
-          for argument = (pop remaining)
-          do (cond ((string= argument "--")
-                    (setf forwarded remaining remaining nil))
-                   ((string= argument "--list")
-                    (setf list-p t))
-                   ((string= argument "--generation")
-                    (setf generation (or (pop remaining)
-                                         (error "--generation requires an identifier."))))
-                   ((string= argument "--status")
-                    (setf status (or (pop remaining) (error "--status requires an exit code.")))
-                    (unless (string= status (write-to-string *recovery-rollback-status*))
-                      (error "Only the explicit rollback status is supported.")))
-                   (t
-                    (setf forwarded (cons argument remaining) remaining nil))))
-    (values generation list-p status forwarded)))
+  "Return the application arguments of ARGUMENTS without a leading \"--\"."
+  (if (equal (first arguments) "--")
+      (rest arguments)
+      arguments))
 
 (serapeum:-> recovery-run (list) integer)
 (defun recovery-run (arguments)
@@ -941,24 +439,12 @@ Colocation lets older committed source use its original Git provenance code."
             (terpri)
             (finish-output))
           0)
-        (let ((context (recovery-context-create source-root)))
-          (multiple-value-bind (generation list-p status forwarded)
-              (recovery-parse-arguments (rest arguments))
-            (setf forwarded (recovery-normalize-forwarded-arguments forwarded))
-            (if list-p
-                (progn (recovery-print-generations context) 0)
-                (progn
-                  (recovery-print-introduction)
-                  (if (or generation status)
-                      (let ((selected
-                              (if generation
-                                  (recovery-load-generation
-                                   context (recovery-manifest-pathname context generation)
-                                   :expected-identifier generation)
-                                  (recovery-selected-generation-or-fallback context))))
-                        (recovery-boot-with-source-fallback context selected forwarded))
-                      (recovery-boot-source-with-report
-                       context (adjoin "--pristine" forwarded :test #'string=))))))))))
+        (let ((context   (recovery-context-create source-root))
+              (forwarded (recovery-normalize-forwarded-arguments
+                          (recovery-parse-arguments (rest arguments)))))
+          (recovery-print-introduction)
+          (recovery-boot-source-with-report
+           context (adjoin "--pristine" forwarded :test #'string=))))))
 
 (serapeum:-> recovery-main () null)
 (defun recovery-main ()

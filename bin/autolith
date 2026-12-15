@@ -346,12 +346,6 @@ if [[ "$data_requested" == true || "$acp_requested" == true ||
   exit "$status"
 fi
 
-# Rollback is an explicit request recorded by the active image.
-if [[ "$status" -eq 75 ]]; then
-  run_recovery --status 75 -- ${remaining_arguments[@]+"${remaining_arguments[@]}"}
-  exit $?
-fi
-
 # Status 70 already carries pristine advice from the active fatal reporter.
 if [[ "$status" -ne 64 && "$status" -ne 70 && "$status" -ne 76 &&
       "$status" -ne 130 && "$status" -ne 143 ]]; then

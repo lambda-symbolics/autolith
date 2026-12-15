@@ -450,7 +450,7 @@ that start fresh Autolith processes. Private XDG roots isolate user preferences.
     version))
 
 (defun check--run-recovery (&key source-root temporary-root quicklisp-setup jobs timeout)
-  "Run the pristine probe, listing, and fallback checks with bounded processes."
+  "Run the pristine probe and the clean source boot with bounded processes."
   (let* ((data-root      (autolith-application-root :data))
          (core           (pathname (or (uiop:getenv "AUTOLITH_RECOVERY_CORE")
                                        (merge-pathnames "recovery/autolith-recovery.core" data-root))))
@@ -477,15 +477,13 @@ that start fresh Autolith processes. Private XDG roots isolate user preferences.
                               :if-does-not-exist :create)
         (write-line "This is not a private commit pointer." stream)))
     (let ((entries
-            (loop for label in '("Recovery probe" "Recovery listing" "Recovery fallback")
-                  for filename in '("probe.log" "list.log" "fallback.log")
+            (loop for label in '("Recovery probe" "Recovery boot")
+                  for filename in '("probe.log" "boot.log")
                   for arguments in
                   (list (append command '("--probe"))
-                        (append command '("--list"))
                         (append command '("--" "--version")))
                   for environment in
                   (list nil
-                        nil
                         (check--environment-with
                          (list (format nil "HOME=~A" temporary-home)
                                (format nil "XDG_CONFIG_HOME=~Aconfig/" temporary-root)
@@ -505,18 +503,18 @@ that start fresh Autolith processes. Private XDG roots isolate user preferences.
             (check--print-process-log entry)))
         (when failed-p
           (check--fail "Recovery subprocess checks failed.")))
-      (let ((probe    (check--read-single-form (check-process-output (first entries))))
-            (fallback (uiop:read-file-string (check-process-output (third entries)))))
+      (let ((probe (check--read-single-form (check-process-output (first entries))))
+            (boot  (uiop:read-file-string (check-process-output (second entries)))))
         (unless (and (listp probe) (eq (first probe) :recovery-probe)
                      (eql (getf (rest probe) :version) 2))
           (check--print-process-log (first entries))
           (check--fail "Autolith's pristine recovery probe is invalid."))
-        (unless (and (search "Starting clean committed source" fallback)
+        (unless (and (search "Starting clean committed source" boot)
                      (search (format nil "autolith version ~A"
                                      (check--committed-version source-root))
-                             fallback))
-          (check--print-process-log (third entries))
-          (check--fail "Recovery without a retained generation failed."))))
+                             boot))
+          (check--print-process-log (second entries))
+          (check--fail "Recovery did not boot clean committed source."))))
     (format t "~&Recovery checks passed.~%")
     t))
 

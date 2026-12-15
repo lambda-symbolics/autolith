@@ -43,8 +43,8 @@
 
 (defparameter *launcher-value-options*
   '("--permissions" "--world-startup" "--id" "--input"
-    "--prompt" "--timeout-seconds" "--output" "--events" "--generation"
-    "--status" "--workspace" "--token"
+    "--prompt" "--timeout-seconds" "--output" "--events"
+    "--workspace" "--token"
     "--days" "--examples")
   "Options whose next argument is forwarded verbatim, as script/launcher-cli.sh does.")
 
@@ -309,9 +309,8 @@ before deleting the listed directories."
 
 (defstruct launcher-context
   "The paths and runtime one launch works with."
-  source-root sbcl data-root state-root
-  recovery-core recovery-manifest active-core active-manifest
-  restart-pointer)
+  source-root sbcl data-root
+  recovery-core recovery-manifest active-core active-manifest)
 
 (defun launcher-environment-pathname (variable default)
   "Return the file VARIABLE names, or DEFAULT when it is unset."
@@ -322,8 +321,7 @@ before deleting the listed directories."
 
 (defun launcher-context (source-root)
   "Return the LAUNCHER-CONTEXT for SOURCE-ROOT and the current environment."
-  (let* ((data-root  (autolith-application-root :data))
-         (state-root (autolith-application-root :state))
+  (let* ((data-root (autolith-application-root :data))
          (recovery-core
            (launcher-environment-pathname
             "AUTOLITH_RECOVERY_CORE"
@@ -331,21 +329,16 @@ before deleting the listed directories."
          (active-core
            (launcher-environment-pathname
             "AUTOLITH_ACTIVE_CORE"
-            (merge-pathnames "active/autolith-active.core" data-root)))
-         (process-id (sb-posix:getpid)))
+            (merge-pathnames "active/autolith-active.core" data-root))))
     (make-launcher-context
      :source-root       source-root
      :sbcl              (or (uiop:getenvp "AUTOLITH_SBCL")
                             (uiop:native-namestring sb-ext:*runtime-pathname*))
      :data-root         data-root
-     :state-root        state-root
      :recovery-core     recovery-core
      :recovery-manifest (merge-pathnames "manifest.sexp" recovery-core)
      :active-core       active-core
-     :active-manifest   (merge-pathnames "manifest.sexp" active-core)
-     :restart-pointer
-     (merge-pathnames (format nil "restart-pointers/launcher-~D.sexp" process-id)
-                      state-root))))
+     :active-manifest   (merge-pathnames "manifest.sexp" active-core))))
 
 (defun launcher-run (command &key (output t) (error-output t))
   "Run COMMAND sharing this console and return its exit status."
@@ -531,93 +524,6 @@ before deleting the listed directories."
         (t
          (run-source))))))
 
-(defun launcher-restart-pending-p (context)
-  "Return true when the active process left an exact-heap restart envelope."
-  (probe-file (launcher-context-restart-pointer context)))
-
-(defun launcher-restart-generation-core (context)
-  "Return the published core named by a complete restart envelope, or NIL."
-  (let ((pointer (launcher-context-restart-pointer context)))
-    (when (probe-file pointer)
-      (handler-case
-          (with-open-file (stream pointer :direction :input :external-format :utf-8)
-            (let* ((*read-eval* nil)
-                   (end         (list :end))
-                   (record      (read stream nil end))
-                   (extra       (read stream nil end)))
-              (when (and (not (eq record end))
-                         (eq extra end)
-                         (consp record)
-                         (listp (rest record))
-                         (eq (first record) :autolith-restart))
-                (let ((identifier (getf (rest record) :identifier)))
-                  (when (and (stringp identifier)
-                             (plusp (length identifier))
-                             (every (lambda (character)
-                                     (or (alphanumericp character)
-                                         (char= character #\-)))
-                                    identifier))
-                    (merge-pathnames
-                     (format nil "generations/~A/autolith.core" identifier)
-                     (launcher-context-data-root context)))))))
-        (error () nil)))))
-
-(defun launcher-publish-restart (context)
-  "Publish the saved exact heap described by CONTEXT's restart envelope.
-
-The active image publishes it when it matches the source; otherwise the
-system loads from source to do so."
-  (let ((envelope (uiop:native-namestring (launcher-context-restart-pointer context))))
-    (launcher-run-diagnostic
-     (if (launcher-active-image-valid-p context)
-         (launcher-active-core-command context (launcher-context-active-core context)
-                                       "--publish-restart" envelope)
-         (launcher-active-source-command context "--publish-restart" envelope)))))
-
-(defun launcher-run-with-restarts (context request)
-  "Run REQUEST, publishing and booting every exact-heap restart core.
-
-The envelope remains until the saved core has returned successfully. A failed
-boot therefore leaves the generation identity available to recovery."
-  (loop with saved-core = nil
-        for status =
-          (if saved-core
-              (launcher-run
-               (apply #'launcher-active-core-command
-                      context saved-core
-                      (launcher-request-arguments request)))
-              (launcher-run-active context request))
-        do (cond
-             ((and saved-core (not (zerop status)))
-              (return status))
-             ((and (zerop status) (launcher-restart-pending-p context))
-              (let ((core (launcher-restart-generation-core context)))
-                (cond
-                  ((and saved-core core (equal core saved-core))
-                   (ignore-errors
-                     (delete-file (launcher-context-restart-pointer context)))
-                   (return status))
-                  ((and core (zerop (launcher-publish-restart context)))
-                   (setf saved-core core)
-                   (launcher-note "Resuming the exact saved session."))
-                  (t
-                   (return 1)))))
-             (t
-              (return status)))))
-
-
-;;;; -- Restart Envelope --
-
-(defun launcher-prepare-restart (context)
-  "Prepare the exact-heap restart envelope and identify its supervising launcher."
-  (let ((pointer (launcher-context-restart-pointer context)))
-    (ensure-directories-exist pointer)
-    (when (probe-file pointer)
-      (delete-file pointer))
-    (autolith-script-setenv "AUTOLITH_RESTART_POINTER" (uiop:native-namestring pointer)))
-  (autolith-script-setenv "AUTOLITH_LAUNCHER_PID" (princ-to-string (sb-posix:getpid)))
-  nil)
-
 
 ;;;; -- Entry --
 
@@ -649,12 +555,7 @@ boot therefore leaves the generation identity available to recovery."
               (launcher-restore-console console)
               (launcher-run-recovery context (launcher-request-arguments request))))
            (t
-            (launcher-prepare-restart context)
-            (let ((status (if (launcher-request-acp-p request)
-                              ;; ACP owns stdin/stdout.  Do not publish a restart
-                              ;; or replace a failed service with recovery UI.
-                              (launcher-run-active context request)
-                              (launcher-run-with-restarts context request))))
+            (let ((status (launcher-run-active context request)))
               (launcher-restore-console console)
               (cond
                 ((zerop status)
@@ -663,10 +564,6 @@ boot therefore leaves the generation identity available to recovery."
                      (launcher-request-data-p request)
                      (launcher-request-world-startup-p request))
                  status)
-                ((= status 75)
-                 (launcher-run-recovery context
-                                        (append (list "--status" "75" "--")
-                                                (launcher-request-arguments request))))
                 (t
                  (unless (member status *launcher-terminal-statuses*)
                    (launcher-note "Run autolith --pristine to start a pristine session."))
