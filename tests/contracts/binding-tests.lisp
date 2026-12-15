@@ -177,8 +177,8 @@
                                            :content-blocks (tool-result-content-blocks result))
           (let* ((reloaded (conversation-load (conversation-pathname conversation)))
                  (record   nil))
-            (conversation-replay--map-records
-             reloaded (lambda (item) (when (and (null record) (eq (first item) ':tool-result)) (setf record item))))
+            (conversation-map-records
+             reloaded (lambda (item) (when (eq (first item) ':tool-result) (setf record item))))
             (test-assert (and (eq (getf (rest record) :status) ':ok)
                               (equal (mapcar #'first (getf (rest record) :content-blocks)) '(:text :image :text :text))
                               (equal (getf (rest record) :details) details)

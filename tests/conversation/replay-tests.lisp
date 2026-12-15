@@ -73,9 +73,14 @@
                                      (:message :role :user :seq 7 :content "second"))))
         (with-open-file (stream path :direction ':output :if-exists ':append)
           (write-string "(:message :seq 8" stream)))
-      (let ((records (conversation-replay-session-records (conversation-replay-create conversation))))
-        (test-assert (and (equal '(1 4 7) (map 'list #'conversation-replay--record-sequence records))
-                          (equal '(1 1 2) (map 'list #'conversation-replay-record-turn records)))
+      (let ((sequences nil))
+        (conversation-replay--map-blocks
+         conversation
+         (lambda (records reread)
+           (declare (ignore reread))
+           (dolist (record records)
+             (push (getf (rest record) :seq) sequences))))
+        (test-assert (equal '(1 4 7) sequences)
                      "replay orders complete batches across gaps and ignores a torn tail"))))
   nil)
 

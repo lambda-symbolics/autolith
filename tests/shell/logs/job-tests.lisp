@@ -189,31 +189,30 @@
                                                        :reference  "shell-log:root/execution/artifact/output"
                                                        :byte-count 1000000
                                                        :complete-p t)))))))
-      (conversation-append-tool-result
-       conversation "shell-log-call" :tool-name "shell.run" :output "Bounded preview"
-       :success-p t :details details)
-      (let* ((loaded  (conversation-replay-load
-                       configuration (conversation-identifier conversation)))
-             (session (conversation-replay-create loaded))
-             (record  (conversation-replay-record-record
-                       (aref (conversation-replay-session-records session) 0))))
-        (test-assert (equal details (getf (rest record) :details))
-                     "durable replay preserves structured shell capture references"))
-      (dolist (details (list (make-hash-table)
-                            (list :oversized (make-string
-                                              (1+ *conversation-tool-details-maximum-octets*)
-                                              :initial-element #\x))))
+      (flet ((tool-results ()
+               "Return the durable tool results of the reopened conversation in chronological order."
+               (let ((records nil))
+                 (conversation-map-records
+                  (conversation-replay-load-identity (conversation-pathname conversation))
+                  (lambda (record)
+                    (when (eq (first record) ':tool-result)
+                      (push record records))))
+                 (nreverse records))))
         (conversation-append-tool-result
-         conversation "omitted-details-call" :tool-name "test.details" :output "preview"
-         :success-p t :details details))
-      (let* ((loaded  (conversation-replay-load
-                       configuration (conversation-identifier conversation)))
-             (records (conversation-replay-session-records
-                       (conversation-replay-create loaded))))
-        (loop for index from 1 below (length records)
-              for record = (conversation-replay-record-record (aref records index))
-              do (test-assert (getf (getf (rest record) :details) :omitted-p)
-                              "unportable or excessive details produce durable diagnostics")))))
+         conversation "shell-log-call" :tool-name "shell.run" :output "Bounded preview"
+         :success-p t :details details)
+        (test-assert (equal details (getf (rest (first (tool-results))) :details))
+                     "durable replay preserves structured shell capture references")
+        (dolist (details (list (make-hash-table)
+                               (list :oversized (make-string
+                                                 (1+ *conversation-tool-details-maximum-octets*)
+                                                 :initial-element #\x))))
+          (conversation-append-tool-result
+           conversation "omitted-details-call" :tool-name "test.details" :output "preview"
+           :success-p t :details details))
+        (dolist (record (rest (tool-results)))
+          (test-assert (getf (getf (rest record) :details) :omitted-p)
+                       "unportable or excessive details produce durable diagnostics")))))
   nil)
 
 (-> test-shell-log-publication-failures () null)
