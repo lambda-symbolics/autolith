@@ -2740,27 +2740,18 @@ Evict the oldest activation first when either activation bound is exceeded."
   registry)
 
 (-> mcp-tool-registry-augment
-    (tool-registry configuration &key (:shared-manager (option mcp-manager))
-                                      (:mcp-pool (option mcp-manager-pool))
+    (tool-registry configuration &key (:mcp-pool (option mcp-manager-pool))
                                       (:defer-optional-p boolean))
     (values tool-registry (option mcp-manager)))
-(defun mcp-tool-registry-augment
-    (registry configuration &key shared-manager mcp-pool defer-optional-p)
+(defun mcp-tool-registry-augment (registry configuration &key mcp-pool defer-optional-p)
   "Discover configured MCP servers and add their tools to REGISTRY.
-
-When SHARED-MANAGER already serves exactly CONFIGURATION's servers, REGISTRY
-binds it instead of connecting every server again. Its caller keeps ownership,
-so a failure here never closes it. The second value is the bound manager."
+The second value is the bound manager."
   (cond
     ((null (mcp-server-registrations))
      (values registry nil))
     ((or mcp-pool defer-optional-p)
      (mcp-tool-registry--augment-deferred registry configuration
                                          (or mcp-pool (mcp-manager-pool-create))))
-    ((and shared-manager (not (mcp-manager-pooled-p shared-manager))
-          (mcp-manager-reusable-p shared-manager configuration))
-     (values (mcp-tool-registry-register-manager registry shared-manager)
-             shared-manager))
     (t
      (let ((manager (mcp-manager-create configuration)))
        (handler-case
@@ -2773,25 +2764,6 @@ so a failure here never closes it. The second value is the bound manager."
              (serious-condition ()
                nil))
            (error cause)))))))
-
-(-> mcp-manager-reusable-p (mcp-manager configuration) boolean)
-(defun mcp-manager-reusable-p (manager configuration)
-  "Return true when MANAGER serves exactly what a new manager for CONFIGURATION would.
-
-The registered servers must be the same immutable configurations from the same
-sources in the same order, and stdio servers must resolve the same workspace."
-  (let ((registrations (mcp-server-registrations))
-        (runtimes      (mcp-manager-runtimes manager)))
-    (and (= (length registrations) (length runtimes))
-         (every (lambda (registration runtime)
-                  (and (eq (mcp-server-registration-configuration registration)
-                           (mcp-server-runtime-configuration runtime))
-                       (eq (mcp-server-registration-source registration)
-                           (mcp-server-runtime-registration-source runtime))))
-                registrations runtimes)
-         (equal (config :working-directory (mcp-manager-configuration manager))
-                (config :working-directory configuration))
-         t)))
 
 
 ;;;; -- Managed Connection Policy Boundaries --

@@ -807,8 +807,8 @@
                 (list
                  (list
                   'application--create-tool-registry
-                  (lambda (new-configuration &key shared-mcp-manager mcp-pool)
-                    (declare (ignore new-configuration shared-mcp-manager mcp-pool))
+                  (lambda (new-configuration &key mcp-pool)
+                    (declare (ignore new-configuration mcp-pool))
                     (with-lock-held (barrier-lock)
                       (setf reload-paused-p t)
                       (condition-notify barrier)

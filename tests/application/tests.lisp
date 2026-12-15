@@ -4115,8 +4115,8 @@ For each interaction, call SELECT with the offered choices and answer by label."
             (list
              (list
               'application--create-tool-registry
-              (lambda (configuration &key shared-mcp-manager mcp-pool)
-                (declare (ignore configuration shared-mcp-manager mcp-pool))
+              (lambda (configuration &key mcp-pool)
+                (declare (ignore configuration mcp-pool))
                 workspace-registry))
              (list
               'lisp-worker-manager-change-working-directory
@@ -4171,8 +4171,8 @@ For each interaction, call SELECT with the offered choices and answer by label."
                 (list
                  (list
                   'application--create-tool-registry
-                  (lambda (configuration &key shared-mcp-manager mcp-pool)
-                    (declare (ignore configuration shared-mcp-manager mcp-pool))
+                  (lambda (configuration &key mcp-pool)
+                    (declare (ignore configuration mcp-pool))
                     (error
                      'mcp-server-startup-error
                      :message     "Required MCP server failed."
@@ -4286,8 +4286,8 @@ For each interaction, call SELECT with the offered choices and answer by label."
             (list
              (list
               'application--create-tool-registry
-              (lambda (replacement-configuration &key shared-mcp-manager mcp-pool)
-                (declare (ignore replacement-configuration shared-mcp-manager mcp-pool))
+              (lambda (replacement-configuration &key mcp-pool)
+                (declare (ignore replacement-configuration mcp-pool))
                 new-registry))
              (list
               'mcp-configuration-load

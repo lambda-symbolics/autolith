@@ -604,15 +604,10 @@ An explicit model selection for this launch overrides the recorded selection."
   (application--wake-input-controller application)
   nil)
 
-(-> application--create-tool-registry
-    (configuration &key (:shared-mcp-manager (option mcp-manager))
-                        (:mcp-pool (option mcp-manager-pool)))
-    (values tool-registry list))
-(defun application--create-tool-registry
-    (configuration &key shared-mcp-manager mcp-pool)
-  "Create a registry, using MCP-POOL for background discovery in hosted channels.
-The second value lists unpooled shared runtimes that the caller must retain."
-  (let ((registry nil) (retained nil) (completed-p nil))
+(-> application--create-tool-registry (configuration &key (:mcp-pool (option mcp-manager-pool))) tool-registry)
+(defun application--create-tool-registry (configuration &key mcp-pool)
+  "Create a registry, using MCP-POOL for background discovery in hosted channels."
+  (let ((registry nil) (completed-p nil))
     (unwind-protect
          (progn
            (setf registry
@@ -620,25 +615,16 @@ The second value lists unpooled shared runtimes that the caller must retain."
                                              (config :immutable-p configuration)
                                              :configuration configuration))
            (setf registry (task-augment-tool-registry registry))
-           (multiple-value-bind (augmented manager)
-               (mcp-tool-registry-augment registry configuration
-                                          :shared-manager   shared-mcp-manager
-                                          :mcp-pool         mcp-pool
-                                          :defer-optional-p (not (null mcp-pool)))
-             (when (and manager (eq manager shared-mcp-manager)
-                        (not (mcp-manager-pooled-p manager)))
-               (setf retained (list manager)))
-             (setf registry augmented
-                   completed-p t)
-             (values registry retained)))
+           (setf registry    (mcp-tool-registry-augment registry configuration
+                                                        :mcp-pool         mcp-pool
+                                                        :defer-optional-p (not (null mcp-pool)))
+                 completed-p t)
+           registry)
       (unless completed-p
         (when registry
           ; mallet:suppress no-ignore-errors -- best-effort cleanup of an incomplete registry
           (ignore-errors
-            (tool-registry-close-runtime-state
-             registry :retain (and shared-mcp-manager
-                                   (not (mcp-manager-pooled-p shared-mcp-manager))
-                                   (list shared-mcp-manager)))))))))
+            (tool-registry-close-runtime-state registry)))))))
 
 (-> application--extension-registry-snapshot () list)
 (defun application--extension-registry-snapshot ()
@@ -1306,30 +1292,18 @@ still uses APPLICATION's active conversation."
   nil)
 
 (-> application--prepare-runtime-replacement
-    (application configuration conversation &key (:share-mcp-p boolean))
-    (values (option model-provider) tool-registry agent list))
-(defun application--prepare-runtime-replacement
-    (application configuration conversation &key share-mcp-p)
-  "Prepare a new provider, registry, and agent without changing APPLICATION.
-
-With SHARE-MCP-P, reuse the current registry's MCP manager if the manager still
-serves CONFIGURATION. The fourth value lists shared runtimes to retain when
-retiring the old registry."
+    (application configuration conversation)
+    (values (option model-provider) tool-registry agent))
+(defun application--prepare-runtime-replacement (application configuration conversation)
+  "Prepare a new provider, registry, and agent without changing APPLICATION."
   (let ((registry    nil)
-        (retained    nil)
         (completed-p nil))
     (unwind-protect
          (let* ((previous-provider (application-provider application))
-                (previous-registry (application-tool-registry application))
                 (provider
                   (application--provider configuration :previous-provider previous-provider)))
-           (multiple-value-setq (registry retained)
-             (application--create-tool-registry
-              configuration
-               :mcp-pool           (application-mcp-pool application)
-               :shared-mcp-manager (and share-mcp-p previous-registry
-                                        (not (application-mcp-pool application))
-                                        (mcp-tool-registry-manager previous-registry))))
+           (setf registry (application--create-tool-registry
+                           configuration :mcp-pool (application-mcp-pool application)))
            (let ((agent
                    (agent-create :participant-state (application-participant-state application)
                     :configuration                  configuration
@@ -1338,12 +1312,12 @@ retiring the old registry."
                     :tool-registry                  registry
                     :worker                         (application-worker application))))
              (setf completed-p t)
-             (values provider registry agent retained)))
+             (values provider registry agent)))
       (unless completed-p
         (when registry
           ; mallet:suppress no-ignore-errors -- best-effort cleanup of an incomplete registry
           (ignore-errors
-            (tool-registry-close-runtime-state registry :retain retained)))))))
+            (tool-registry-close-runtime-state registry)))))))
 
 (-> application--working-directory-failure
     (&key (:requested-path t)
