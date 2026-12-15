@@ -1579,7 +1579,6 @@
   test-application-conversation-title-refresh
   test-application-conversation-agent-name
   test-conversation-picker
-  test-application-window-title
   test-working-directory-switch
   test-application-busy-conversation-resume
   test-application-fresh-conversation-lease-collision

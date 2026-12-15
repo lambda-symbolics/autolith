@@ -287,7 +287,6 @@ exit reason of the controller."
            (with-terminal-ui (active-ui ui)
              (unwind-protect
                   (progn
-                    (application-sync-window-title application)
                     (unless resume-p
                       (when-let ((update-notice
                                    (update-availability-notice

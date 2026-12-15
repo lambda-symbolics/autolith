@@ -3468,31 +3468,6 @@ For each interaction, call SELECT with the offered choices and answer by label."
                  "non-interactive pickers demand an explicit identifier"))
   nil)
 
-(-> test-application-window-title () null)
-(defun test-application-window-title ()
-  "Test that a started UI writes autolith - workspace as OSC 0."
-  (let* ((configuration (test-configuration))
-         (terminal      (make-instance 'recording-terminal :columns 80))
-         (application
-           (make-instance 'application
-                          :configuration configuration
-                          :tool-registry (make-default-tool-registry)
-                          :ui            (terminal-ui-create :terminal terminal)))
-         (title         (application--window-title application)))
-    (test-assert
-     (and title
-          (uiop:string-prefix-p "autolith - " title)
-          (not (application-sync-window-title application)))
-     "an unstarted UI writes no window title")
-    (with-terminal-ui (ui (application-ui application))
-      (recording-terminal-reset terminal)
-      (test-assert
-       (and (application-sync-window-title application)
-            (equal (recording-terminal-chunks terminal)
-                   (list (window-title-sequence title))))
-       "a started UI writes autolith - workspace as the window title")))
-  nil)
-
 (-> test-working-directory-switch () null)
 (defun test-working-directory-switch ()
   "Test transactional application, process, and worker workspace changes."
@@ -3720,8 +3695,8 @@ For each interaction, call SELECT with the offered choices and answer by label."
                              (world-channel-find (world-load configuration)
                                                  (conversation-identifier conversation)))))
               "a failed channel save restores the runtime and retains the durable location"))
-           (dolist (failure-stage '(:state :title :channel-notice))
-             (let* ((target               (if (eq failure-stage ':title)
+           (dolist (failure-stage '(:state :channel-notice))
+             (let* ((target               (if (eq failure-stage ':state)
                                               old-workspace
                                               workspace))
                     (active-configuration (application-configuration application))
@@ -3745,12 +3720,6 @@ For each interaction, call SELECT with the offered choices and answer by label."
                          (declare (ignore application))
                          (push ':state events)
                          (when (eq failure-stage ':state)
-                           (error failure))))
-                 (list 'application-sync-window-title
-                       (lambda (application)
-                         (declare (ignore application))
-                         (push ':title events)
-                         (when (eq failure-stage ':title)
                            (error failure)))))
                 (lambda ()
                   (test-assert
@@ -3766,8 +3735,6 @@ For each interaction, call SELECT with the offered choices and answer by label."
                        (case failure-stage
                          (:state
                           '(:state))
-                         (:title
-                          '(:state :title))
                          (:channel-notice
                           '(:channel-notice))))
                 "post-commit failures prevent later publication")

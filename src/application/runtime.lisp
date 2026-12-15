@@ -1428,36 +1428,6 @@ retiring the old registry."
           (concatenate 'string "~/" (subseq namestring (length home)))
           namestring))))
 
-(-> application--window-title-path (string) string)
-(defun application--window-title-path (namestring)
-  "Return NAMESTRING abbreviated and without a trailing slash."
-  (let* ((abbreviated (or (application--abbreviated-directory namestring)
-                          namestring))
-         (end         (length abbreviated)))
-    (if (and (> end 1)
-             (char= (char abbreviated (1- end)) #\/))
-        (subseq abbreviated 0 (1- end))
-        abbreviated)))
-
-(-> application--window-title (application) (option string))
-(defun application--window-title (application)
-  "Return APPLICATION's terminal window title from its workspace directory."
-  (when (slot-boundp application 'configuration)
-    (format nil "autolith - ~A"
-            (application--window-title-path
-             (namestring
-              (config :working-directory
-               (application-configuration application)))))))
-
-(-> application-sync-window-title (application) boolean)
-(defun application-sync-window-title (application)
-  "Write APPLICATION's workspace to the interactive terminal window title."
-  (let ((ui    (and (slot-boundp application 'ui)
-                    (application-ui application)))
-        (title (application--window-title application)))
-    (when (and ui title)
-      (terminal-ui-set-window-title ui title))))
-
 (-> application-set-working-directory
     (application (or pathname string))
     pathname)
@@ -1608,7 +1578,6 @@ commitment; later failures do not roll back the move."
          :cause              failure
          :rollback-cause     (nreverse rollback-failures)))
       (application-clients-publish-state application)
-      (application-sync-window-title application)
       directory)))
 
 (-> application--input-history-resident (list (option (integer 1))) list)
