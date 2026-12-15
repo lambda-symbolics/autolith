@@ -2,6 +2,9 @@
 
 ;;;; -- Channel Deletion --
 
+(defparameter *application-client-submission* nil
+  "The private metadata of the submission running on this thread.")
+
 (-> application--delete-channel
     (application string &key (:tool-name string) (:allow-unrecorded-p boolean)) null)
 (defun application--delete-channel (application identifier &key (tool-name "(delete)") (allow-unrecorded-p t))
@@ -71,11 +74,12 @@ in use, and competing leases."
            (request (list :source application :target identifier :work work :route route)))
       (unless target
         (error 'configuration-error :message "The destination channel is not ready; nothing was deleted."))
-      (unless (application-client-route-navigate application route destination)
-        (error 'configuration-error :message "Could not switch to the destination channel. No channel was deleted."))
+      (unless (and *application-client-submission* (member ':work-finished (world-mux-route-topics route)))
+        (error 'configuration-error :message "The client cannot receive the deletion result."))
       (unless (application-input-controller-enqueue-work target (list :channel-deletion request))
         (error 'configuration-error :message "The destination channel stopped; nothing was deleted."))
-      ;; Do not interrupt the source turn unless the handoff was accepted.
+      (setf (getf *application-client-submission* :deletion)
+            (list :deletion ':accepted :destination destination))
       (application-input-controller--request-active-turn-cancellation controller :pause-queued-work-p t)))
   nil)
 

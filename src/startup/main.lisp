@@ -913,12 +913,12 @@ With CANCELLABLE-P, let Esc cancel the switch while waiting for FUNCTION."
 (-> main--run-world-client
     (configuration &key (:permission-mode keyword) (:immutable-p boolean)
      (:conversation-id (option string)) (:attachment-mode (member :control :read-only))
-     (:pick-channel-p boolean) (:new-p boolean) (:inbox-p boolean) (:latest-p boolean) (:welcome-p boolean)
+     (:new-p boolean) (:inbox-p boolean) (:latest-p boolean) (:welcome-p boolean)
      (:launch list))
     (values boolean list))
 (defun main--run-world-client
     (configuration &key (permission-mode ':ask) immutable-p conversation-id (attachment-mode ':control)
-                        pick-channel-p new-p inbox-p latest-p welcome-p launch)
+                        new-p inbox-p latest-p welcome-p launch)
   "Serve one terminal and restore the previous terminal view if a channel switch fails."
   (let ((*configuration* configuration)
         (connection       nil)
@@ -950,7 +950,6 @@ With CANCELLABLE-P, let Esc cancel the switch while waiting for FUNCTION."
                   (world-client-open connection :directory         launch-directory
                                                 :channel           conversation-id
                                                 :permission-mode   permission-mode
-                                                :pick-channel-p    pick-channel-p
                                                 :new-p             new-p
                                                 :inbox-p           inbox-p
                                                 :latest-p          latest-p

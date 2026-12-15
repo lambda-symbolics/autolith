@@ -255,7 +255,7 @@ The caller must hold the presentation lock of UI."
                                   :read-only-p read-only-p
                                    :topics     (append '(:state :transcript :activities)
                                                        (unless read-only-p
-                                                         '(:navigate :detach :prefill :interaction-opened :interaction-updated
+                                                         '(:work-finished :interaction-opened :interaction-updated
                                                            :interaction-settled :evaluation :evaluation-cancelled :judgments)))
                                   :fields      (append (when incarnation (list :incarnation incarnation))
                                                        (list :watches-p   read-only-p
@@ -561,24 +561,13 @@ Clear the notice if the cancelling turn ended. Hold the UI lock."
               (:evaluation-cancelled
                (when-let ((evaluator (channel-view-evaluator view)))
                  (client-evaluator-cancel evaluator (getf data :id))))
-              (:navigate
-               (when-let ((identifier (getf data :channel-id)))
-                 (channel-view--finish view (list ':switch :session-id identifier))))
-              (:prefill
-               (let ((text   (getf data :text))
-                     (editor (terminal-ui-editor ui)))
-                 ;; The user may have started another draft since submitting the command.
-                 (when (and (not (channel-view-read-only-p view)) (stringp text)
-                            (zerop (length (line-editor-text editor)))
-                            (not (terminal-ui-image-attachments ui))
-                            (not (channel-view-recalled-input view)))
-                   (let ((cursor (if (uiop:string-suffix-p text " \"\")")
-                                     (- (length text) 2)
-                                     (length text))))
-                     (line-editor-set-text editor text :cursor cursor))
-                   (terminal-ui--paint-live ui))))
-              (:detach
-               (channel-view--finish view (list ':detached))))))))
+              (:work-finished
+               (let ((result (getf data :result)))
+                 (when (and (eq (getf data :kind) ':channel-deletion)
+                            (non-empty-string-p (getf data :submission-id))
+                            (listp result) (eq (getf result :deletion) ':accepted)
+                            (non-empty-string-p (getf result :destination)))
+                   (channel-view--finish view (list ':switch :session-id (getf result :destination)))))))))))
   nil)
 
 
@@ -893,6 +882,25 @@ REQUESTS replaces the initial requests for mentions and paths."
      (lambda () (channel-view-onboard view)))
     ((equal form '(settings))
      (lambda () (channel-view--settings view)))
+    ((equal form '(permissions))
+     (lambda () (channel-view--pick-permissions view)))
+    ((and (eq (first form) 'model) (eq (second form) ':provider)
+          (= (length form) 3) (stringp (third form)))
+     (lambda () (channel-view-pick-model view :provider (third form) :effort-p t)))
+    ((and (member (first form) '(open switch))
+          (or (null (rest form)) (and (= (length form) 2) (stringp (second form)))))
+     (lambda () (channel-view--open-target view (second form))))
+    ((equal form '(new))
+     (lambda ()
+       (let ((id (world-client-open (channel-subscription-connection view) :new-p t :switch-p t
+                                    :directory (getf (channel-view-state view) :workspace))))
+         (channel-view--finish view (list ':switch :session-id id)))))
+    ((member form '((detach) (exit)) :test #'equal)
+     (lambda () (channel-view--finish view (list ':detached))))
+    ((equal form '(rename))
+     (lambda () (channel-view--draft-call view "rename" (channel-view--pick-target view ':rename))))
+    ((and (eq (first form) 'tell) (or (null (rest form)) (and (= (length form) 2) (stringp (second form)))))
+     (lambda () (channel-view--draft-call view "tell" (or (second form) (channel-view--pick-target view ':tell)))))
     ((equal form '(model))
      (lambda () (channel-view-pick-model view :effort-p t)))
     ((equal form '(effort))
@@ -929,6 +937,157 @@ REQUESTS replaces the initial requests for mentions and paths."
                         (otherwise
                          (application-lisp--value-spans "NIL")))))))
       t)))
+
+(-> channel-view--catalogue (channel-view) list)
+(defun channel-view--catalogue (view)
+  "Read the records for one catalogue revision on VIEW."
+  (loop with offset = 0
+        with revision = nil
+        with topology = nil
+        with records = nil
+        for page = (world-mux-call (channel-subscription-connection view) ':catalogue
+                                   :fields (list :revision revision :topology-revision topology :offset offset))
+        do (if (getf page :stale-p)
+               (setf offset 0 revision nil topology nil records nil)
+               (progn
+                 (dolist (record (getf page :records)) (push record records))
+                 (setf revision (getf page :revision)
+                       topology (getf page :topology-revision)
+                       offset (getf page :next-offset))
+                 (unless offset (return (nreverse records)))))))
+
+(-> channel-view--channel-choices (list string) list)
+(defun channel-view--channel-choices (records current)
+  "Group channels in RECORDS by repository. Omit home if it is CURRENT."
+  (let ((group nil)
+        (open  (make-hash-table :test 'equal)))
+    (dolist (row records)
+      (when (and (eq (getf row :kind) ':status) (getf row :state))
+        (setf (gethash (getf row :channel-id) open) t)))
+    (loop for row in records
+          for id = (getf row :channel-id)
+          for name = (getf row :name)
+          for item = (case (getf row :kind)
+                       (:workspace
+                        (setf group (format nil "~A · ~A" name (getf row :path)))
+                        nil)
+                       (:home
+                        (unless (equal id current)
+                          (list :id id :label *world-inbox-designator* :description "messages for you")))
+                       (:channel
+                        (list :id id :group group
+                              :label (format nil "~A~A" (make-string (* 2 (getf row :depth)) :initial-element #\Space)
+                                             (or name (getf row :title) (getf row :display-id)))
+                              :description (format nil "~@[~A · ~]~A~:[~; · open~]" (and name (getf row :title))
+                                                   (getf row :channel-path) (gethash id open)))))
+          when item collect item)))
+
+(-> channel-view--agent-choices (list) list)
+(defun channel-view--agent-choices (records)
+  "Return unambiguous rename targets for the resident agents in RECORDS."
+  (let ((agents (loop for row in records
+                      when (and (eq (getf row :participant-kind) ':agent) (getf row :channel-id)) collect row))
+        (channels (make-hash-table :test 'equal)))
+    (dolist (row records)
+      (when (member (getf row :kind) '(:home :channel))
+        (setf (gethash (getf row :channel-id) channels) row)))
+    (loop for agent in agents
+          for name = (getf agent :name)
+          for id = (getf agent :channel-id)
+          for channel = (gethash id channels)
+          for path = (getf channel :channel-path)
+          when (and channel name)
+            collect (list :label name
+                          :id (cond
+                                ((= 1 (count name agents :key (lambda (item) (getf item :name)) :test #'equalp))
+                                 name)
+                                ((= 1 (count id agents :key (lambda (item) (getf item :channel-id)) :test #'equal))
+                                 path)
+                                (t
+                                 (conversation-identifier-display (getf agent :participant-id))))
+                          :description (format nil "in ~@[~A · ~]~A" (getf channel :title) path)))))
+
+(-> channel-view--draft-call (channel-view string (option string)) null)
+(defun channel-view--draft-call (view operator target)
+  "Start a call to OPERATOR with TARGET and place the cursor inside its empty string."
+  (when target
+    (let ((ui (channel-view-ui view))
+          (text (format nil "(~A ~S \"\")" operator target)))
+      (with-terminal-ui-locked (ui)
+        (let ((editor (terminal-ui-editor ui)))
+          (when (and (zerop (length (line-editor-text editor))) (not (terminal-ui-image-attachments ui))
+                     (not (channel-view-recalled-input view)))
+            (line-editor-set-text editor text :cursor (- (length text) 2))
+            (terminal-ui--paint-live ui))))))
+  nil)
+
+(-> channel-view--pick-target (channel-view keyword) (option string))
+(defun channel-view--pick-target (view purpose)
+  "Choose a destination or rename target for PURPOSE on VIEW."
+  (let* ((current (channel-subscription-identifier view))
+         (records (channel-view--catalogue view))
+         (choices (if (eq purpose ':rename)
+                      (channel-view--agent-choices records)
+                      (channel-view--channel-choices records current))))
+    (unless choices
+      (terminal-ui-append-finalized (channel-view-ui view) (list ':view-notice (make-identifier))
+                                    (terminal-notice-line (if (eq purpose ':rename) "no agents exist" "no other channels exist")))
+      (return-from channel-view--pick-target nil))
+    (loop
+      (multiple-value-bind (action id)
+          (channel-view-pick view (list :kind ':picker :removable-p (eq purpose ':open)
+                                        :title (ecase purpose
+                                                 (:open "switch channel")
+                                                 (:tell "tell which channel?")
+                                                 (:rename "rename which agent?"))
+                                        :content (list :choices choices :search-p t :default-id (and (eq purpose ':open) current))))
+        (case action
+          (:result
+           (return id))
+          (:remove
+           (if (equal id current)
+               (terminal-ui-append-finalized (channel-view-ui view) (list ':view-notice (make-identifier))
+                                             (terminal-failure-line "this terminal shows that channel; switch away to remove it"))
+               (progn
+                 (channel-subscription-await-operation
+                  view ':submit :fields (list :text (format nil "(delete ~S)" id))
+                  :await-function #'channel-view--await-removal)
+                 (setf choices (channel-view--channel-choices (channel-view--catalogue view) current))
+                 (unless choices (return nil)))))
+          (otherwise
+           (return nil)))))))
+
+(-> channel-view--pick-permissions (channel-view) null)
+(defun channel-view--pick-permissions (view)
+  "Select an available permission mode on VIEW."
+  (let* ((state (channel-view-state view))
+         (choices (loop for (mode choice description) in (application--permission-mode-catalogue)
+                        when (member mode (getf state :permission-modes))
+                          collect (list :id choice :label (string-downcase (symbol-name choice))
+                                        :description (if (eq mode (getf state :permission-mode))
+                                                         (concatenate 'string "current; " description)
+                                                         description)))))
+    (multiple-value-bind (status choice)
+        (channel-view-pick view (list :kind ':picker :title "command permissions" :content (list :choices choices)))
+      (when (eq status ':result)
+        (channel-subscription-call view ':invoke :operation "permissions" :arguments (list choice)))))
+  nil)
+
+(-> channel-view--open-target (channel-view (option string)) null)
+(defun channel-view--open-target (view designator)
+  "Switch VIEW to DESIGNATOR or ask for a channel if it is NIL."
+  (let* ((current (channel-subscription-identifier view))
+         (target  (if designator
+                      (getf (world-mux-call (channel-subscription-connection view) ':resolve
+                                            :channel-id current :fields (list :designator designator)) :channel-id)
+                      (channel-view--pick-target view ':open))))
+    (when target
+      (if (equal current target)
+          (terminal-ui-append-finalized (channel-view-ui view) (list ':view-notice (make-identifier))
+                                        (terminal-notice-line (format nil "already in channel ~A"
+                                                                      (conversation-identifier-display current))))
+          (channel-view--finish view (list ':switch :session-id target)))))
+  nil)
 
 (-> channel-view--submit (channel-view (or string user-message-input) &key (:steer-p boolean) (:retained list)) list)
 (defun channel-view--submit (view payload &key steer-p retained)
@@ -1196,6 +1355,19 @@ During submission, leave composer input queued and never start a nested submissi
          (channel-view--complete view))))
     t))
 
+(-> channel-view--await-removal (channel-view world-mux-ticket function) null)
+(defun channel-view--await-removal (view ticket settled-p)
+  "Process confirmation on VIEW until TICKET settles so the next catalogue reflects removal."
+  (channel-view--await-admission view ticket)
+  (loop until (funcall settled-p)
+        do (when (channel-view-exit view)
+             (channel-subscription-close view)
+             (return))
+           (channel-view--follow-size view)
+           (unless (channel-view--read-input view :dialog-only-p t)
+             (sleep *channel-view-poll-seconds*)))
+  nil)
+
 (-> channel-view--await-admission (channel-view world-mux-ticket) list)
 (defun channel-view--await-admission (view ticket)
   "Answer dialogs on the terminal thread while waiting for the submission reply.
@@ -1245,6 +1417,10 @@ The server can request an answer before it admits the submitted command."
     (with-terminal-ui-locked (ui)
       (when-let ((entry (channel-view-interactions-local-picker dialogs)))
         (unless (channel-view-interactions-entries dialogs)
+          (when (and (eq event ':delete) (getf (channel-view-interaction-descriptor entry) :removable-p))
+            (when-let ((id (clinedi:selection-session-selected-id (channel-view-interaction-picker entry))))
+              (setf (channel-view-interactions-selection dialogs) (list ':remove id)))
+            (return-from channel-view--pick-event t))
           (let* ((pane   (terminal-ui-terminal ui))
                  (answer (channel-view-interaction--event entry event :height (max 1 (- (terminal-rows pane) 2)))))
             (case (third answer)
@@ -1452,7 +1628,6 @@ Return :RESULT, :CANCELLED or :DISCONNECTED. Cancelling effort keeps the selecte
   (when input
     (let ((payload    (getf input :payload))
           (admitted-p nil))
-      ;; A prefill from the command can arrive before the reply to the submission.
       (unwind-protect
            (setf admitted-p (input-port-apply view (getf input :action) payload))
         (unless admitted-p

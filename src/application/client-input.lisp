@@ -29,6 +29,7 @@
                        (gethash identifier (client-hub-submissions hub))))))
     (if metadata
         (let ((*application-client-route*             (sb-ext:weak-pointer-value (getf metadata :route)))
+              (*application-client-submission*        metadata)
               (*application-interaction-owner*        (getf metadata :principal))
               (*application-interaction-operation-id* (getf metadata :operation-id)))
           (funcall function))
@@ -149,6 +150,7 @@ pending Lisp execution for IDENTIFIER."
                              :operation-id    operation-id
                              :source          source
                              :receipt         nil
+                             :deletion        nil
                              :delivery-status delivery-status
                              :disconnect-p    (and origin (eq origin *application-client-route*))
                              :visible-p       nil
@@ -491,6 +493,8 @@ Include RESULT if supplied and encodable, or a public result delivery error."
   (let ((hub (application-client-hub application)))
     (with-lock-held ((client-hub-lock hub))
       (when-let ((metadata (gethash identifier (client-hub-submissions hub))))
+        (when-let ((deletion (getf metadata :deletion)))
+          (setf kind ':channel-deletion result deletion result-p t))
         (let* ((operation-id (getf metadata :operation-id))
                (audience     (list :scope (getf metadata :scope)))
                (data         (append (list :submission-id identifier :kind kind :outcome outcome :idle-p idle-p
@@ -532,8 +536,6 @@ Include RESULT if supplied and encodable, or a public result delivery error."
 (-> application-client--cancel-submission (application application-input-controller string) (option keyword))
 (defun application-client--cancel-submission (application controller identifier)
   "Cancel exact IDENTIFIER after ownership was checked. Return NIL after the cancellation cut."
-  (when (application-input-controller-cancel-submission-picker controller identifier)
-    (return-from application-client--cancel-submission ':cancelling))
   (let ((removed-p    nil)
         (delivery-p   nil)
         (source-p     nil)

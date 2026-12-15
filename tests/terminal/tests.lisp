@@ -78,6 +78,10 @@
                :cause     nil))
       (call-next-method)))
 
+(defmethod terminal-input-ready-p ((terminal scripted-terminal))
+  "Return true if TERMINAL has another scripted event."
+  (not (null (scripted-terminal-events terminal))))
+
 (defmethod terminal-read-event ((terminal scripted-terminal))
   "Serve the next scripted event, or end of input when exhausted."
   (let ((callback (scripted-terminal-read-callback terminal)))

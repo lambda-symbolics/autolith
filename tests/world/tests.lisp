@@ -1643,7 +1643,6 @@
         (let* ((world       (world-load configuration))
                (application (make-instance 'application :configuration configuration :conversation root
                               :ui (terminal-ui-create :terminal (make-instance 'recording-terminal :columns 80))))
-               (opened      nil)
                (sent        nil))
           (setf (application-world-server application) (world-tests--resolver-server configuration))
           (test-assert (eq (world-channel-designated world "@parent" :sender (world-participant-find world "bkid11"))
@@ -1657,21 +1656,14 @@
                                                          :description)))
                        "channel and agent catalogues expose usable ancestry paths for unloaded agents")
           (test-call-with-function-replacements
-           (list (list 'application--notify-command-client
-                       (lambda (candidate topic fields)
-                         (declare (ignore candidate))
-                         (when (eq topic ':navigate)
-                           (setf opened (getf fields :channel-id))
-                           t)))
-                 (list 'application-world-send
+           (list (list 'application-world-send
                        (lambda (candidate &key channel text mentions)
                          (declare (ignore candidate text mentions)) (setf sent channel)
                          (list :channels (list channel)))))
            (lambda ()
-             (application--builtin-open-command application ":/lead/helper")
              (application--builtin-tell-command application ":/lead/helper" "hello")
-             (test-assert (and (equal opened "bkid11") (equal sent "bkid11"))
-                          "open and tell invoke their existing operations with the same stable channel ID"))))
+             (test-assert (equal sent "bkid11")
+                          "Tell uses the stable channel ID."))))
         (legacy-name "bpeer11" "lead/helper")
         (resolve "lead/helper" "bpeer11")
         (resolve ":/lead/helper" "bkid11")

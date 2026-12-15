@@ -386,10 +386,6 @@
                   (when result (list :result (second result)))))))
       (:ui
        nil)
-      ((:navigate :detach :prefill)
-       (when *application-client-route*
-         (application-client-route-event application *application-client-route* (first event)
-                                         :data (getf (rest event) :data (rest event)))))
       (otherwise
        (with-lock-held ((client-hub-lock hub))
          (client-hub--publish-locked hub (first event) (getf (rest event) :data (rest event))))))
@@ -502,23 +498,6 @@
       status)
     ':stale))
 
-(-> application-client-route-event (application t keyword &key (:data list)) boolean)
-(defun application-client-route-event (application route topic &key data)
-  "Send a live navigation, draft or detach event to one exact interactive route."
-  (let ((hub (application-client-hub application)))
-    (with-lock-held ((client-hub-lock hub))
-      (and (member topic '(:navigate :prefill :detach))
-           (member route (client-hub-routes hub))
-           (not (world-mux-route-watches-p route))
-           (member topic (world-mux-route-topics route))
-           (not (null (world-mux-route-publish route topic :cursor (incf (client-hub-cursor hub))
-                                                          :data    data)))))))
-
-(-> application-client-route-navigate (application t string) boolean)
-(defun application-client-route-navigate (application route destination)
-  "Request movement of ROUTE alone, without changing any other subscription."
-  (application-client-route-event application route ':navigate :data (list :channel-id destination)))
-
 
 ;;;; -- Subscription Cut --
 
@@ -551,7 +530,7 @@
 (-> application-client--route-interactions-locked (application t) list)
 (defun application-client--route-interactions-locked (application route)
   "Project open descriptors for this exact route, excluding protected interactions."
-  (when (or (application-interaction-route-eligible-p route ':picker)
+  (when (or (application-interaction-route-eligible-p route ':restart)
             (application-interaction-route-eligible-p route ':approval))
     (application-interactions-snapshot-locked application (world-mux-route-principal route) :route route)))
 

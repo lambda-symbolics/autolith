@@ -151,7 +151,7 @@ Test that disconnect preserves an accepted durable answer and discards a protect
          (test-assert (eq ':cancelled (application-interaction-close page))
                       "A completed poll cannot override an accepted cancellation."))
        (let ((protected (application-interaction-open
-                         application :owner "owner" :kind ':picker :title "Protected"
+                         application :owner "owner" :kind ':form :title "Protected"
                          :protected-p t :actions '((:id :submit))
                          :answer-schema '((:action :submit
                                            :schema (:type :object :required ("enabled" "none" "items")
@@ -260,128 +260,6 @@ Test that channel deletion is owned by the submitting route if an owner is prese
                            "Approval from the submitting route is accepted."))
                       (funcall event ':interaction-settled)))))
           "The selected native value is returned for channel deletion.")))))
-  nil)
-
-(-> test-semantic-picker-revisions () null)
-(defun test-semantic-picker-revisions ()
-  "Test that complete catalogues use local search and oversized catalogues use revisioned pages.
-Test that a current choice returns a native value and preemption returns without a choice."
-  (interaction-tests--run
-   (lambda (application event admit)
-     (declare (ignore admit))
-     (let ((items (loop for index below 40 collect (list :name  (format nil "Entry ~D" index)
-                                                         :value (format nil "value-~D" index)))))
-       (setf (getf (nth 29 items) :description) (make-string 2000 :initial-element #\x))
-       (flet ((produce (&optional budget initial-value)
-                "Select one entry under the chosen framing budget."
-                (let ((*world-frame-octet-limit* (if (eq budget ':octets) 4096 *world-frame-octet-limit*))
-                      (*world-frame-value-limit* (if (eq budget ':values) 256 *world-frame-value-limit*)))
-                  (application--pick-identifier application :items items :search-p t :initial-value initial-value))))
-         (test-assert
-          (equal '("value-39" :accepted)
-                 (interaction-tests--produce
-                  application #'produce
-                  (lambda ()
-                    (let* ((opened  (world-frame-decode (world-frame-encode (funcall event ':interaction-opened))))
-                           (content (getf opened :content))
-                           (choices (getf content :choices)))
-                      (test-assert (and (= 40 (length choices)) (getf content :search-p)
-                                        (null (channel-view-interaction--action-schema opened ':search)))
-                                   "The complete catalogue is searchable without a server search action.")
-                      (interaction-tests--answer application opened ':choose :value (getf (first (last choices)) :id))))))
-          "The complete catalogue returns the native selected value.")
-         (funcall event ':interaction-settled)
-         (dolist (budget '(:octets :values))
-           (test-assert
-            (equal '("value-39" :accepted)
-                   (interaction-tests--produce
-                    application (lambda () (produce budget))
-                    (lambda ()
-                      (let ((opened (funcall event ':interaction-opened)))
-                        (test-assert (< (length (getf (getf opened :content) :choices)) 40)
-                                     "An actual framing budget requires a page.")
-                        (test-assert (eq ':accepted (interaction-tests--answer application opened ':search :value "39"))
-                                     "The search answer is accepted.")
-                        (funcall event ':interaction-settled)
-                        (let* ((updated (funcall event ':interaction-updated))
-                               (choices (getf (getf updated :content) :choices)))
-                          (test-assert (and (equal (getf opened :id) (getf updated :id))
-                                            (= 2 (getf updated :revision)) (= 1 (length choices)))
-                                       "Search opens the filtered page under the same identity.")
-                          (test-assert (eq ':conflict (interaction-tests--answer application opened ':cancel))
-                                       "A stale revision cannot dismiss the current picker.")
-                          (test-assert (eq ':accepted (interaction-tests--answer application updated ':choose
-                                                                                :value (getf (first choices) :id)))
-                                       "An opaque choice identifies the selected entry."))))))
-            "The paged picker returns the native value.")
-           (funcall event ':interaction-settled))
-         (test-assert
-          (equal '("value-29" :accepted)
-                 (interaction-tests--produce
-                  application (lambda () (produce ':octets "value-30"))
-                  (lambda ()
-                    (let ((opened (funcall event ':interaction-opened)))
-                      (interaction-tests--answer application opened ':previous)
-                      (funcall event ':interaction-settled)
-                      (let* ((updated (funcall event ':interaction-updated))
-                             (choices (getf (getf updated :content) :choices)))
-                        (test-assert (equal "Entry 29" (getf (first (last choices)) :label))
-                                     "A smaller previous page ends immediately before the current page.")
-                        (interaction-tests--answer application updated ':choose :value (getf (first (last choices)) :id)))))))
-          "Paging backwards does not skip the adjacent choice.")
-         (funcall event ':interaction-settled)
-         (test-assert (equal '(nil :preempted)
-                             (interaction-tests--produce
-                              application #'produce
-                              (lambda ()
-                                (funcall event ':interaction-opened)
-                                (application-interactions-cancel application :owner "owner" :reason ':preempted))))
-                      "Preemption wakes the picker without applying a choice.")
-         (funcall event ':interaction-settled)))))
-  (interaction-tests--run
-   (lambda (application event admit)
-     (declare (ignore admit))
-     (let ((items '((:name "Left" :value "left") (:name "Right" :value "right"))))
-       (test-assert
-        (equal '("right" :accepted)
-               (interaction-tests--produce
-                application
-                (lambda ()
-                  (application--pick-identifier
-                   application :items items
-                   :remove-function
-                   (lambda (item)
-                     (if (eq ':remove (application-select-approval
-                                       application :title "Remove?" :entry (getf item :name)
-                                       :items '((:name "Keep" :value :keep) (:name "Remove" :value :remove))))
-                         (setf items (remove item items :test #'equal)))
-                     items)))
-                (lambda ()
-                  (let* ((parent   (funcall event ':interaction-opened))
-                         (choices  (getf (getf parent :content) :choices))
-                         (target   (getf (first choices) :id))
-                         (survivor (getf (second choices) :id)))
-                    (interaction-tests--answer application parent ':remove :value target)
-                    (funcall event ':interaction-settled)
-                    (let* ((approval (funcall event ':interaction-opened))
-                           (hub      (application-client-hub application))
-                           (snapshot (with-lock-held ((client-hub-lock hub))
-                                       (application-interactions-snapshot-locked
-                                        application "owner" :route *application-client-route*))))
-                      (test-assert (equal snapshot (list approval parent)) "Put the approval above the pending parent.")
-                      (test-assert (eq ':conflict (interaction-tests--answer application (second snapshot) ':remove :value target))
-                                   "Reject a repeated intermediate answer from a snapshot.")
-                      (interaction-tests--answer application approval ':choose :value "remove")
-                      (funcall event ':interaction-settled))
-                    (let ((updated (funcall event ':interaction-updated)))
-                      (test-assert (and (equal (getf parent :id) (getf updated :id))
-                                        (equal (mapcar (lambda (choice) (getf choice :id))
-                                                       (getf (getf updated :content) :choices))
-                                               (list survivor)))
-                                   "Revise the parent and preserve the surviving opaque identity.")
-                      (interaction-tests--answer application updated ':choose :value survivor))))))
-        "Continue browsing after confirmed removal.")
-       (funcall event ':interaction-settled))))
   nil)
 
 (-> test-semantic-restart-arguments () null)

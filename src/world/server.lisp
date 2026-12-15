@@ -978,8 +978,13 @@ The second value marks a reserved stop result as terminal."
                                         :runtime-p        (getf fields :runtime-p)
                                         :request-id       (or request-id 0)))
       (:resolve
-       (world-catalogue-resolve catalogue (getf fields :designator)
-                                :channel-id channel :participant-id (getf fields :participant-id)))
+       (handler-case
+           (world-catalogue-resolve catalogue (getf fields :designator)
+                                    :channel-id channel :participant-id (getf fields :participant-id))
+         (world-channel-ambiguous (condition)
+           (world-mux-reject ':ambiguous (autolith-error-message condition)
+                             (list :channel-ids (mapcar #'channel-identifier
+                                                        (world-channel-ambiguous-channels condition)))))))
       (:history
        (when (getf fields :sources-p)
          (unless (and (eq t (getf fields :sources-p)) connection
@@ -1855,7 +1860,6 @@ forgotten again when no thread could start."
                (world-host-channel host) :message
                "The owned channel startup was cancelled."))
       (world-server--serve-host server host
-                               :initial-command    (and (getf arguments :pick-channel-p) "(open)")
                                :adaptation-offer-p t))
      (serious-condition (condition)
             (unwind-protect

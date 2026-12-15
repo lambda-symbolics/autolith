@@ -324,7 +324,7 @@ Retire ROUTE if the event cannot be encoded or queued."
                                          (world-mux-route-ready-p route)
                                          (not (world-mux-route-close-reason route))
                                          (not (getf (world-mux-route-fields route) :watches-p))
-                                         (member ':detach (world-mux-route-topics route)))
+                                         (getf (world-mux-route-fields route) :approves-p))
                                 (push route matches)))
                             (world-mux-connection-routes connection))))
                (world-mux-server-connections server))

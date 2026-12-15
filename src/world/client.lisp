@@ -54,20 +54,19 @@ of each progress event for this operation."
 
 (-> world-client-open
     (t &key (:directory (or null string pathname)) (:channel (option string))
-            (:permission-mode keyword) (:pick-channel-p boolean)
+            (:permission-mode keyword)
             (:launch list) (:new-p boolean) (:mcp-servers list) (:switch-p boolean)
             (:inbox-p boolean) (:latest-p boolean) (:progress-function (option function)))
     (values string boolean string))
 (defun world-client-open
     (connection &key directory channel (permission-mode ':ask)
-                     pick-channel-p launch new-p mcp-servers switch-p inbox-p latest-p progress-function)
+                     launch new-p mcp-servers switch-p inbox-p latest-p progress-function)
   "Open a channel on CONNECTION. Return the channel ID, whether it started and the incarnation."
   (let* ((fields      (append (when channel (list :channel channel))
                               (when directory (list :directory (namestring directory)))
                               (when launch (list :launch launch))
                               (when mcp-servers (list :mcp-servers mcp-servers))
                               (list :permission-mode permission-mode
-                                    :pick-channel-p  pick-channel-p
                                     :new-p           new-p
                                     :switch-p        switch-p
                                     :inbox-p         inbox-p
@@ -278,7 +277,7 @@ Lisp input is awaited until it has run. Other input is only admitted."
          (subscription (make-instance 'tell-channel-subscription
                                       :connection connection
                                       :identifier channel
-                                      :topics     '(:work-finished :navigate :interaction-opened
+                                      :topics     '(:work-finished :interaction-opened
                                                     :interaction-updated :interaction-settled)
                                       :fields     (list :incarnation (getf opened :incarnation) :approves-p t))))
     (unwind-protect

@@ -641,8 +641,9 @@ the version the client says it is, when it says one."
        (setf thread
              (make-thread
               (lambda ()
-                 (unwind-protect
-                      (handler-case
+                 (let ((*configuration* configuration))
+                   (unwind-protect
+                        (handler-case
                           (setf exit
                                 (channel-view-run view
                                                   :client-version    client-version
@@ -651,8 +652,8 @@ the version the client says it is, when it says one."
                                                                        (sb-thread:signal-semaphore attached))))
                         (error (condition)
                           (setf failure condition)))
-                   (setf ended-p t)
-                   (sb-thread:signal-semaphore attached)))
+                     (setf ended-p t)
+                     (sb-thread:signal-semaphore attached))))
               :name "Autolith test terminal client"))
        (unwind-protect
             (progn
@@ -1166,37 +1167,44 @@ the version the client says it is, when it says one."
   "Test that the terminal can search and cancel a picker before switching channels."
   (world-server-tests--call
    (lambda (server configuration root)
-     (let* ((id-a (getf (world-server-open server (list :directory (world-tests--workspace root "a"))) :channel-id))
-            (id-b (getf (world-server-open server (list :directory (world-tests--workspace root "b"))) :channel-id)))
-       (world-server-tests--call-with-terminal-client
-        configuration id-a
-        (lambda (type-event await-exit view)
-          (dolist (event '((:insert "(settings)") :submit (:insert "anne") (:insert "aling")))
-            (funcall type-event event))
-          (test-assert
-           (task-tests--wait-until
-            (lambda ()
-              (with-terminal-ui-locked ((channel-view-ui view))
-                (when-let ((entry (first (channel-view-interactions-entries (channel-view-interactions view)))))
-                  (when-let ((picker (channel-view-interaction-picker entry)))
-                    (equal "annealing" (clinedi:selection-session-query picker))))))
-            10)
-           "Both input chunks appear in the visible picker query while the settings command waits for a choice.")
-          (funcall type-event ':escape)
-          (funcall type-event (list ':insert (format nil "(open ~S)" (conversation-identifier-display id-b))))
-          (funcall type-event ':submit)
-          (test-assert (multiple-value-bind (exit ended-p) (funcall await-exit)
-                         (and ended-p (eq (first exit) ':switch) (equal (getf (rest exit) :session-id) id-b)))
-                       "the view receives the resolved destination"))))))
+     (let* ((*configuration* configuration)
+            (id-a (getf (world-server-open server (list :directory (world-tests--workspace root "a"))) :channel-id))
+            (id-b (getf (world-server-open server (list :directory (world-tests--workspace root "b"))) :channel-id))
+            (view nil)
+            (query nil)
+            (terminal
+              (make-instance 'scripted-terminal :rows 31 :columns 91
+                             :events (list '(:insert "(settings)") ':submit '(:insert "anne") '(:insert "aling")
+                                           ':escape (list ':insert (format nil "(open ~S)" (conversation-identifier-display id-b)))
+                                           ':submit ':detach)
+                             :read-callback
+                             (lambda ()
+                               (when-let ((entry (channel-view-interactions-local-picker (channel-view-interactions view))))
+                                 (when-let ((picker (channel-view-interaction-picker entry)))
+                                   (setf query (copy-seq (clinedi:selection-session-query picker))))))))
+            (screen (world-terminal-screen-create :terminal terminal))
+            (connection (world-startup-connect configuration
+                                               :capabilities '(:interactions :protected-interactions
+                                                               :evaluation :evaluation-cancel))))
+       (unwind-protect
+            (test-call-with-function-replacements
+             (list (list 'terminal--terminal-mode-or-nil (constantly t))
+                   (list 'platform-watch-terminal-resize (constantly nil)))
+             (lambda ()
+               (setf view (channel-view-create connection id-a screen))
+               (let ((exit (channel-view-run view)))
+                 (test-assert (equal query "annealing") "Both input chunks appear in the visible picker query before cancellation.")
+                 (test-assert (and (eq (first exit) ':switch) (equal (getf (rest exit) :session-id) id-b))
+                              "The view receives the resolved destination."))))
+         (world-mux-close connection)
+         (world-terminal-client-screen-release screen)))))
   (with-test-configuration (configuration)
     (world-tests--persisted-conversation configuration "bsame1" 1000)
     (world-tests--persisted-conversation configuration "bsame2" 2000)
     (let* ((application (make-instance 'application :configuration configuration
                                                   :conversation    (conversation-load-by-id configuration "bsame1")))
            (presented   nil)
-           (picked      nil)
            (approvals   nil)
-           (navigated   nil)
            (deleted     nil))
       (setf (application-world-server application) (world-tests--resolver-server configuration))
       (let ((destination (application--switch-target application "bsame2")))
@@ -1207,31 +1215,20 @@ the version the client says it is, when it says one."
                (list 'application-interaction-available-p
                      (lambda (candidate kind &rest options)
                        (declare (ignore candidate kind options)) t))
-               (list 'application--pick-identifier
-                     (lambda (candidate &key items &allow-other-keys)
-                       (declare (ignore candidate))
-                      (test-assert (= 2 (length items)) "Offer the ambiguous matches.")
-                      (values picked (if picked ':accepted ':cancelled))))
                (list 'application-select-approval
                      (lambda (candidate &rest options)
                        (declare (ignore candidate)) (push options approvals) ':keep))
-               (list 'application--navigate-client
-                     (lambda (candidate identifier)
-                       (declare (ignore candidate)) (push identifier navigated) t))
                (list 'application--delete-channel
                      (lambda (candidate identifier &rest options)
                        (declare (ignore candidate options)) (push identifier deleted) nil)))
          (lambda ()
-           (dolist (designator '(":/absent" "missing-id" nil "bsame"))
-             (application--builtin-open-command application designator)
+           (dolist (designator '(":/absent" "missing-id" "bsame"))
              (application--builtin-delete-command application designator))
-           (test-assert (and presented (null approvals) (null navigated) (null deleted))
-                        "A missing or cancelled ambiguous target neither navigates nor requests deletion consent.")
-           (setf picked destination)
-           (application--builtin-open-command application "bsame")
-           (application--builtin-delete-command application "bsame")
-           (test-assert (and (equal navigated (list destination)) (= 1 (length approvals)) (null deleted))
-                        "Resolve the chosen ambiguous match and request consent for it. Choose Keep to decline deletion."))))))
+           (test-assert (and presented (null approvals) (null deleted))
+                        "A missing or ambiguous target does not request deletion consent.")
+           (application--builtin-delete-command application destination)
+           (test-assert (and (= 1 (length approvals)) (null deleted))
+                        "Choose Keep to decline deletion of an exact match."))))))
   nil)
 
 (-> test-world-server-startup-reservations () null)
@@ -2675,8 +2672,7 @@ the version the client says it is, when it says one."
               (conversation (application-conversation app-a))
               (controller   (application-input-controller app-a))
               (event-lock   (make-lock "Command admission events"))
-              (events       nil)
-              (picks        nil))
+              (events       nil))
          (dolist (application (list app-a app-b))
            (let ((conversation (application-conversation application)))
              (conversation-append-user-message conversation "working")
@@ -2686,7 +2682,7 @@ the version the client says it is, when it says one."
           (lambda (connection)
             (let ((route (world-mux-subscribe
                           connection :channel-id id-a
-                                     :topics     '(:state :navigate :prefill :work-finished)
+                                     :topics     '(:state :work-finished)
                                      :event-function
                                      (lambda (event)
                                        (with-lock-held (event-lock)
@@ -2694,19 +2690,7 @@ the version the client says it is, when it says one."
               (test-input-controller-begin-external-work controller)
               (unwind-protect
                    (test-call-with-function-replacements
-                    (list (list 'world-message-notify (constantly nil))
-                          (list 'application--pick-channel
-                                (lambda (application)
-                                  (declare (ignore application))
-                                  (push ':switch picks)
-                                  id-b))
-                          (list 'application--pick-identifier
-                                (lambda (application &key items &allow-other-keys)
-                                  (declare (ignore application))
-                                  (push ':channel picks)
-                                  (test-assert (find id-b items :key (lambda (item) (getf item :value)) :test #'equal)
-                                               "The picker can select channel B.")
-                                  (values id-b ':accepted))))
+                    (list (list 'world-message-notify (constantly nil)))
                     (lambda ()
                       (flet ((submit (source)
                                "Submit SOURCE through the native input route without queuing work."
@@ -2717,15 +2701,7 @@ the version the client says it is, when it says one."
                                                    (deque-empty-p (application-input-controller-work-items controller))
                                                    (deque-empty-p (application-input-controller-pending-apply-items controller))
                                                    (eq (application-conversation app-a) conversation))
-                                              (format nil "~A executes while A keeps working." source))))
-
-                             (event-count (topic field value)
-                               "Count the deliveries with TOPIC and a matching FIELD of DATA."
-                               (with-lock-held (event-lock)
-                                 (count-if (lambda (event)
-                                             (and (eq (getf event :topic) topic)
-                                                  (equal (getf (getf event :data) field) value)))
-                                           events))))
+                                              (format nil "~A executes while A keeps working." source)))))
                         (let* ((reply      (world-mux-call connection ':invoke :channel-id id-a
                                                            :route route :fields '(:input "(status)")))
                                (identifier (getf reply :submission-id)))
@@ -2746,26 +2722,10 @@ the version the client says it is, when it says one."
                           (test-assert (and (application-input-controller-turn-active-p controller)
                                             (deque-empty-p (application-input-controller-work-items controller)))
                                        "Status finished without running the FIFO."))
-                        (let ((before (length (world-server--hosts server))))
-                          (submit "(new)")
-                          (test-assert (= (length (world-server--hosts server)) (1+ before))
-                                       "New opens one more host before A finishes."))
-                        (submit (format nil "(open ~S)" id-b))
-                        (test-assert (task-tests--wait-until
-                                      (lambda () (= (event-count ':navigate ':channel-id id-b) 1)) 10)
-                                     "An explicit target sends navigation to the invoking route.")
                         (submit (format nil "(tell ~S ~S)" id-b "busy message"))
                         (test-assert (find "busy message" (world-inbox-deliveries configuration id-b)
                                            :key #'world-delivery-text :test #'string=)
-                                     "Tell reaches the durable inbox for B before A finishes.")
-                        (submit "(open)")
-                        (submit "(tell)")
-                        (test-assert (task-tests--wait-until
-                                      (lambda () (and (= (event-count ':navigate ':channel-id id-b) 2)
-                                                      (= (event-count ':prefill ':text (format nil "(tell ~S \"\")" id-b)) 1))) 10)
-                                     "The picker sends navigation and prefills a tell draft during the turn.")
-                        (test-assert (equal picks '(:channel :switch))
-                                     "Both argument-free commands reach their pickers in order."))))
+                                     "Tell reaches the durable inbox for B before A finishes."))))
                (test-input-controller-finish-external-work controller)))))))))
   nil)
 

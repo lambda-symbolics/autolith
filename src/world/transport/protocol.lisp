@@ -58,7 +58,7 @@
     (:subscribe (:subscription-id :topics) (:channel-id :epoch :cursor :incarnation :evaluates-p :watches-p :approves-p :sources-p))
     (:unsubscribe (:subscription-id) () nil (:lane :control :server-control-p t :client-control-p t))
     (:operation-status (:operation-id) () nil (:lane :control))
-    (:open () (:directory :channel :permission-mode :pick-channel-p :launch :new-p
+    (:open () (:directory :channel :permission-mode :launch :new-p
                :mcp-servers :inbox-p :latest-p :switch-p) t (:sensitive-p t))
     (:status () () nil (:lane :query))
     (:close (:channel-id) () t)

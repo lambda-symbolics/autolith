@@ -542,13 +542,10 @@ if notices are disabled."
       (application--calendar-parts universal-time)
     (format nil "~A ~A" date time)))
 
-(defvar *application-picker-configuration* nil
-  "Prospective configuration used only to build picker choices.")
-
 (-> application--effort-items (application) list)
 (defun application--effort-items (application)
   "Return picker items for the active model's supported reasoning efforts."
-  (let* ((configuration (or *application-picker-configuration* (application-configuration application)))
+  (let* ((configuration (application-configuration application))
          (current       (config :reasoning-effort configuration)))
     (loop for effort in
           (configuration--reasoning-efforts-for
@@ -660,7 +657,7 @@ combination."
 (defun application--model-items (application &key provider)
   "Return distinct model/provider picker items, optionally filtered by PROVIDER."
   (when provider (provider-model-selections :provider provider))
-  (let* ((configuration    (or *application-picker-configuration* (application-configuration application)))
+  (let* ((configuration    (application-configuration application))
          (current          (configuration-model-registration configuration))
          (current-provider (and current (provider-registration-name current)))
          (credentialed     (unless provider
@@ -1093,213 +1090,6 @@ NIL and :STATUS show the goal. :UPDATE takes one string objective; :PAUSE,
        (application-mission-command application ':run))))
   nil)
 
-(-> application--picker-choice (string list) list)
-(defun application--picker-choice (id item)
-  "Return the public choice for ITEM, identified by ID."
-  (let ((spans       (getf item :description-spans))
-        (description (or (getf item :description) "")))
-    (append (list :id id :label (getf item :name))
-            (when (or (null spans)
-                      (and (plusp (length description))
-                           (not (string= description (terminal--spans-text spans)))))
-              (list :description description))
-            (loop for key in '(:tally :detail :argument :group)
-                  for value = (getf item key)
-                  when (stringp value)
-                    append (list key value))
-            (when spans
-              (list :description-spans (application-spans-encode spans))))))
-
-(-> application--picker-check-size
-    (&key (:id string) (:title string) (:content list) (:actions list) (:schemas list)) (integer 0))
-(defun application--picker-check-size (&key id title content actions schemas)
-  "Check the picker event and subscription envelopes against the framing budgets."
-  (let* ((descriptor (list :id id :revision #xffffffffffffffff :kind ':picker :title title
-                           :content content :actions actions :answer-schema schemas))
-         (route      *application-client-route*)
-         (event      (if route
-                         (world-mux--route-event route ':interaction-updated
-                                                :cursor #xffffffffffffffff :data descriptor
-                                                :operation-id *application-interaction-operation-id*)
-                         descriptor)))
-    (flet ((reply-size (status fields)
-             "Return the framed size of one subscription cut with the picker."
-             (world-frame-size
-              (list :reply  :id #xffffffffffffffff
-                    :result (append (list :status status :epoch (when route (world-mux-route-epoch route))
-                                          :cursor #xffffffffffffffff :record-sequence #xffffffffffffffff
-                                          :judgments nil)
-                                    fields)))))
-      (max (world-frame-size event)
-           (reply-size ':reset-required (list :snapshot (list :state (list :interactions (list descriptor)))))
-           (reply-size ':resumed (list :snapshot nil :state nil :interactions (list descriptor)))))))
-
-(-> application--pick-identifier
-    (application &key (:title string) (:items list) (:usage string)
-     (:empty-notice (option string)) (:hint (or string list)) (:visible-count (integer 1))
-     (:initial-name (option string)) (:initial-value (or null string keyword))
-     (:search-p boolean) (:remove-function (option function)) (:cancel-label string))
-    (values (or null string keyword) keyword))
-(defun application--pick-identifier
-    (application &key (title "select") items (usage "") empty-notice hint visible-count
-      initial-name initial-value search-p remove-function (cancel-label "Cancel"))
-  "Offer the choices in ITEMS in a picker for APPLICATION.
-Return the selected value and :ACCEPTED, or NIL and the closing status.
-REMOVE-FUNCTION takes the marked item and returns the refreshed items after
-confirmation, refusal or removal. Removal is an intermediate action."
-  (declare (special *application-input-picker-interrupted-p*))
-  (unless items
-    (if empty-notice (application-present application (application-hint-line empty-notice)))
-    (return-from application--pick-identifier (values nil ':unavailable)))
-  (let* ((identifiers  (loop for item in items collect (make-identifier)))
-         (entries      (mapcar #'cons identifiers items))
-         (default      (find-if (lambda (item)
-                                  (or (and initial-value (equal initial-value (getf item :value)))
-                                      (and initial-name (equal initial-name (getf item :name)))))
-                                items))
-         (default-id   (and default (nth (position default items) identifiers)))
-         (choices      (mapcar #'application--picker-choice identifiers items))
-         (matches      choices)
-         (page-size    (length choices))
-         (paged-p      nil)
-         (query        nil)
-         (offset       0)
-         (previous-end nil)
-         (interaction  nil))
-    (labels ((filter-choices ()
-               "Return the matching choices and normalized query, or the complete list and NIL."
-               (if (null query)
-                   (values choices nil)
-                   (let ((session (clinedi:make-selection-session
-                                   :items choices :search-p t
-                                   :search-key (lambda (choice)
-                                                 (terminal-ui--picker-default-search-text
-                                                  (list* :name        (getf choice :label)
-                                                         :description (application-client-choice-description choice)
-                                                         choice))))))
-                     (clinedi:selection-session-handle-event session (list ':insert query))
-                     (values (selector-items (clinedi:selection-session-selector session))
-                             (clinedi:selection-session-query session)))))
-
-             (native-identity (item)
-               "Return the tagged native value or fallback label of ITEM."
-               (if-let ((value (getf item :value)))
-                 (cons ':value value)
-                 (cons ':name (getf item :name))))
-
-             (refresh (new-items selected-id)
-               "Refresh the choices and reuse opaque identities for surviving native values."
-               (let ((identities (make-hash-table :test #'equal))
-                     (position   (or (position selected-id matches :test #'equal
-                                                                   :key  (lambda (choice) (getf choice :id))) 0)))
-                 (dolist (entry (reverse entries))
-                   (push (first entry) (gethash (native-identity (rest entry)) identities)))
-                 (setf entries
-                       (loop for item in new-items
-                             for identifier = (pop (gethash (native-identity item) identities))
-                             collect (cons (or identifier (make-identifier)) item))
-                       items new-items
-                       identifiers (mapcar #'first entries)
-                       choices (mapcar #'application--picker-choice identifiers items)
-                       matches (filter-choices))
-                 (when (and choices (null matches)
-                            (not (find selected-id choices :test #'equal :key (lambda (choice) (getf choice :id)))))
-                   (setf query "" matches choices))
-                 (setf default-id (if (find selected-id matches :test #'equal :key (lambda (choice) (getf choice :id)))
-                                     selected-id
-                                     (and matches (getf (nth (min position (1- (length matches))) matches) :id)))
-                       previous-end nil
-                       offset (if paged-p
-                                  (or (position default-id matches :test #'equal :key (lambda (choice) (getf choice :id))) 0)
-                                  0))))
-
-             (page ()
-               "Return the content, actions and answer schemas within the wire budgets."
-               (loop
-                 (when previous-end
-                   (setf offset (max 0 (- previous-end page-size))))
-                 (let* ((items   (subseq matches offset (min (length matches) (or previous-end (+ offset page-size)))))
-                        (ids     (mapcar (lambda (item) (getf item :id)) items))
-                        (actions (list (list :id ':cancel :label cancel-label)))
-                        (schemas (list '(:action :cancel :schema (:type :null)))))
-                   (when ids
-                     (push '(:id :choose :label "Choose") actions)
-                     (push (list :action ':choose :schema (list :type ':string :enum ids)) schemas)
-                     (when remove-function
-                       (push '(:id :remove :label "Remove") actions)
-                       (push (list :action ':remove :schema (list :type ':string :enum ids)) schemas)))
-                   (when (and paged-p search-p)
-                     (push '(:id :search :label "Search") actions)
-                     (push '(:action :search :schema (:type :string)) schemas))
-                   (when (> (length matches) (or previous-end (+ offset page-size)))
-                     (push '(:id :next :label "Next page") actions)
-                     (push '(:action :next :schema (:type :null)) schemas))
-                   (when (plusp offset)
-                     (push '(:id :previous :label "Previous page") actions)
-                     (push '(:action :previous :schema (:type :null)) schemas))
-                   (let ((content (list :choices       items
-                                        :hint          (when (stringp hint) hint)
-                                        :hint-spans    (when (consp hint) (application-spans-encode hint))
-                                        :visible-count visible-count
-                                        :search-p      search-p
-                                        :query         query
-                                        :count         (length matches)
-                                        :default-id    (and (member default-id ids :test #'equal) default-id))))
-                     (handler-case
-                         (progn
-                           (application--picker-check-size :id (first identifiers) :title title :content content
-                                                           :actions actions :schemas schemas)
-                           (return (values content (nreverse actions) (nreverse schemas))))
-                       (world-frame-error (condition)
-                         (unless (and (member (world-frame-error-reason condition) '(:size :structure))
-                                      (> page-size 1))
-                           (error condition))
-                         (unless paged-p
-                           (setf paged-p t
-                                 query (when search-p "")
-                                 offset (or (position default-id identifiers :test #'equal) 0)))
-                         (setf page-size (max 1 (floor page-size 2))))))))))
-      (unwind-protect
-           (loop
-             (multiple-value-bind (content actions schemas) (page)
-               (if interaction
-                   (unless (application-interaction-revise
-                            interaction :content content :actions actions :answer-schema schemas)
-                     (setf *application-input-picker-interrupted-p* t)
-                     (return (values nil (application-interaction-close interaction ':unavailable))))
-                   (setf interaction (application-interaction-open
-                                      application :kind ':picker :title title :content content
-                                      :actions actions :answer-schema schemas))))
-             (unless interaction
-               (if (or *application-interaction-owner* *application-interaction-picker-token*)
-                   (setf *application-input-picker-interrupted-p* t)
-                   (error 'configuration-error :message usage))
-               (return (values nil ':unavailable)))
-             (multiple-value-bind (action value reason) (application-interaction-await interaction)
-               (unless (eq reason ':accepted)
-                 (setf *application-input-picker-interrupted-p* t)
-                 (return (values nil reason)))
-               (case action
-                 (:cancel
-                  (return (values nil ':cancelled)))
-                 (:choose
-                  (let ((item (rest (assoc value entries :test #'equal))))
-                    (return (values (or (getf item :value) (getf item :name)) ':accepted))))
-                 (:remove
-                  (refresh (funcall remove-function (rest (assoc value entries :test #'equal))) value)
-                  (unless items (return (values nil ':accepted))))
-                 (:search
-                  (setf offset 0
-                        previous-end nil
-                        query value)
-                  (multiple-value-setq (matches query) (filter-choices)))
-                 (:next
-                  (setf offset (or previous-end (+ offset page-size))
-                        previous-end nil))
-                 (:previous
-                  (setf previous-end offset)))))
-        (if interaction (application-interaction-close interaction))))))
-
 (-> application--channel-remove-confirm-items (list) list)
 (defun application--channel-remove-confirm-items (item)
   "Return the remove/keep confirmation items for channel ITEM."
@@ -1395,47 +1185,6 @@ searches every task directory."
                      channels)
              #'> :key #'first))))
 
-(-> application--pick-channel (application) (option string))
-(defun application--pick-channel (application)
-  "Show the channel picker for APPLICATION. Return the selected channel identifier
-or NIL if no channel is selected. Request approval if another channel is marked for removal."
-  (let ((current (conversation-identifier (application-conversation application))))
-    (application--pick-identifier
-     application :title "switch channel" :items (application--channel-items application)
-     :initial-value current :search-p t :usage "Usage: (open \"ID\")"
-     :empty-notice "no other channels exist"
-     :hint         (list (terminal-span ':legend-accent "Enter")
-                         (terminal-span ':legend-dim " select ")
-                         (terminal-span ':legend-accent "Delete")
-                         (terminal-span ':legend-dim " remove ")
-                         (terminal-span ':legend-accent "Escape")
-                         (terminal-span ':legend-dim " cancel"))
-     :remove-function
-     (lambda (item)
-       (handler-case
-           (let ((identifier (getf item :value)))
-             (cond
-               ((equal identifier current)
-                (application-present application (terminal-failure-line "this terminal shows that channel; switch away to remove it")))
-               ((eq ':remove
-                    (application-select-approval
-                     application
-                     :kind  ':channel-deletion
-                     :title (format nil "remove ~A?" (string-trim " " (getf item :name)))
-                     :hint  (list (terminal-span ':legend-accent "Enter")
-                                  (terminal-span ':legend-dim " confirm ")
-                                  (terminal-span ':legend-accent "Escape")
-                                  (terminal-span ':legend-dim " return"))
-                     :entry (format nil "Delete channel ~A and every channel nested in it."
-                                    (conversation-identifier-display identifier))
-                     :items (reverse (application--channel-remove-confirm-items item))))
-                (application--delete-channel application identifier :tool-name "(open)" :allow-unrecorded-p nil))))
-         (autolith-error (condition)
-           (application-present application (terminal-failure-line (autolith-error-message condition))))
-         (file-error ()
-           (application-present application (terminal-failure-line "Could not remove the channel because a file operation failed."))))
-       (application--channel-items application)))))
-
 (-> application--agent-items (application) list)
 (defun application--agent-items (application)
   "Return picker items for active agents by name and channel."
@@ -1461,66 +1210,6 @@ or NIL if no channel is selected. Request approval if another channel is marked 
                             :description (format nil "in ~@[~A · ~]~A"
                                                  (channel-title channel)
                                                  (world-channel-path world channel)))))))
-
-(-> application--pick-agent (application &key (:title string) (:usage string)) (option string))
-(defun application--pick-agent (application &key (title "pick an agent") (usage ""))
-  "Pick an agent by name, or return NIL when cancelled; USAGE explains the call where no picker can show."
-  (application--pick-identifier application
-                                :title        title
-                                :items        (application--agent-items application)
-                                :hint         "type to search, enter selects, esc cancels"
-                                :search-p     t
-                                :usage        usage
-                                :empty-notice "no agents exist"))
-
-(-> application--notify-command-client (application keyword list) boolean)
-(defun application--notify-command-client (application topic data)
-  "Send TOPIC and DATA through the current client route in APPLICATION.
-Return true if the event was published."
-  (and *application-client-route*
-       (application-client-route-event application *application-client-route* topic :data data)))
-
-(-> application--prefill-call (application string string) null)
-(defun application--prefill-call (application operator argument)
-  "Give the calling client a draft of OPERATOR with ARGUMENT and an empty string."
-  (unless (application--notify-command-client application ':prefill
-                                              (list :text (format nil "(~A ~S \"\")" operator argument)))
-    (error 'configuration-error :message (format nil "Supply the last argument to ~A." operator)))
-  nil)
-
-(-> application--pick-model
-    (application &key (:provider (option string)) (:items (option list)))
-    (values (option string) (option string)))
-(defun application--pick-model (application &key provider items)
-  "Prompt for a model and return the selected model ID and provider name.
-
-Use ITEMS for the choices if supplied. Return two NIL values if no model is
-selected."
-  (let* ((configuration (or *application-picker-configuration* (application-configuration application)))
-         (registration  (configuration-model-registration configuration))
-         (items         (or items (application--model-items application :provider provider)))
-         (selection
-           (application--pick-identifier
-            application :title "pick the model" :items items :visible-count 15
-            :initial-name (and registration
-                               (provider-model-selection-id (config :model configuration) registration))
-            :search-p t :usage "Usage: (model \"MODEL\" :provider \"PROVIDER\")"
-            :empty-notice "No registered provider models exist."))
-         (item          (find selection items :key (lambda (item) (getf item :name)) :test #'equal)))
-    (values (getf item :model) (getf item :provider))))
-
-(-> application--pick-reasoning-effort (application) (option string))
-(defun application--pick-reasoning-effort (application)
-  "Prompt for one supported reasoning effort and return the selected name."
-  (let ((configuration (or *application-picker-configuration* (application-configuration application))))
-    (application--pick-identifier
-     application
-     :title        "pick the reasoning effort"
-     :items        (application--effort-items application)
-     :initial-name (config :reasoning-effort configuration)
-     :search-p     t
-     :usage        "Usage: (effort \"LEVEL\")"
-     :empty-notice "No supported reasoning efforts exist.")))
 
 (-> application--project-adaptation-offer-items () list)
 (defun application--project-adaptation-offer-items ()
@@ -1571,7 +1260,7 @@ selected."
       *application-client-route*
       (let ((hub (application-client-hub application)))
         (with-lock-held ((client-hub-lock hub))
-          (find-if (lambda (route) (application-interaction-route-eligible-p route ':picker))
+          (find-if (lambda (route) (application-interaction-route-eligible-p route ':approval))
                    (client-hub-routes hub))))))
 
 (-> application-maybe-offer-project-adaptation (application) null)
@@ -1586,7 +1275,7 @@ selected."
            (or *application-interaction-owner*
                (when *application-client-route*
                  (world-mux-route-principal *application-client-route*))))
-         (available-p   (application-interaction-available-p application ':picker)))
+         (available-p   (application-interaction-available-p application ':approval)))
     (when (and controller
                (or (not available-p)
                    (not (application--project-adaptation-offer-idle-p application controller))))
@@ -1600,7 +1289,7 @@ selected."
                      (project-adaptation-resume-qualifies-p
                       configuration
                       (application-conversation application)))
-            (if (and (application-interaction-available-p application ':picker)
+            (if (and (application-interaction-available-p application ':approval)
                      (or (null controller)
                          (application--project-adaptation-offer-idle-p application controller)))
                 (progn
@@ -1609,11 +1298,9 @@ selected."
                    application
                    "AUTOLITH.org is an optional record of project-specific Autolith adaptations.")
                   (let ((choice
-                          (application--pick-identifier
-                           application
-                           :title "create AUTOLITH.org?"
-                           :items (application--project-adaptation-offer-items)
-                           :usage "Choose create, not-now, or never.")))
+                          (application-select-approval
+                           application :kind ':project-adaptation :title "create AUTOLITH.org?"
+                           :items (application--project-adaptation-offer-items))))
                     (case choice
                       (:create
                        (handler-case
@@ -1790,12 +1477,6 @@ selected."
   (and (not (application--setting-do-not-track-p setting))
        (member (setting-scope setting) '(:durable :session)) t))
 
-(defvar *application-picker-setting-edits* nil
-  "Alist of staged setting values for the settings picker.")
-
-(defvar *application-picker-accept-setting* nil
-  "When bound, accept a setting name and typed value for later application.")
-
 (-> application--setting-configuration (application keyword) configuration)
 (defun application--setting-configuration (application name)
   "Return the configuration that owns the effective value of NAME."
@@ -1804,24 +1485,15 @@ selected."
         (telemetry-consent-configuration configuration)
         configuration)))
 
-(-> application--picker-setting-configuration (application keyword) configuration)
-(defun application--picker-setting-configuration (application name)
-  "Use projected options for NAME unless a separate configuration owns it."
-  (if (and *application-picker-configuration*
-           (not (member name '(:telemetry-enabled-p :telemetry-diagnostics-p))))
-      *application-picker-configuration*
-      (application--setting-configuration application name)))
-
 (-> application--setting-state (application setting) (values t (option keyword) list boolean))
 (defun application--setting-state (application setting)
   "Return SETTING's effective value, source, options and adjustability."
   (let* ((name          (setting-name setting))
-         (configuration (application--picker-setting-configuration application name))
-         (edit          (assoc name *application-picker-setting-edits*)))
+         (configuration (application--setting-configuration application name)))
     (if (application--setting-do-not-track-p setting)
         (values nil ':environment (setting-options setting configuration) nil)
-        (values (if edit (rest edit) (configuration-setting-value configuration setting))
-                (if edit ':pending (configuration-setting-source configuration name))
+        (values (configuration-setting-value configuration setting)
+                (configuration-setting-source configuration name)
                 (setting-options setting configuration)
                 (application--setting-adjustable-p setting)))))
 
@@ -1940,14 +1612,6 @@ The current value and its source sit in aligned columns of their own."
                                                (application--setting-source-text source setting)
                                                adjustable-p))))))
 
-(-> application--setting-option-items (setting t list) list)
-(defun application--setting-option-items (setting current options)
-  "Render OPTIONS for SETTING, marking the CURRENT effective value."
-  (loop for option in options
-        collect (list :name        (setting-render-value setting option)
-                      :argument    nil
-                      :description (if (equal option current) "current" ""))))
-
 (-> application-settings-entry (application) list)
 (defun application-settings-entry (application)
   "Return every visible setting by group with its value, source, and meaning."
@@ -1991,63 +1655,12 @@ The current value and its source sit in aligned columns of their own."
     (application-present application entry :group ':lisp-result))
   nil)
 
-(-> application--settings-page (application) null)
-(defun application--settings-page (application)
-  "Let the user browse settings and change adjustable ones until they cancel."
-  (loop
-    (let ((chosen (application--pick-identifier
-                   application
-                   :title         "settings"
-                   :items         (application--setting-items application)
-                   :visible-count 15
-                   :search-p      t
-                   :usage         "Usage: (settings), (settings :NAME), or (settings :NAME VALUE)"
-                   :empty-notice  "No settings are registered.")))
-      (unless chosen
-        (return))
-      (let* ((name    (application--setting-name chosen))
-             (setting (configuration-setting (application-configuration application) name)))
-        (multiple-value-bind (value source options adjustable-p)
-            (application--setting-state application setting)
-          (let ((rendered (setting-render-value setting value)))
-            (cond
-              ((not adjustable-p)
-               (application-present
-                application
-                (format nil "~A is ~A (~A). It is read-only in a running session."
-                        (setting-label setting) rendered
-                        (application--setting-source-text source setting))))
-              (options
-               (when-let ((option (application--pick-identifier
-                                   application
-                                   :title        (setting-label setting)
-                                   :items        (application--setting-option-items setting value options)
-                                   :initial-name rendered
-                                   :search-p     t
-                                   :usage        "Usage: (settings :NAME VALUE)"
-                                   :empty-notice "This setting offers no choices.")))
-                  (let ((value (setting-parse setting option
-                                              (application--picker-setting-configuration application name))))
-                    (if *application-picker-accept-setting*
-                        (funcall *application-picker-accept-setting* name value)
-                        (progn
-                          (application-apply-setting application name value)
-                          (application--present-setting-value application name))))))
-              (t
-               (application-present
-                application
-                (format nil "~A is ~A. Change it with (settings :~(~A~) VALUE)."
-                        (setting-label setting) rendered name)))))))))
-  nil)
-
 (-> application-settings-command (application &optional t t) null)
 (defun application-settings-command (application &optional name (value nil value-supplied-p))
   "Browse settings, show one, or set one, depending on the arguments."
   (when (and value-supplied-p (null name))
     (error 'configuration-error :message "Provide a setting name when changing a value."))
   (cond
-    ((and (null name) *application-command-interactive-p*)
-     (application--settings-page application))
     ((null name)
      (application-present application (application-settings-entry application)))
     ((not value-supplied-p)
@@ -2182,12 +1795,6 @@ The current value and its source sit in aligned columns of their own."
    (application--markdown-body application (application-operation-help application topic)))
   ':continue)
 
-(-> application--navigate-client (application string) boolean)
-(defun application--navigate-client (application identifier)
-  "Send the calling client a request to switch to IDENTIFIER.
-Return true if the request was published."
-  (application--notify-command-client application ':navigate (list :channel-id identifier)))
-
 (define-application-command application--builtin-new-command
     (:name              "new"
      :help-topic        :channels
@@ -2198,16 +1805,8 @@ Return true if the request was published."
      :busy-behavior     :execute
      :terminal-behavior :shared)
     (application)
-  (let* ((configuration (application-configuration application))
-         (server        (application-world-server application))
-         (result        (world-server-open server (list :directory (namestring (config :working-directory configuration))
-                                                       :new-p t :switch-p t)))
-         (identifier    (getf result :channel-id)))
-    (unless (application--navigate-client application identifier)
-      (let ((display (conversation-identifier-display identifier)))
-        (application-present application (terminal-notice-line
-                                          (format nil "new channel ~A opened; (open ~S) goes there" display display))))))
-  ':continue)
+  (declare (ignore application))
+  (error 'configuration-error :message "Open a new channel in the terminal client."))
 
 (-> application--switch-target (application string) string)
 (defun application--switch-target (application designator)
@@ -2221,50 +1820,26 @@ Return true if the request was published."
 
 (-> application--channel-or-ask (application string &key (:title string) (:usage string)) (option string))
 (defun application--channel-or-ask (application designator &key title usage)
-  "Return the identifier of the channel DESIGNATOR names, or NIL once the person has been told why there is none.
-
-A DESIGNATOR that matches several channels opens a picker of just those at an
-interactive terminal, titled TITLE, and lists them otherwise; one that matches
-nothing is said in one line. Neither reaches the debugger: typing part of an
-identifier is no program error. USAGE explains the call where no picker can
-show."
+  "Resolve DESIGNATOR or present the matching channels."
+  (declare (ignore title usage))
   (handler-case (application--switch-target application designator)
     (world-channel-ambiguous (condition)
-      (application--pick-among application designator (world-channel-ambiguous-channels condition)
-                               :title title
-                               :usage usage))
+      (let ((channels (world-channel-ambiguous-channels condition)))
+        (application-present
+         application
+         (append (terminal-failure-line
+                  (format nil "~S matches ~D channels; use an exact channel path:"
+                          designator (length channels)))
+                 (loop for channel in channels
+                       append (list (terminal-span ':plain (format nil "~%  "))
+                                    (terminal-span ':code
+                                     (world-channel-path (application-world application) channel))
+                                    (terminal-span ':dim (format nil "~@[  ~A~]" (channel-title channel)))))))
+        nil))
     (autolith-error (condition)
       (application-present application
                            (terminal-failure-line (autolith-error-message condition)))
       nil)))
-
-(-> application--pick-among (application string list &key (:title string) (:usage string)) (option string))
-(defun application--pick-among (application designator channels &key title usage)
-  "Let the person pick one of CHANNELS, which DESIGNATOR matches alike, or list them when no picker can show."
-  (let ((identifiers (mapcar #'channel-identifier channels)))
-    (if (application-interaction-available-p application ':picker)
-        (application--pick-identifier
-         application
-         :title        (format nil "~A ~S matches ~D channels" title designator (length channels))
-         :items        (remove-if-not (lambda (item)
-                                        (member (getf item :value) identifiers :test #'equal))
-                                      (application--channel-items application))
-         :hint         "enter selects, esc cancels"
-         :search-p     t
-         :usage        usage
-         :empty-notice "none of them can be opened")
-        (progn
-          (application-present
-           application
-           (append (terminal-failure-line
-                    (format nil "~S matches ~D channels; use an exact channel path:"
-                            designator (length channels)))
-                   (loop for channel in channels
-                         append (list (terminal-span ':plain (format nil "~%  "))
-                                      (terminal-span ':code
-                                       (world-channel-path (application-world application) channel))
-                                      (terminal-span ':dim (format nil "~@[  ~A~]" (channel-title channel)))))))
-          nil))))
 
 (define-application-command application--builtin-open-command
     (:name              "open"
@@ -2275,27 +1850,9 @@ show."
      :tip               "takes an agent name, @name, exact channel path or unique ID fragment; picks a channel without arguments. The channel you leave keeps running."
      :busy-behavior     :execute
      :terminal-behavior :exclusive-without-arguments)
-    (application &optional (designator nil designator-p))
-  (let* ((designator (if designator-p
-                         designator
-                         (and *application-command-interactive-p*
-                              (application--pick-channel application))))
-         (identifier (and designator
-                          (application--channel-or-ask application (princ-to-string designator)
-                                                       :title "open which channel?"
-                                                       :usage "Usage: (open \"NAME-OR-PATH\")")))
-         (display    (and identifier (conversation-identifier-display identifier)))
-         (current    (conversation-identifier (application-conversation application))))
-    (cond
-      ((null identifier)
-       nil)
-      ((string= identifier current)
-       (application-present application
-                            (terminal-notice-line (format nil "already in channel ~A" display))))
-      ((not (application--navigate-client application identifier))
-       (application-present application
-                            (terminal-failure-line (format nil "no terminal controls this channel to move to ~A" display))))))
-  ':continue)
+    (application &optional designator)
+  (declare (ignore application designator))
+  (error 'configuration-error :message "Switch channels in the terminal client."))
 
 (define-application-command application--builtin-rename-command
     (:name              "rename"
@@ -2308,11 +1865,7 @@ show."
      :terminal-behavior :exclusive-without-arguments)
     (application &optional (first nil first-p) (second nil second-p))
   (unless first-p
-    (when-let ((agent (application--pick-agent application
-                                               :title "rename an agent"
-                                               :usage "Usage: (rename \"WHO\" \"NAME\")")))
-      (application--prefill-call application "rename" agent))
-    (return-from application--builtin-rename-command ':continue))
+    (error 'configuration-error :message "Supply an agent name."))
   (let* ((configuration (application-configuration application))
          (name          (princ-to-string (if second-p second first)))
          (participant   (if second-p
@@ -2364,17 +1917,7 @@ show."
      :terminal-behavior :exclusive-without-arguments)
     (application &optional channel &rest words)
   (unless words
-    (let ((target (or channel
-                      (application--pick-identifier application
-                                                    :title        "tell which channel?"
-                                                    :items        (application--channel-items application)
-                                                    :hint         "type to search, enter selects, esc cancels"
-                                                    :search-p     t
-                                                    :usage        "Usage: (tell \"CHANNEL\" \"MESSAGE\")"
-                                                    :empty-notice "no channels exist"))))
-      (when target
-        (application--prefill-call application "tell" (princ-to-string target)))
-      (return-from application--builtin-tell-command ':continue)))
+    (error 'configuration-error :message "Supply a channel and a message."))
   (when-let ((target (application--channel-or-ask application (princ-to-string channel)
                                                   :title "tell which channel?"
                                                   :usage "Usage: (tell \"CHANNEL\" \"MESSAGE\")")))
@@ -2429,25 +1972,13 @@ show."
   (let* ((model-supplied-p (oddp (length arguments)))
          (model            (and model-supplied-p (first arguments))))
     (destructuring-bind (&key provider) (if model-supplied-p (rest arguments) arguments)
-      (multiple-value-bind (selected selected-provider)
-          (cond
-            (model
-             (values model provider))
-            ((and model-supplied-p (null provider))
-             (values nil nil))
-            (*application-command-interactive-p*
-             (application--pick-model application :provider provider)))
-        (when selected
-          (application-set-model application selected :provider selected-provider)
-          (let ((effort (and *application-command-interactive-p*
-                             (application--pick-reasoning-effort application))))
-            (when effort (application-set-reasoning-effort application effort))
-            (application-present
-             application
-             (application-selection-line
-              (config :reasoning-effort (application-configuration application))
-              :model (configuration-model-selection-id
-                      (application-configuration application)))))))))
+      (when model
+        (application-set-model application model :provider provider)
+        (application-present
+         application
+         (application-selection-line
+          (config :reasoning-effort (application-configuration application))
+          :model (configuration-model-selection-id (application-configuration application)))))))
   ':continue)
 
 (define-application-command application--builtin-models-command
@@ -2472,12 +2003,8 @@ show."
      :tip               "sets the model's reasoning budget without changing models. Higher levels allow more reasoning and can take longer; available levels depend on the model."
      :busy-behavior     :apply-interactive
      :terminal-behavior :exclusive-without-arguments)
-    (application &optional (effort nil effort-supplied-p))
-  (when-let ((effort
-               (if effort-supplied-p
-                   effort
-                   (and *application-command-interactive-p*
-                        (application--pick-reasoning-effort application)))))
+    (application &optional effort)
+  (when effort
     (application-set-reasoning-effort application effort)
     (application-present
      application
@@ -2497,22 +2024,7 @@ show."
     (application &optional (choice nil choice-supplied-p))
   (when choice-supplied-p
     (application--control-choice choice '(:ask :auto :sandbox :full :list :clear)))
-  (let ((choice
-          (if choice-supplied-p
-              choice
-              (and *application-command-interactive-p*
-                   (application--pick-identifier
-                    application
-                    :title        "command permissions"
-                    :items        (application--permission-mode-items application)
-                    :usage        "Usage: (permissions), or (permissions :MODE) with :ask, :auto, :sandbox, :full, :list, or :clear"
-                    :empty-notice "No command permission modes exist.")))))
-    (application-permissions-command
-     application
-     (if (and (not choice-supplied-p) choice)
-         (second (find choice (application--permission-mode-catalogue)
-                       :key #'second :test #'string-equal))
-         choice)))
+  (application-permissions-command application choice)
   ':continue)
 
 (define-application-command application--builtin-goal-command
@@ -2784,9 +2296,8 @@ show."
      :busy-behavior     :execute
      :terminal-behavior :shared)
     (application)
-  (unless (application--notify-command-client application ':detach nil)
-    (error 'configuration-error :message "This command requires an attached client."))
-  ':continue)
+  (declare (ignore application))
+  (error 'configuration-error :message "Disconnect in the terminal client."))
 
 (define-application-command application--builtin-stop-server-command
     (:name              "stop-server"

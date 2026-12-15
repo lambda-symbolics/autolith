@@ -209,10 +209,11 @@ and must return the reply."
                                         :prompt-p t))
 
 (-> channel-subscription-await-operation
-    (channel-subscription keyword &key (:fields list) (:prompt-p boolean)) list)
-(defun channel-subscription-await-operation (subscription method &key fields prompt-p)
+    (channel-subscription keyword &key (:fields list) (:prompt-p boolean) (:await-function (option function))) list)
+(defun channel-subscription-await-operation (subscription method &key fields prompt-p await-function)
   "Call METHOD and return the presented completion for that call.
-If PROMPT-P is true, track the operation for editor cancellation."
+If PROMPT-P is true, track the operation for editor cancellation.
+If supplied, AWAIT-FUNCTION processes dialogs until admission and settlement."
   (let* ((connection (channel-subscription-connection subscription))
          (cell       (list nil))
          (ticket     (with-lock-held ((channel-subscription-lock subscription))
@@ -230,7 +231,12 @@ If PROMPT-P is true, track the operation for editor cancellation."
                          ticket))))
     (unwind-protect
          (progn
-           (world-mux-await-call connection ticket)
+           (if await-function
+               (funcall await-function subscription ticket
+                        (lambda ()
+                          (with-lock-held ((channel-subscription-lock subscription))
+                            (or (first cell) (channel-subscription-closed-p subscription)))))
+               (world-mux-await-call connection ticket))
            (with-lock-held ((channel-subscription-lock subscription))
              (loop until (or (first cell) (channel-subscription-closed-p subscription))
                    do (condition-wait (channel-subscription-condition-variable subscription)

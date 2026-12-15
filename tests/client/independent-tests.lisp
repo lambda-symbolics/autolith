@@ -133,8 +133,8 @@
              (operation   (format nil "~A:2" scope)))
         (test-assert (and (member ':interactions (getf hello :capabilities))
                           (member ':approvals (getf hello :capabilities))
-                          (member ':picker (getf hello :interaction-types)))
-                     "Hello admits interactions and approvals and advertises the picker kind.")
+                          (member ':approval (getf hello :interaction-types)))
+                     "Hello admits interactions and approvals and advertises the approval kind.")
         (test-assert (and (equal (getf opened :channel-id) id) (getf opened :started-p)
                           (non-empty-string-p incarnation))
                      "The unloaded channel was opened with a new incarnation on the same connection.")
@@ -149,7 +149,7 @@
                             (null (getf onboarding :value t)))
                        "The settings read confirms that onboarding is disabled in this session."))
         (let* ((admission   (request ':submit :channel-id id :subscription-id "1"
-                                              :operation-id operation :text "(open)"))
+                                              :operation-id operation :text "(delete)"))
                (submission  (getf admission :submission-id))
                (interaction (await-topic ':interaction-opened ':work-finished))
                (descriptor  (getf interaction :data))
@@ -159,12 +159,12 @@
           (test-assert (and (equal (getf interaction :channel-id) id)
                             (equal (getf interaction :subscription-id) "1")
                             (equal (getf interaction :operation-id) operation)
-                            (eq (getf descriptor :kind) ':picker)
+                            (eq (getf descriptor :kind) ':approval)
                             (non-empty-string-p identity)
                             (typep revision '(integer 1))
                             (getf (getf descriptor :content) :choices)
                             (member descriptor (getf state :interactions) :test #'equal))
-                       "The routed state includes the picker opened by the Lisp submission.")
+                       "The routed state includes the approval opened by the Lisp submission.")
           (let* ((answer     (request ':answer-interaction :channel-id id :subscription-id "1"
                                                           :operation-id (format nil "~A:3" scope)
                                                           :interaction-id identity :revision revision
@@ -183,7 +183,7 @@
                               (eql (getf settlement :revision) revision)
                               (eq (getf settlement :status) ':cancelled)
                               (= 1 (count ':interaction-settled events :key #'event-topic)))
-                         "The answer cancels that picker revision and produces one correlated settlement.")
+                         "The answer cancels that approval revision and produces one correlated settlement.")
             (test-assert (and (member (getf admission :status) '(:admitted :queued))
                               (equal (getf admission :operation-id) operation)
                               (non-empty-string-p submission)
@@ -214,7 +214,7 @@
 
 (-> test-independent-client-loopback () null)
 (defun test-independent-client-loopback ()
-  "Test that a TCP client can browse unloaded history, cancel a picker and approve a hosted shell call."
+  "Test that a TCP client can browse unloaded history, cancel deletion and approve a hosted shell call."
   (with-test-configuration (configuration root)
     (let* ((configuration (configuration-copy configuration :working-directory root :session-title-generation-p nil))
            (channel       "independent-client")

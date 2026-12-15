@@ -42,7 +42,4 @@ Return the chosen value, or NIL if no choice is made."
                           (if (eq action ':choose)
                               (nth (position value ids :test #'equal) values)))
                      (application-interaction-close interaction))))))
-      (let ((controller (application-input-controller application)))
-        (if controller
-            (application-input-controller--call-with-picker-preempted controller #'ask)
-            (ask))))))
+      (ask))))

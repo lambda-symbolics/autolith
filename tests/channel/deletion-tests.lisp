@@ -111,13 +111,15 @@
   (channel-deletion-tests--choose
    choice
    (lambda ()
-     (application-clients-call-as-work
-      application
-      (lambda ()
-        (let ((*application-client-route* route))
-          (if target
-              (application-operation-call application "delete" target)
-              (application-operation-call application "delete"))))))))
+     (let ((metadata *application-client-submission*))
+       (application-clients-call-as-work
+        application
+        (lambda ()
+          (let ((*application-client-route*      route)
+                (*application-client-submission* metadata))
+            (if target
+                (application-operation-call application "delete" target)
+                (application-operation-call application "delete")))))))))
 
 (-> test-delete-channel-hosted () null)
 (defun test-delete-channel-hosted ()
@@ -132,21 +134,14 @@
      (world-server-open server (list :channel "delete-child"))
      (let* ((source    (world-host-application (world-server--find-host server "delete-child")))
             (inbox     (channel-identifier (world-inbox-channel (world-load configuration))))
-            (route     (make-world-mux-route :channel-id "delete-child" :topics '(:navigate)))
-            (publish-p nil)
-            (notices   nil))
+            (route (make-world-mux-route :channel-id "delete-child"))
+            (*application-client-submission* (list :deletion nil)))
        (channel-deletion-tests--set-routes source (list route))
        (unwind-protect
-            (test-call-with-function-replacements
-             (list (list 'world-mux-route-publish
-                         (lambda (recipient topic &key cursor data operation-id)
-                           (declare (ignore cursor operation-id))
-                           (push (list recipient topic data) notices)
-                           publish-p)))
-             (lambda ()
+            (progn
                (channel-deletion-tests--invoke source route nil)
-               (test-assert (and (null notices) (null (world-server--find-host server inbox)))
-                            "Dismissing the approval does not start navigation.")
+               (test-assert (and (null (getf *application-client-submission* :deletion)) (null (world-server--find-host server inbox)))
+                            "Dismissing the approval does not start a handoff.")
                (let ((cancelled-p nil))
                  (test-call-with-function-replacements
                   (list (list 'application-input-controller--request-active-turn-cancellation
@@ -164,18 +159,17 @@
                                         (progn (channel-deletion-tests--invoke source route ':remove) nil)
                                       (configuration-error () t))
                                     "Deletion is refused if the destination cannot be opened.")))
-                    (test-assert (null notices) "No navigation is sent if the destination failed to open.")
                     (test-assert (handler-case
                                      (progn (channel-deletion-tests--invoke source route ':remove) nil)
                                    (configuration-error () t))
-                                 "Deletion is refused if navigation fails.")))
+                                 "Deletion requires a route subscribed to the result.")))
                  (test-assert (and (not cancelled-p)
                                    (application-client-route-attached-p source route))
                               "A failed handoff leaves the source work and subscription in place."))
-               (setf notices nil publish-p t)
+               (setf (world-mux-route-topics route) '(:work-finished))
                (channel-deletion-tests--invoke source route ':remove :target "delete-root")
-               (test-assert (equal notices (list (list route ':navigate (list :channel-id inbox))))
-                            "Only the invoking route receives navigation to the inbox.")
+               (test-assert (equal (getf *application-client-submission* :deletion) (list :deletion ':accepted :destination inbox))
+                            "The submission result identifies the destination.")
                (test-assert (world-channel-find (world-load configuration) "delete-child")
                             "The channel is not removed before the route leaves.")
                (channel-deletion-tests--set-routes source nil)
@@ -185,7 +179,7 @@
                (test-assert (and (null (world-channel-find (world-load configuration) "delete-child"))
                                  (null (world-server--find-host server "delete-child"))
                                  (world-host-live-p (world-server--find-host server inbox)))
-                            "Removal releases the child host and leaves a live inbox.")))
+                            "Removal releases the child host and leaves a live inbox."))
          (channel-deletion-tests--set-routes source nil)))))
   nil)
 
@@ -201,7 +195,7 @@
          (world-server-open server (list :channel identifier))
          (let* ((source         (world-host-application (world-server--find-host server identifier)))
                 (controller     (application-input-controller source))
-                (route          (make-world-mux-route :channel-id identifier :topics '(:navigate)))
+                (route          (make-world-mux-route :channel-id identifier :topics '(:work-finished)))
                 (observer       (when (eq mode ':observer) (make-world-mux-route :channel-id identifier)))
                 (refused        (sb-thread:make-semaphore))
                 (busy           (fdefinition 'channel--busy))
@@ -211,20 +205,15 @@
            (channel-deletion-tests--set-routes source (if observer (list route observer) (list route)))
            (unwind-protect
                 (test-call-with-function-replacements
-                 (list (list 'world-mux-route-publish
-                             (lambda (recipient topic &key cursor data operation-id)
-                               (declare (ignore cursor data operation-id))
-                               (test-assert (and (eq recipient route) (eq topic ':navigate))
-                                            "Navigation is sent to the invoking route.")
-                               t))
-                       (list 'channel--busy
+                 (list (list 'channel--busy
                              (lambda (channel tool-name &key (state ':leased))
                                (when (equal channel identifier)
                                   (setf observed-state state)
                                   (sb-thread:signal-semaphore refused))
                                (funcall busy channel tool-name :state state))))
                  (lambda ()
-                   (channel-deletion-tests--invoke source route ':remove)
+                   (let ((*application-client-submission* (list :deletion nil)))
+                     (channel-deletion-tests--invoke source route ':remove))
                    (when (eq mode ':running)
                      (test-assert (task-tests--wait-until
                                    (lambda () (not (application-input-controller-busy-p controller))) 5)

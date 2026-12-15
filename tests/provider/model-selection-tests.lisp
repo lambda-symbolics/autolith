@@ -159,16 +159,6 @@
                   (test-assert (and (search "selection-a/shared" listing)
                                     (not (search "selection-b/shared" listing)))
                                "the callable models command filters by provider")))
-              (application-tests--call-with-choices
-               application
-               (lambda (choices)
-                 (declare (ignore choices))
-                 "selection-a/shared")
-               (lambda ()
-                 (multiple-value-bind (model provider)
-                     (application--pick-model application :provider "selection-a")
-                   (test-assert (and (equal model "shared") (equal provider "selection-a"))
-                                "The filtered picker returns the selected model and provider."))))
               (application-set-model application "hf:zai-org/GLM-5.3-Flash" :provider "selection-a")
               (let* ((saved    (preferences-load-values configuration))
                      (loaded   (apply #'make-configuration saved))

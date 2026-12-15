@@ -2,7 +2,7 @@
 
 ;;;; -- Semantic Interactions --
 
-(defparameter *application-interaction-kinds* '(:picker :approval :restart :form :page)
+(defparameter *application-interaction-kinds* '(:approval :restart :form :page)
   "The supported semantic interaction kinds for client negotiation.")
 
 (defparameter *application-interaction-owner* nil
@@ -10,9 +10,6 @@
 
 (defparameter *application-interaction-operation-id* nil
   "The operation identifier of the current producer, or NIL.")
-
-(defparameter *application-interaction-picker-token* nil
-  "The staging token of a submission picker, or NIL outside a staging claim.")
 
 (defclass application-interaction ()
   ((application :initarg :application :reader application-interaction-application
@@ -23,8 +20,6 @@
           :documentation "The route that opened the interaction. An owned interaction is delivered only to this route.")
    (operation-id :initarg :operation-id :reader application-interaction-operation-id
                  :documentation "The operation that opened the interaction.")
-   (picker-token :initform *application-interaction-picker-token* :reader application-interaction-picker-token
-                 :documentation "The staging token of a submission picker, if any.")
    (protected-p :initarg :protected-p :reader application-interaction-protected-p
                 :documentation "Whether delivery requires a protected connection and excludes replay.")
    (descriptor :initarg :descriptor :accessor application-interaction-descriptor
@@ -117,11 +112,10 @@ protected connection."
       (operation-id *application-interaction-operation-id*) kind title content actions
       answer-schema validate-answer protected-p)
   "Publish and return a new interaction in APPLICATION.
-Return NIL if no client is eligible or the picker claim was cancelled."
+Return NIL if no client is eligible."
   (let ((hub (application-client-hub application)))
     (with-lock-held ((client-hub-lock hub))
-      (if (and (not (first *application-interaction-picker-token*))
-               (application-interaction--audience-locked application kind owner :route route :protected-p protected-p))
+      (if (application-interaction--audience-locked application kind owner :route route :protected-p protected-p)
           (let* ((identifier  (make-identifier))
                  (descriptor  (append (list :id identifier :revision 1 :kind kind :title title
                                              :content content :actions actions :answer-schema answer-schema)
@@ -200,9 +194,7 @@ supplied, require that revision number. Return two NIL values if the update fail
   (not (null (and action
                   (case (getf descriptor :kind)
                     (:restart
-                     (member action '(:choose :diagnose :cancel-diagnosis :back)))
-                    (:picker
-                     (member action '(:remove :search :next :previous))))))))
+                     (member action '(:choose :diagnose :cancel-diagnosis :back))))))))
 
 (-> application-interaction--close-locked (application-interaction keyword &key (:preserve-answer-p boolean)) null)
 (defun application-interaction--close-locked (interaction reason &key preserve-answer-p)
@@ -355,25 +347,23 @@ The hub lock must be held."
                  (application-interaction--close-locked
                   interaction (if (eq owner ':channel) ':unavailable ':disconnected)
                   :preserve-answer-p (and (not (application-interaction-protected-p interaction))
-                                          (not (member kind '(:picker :restart)))
+                                          (not (eq kind ':restart))
                                           (not (null (application-interaction-action interaction))))))))
            (client-hub-interactions (application-client-hub application)))
   nil)
 
 (-> application-interactions-cancel
-    (application &key (:owner (or string keyword)) (:operation-id string) (:reason keyword) (:picker-token cons)) null)
+    (application &key (:owner (or string keyword)) (:operation-id string) (:reason keyword)) null)
 (defun application-interactions-cancel
-    (application &key owner operation-id (reason ':cancelled) picker-token)
-  "Close interactions that match the supplied OWNER, OPERATION-ID and PICKER-TOKEN."
+    (application &key owner operation-id (reason ':cancelled))
+  "Close interactions matching OWNER and OPERATION-ID."
   (let ((hub (application-client-hub application)))
     (with-lock-held ((client-hub-lock hub))
       (maphash (lambda (identifier interaction)
                  (declare (ignore identifier))
                  (if (and (or (not owner) (equal owner (application-interaction-owner interaction)))
                           (or (not operation-id)
-                              (equal operation-id (application-interaction-operation-id interaction)))
-                          (or (not picker-token)
-                              (eq picker-token (application-interaction-picker-token interaction))))
+                              (equal operation-id (application-interaction-operation-id interaction))))
                      (application-interaction--close-locked interaction reason)))
                (client-hub-interactions hub))))
   nil)

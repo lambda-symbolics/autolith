@@ -763,7 +763,6 @@
 (define-test-suite client-interaction
   test-semantic-interaction-claims
   test-semantic-approval-admission
-  test-semantic-picker-revisions
   test-semantic-restart-arguments)
 
 (define-test-suite terminal-channel-record

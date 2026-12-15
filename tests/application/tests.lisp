@@ -2529,72 +2529,17 @@ For each interaction, call SELECT with the offered choices and answer by label."
               "applying pending commands executes their effects")
              (test-input-controller-submit
               controller "(model \"gpt-5.6-luna\")")
-             (let ((picker-opened-p nil))
+             (let ((selected nil))
                (test-call-with-function-replacements
-                (list
-                 (list
-                  'application-set-model
-                  (lambda (candidate model &key provider)
-                    (declare (ignore candidate model provider))
-                    nil))
-                 (list
-                  'application--pick-reasoning-effort
-                  (lambda (candidate)
-                    (declare (ignore candidate))
-                    (setf picker-opened-p t)
-                    nil)))
+                (list (list 'application-set-model
+                            (lambda (candidate model &key provider)
+                              (declare (ignore candidate provider))
+                              (setf selected model)
+                              nil)))
                 (lambda ()
                   (application-input-controller--apply-pending-commands controller)))
-               (test-assert
-                (not picker-opened-p)
-                "an explicit model value applies without opening an effort picker"))
-             (let ((events nil))
-               (flet ((record (event)
-                        "Record the picker or effect and whether it ran during the turn."
-                        (push (list event (application-input-controller-turn-active-p controller)) events)
-                        nil))
-                 (test-call-with-function-replacements
-                  (list (list 'application--pick-model
-                              (lambda (candidate &key provider items)
-                                (declare (ignore candidate provider items))
-                                (record ':model-picker)
-                                (values "gpt-5.6-luna" "chatgpt")))
-                        (list 'application-set-model
-                              (lambda (candidate model &key provider)
-                                (declare (ignore candidate model provider))
-                                (record ':model-changed)))
-                        (list 'application--pick-reasoning-effort
-                              (lambda (candidate)
-                                (declare (ignore candidate))
-                                (record ':effort-picker)
-                                "high"))
-                        (list 'application-set-reasoning-effort
-                              (lambda (candidate effort)
-                                (declare (ignore candidate effort))
-                                (record ':effort-changed)))
-                        (list 'application--pick-identifier
-                              (lambda (candidate &key &allow-other-keys)
-                                (declare (ignore candidate))
-                                (record ':permissions-picker)
-                                (values "ask" ':accepted)))
-                        (list 'application-permissions-command
-                              (lambda (candidate choice)
-                                (declare (ignore candidate))
-                                (record choice))))
-                  (lambda ()
-                    (dolist (input '("(model)" "(effort)" "(permissions)"))
-                      (test-input-controller-submit controller input))
-                    (test-assert (null events) "no picker opens on the submission thread")
-                    (application-input-controller--apply-pending-commands controller)))
-                 (test-assert
-                  (equal (nreverse events)
-                         '((:model-picker t) (:model-changed t) (:effort-picker t) (:effort-changed t)
-                           (:effort-picker t) (:effort-changed t) (:permissions-picker t) (:ask t)))
-                  "queued pickers and selected values apply during the active turn in input order")
-                 (test-assert
-                  (equal (application-input-controller--state controller :work-items)
-                         (list (list ':lisp "(+ 1 2)")))
-                  "applying boundary commands leaves the explicit follow-up queued")))
+               (test-assert (equal selected "gpt-5.6-luna")
+                            "The requested model applies at the boundary."))
              (test-input-controller-submit
                controller "(settings :turn-timestamps-p nil)")
              (test-assert
@@ -3080,40 +3025,6 @@ For each interaction, call SELECT with the offered choices and answer by label."
                                 '("promoted companion" "new steer" "last follow-up")))
                     "The durable queue places accepted promotions before new promotions and ordinary follow-ups.")))
             (application-input-controller-stop controller))))))
-  (with-test-configuration (configuration)
-    (let* ((terminal     (make-instance 'waiting-recording-terminal :columns 60))
-           (ui           (terminal-ui-create :terminal terminal))
-           (conversation (conversation-create configuration))
-           (application  (make-instance 'application :configuration configuration :conversation conversation :ui ui))
-           (controller   (application-input-controller-create application))
-           (calls        0))
-      (unwind-protect
-           (application-tests--call-with-choices
-            application
-            (lambda (choices)
-              (declare (ignore choices))
-              (test-assert (string= (config :model *application-picker-configuration*) "gpt-5.6-luna")
-                           "The effort picker uses the queued model.")
-              (if (= (incf calls) 1) "low" "high"))
-            (lambda ()
-              (application-input-controller--enqueue controller ':message "active turn")
-              (application-input-controller--next-work controller)
-              (test-input-controller-submit controller "(model \"gpt-5.6-luna\")")
-              (test-input-controller-submit controller "(effort)")
-              (test-input-controller-submit controller "(effort)")
-              (test-assert
-               (and (= calls 2)
-                    (equal (loop for item in (deque->list (application-input-controller-pending-apply-items controller))
-                                 when (eq (first item) ':picker) collect (third item))
-                           '(((:effort "low")) ((:effort "high")))))
-               "Busy pickers stage their typed choices in order.")
-              (application-input-controller-stop controller)
-              (test-assert
-               (equal (mapcar (lambda (record) (getf (rest record) :status))
-                              (deque->list (conversation-user-operation-records conversation)))
-                      '(:aborted :aborted))
-               "stopping records one cancellation per unapplied pick")))
-        (application-input-controller-stop controller))))
   nil)
 
 (-> test-application-conversation-title-refresh () null)
@@ -3341,187 +3252,21 @@ For each interaction, call SELECT with the offered choices and answer by label."
        (lambda () (main-dispatch (list "--permissions" (first case)))))
       (test-assert (eq observed-mode (second case))
                    "an explicit permission selection reaches the world channel launch")))
-  (let* ((base-configuration (test-configuration))
-         (root               (test-configuration-root base-configuration))
-         (current-workspace  (merge-pathnames "current-workspace/" root))
-         (other-workspace    (merge-pathnames "other-workspace/" root)))
-    (ensure-directories-exist current-workspace)
-    (ensure-directories-exist other-workspace)
-    (unwind-protect
-         (let* ((configuration
-                  (configuration-copy
-                   base-configuration :working-directory
-                   current-workspace))
-                (other-configuration
-                  (configuration-copy
-                   base-configuration :working-directory
-                   other-workspace))
-                (current-older
-                  (conversation-create configuration
-                                       :identifier "current-older"))
-                (active      (conversation-create configuration :identifier "active"))
-                (other-older
-                  (conversation-create other-configuration
-                                       :identifier "other-older"))
-                (other-newer
-                  (conversation-create other-configuration
-                                       :identifier "other-newer"))
-                (terminal    (make-instance 'scripted-terminal :columns 60))
-                (application (make-instance 'application
-                                            :configuration configuration
-                                            :conversation  active
-                                            :ui            (terminal-ui-create
-                                                            :terminal terminal))))
-           (conversation-append-user-message current-older
-                                             "older saved conversation")
-           (conversation-append-user-message
-            active
-            "please refresh the transcript colors")
-           (conversation-append-user-message other-older
-                                             "older other conversation")
-           (conversation-append-user-message other-newer
-                                             "newer other conversation")
-           (let ((now (get-universal-time)))
-             (flet ((set-activity (conversation seconds-ago)
-                      (platform-set-file-times
-                       *platform*
-                       (conversation-log-pathname conversation)
-                       (- now seconds-ago))))
-               (set-activity active 10)
-               (set-activity other-newer 20)
-               (set-activity current-older 30)
-               (set-activity other-older 40)))
-           (dolist (conversation (list active current-older other-newer other-older))
-             (world-register-conversation configuration conversation))
-           (terminal-ui-start (application-ui application))
-           (let* ((hub                             (application-client-hub application))
-                  (*application-interaction-owner* "owner")
-                  (*application-client-route*      (interaction-tests--route *application-interaction-owner*))
-                  (await                           (symbol-function 'application-interaction-await))
-                  (items                           (application--channel-items application))
-                  (target                          (position "current-older" items :test #'equal
-                                                                                   :key  (lambda (item) (getf item :value)))))
-             (with-lock-held ((client-hub-lock hub))
-               (push *application-client-route* (client-hub-routes hub)))
-             (flet ((pick (action &key approval removed-p)
-                      "Script one picker action and cancel the refresh after a removal attempt."
-                      (let ((steps        (append (list ':pick)
-                                                  (when approval (list ':approval))
-                                                  (when (eq action ':remove) (list ':refresh))))
-                            (expected-ids nil))
-                        (flet ((answer (interaction)
-                                 "Answer the next scripted prompt through the client route."
-                                 (let* ((descriptor (application-interaction-descriptor interaction))
-                                        (content    (getf descriptor :content))
-                                        (choices    (getf content :choices))
-                                        (step       (pop steps))
-                                        (status     nil))
-                                   (unless (and step
-                                                (eq (getf descriptor :kind)
-                                                    (if (eq step ':approval) ':approval ':picker)))
-                                     (error "Unexpected picker prompt ~S at script step ~S."
-                                            (getf descriptor :kind) step))
-                                   (setf status
-                                         (ecase step
-                                           (:pick
-                                            (let ((value (cond
-                                                           ((eq action ':cancel)
-                                                            ':null)
-                                                           ((or approval (eq action ':choose))
-                                                            (getf (nth target choices) :id))
-                                                           (t
-                                                            (getf content :default-id)))))
-                                              (setf expected-ids
-                                                    (loop for choice in choices
-                                                          for id = (getf choice :id)
-                                                          unless (and removed-p (equal id value))
-                                                            collect id))
-                                              (interaction-tests--answer application descriptor action :value value)))
-                                           (:approval
-                                            (test-assert (and (eq (getf content :kind) ':channel-deletion)
-                                                              (equal "keep" (getf (first choices) :id)))
-                                                         "the default approval keeps the channel")
-                                            (if (eq approval ':cancel)
-                                                (interaction-tests--answer application descriptor ':cancel)
-                                                (interaction-tests--answer application descriptor ':choose
-                                                                           :value approval)))
-                                           (:refresh
-                                            (test-assert
-                                             (equal (sort (mapcar (lambda (choice) (getf choice :id)) choices) #'string<)
-                                                    (sort (copy-list expected-ids) #'string<))
-                                             "The refreshed picker reflects the removal outcome.")
-                                            (interaction-tests--answer application descriptor ':cancel))))
-                                   (unless (eq status ':accepted)
-                                     (error "The picker answer failed with ~S." status))
-                                   (funcall await interaction))))
-                          (multiple-value-prog1
-                              (test-call-with-function-replacements
-                               (list (list 'application-interaction-await #'answer)
-                                     (list 'world-mux-route-publish
-                                           (lambda (route topic &key cursor data operation-id)
-                                             (declare (ignore route topic cursor data operation-id))
-                                             t)))
-                               (lambda () (application--pick-channel application)))
-                            (when steps
-                              (error "The picker ended before script steps ~S." steps)))))))
-               (test-assert (equal "current-older" (pick ':choose))
-                            "the picker returns the channel behind the selected choice")
-               (test-assert (null (pick ':cancel)) "cancelling selects no channel")
-               (test-assert (and (null (pick ':remove))
-                                 (conversation-storage-occupied-p (conversation-pathname active)))
-                            "the picker rejects a request to remove the current channel")
-               (dolist (answer '("keep" :cancel))
-                 (test-assert (and (null (pick ':remove :approval answer))
-                                   (conversation-storage-occupied-p (conversation-pathname current-older)))
-                              "keeping or dismissing the prompt preserves the channel"))
-               (test-call-with-function-replacements
-                (list (list 'application--delete-channel
-                            (lambda (&rest arguments)
-                              (declare (ignore arguments))
-                              (error 'configuration-error :message "Removal refused."))))
-                (lambda ()
-                  (test-assert (and (null (pick ':remove :approval "remove"))
-                                    (conversation-storage-occupied-p (conversation-pathname current-older)))
-                               "A refused removal returns to the picker and preserves the channel.")))
-               (let ((remove-function (symbol-function 'channel-remove))
-                     (painted-p       nil))
-                 (test-call-with-function-replacements
-                  (list
-                   (list 'channel-remove
-                         (lambda (&rest arguments)
-                           (let ((painter
-                                   (make-thread
-                                    (lambda ()
-                                      (with-terminal-ui-locked ((application-ui application))
-                                        (setf painted-p t)))
-                                    :name "picker cleanup presentation probe")))
-                             (unwind-protect
-                                  (test-assert (task-tests--wait-until (lambda () painted-p) 2)
-                                               "presentation can advance during channel cleanup")
-                               (image-daemon:daemon-stop-thread painter)))
-                           (apply remove-function arguments))))
-                  (lambda ()
-                    (test-assert (null (pick ':remove :approval "remove" :removed-p t))
-                                 "removal does not select another channel"))))
-               (let ((world (world-load configuration)))
-                 (test-assert (and (null (world-channel-find world "current-older"))
-                                   (world-channel-find world "active")
-                                   (world-channel-find world "other-older")
-                                   (world-channel-find world "other-newer"))
-                              "confirmation removes only the selected channel"))))
-           (terminal-ui-stop (application-ui application)))
-      (platform-delete-directory-tree *platform* root :validate t :if-does-not-exist ':ignore)))
-  (let ((application (application-tests--ui-application :columns 60)))
-    (test-assert (handler-case
-                     (progn
-                       (application--pick-identifier application
-                                                     :title        "resume"
-                                                     :items        '((:name "active" :value "active"))
-                                                     :usage        "Usage: (resume \"ID\")"
-                                                     :empty-notice "none")
-                       nil)
-                   (configuration-error () t))
-                 "non-interactive pickers demand an explicit identifier"))
+  (let* ((screen (world-terminal-screen-create :terminal (make-instance 'recording-terminal)))
+         (view   (channel-view-create nil "active" screen))
+         (rows   '((:kind :channel :depth 0 :channel-id "active" :name "active")
+                   (:kind :channel :depth 0 :channel-id "other" :name "other"))))
+    (test-call-with-function-replacements
+     (list (list 'channel-view--catalogue (constantly rows))
+           (list 'channel-view-pick
+                 (lambda (candidate descriptor)
+                   (declare (ignore candidate))
+                   (let ((choices (getf (getf descriptor :content) :choices)))
+                     (values ':result (getf (second choices) :id))))))
+     (lambda ()
+       (channel-view--local-command view "(open)")
+       (test-assert (equal (channel-view-exit view) '(:switch :session-id "other"))
+                    "The picker switches to the selected channel."))))
   nil)
 
 (-> test-working-directory-switch () null)

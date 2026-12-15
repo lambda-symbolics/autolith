@@ -5,18 +5,6 @@
 (defparameter *application-turn-cancellation-deliverable-p* nil
   "Whether to deliver turn cancellation. :OWNED-WORK also permits exact cancellation.")
 
-(defvar *application-input-picker-controller* nil
-  "Controller whose submission picker is running on this thread.")
-
-(defparameter *application-input-picker-interrupted-p* nil
-  "Whether the current picker closed without an explicit answer.")
-
-(defvar *application-input-picker-owners* (make-hash-table :synchronized t)
-  "Controller to (picker token . priority reader count), guarded by its lock.")
-
-(defvar *application-input-applying-items* (make-hash-table :synchronized t)
-  "Controller to (configuration snapshot . remaining applies), guarded by its lock.")
-
 (defclass application-native-work ()
   ((operation
     :initarg       :operation
@@ -1404,28 +1392,22 @@ is already cancelling. Return :ACCEPTED if a new cancellation was requested."
   "Queue WORK for CONTROLLER ahead of follow-ups. Return true if accepted.
 If REQUIRE-ACTIVE-P is true, require an active turn."
   (with-lock-held ((application-input-controller-lock controller))
-    (when (and (eq (first work) ':picker) *application-interaction-picker-token*)
-      (when (first *application-interaction-picker-token*)
-        (return-from application-input-controller--enqueue-apply nil)))
     (when (or (application-input-controller-stopping-p controller)
               (and require-active-p (not (application-input-controller-active-p controller))))
       (return-from application-input-controller--enqueue-apply nil))
     (deque-push-back (application-input-controller-pending-apply-items controller) work)
-    (when (and (eq (first work) ':picker) *application-interaction-picker-token*)
-      (setf (second *application-interaction-picker-token*) nil))
     (sb-thread:condition-broadcast (application-input-controller-condition-variable controller)))
-  (unless (eq (first work) ':picker)
-    (application-present
-     (application-input-controller-application controller)
-     (list
-      (terminal-span ':hint
-                     "· command applies at the next safe point in the active response")
-      (terminal-span ':plain (string #\Newline))
-      (terminal-span ':dim
-                     (format nil "  ~A"
-                             (text-cell-prefix
-                              (sanitize-text (user-message-input-text (application-input-controller--work-input work)) :single-line-p t)
-                              72))))))
+  (application-present
+   (application-input-controller-application controller)
+   (list
+    (terminal-span ':hint
+                   "· command applies at the next safe point in the active response")
+    (terminal-span ':plain (string #\Newline))
+    (terminal-span ':dim
+                   (format nil "  ~A"
+                           (text-cell-prefix
+                            (sanitize-text (user-message-input-text (application-input-controller--work-input work)) :single-line-p t)
+                            72)))))
   (application-input-controller--publish-counts controller)
   t)
 
@@ -1454,16 +1436,10 @@ If REQUIRE-ACTIVE-P is true, require an active turn."
     (application-input-controller)
     list)
 (defun application-input-controller--take-pending-applies (controller)
-  "Drain the pending applies and retain them for previews until applied."
+  "Drain the pending applies in submission order."
   (with-lock-held ((application-input-controller-lock controller))
     (let ((items (application-input-controller-pending-apply-items controller)))
-      (when-let ((drained (loop until (deque-empty-p items) collect (deque-pop-front items))))
-        (setf (gethash controller *application-input-applying-items*)
-              (cons (let ((application (application-input-controller-application controller)))
-                      (when (slot-boundp application 'configuration)
-                        (configuration-copy (application-configuration application))))
-                    drained))
-        drained))))
+      (loop until (deque-empty-p items) collect (deque-pop-front items)))))
 
 (-> application-input-controller--pending-interactions-locked (application-input-controller) list)
 (defun application-input-controller--pending-interactions-locked (controller)
@@ -1474,17 +1450,11 @@ If REQUIRE-ACTIVE-P is true, require an active turn."
 
 (-> application-input-controller--discard-pending-interactions (application-input-controller list) null)
 (defun application-input-controller--discard-pending-interactions (controller items)
-  "Cancel unstarted picker and native operation submissions in ITEMS."
+  "Cancel unstarted native operations in ITEMS."
   (let ((failure nil))
     (dolist (item items)
       (handler-case
           (case (first item)
-            (:picker
-             (application-input-controller--call-submitted-input
-              controller (second item)
-              (lambda ()
-                (application-input-controller--finish-picker
-                 controller (second item) (application-lisp-evaluation-create :status ':aborted)))))
             (:client-operation
              (application-input-controller--settle-native-work
               controller (application-input-controller--native-work item) :outcome ':cancelled :result nil)))
@@ -1520,25 +1490,11 @@ If REQUIRE-ACTIVE-P is true, require an active turn."
                              (if (application-client--source-cancellation-p
                                   application (getf (user-message-input-submission input) :id) :claim-p t)
                                  ':aborted
-                                 (case kind
-                                   (:picker
-                                    (let ((*application-lisp-submission-function*
-                                            (lambda () (application-input-controller--apply-picker application invocation))))
-                                      (application-run-lisp-input application (user-message-input-text input) :interactive-p nil)))
-                                   (otherwise
-                                    (if invocation
-                                        (application-command-execute
-                                         (application-command-invocation-command invocation) application invocation)
-                                        (application-run-lisp-input application (user-message-input-text input)
-                                                                    :interactive-p (eq kind ':lisp)))))))))))
-                    (with-lock-held ((application-input-controller-lock controller))
-                      (setf (gethash controller *application-input-applying-items*)
-                            (when items
-                              (cons (when (slot-boundp application 'configuration)
-                                      (configuration-copy (application-configuration application)))
-                                    items))))))
-        (with-lock-held ((application-input-controller-lock controller))
-          (remhash controller *application-input-applying-items*))
+                              (if invocation
+                                  (application-command-execute
+                                   (application-command-invocation-command invocation) application invocation)
+                                  (application-run-lisp-input application (user-message-input-text input)
+                                                              :interactive-p (eq kind ':lisp)))))))))))
         (application-input-controller--discard-pending-interactions controller items))
       (when agent
         (application--agent-adopt-runtime application agent))))
@@ -1563,302 +1519,6 @@ If REQUIRE-ACTIVE-P is true, require an active turn."
 (defun application-input-controller--run-responsive-lisp (controller source)
   "Execute local Lisp SOURCE at once."
   (application-run-lisp-input (application-input-controller-application controller) source))
-
-(-> application-input-controller--picker-command (application-input-controller string) (option keyword))
-(defun application-input-controller--picker-command (controller source)
-  "Recognize a bare command that can stage a picker during the current turn."
-  (let* ((application (application-input-controller-application controller))
-         (whitespace  '(#\Space #\Tab #\Newline #\Return #\Page))
-         (text        (string-trim whitespace source)))
-    (when (and (> (length text) 2)
-               (char= (char text 0) #\()
-               (char= (char text (1- (length text))) #\))
-               (application-interaction-available-p application ':picker))
-      (let* ((name    (string-trim whitespace (subseq text 1 (1- (length text)))))
-             (picker  (assoc name '(("model" :model application--builtin-model-command)
-                                    ("effort" :effort application--builtin-effort-command)
-                                    ("settings" :settings application--builtin-settings-command))
-                             :test #'string-equal))
-             (command (and picker (application-command-find name))))
-        (when (and command (eq (application-command-definition-name command) (third picker)))
-          (second picker))))))
-
-(-> application-input-controller--picker-effort (configuration string) configuration)
-(defun application-input-controller--picker-effort (configuration effort)
-  "Require EFFORT to be available for the provider and model in CONFIGURATION."
-  (unless (member effort (configuration--reasoning-efforts-for
-                           (config :model configuration) (config :model-provider configuration))
-                  :test #'string=)
-    (error 'configuration-error
-           :message (format nil "The current model no longer offers the ~A reasoning effort." effort)))
-  (configuration-copy configuration :reasoning-effort effort))
-
-(-> application-input-controller--picker-projection (configuration list) (values configuration list))
-(defun application-input-controller--picker-projection (configuration choices)
-  "Project queued choices onto a configuration copy and collect pending settings."
-  (let ((edits nil))
-    (dolist (choice choices)
-      (destructuring-bind (kind value &optional provider effort) choice
-        (handler-case
-            (ecase kind
-              (:model
-               (let ((selected (application--model-configuration configuration value :provider provider)))
-                 (when effort
-                   (setf selected (application-input-controller--picker-effort selected effort)))
-                 (setf configuration selected
-                       edits (list* (cons ':model (config :model selected))
-                                    (cons ':reasoning-effort (config :reasoning-effort selected)) edits))))
-              (:effort
-               (setf configuration (application-input-controller--picker-effort configuration value))
-               (push (cons ':reasoning-effort value) edits))
-              (:setting
-               (setf configuration
-                     (case value
-                       (:model
-                        (application--model-configuration configuration provider))
-                       (:reasoning-effort
-                        (application-input-controller--picker-effort configuration provider))
-                       ((:telemetry-enabled-p :telemetry-diagnostics-p)
-                        configuration)
-                       (otherwise
-                        (configuration-copy configuration value provider))))
-               (push (cons value (if (eq value ':model) (config :model configuration) provider)) edits)
-               (when (eq value ':model)
-                 (push (cons ':reasoning-effort (config :reasoning-effort configuration)) edits))))
-          (autolith-error () nil))))
-    (values configuration edits)))
-
-(-> application-input-controller--apply-picker (application list) t)
-(defun application-input-controller--apply-picker (application choices)
-  "Revalidate CHOICES and apply them in order without opening a picker."
-  (dolist (choice choices)
-    (destructuring-bind (kind value &optional provider effort) choice
-      (ecase kind
-        (:model
-         (let ((configuration (application--model-configuration
-                               (application-configuration application) value :provider provider)))
-           (when effort
-             (setf configuration (application-input-controller--picker-effort configuration effort)))
-           (application--install-model-configuration application configuration)
-           (when effort
-             (configuration-persist configuration :reasoning-effort))
-           (application-present
-            application (application-selection-line
-                         (config :reasoning-effort configuration)
-                         :model (configuration-model-selection-id configuration)))))
-        (:effort
-         (application-input-controller--picker-effort (application-configuration application) value)
-         (application-set-reasoning-effort application value)
-         (application-present
-          application (application-selection-line
-                       (config :reasoning-effort (application-configuration application)))))
-        (:setting
-         (when (eq value ':reasoning-effort)
-           (application-input-controller--picker-effort (application-configuration application) provider))
-         (application-apply-setting application value provider)
-         (application--present-setting-value application value)))))
-  (values))
-
-(-> application-input-controller--call-with-picker
-    (application-input-controller function &key (:submission-id (option string)))
-    (values keyword (option application-lisp-evaluation)))
-(defun application-input-controller--call-with-picker (controller function &key submission-id)
-  "Call FUNCTION with a cancellable picker claim for SUBMISSION-ID in CONTROLLER.
-Return the values from FUNCTION, or :ABORTED and NIL if a claim cannot be made."
-  (let ((token (list nil submission-id)))
-    (with-lock-held ((application-input-controller-lock controller))
-      (when (or (gethash controller *application-input-picker-owners*)
-                (application-input-controller-stopping-p controller))
-        (return-from application-input-controller--call-with-picker (values ':aborted nil)))
-      (setf (gethash controller *application-input-picker-owners*) (cons token 0)))
-    (unwind-protect
-         (let ((*application-input-picker-controller*  controller)
-               (*application-interaction-picker-token* token))
-           (funcall function))
-      (with-lock-held ((application-input-controller-lock controller))
-        (let ((state (gethash controller *application-input-picker-owners*)))
-          (if (zerop (rest state))
-              (remhash controller *application-input-picker-owners*)
-              (setf (first state) nil)))
-        (sb-thread:condition-broadcast (application-input-controller-condition-variable controller))))))
-
-(-> application-input-controller-cancel-submission-picker (application-input-controller string) boolean)
-(defun application-input-controller-cancel-submission-picker (controller identifier)
-  "Cancel the uncommitted picker for the submission IDENTIFIER in CONTROLLER.
-Return true if the picker was cancelled."
-  (let ((token (with-lock-held ((application-input-controller-lock controller))
-                 (let ((current (first (gethash controller *application-input-picker-owners*))))
-                   (when (and (not (first current)) (equal identifier (second current)))
-                     (setf (first current) t)
-                     current)))))
-    (when token
-      (application-interactions-cancel
-       (application-input-controller-application controller) :picker-token token :reason ':cancelled)
-      t)))
-
-(-> application-input-controller--call-with-picker-preempted (application-input-controller function) t)
-(defun application-input-controller--call-with-picker-preempted (controller function)
-  "Preempt a picker claim in CONTROLLER held by another thread and wait for it to clear.
-Call FUNCTION and return the values."
-  (if (eq controller *application-input-picker-controller*)
-      (funcall function)
-      (let ((state nil)
-            (token nil))
-        (unwind-protect
-             (progn
-               (with-lock-held ((application-input-controller-lock controller))
-                 (setf state (or (gethash controller *application-input-picker-owners*)
-                                 (setf (gethash controller *application-input-picker-owners*) (cons nil 0))))
-                 (incf (rest state))
-                 (setf token (first state))
-                 (if token (setf (first token) t)))
-               (if token
-                   (progn
-                     (application-interactions-cancel
-                      (application-input-controller-application controller) :picker-token token :reason ':preempted)
-                     (with-lock-held ((application-input-controller-lock controller))
-                       (loop while (first state)
-                             do (condition-wait (application-input-controller-condition-variable controller)
-                                                (application-input-controller-lock controller))))))
-               (funcall function))
-          (if state
-              (with-lock-held ((application-input-controller-lock controller))
-                (if (and (zerop (decf (rest state))) (not (first state)))
-                    (remhash controller *application-input-picker-owners*))))))))
-
-(-> application-input-controller--pending-picker-choices (application list) list)
-(defun application-input-controller--pending-picker-choices (application work)
-  "Return choices from a staged picker or a pending literal built-in call."
-  (let* ((native  (application-input-controller--native-work work))
-         (kind    (first work))
-         (input   (application-input-controller--work-input work))
-         (payload (if native (application-native-work-arguments native) (third work))))
-    (when (eq kind ':picker)
-      (return-from application-input-controller--pending-picker-choices payload))
-    (handler-case
-        (multiple-value-bind (command arguments)
-            (if payload
-                (values (application-command-invocation-command payload)
-                        (application-command-invocation-arguments payload))
-                (let* ((*package* (find-package '#:autolith))
-                       (form      (self-read-form (user-message-input-text input) :read-eval nil)))
-                  (when (and (consp form) (proper-list-p form) (symbolp (first form)))
-                    (when-let ((operation (application-operation-find application (first form))))
-                      (when (typep operation 'application-command-operation)
-                        (values (application-operation-backend operation) (rest form)))))))
-          (when command
-            (case (application-command-definition-name command)
-              (application--builtin-model-command
-               (when (and (stringp (first arguments))
-                          (or (null (rest arguments))
-                              (and (= (length arguments) 3)
-                                   (eq (second arguments) ':provider)
-                                   (stringp (third arguments)))))
-                 (list (list ':model (first arguments) (third arguments)))))
-              (application--builtin-effort-command
-               (when (and (= (length arguments) 1) (stringp (first arguments)))
-                 (list (list ':effort (first arguments)))))
-              (application--builtin-settings-command
-               (when (and (= (length arguments) 2)
-                          (typep (first arguments) '(or string keyword))
-                          (typep (second arguments) '(or string number keyword boolean)))
-                 (list (list ':setting (application--setting-name (first arguments)) (second arguments))))))))
-      (error () nil))))
-
-(-> application-input-controller--picker-choices (application-input-controller keyword) list)
-(defun application-input-controller--picker-choices (controller picker)
-  "Read choices for PICKER using the projected configuration."
-  (let ((application (application-input-controller-application controller)))
-    (multiple-value-bind (configuration items)
-        (with-lock-held ((application-input-controller-lock controller))
-          (let ((applying (gethash controller *application-input-applying-items*)))
-            (values (or (first applying) (configuration-copy (application-configuration application)))
-                    (append (rest applying)
-                            (deque->list (application-input-controller-pending-apply-items controller))))))
-      (multiple-value-bind (*application-picker-configuration* *application-picker-setting-edits*)
-          (application-input-controller--picker-projection
-           configuration
-           (loop for item in items append (application-input-controller--pending-picker-choices application item)))
-        (ecase picker
-          (:model
-           (multiple-value-bind (model provider) (application--pick-model application)
-             (when model
-               (let* ((*application-picker-configuration*
-                        (application--model-configuration
-                         *application-picker-configuration* model :provider provider))
-                      (effort (application--pick-reasoning-effort application)))
-                (when (or effort (not *application-input-picker-interrupted-p*))
-                  (list (list ':model model provider effort)))))))
-          (:effort
-           (when-let ((effort (application--pick-reasoning-effort application)))
-             (list (list ':effort effort))))
-          (:settings
-           (let ((choices nil))
-             (let ((*application-picker-accept-setting*
-                     (lambda (name value)
-                        (let ((choice (list ':setting name value)))
-                          (push choice choices)
-                          (multiple-value-bind (configuration edits)
-                              (application-input-controller--picker-projection
-                               *application-picker-configuration* (list choice))
-                            (setf *application-picker-configuration* configuration
-                                  *application-picker-setting-edits*
-                                  (append edits *application-picker-setting-edits*)))))))
-               (application--settings-page application))
-             (nreverse choices))))))))
-
-(-> application-input-controller--stage-picker
-    (application-input-controller (or string user-message-input) keyword)
-    (values keyword application-lisp-evaluation))
-(defun application-input-controller--stage-picker (controller input picker)
-  "Read PICKER and enqueue confirmed choices before releasing input ownership."
-  (let* ((*application-input-picker-interrupted-p* nil)
-         (choices                                  nil)
-         (*application-lisp-submission-function*
-           (lambda ()
-             (setf choices (application-input-controller--picker-choices controller picker))
-             (values)))
-         (evaluation                               (application-lisp-evaluate
-                                                    (user-message-input-text input)
-                                                    :application (application-input-controller-application controller))))
-    (values (cond
-               ((or *application-input-picker-interrupted-p* (first *application-interaction-picker-token*))
-                ':aborted)
-               ((not (eq (application-lisp-evaluation-status evaluation) ':ok))
-                ':finished)
-              ((and choices (application-input-controller--enqueue-apply
-                             controller (list ':picker (user-message-input-copy input) choices)))
-               ':deferred)
-              (choices
-               ':aborted)
-              (t
-               ':finished))
-            evaluation)))
-
-(-> application-input-controller--finish-picker
-    (application-input-controller (or string user-message-input) application-lisp-evaluation) keyword)
-(defun application-input-controller--finish-picker (controller input evaluation)
-  "Present INPUT and record its picker EVALUATION."
-  (let ((application (application-input-controller-application controller))
-        (source      (user-message-input-text input)))
-    (application-lisp--present-source application source)
-    (application-lisp--finish-input application source evaluation)))
-
-(-> application-input-controller--select-picker
-    (application-input-controller (or string user-message-input) keyword) keyword)
-(defun application-input-controller--select-picker (controller input picker)
-  "Read PICKER now and defer recording if the choices were queued."
-  (multiple-value-bind (result evaluation)
-      (application-input-controller--call-with-picker
-        controller (lambda () (application-input-controller--stage-picker controller input picker))
-        :submission-id (getf (user-message-input-submission input) :id))
-    (if (eq result ':deferred)
-        ':deferred
-        (application-input-controller--finish-picker
-         controller input
-         (if (eq result ':aborted)
-             (application-lisp-evaluation-create :status ':aborted)
-             evaluation)))))
 
 (-> application-input-controller--vault-input-p
     ((or string user-message-input))
@@ -1933,9 +1593,7 @@ Publish the outcome if INPUT has a submission and the work was not deferred."
   "Apply canonical input policy, returning :DEFERRED only after accepting later work."
   (let* ((application (application-input-controller-application controller))
          (message     (input-message input))
-         (text        (user-message-input-text input))
-         (picker      (and (input-lisp-p text)
-                           (application-input-controller--picker-command controller text))))
+         (text        (user-message-input-text input)))
     (flet ((deferred (accepted-p)
              (if accepted-p ':deferred ':failed)))
       (cond
@@ -1954,8 +1612,6 @@ Publish the outcome if INPUT has a submission and the work was not deferred."
          (deferred (application-input-controller--prompt controller message :prefer-steering-p steer-p)))
         ((not (application-input-controller--submission-storage-ready-p controller input))
          ':failed)
-        (picker
-         (application-input-controller--select-picker controller input picker))
         ((input-lisp-p text)
          (if (application-input-controller-busy-p controller)
              (ecase (application-input-controller--lisp-active-turn-action controller text)
@@ -1985,16 +1641,13 @@ Publish the outcome if INPUT has a submission and the work was not deferred."
     t)
 (defun application-input-controller-call-with-exclusive-input
     (controller function)
-  "Preempt submission pickers for modal FUNCTION and return the values."
-  (application-input-controller--call-with-picker-preempted
-   controller
-   (lambda ()
-     (let ((hub (application-client-hub (application-input-controller-application controller))))
-       (unwind-protect
-            (progn
-              (client-hub-note-change hub)
-              (funcall function))
-         (client-hub-note-change hub))))))
+  "Publish changes before and after the modal FUNCTION runs."
+  (let ((hub (application-client-hub (application-input-controller-application controller))))
+    (unwind-protect
+         (progn
+           (client-hub-note-change hub)
+           (funcall function))
+      (client-hub-note-change hub))))
 
 (-> application--command-authorization-items
     (string pathname &key (:sandbox-available-p boolean) (:external-tool-p boolean))
@@ -2910,7 +2563,7 @@ user model turn, while retaining cancellation and error presentation."
 (defun application-input-controller--work-submission (work)
   "Return the admitted submission identity of a queued WORK item."
   (case (first work)
-    ((:message :picker :client-operation)
+    ((:message :client-operation)
      (user-message-input-submission (application-input-controller--work-input work)))
     ((:lisp :native-lisp)
      (or (getf (rest (rest work)) :submission)

@@ -434,11 +434,6 @@ Test that active submission identities are private to their writable scope."
                          (declare (ignore candidate))
                          (push (list model provider) events)
                          nil))
-                 (list 'application--pick-reasoning-effort
-                       (lambda (candidate)
-                         (declare (ignore candidate))
-                         (push ':picker events)
-                         nil))
                 (list 'application-set-reasoning-effort
                       (lambda (candidate effort)
                         (declare (ignore candidate))
