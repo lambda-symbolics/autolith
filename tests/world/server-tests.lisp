@@ -974,15 +974,9 @@ the version the client says it is, when it says one."
      (world-tests--persisted-conversation configuration "btell31" 1000)
      (world-server--reconcile configuration)
      (world-participant-rename configuration "btell31" "cli-receiver")
-     (let ((application nil)
-           (picks       0))
+     (let ((application nil))
        (test-call-with-function-replacements
-        (list (list 'main--world-configuration (lambda () configuration))
-              (list 'terminal-ui-select
-                    (lambda (&rest arguments)
-                      (declare (ignore arguments))
-                      (incf picks)
-                      nil)))
+        (list (list 'main--world-configuration (lambda () configuration)))
         (lambda ()
           (labels ((send (selector source)
                      "Submit SOURCE through the CLI and return its acknowledgment."
@@ -1055,10 +1049,9 @@ the version the client says it is, when it says one."
                 (application-input-controller-finish-external-work controller))
               (test-assert (eq (getf (rest (await-operation source (1+ count))) :status) ':ok)
                            "deferred CLI Lisp executes through the ordinary work queue"))
-            (test-assert (and (zerop picks)
-                              (world-channel-find (world-load configuration) "btell31")
+            (test-assert (and (world-channel-find (world-load configuration) "btell31")
                               (null (world-inbox-deliveries configuration "btell31")))
-                         "Lisp opens no picker, deletes nothing without confirmation, and never enters message delivery")))))))
+                         "Lisp deletes nothing without confirmation and does not enter message delivery")))))))
   nil)
 
 (-> test-world-server-checkpoint-cancel () null)

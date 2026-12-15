@@ -36,9 +36,6 @@ Higher values keep the label bright longer. A value of one fades along a cosine.
 (defparameter *terminal-ui-picker-search-character-limit* 256
   "The maximum number of characters retained in a modal picker search.")
 
-(defparameter *terminal-ui-picker-poll-interval* 0.02
-  "The default seconds between modal picker terminal-readiness checks.")
-
 (defparameter *terminal-ui-pending-preview-limit* 3
   "The maximum pending inputs previewed for each delivery class.")
 
@@ -2470,17 +2467,6 @@ publisher leaves pending geometry available for the reader's next poll."
         (terminal-flush (terminal-ui-terminal ui)))))
   nil)
 
-(-> terminal-ui-call-with-blocked-status (terminal-ui keyword function) t)
-(defun terminal-ui-call-with-blocked-status (ui kind function)
-  "Call FUNCTION at an input boundary, restoring UI's previous status on exit."
-  (let ((previous (with-terminal-ui-locked (ui)
-                    (copy-list (terminal-ui-program-status ui)))))
-    (unwind-protect
-         (progn
-           (terminal-ui-report-program-status ui ':blocked :kind kind)
-           (funcall function))
-      (terminal-ui-report-program-status ui (first previous) :kind (second previous)))))
-
 (-> terminal-ui--picker-session
     (list &key (:search-p boolean) (:search-key function) (:visible-count (integer 1)) (:initial-value t))
     clinedi:selection-session)
@@ -2536,99 +2522,6 @@ publisher leaves pending geometry available for the reader's next poll."
   (setf (terminal-ui-selector ui) nil
         (terminal-ui-selector-title ui) nil
         (terminal-ui-selector-hint ui) nil))
-
-(defgeneric terminal-ui-select (ui &key title items hint visible-count initial-name initial-value search-p search-key
-                                resize-callback on-event poll-interval status-kind external-event-function)
-  (:documentation
-   "Let the user choose one of ITEMS in UI's modal picker and return its value, or NIL."))
-
-(defmethod terminal-ui-select
-    ((ui terminal-ui) &key (title "select") items hint
-          (visible-count *terminal-ui-visible-completions*)
-          initial-name initial-value search-p
-          (search-key #'terminal-ui--picker-default-search-text)
-          resize-callback on-event
-          (poll-interval *terminal-ui-picker-poll-interval*) (status-kind ':question)
-          external-event-function)
-  "Select an application entry through Clinedi's filtered modal session.
-
-Entries carry :NAME and optionally a distinct :VALUE, a keyword for a fixed
-choice. Return the chosen entry's value, or its name without one. ON-EVENT receives
-(EVENT SELECTOR) and may return NIL, :CONTINUE, (:ACCEPT VALUE), (:CANCEL),
-or (:REPLACE TITLE ITEMS [HINT [VALUE]]). EXTERNAL-EVENT-FUNCTION, polled
-with the terminal, returns an event from outside it, such as a client's
-answer, or NIL; such an event reaches ON-EVENT before terminal input.
-Filtering, stable selection, readiness polling, resize coordination and
-lifecycle cleanup belong to Clinedi. HINT accepts text or styled spans."
-  (unless (and items (every #'terminal-completion-p items)
-               (terminal-interactive-p (terminal-ui-terminal ui)))
-    (return-from terminal-ui-select nil))
-  (labels ((value (item) (or (getf item :value) (getf item :name))))
-    (let* ((session
-             (terminal-ui--picker-session
-              items :search-p      search-p
-                    :search-key    search-key
-                    :visible-count visible-count
-                    :initial-value (or initial-value
-                                       (value (find initial-name items :key  (lambda (item) (getf item :name))
-                                                                       :test #'equal)))))
-           (base-title   title)
-           (current-hint (or hint (and search-p *terminal-ui-picker-search-hint*))))
-      (labels ((publish ()
-                 (terminal-ui--show-picker ui session :title base-title :hint current-hint :visible-count visible-count))
-
-               (handle-custom (event selector)
-                 (let ((action (and on-event (funcall on-event event selector))))
-                   (cond
-                     ((and (consp action) (eq (first action) ':replace))
-                      (destructuring-bind
-                          (next-title next-items &optional (next-hint nil hint-p)
-                                                   (next-value nil value-p))
-                          (rest action)
-                        (unless (every #'terminal-completion-p next-items)
-                          (return-from terminal-ui-select nil))
-                        (setf base-title next-title)
-                        (when hint-p (setf current-hint next-hint))
-                        ;; Without an explicit VALUE, Clinedi keeps the current
-                        ;; selection; an explicit NIL would reset it to the top.
-                        (apply #'clinedi:selection-session-replace-items
-                               session next-items
-                               (and value-p (list :selected-id next-value)))
-                        (publish))
-                      ':continue)
-                     ((or (null action) (eq action ':continue)
-                          (and (consp action)
-                               (member (first action) '(:accept :cancel))))
-                      action)
-                     (t
-                      (error 'terminal-error
-                             :message "ON-EVENT returned an unsupported picker action."
-                             :operation ':select :cause nil))))))
-        (let ((selected
-                (terminal-ui-call-with-exclusive-input
-                 ui
-                 (lambda ()
-                   (clinedi:run-selection-session
-                    session
-                    :read-event     (lambda ()
-                                      (or (and external-event-function
-                                               (funcall external-event-function))
-                                          (terminal-read-event (terminal-ui-terminal ui))))
-                    :input-ready-p  (lambda ()
-                                      (or (and external-event-function
-                                               (not (null (funcall external-event-function))))
-                                          (terminal-input-ready-p (terminal-ui-terminal ui))))
-                    :poll-interval  poll-interval
-                    :call-with-lock (lambda (function)
-                                      (with-terminal-ui-locked (ui) (funcall function)))
-                    :refresh        (lambda () (publish) (terminal-ui-refresh-size ui resize-callback))
-                    :paint          (lambda () (publish) (terminal-ui--repaint-live ui))
-                    :on-open #'publish :on-event #'handle-custom
-                    :on-close       (lambda ()
-                                      (terminal-ui--hide-picker ui)
-                                      (terminal-ui--repaint-live ui))))
-                 :status-kind status-kind)))
-          (if (stringp selected) selected (value selected)))))))
 
 
 ;;;; -- Public UI Lifecycle and Events --
@@ -3252,24 +3145,6 @@ transcript widgets and URLs do nothing."
           (funcall function action)
           t)
         nil)))
-
-(defvar *terminal-ui-exclusive-input-owner* nil
-  "The UI whose presentation has already acquired input for its next modal call.")
-
-(defgeneric terminal-ui-call-with-exclusive-input (ui function &key status-kind)
-  (:documentation
-   "Call FUNCTION while it alone reads UI's terminal input, returning its values."))
-
-(defmethod terminal-ui-call-with-exclusive-input ((ui terminal-ui) function &key (status-kind ':question))
-  "Call FUNCTION under STATUS-KIND after taking ownership of input.
-
-Reuse ownership when the presentation took it before opening the modal."
-  (flet ((run ()
-           (let ((*terminal-ui-exclusive-input-owner* nil))
-             (terminal-ui-call-with-blocked-status ui status-kind function))))
-    (if (eq ui *terminal-ui-exclusive-input-owner*)
-        (run)
-        (funcall (terminal-ui-exclusive-input-function ui) #'run))))
 
 (-> terminal-ui--safe-editor-event (t) t)
 (defun terminal-ui--safe-editor-event (event)

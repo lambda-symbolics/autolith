@@ -1242,110 +1242,49 @@
 
 (-> test-terminal-modal-selection () null)
 (defun test-terminal-modal-selection ()
-  "Test application picker metadata, callbacks, draft preservation and resize."
-  (let* ((terminal       (make-instance 'scripted-terminal
-                                        :events '((:insert "beta") :submit) :columns 40))
-         (ui             (terminal-ui-create :terminal terminal))
-         (resized-p      nil)
-         (hint-checked-p nil))
+  "Test that a filtered picker keeps the styles of a hint and selects the explicit value of a candidate."
+  (let* ((terminal (make-instance 'scripted-terminal :columns 40))
+         (ui       (terminal-ui-create :terminal terminal))
+         (session  (terminal-ui--picker-session '((:name "alpha" :description "" :value "value-a")
+                                                  (:name "beta" :description "" :value "value-b"))
+                                                :search-p t)))
     (with-terminal-ui (active-ui ui)
-      (terminal-ui-set-input active-ui "draft")
-      (test-assert
-       (string= "value-b"
-                (terminal-ui-select active-ui :title "choose" :search-p t
-                                     :hint (list (terminal-span ':legend-accent "Key")
-                                                 (terminal-span ':legend-dim " action"))
-                                     :on-event
-                                     (lambda (event selector)
-                                       (declare (ignore event selector))
-                                       (unless hint-checked-p
-                                         (setf hint-checked-p t)
-                                         (let ((styles (mapcar #'terminal-span-style
-                                                               (first (terminal-ui--composer-rows active-ui)))))
-                                           (test-assert
-                                            (equal (last styles 2) '(:legend-accent :legend-dim))
-                                            "picker hints preserve distinct key and description styles"))))
-                                    :items '((:name "alpha" :description "" :value "value-a")
-                                             (:name "beta" :description "" :value "value-b"))
-                                    :resize-callback
-                                    (lambda (target)
-                                      (declare (ignore target))
-                                      (unless resized-p
-                                        (setf resized-p t) (cons 18 32)))))
-       "filtered picker returns an application's explicit candidate value")
-      (test-assert (and (= (terminal-columns terminal) 32)
-                        (string= (line-editor-text (terminal-ui-editor ui)) "draft")
-                        (null (terminal-ui-selector ui)))
-                   "modal cleanup preserves the draft and applies relayed dimensions")
-      (setf (scripted-terminal-events terminal) '(:down :submit))
-      (let ((replaced-p nil))
-        (test-assert
-         (string= "new-value"
-                  (terminal-ui-select
-                   active-ui :items '((:name "original" :description ""))
-                   :on-event
-                   (lambda (event selector)
-                     (declare (ignore event selector))
-                     (unless replaced-p
-                       (setf replaced-p t)
-                       '(:replace "new title" ((:name "same" :description "" :value "old-value")
-                                               (:name "same" :description "" :value "new-value"))
-                                  "new hint" "new-value")))))
-         "application callback replacement keeps title, hint and explicit identity semantics"))
-      (setf (scripted-terminal-events terminal) '(:down :refresh :submit))
-      (test-assert
-       (string= "second"
-                (terminal-ui-select
-                 active-ui :items '((:name "first" :description "")
-                                    (:name "second" :description ""))
-                 :on-event
-                 (lambda (event selector)
-                   (declare (ignore selector))
-                   (when (eq event ':refresh)
-                     '(:replace "refreshed" ((:name "first" :description "")
-                                             (:name "second" :description "")))))))
-       "a replacement without an explicit identity keeps the moved selection")))
+      (terminal-ui--show-picker active-ui session
+                                :title "choose"
+                                :hint  (list (terminal-span ':legend-accent "Key")
+                                             (terminal-span ':legend-dim " action")))
+      (test-assert (equal '(:legend-accent :legend-dim)
+                          (last (mapcar #'terminal-span-style (first (terminal-ui--composer-rows active-ui))) 2))
+                   "picker hints preserve distinct key and description styles")
+      (clinedi:selection-session-handle-event session '(:insert "beta"))
+      (test-assert (string= "value-b" (clinedi:selection-session-selected-id session))
+                   "a filtered picker selects the explicit value of a candidate")))
   nil)
 
 (-> test-terminal-fullscreen-picker-capacity () null)
 (defun test-terminal-fullscreen-picker-capacity ()
-  "Keep a twenty-entry picker navigable across terminal height changes."
+  "Test that a twenty-entry picker stays navigable across terminal height changes."
   (dolist (height '(40 24 12))
-    (let* ((events      (append (make-list 25 :initial-element ':down)
-                                '(:inspect :shrink :inspect :grow :inspect :submit)))
-           (terminal    (make-instance 'scripted-terminal :events events
-                                                         :columns 100 :rows height))
-           (ui          (terminal-ui-create :terminal terminal))
-           (items       (loop for index below 30
-                              collect (list :name        (format nil "provider-~2,'0D" index)
-                                            :description "registered provider")))
-           (inspections 0))
+    (let* ((terminal (make-instance 'scripted-terminal :columns 100 :rows height))
+           (ui       (terminal-ui-create :terminal terminal))
+           (items    (loop for index below 30
+                           collect (list :name        (format nil "provider-~2,'0D" index)
+                                         :description "registered provider")))
+           (session  (terminal-ui--picker-session items :visible-count 20)))
       (with-terminal-ui (active-ui ui)
-        (test-assert
-         (string= "provider-25"
-                  (terminal-ui-select
-                   active-ui :title "providers" :items items :visible-count 20
-                   :on-event
-                   (lambda (event selector)
-                     (when (member event '(:shrink :grow :inspect))
-                       (case event
-                         (:shrink
-                          (terminal-ui-resize ui 100 :rows 12))
-                         (:grow
-                          (terminal-ui-resize ui 100 :rows 40))
-                         (:inspect
-                          (incf inspections)
-                          (test-assert
-                           (= (min 20 (- (terminal-rows terminal) 4))
-                              (length (clinedi:selector-window selector)))
-                           "the candidate window fits the available height")
-                          (test-assert
-                           (some (lambda (row) (search "provider-25" row))
-                                 (terminal-ui-fullscreen--frame ui nil))
-                           "the selected provider is visible after scrolling or resizing")))
-                       ':continue))))
-         "navigation and acceptance preserve the selected provider")
-        (test-assert (= inspections 3) "shrink and grow each repaint the picker"))))
+        (loop repeat 25
+              do (clinedi:selection-session-handle-event session ':down))
+        (dolist (rows (list height 12 40))
+          (terminal-ui-resize active-ui 100 :rows rows)
+          (terminal-ui--show-picker active-ui session :title "providers" :visible-count 20)
+          (test-assert (= (min 20 (- rows 4))
+                          (length (clinedi:selector-window (clinedi:selection-session-selector session))))
+                       "the candidate window fits the available height")
+          (test-assert (some (lambda (row) (search "provider-25" row))
+                             (terminal-ui-fullscreen--frame active-ui nil))
+                       "the selected provider is visible after scrolling or resizing"))
+        (test-assert (string= "provider-25" (clinedi:selection-session-selected-id session))
+                     "navigation and resizing preserve the selected provider"))))
   nil)
 
 (-> test-terminal-picker-detail-column () null)

@@ -2547,11 +2547,6 @@ External tools cannot receive a local command sandbox grant. ASK owns the UI."
                           pending-persistence-enabled-p
                           :main-thread                (current-thread))))
     (setf (application-input-controller application) controller)
-    (when (slot-boundp application 'ui)
-      (setf (terminal-ui-exclusive-input-function (application-ui application))
-            (lambda (function)
-              (application-input-controller-call-with-exclusive-input
-               controller function))))
     (when load-pending-p
       (application-input-controller--load-pending controller))
     (application-job-completions-connect application)
@@ -2900,10 +2895,7 @@ External tools cannot receive a local command sandbox grant. ASK owns the UI."
     (application-input-controller--discard-pending-interactions controller discarded))
   (let ((application (application-input-controller-application controller)))
     (when (eq controller (application-input-controller application))
-      (setf (application-input-controller application) nil)
-      (when (slot-boundp application 'ui)
-        (setf (terminal-ui-exclusive-input-function (application-ui application))
-              #'funcall))))
+      (setf (application-input-controller application) nil)))
   nil)
 
 (-> application--record-turn-aborted
