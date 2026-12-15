@@ -747,7 +747,7 @@ For each interaction, call SELECT with the offered choices and answer by label."
                      (setf (slot-value controller 'main-thread) (current-thread))
                      (handler-case
                          (let ((work (application-input-controller--next-work controller)))
-                           (list work (application-input-controller-turn-cancellation-delivery-pending-p controller)))
+                           (list work (not (null (application-input-controller--turn-cancellation-delivery controller)))))
                        (application-turn-cancelled ()
                          ':escaped)))
                    :name "Test cancellation before the work handler")))
@@ -806,7 +806,7 @@ For each interaction, call SELECT with the offered choices and answer by label."
                 (setf finished-p
                       (and (= status 130)
                            (not (application-input-controller-turn-active-p controller))
-                           (not (application-input-controller--turn-cancellation-active-p controller))))
+                           (not (application-input-controller-turn-cancellation-p controller))))
                 (application-input-controller--request-exit controller ':end-of-input))))
         (gated-provider-release provider)
         (join-thread producer))
@@ -947,7 +947,7 @@ For each interaction, call SELECT with the offered choices and answer by label."
                      (setf cancellation-finished-observed-p
                            (and (= status 130)
                                 (not (application-input-controller-turn-active-p controller))
-                                (not (application-input-controller--turn-cancellation-active-p controller))))
+                                (not (application-input-controller-turn-cancellation-p controller))))
                      (application-input-controller--request-exit controller ':end-of-input))))
                 (test-assert cancellation-finished-observed-p
                              "Cancellation interrupts a shared active command and returns to input."))

@@ -1690,7 +1690,9 @@
                                              (mapcar (lambda (work) (user-message-input-text (second work)))
                                                      (deque->list (application-input-controller-work-items reopened))))))
                                :completion-delivered-p  (and completion-id (task-completion--delivered-p loaded completion-id))
-                               :automatic-work-p        (or (application-input-controller-pending-work-p controller)
+                               :automatic-work-p        (or (with-lock-held ((application-input-controller-lock controller))
+                                                              (application-input-controller--queued-work-ready-locked-p
+                                                               controller))
                                                             (application-job-completions--take-work controller)))))
                  (when reuse-p
                     (let ((before        (length (compaction-owner-input-snapshots provider)))

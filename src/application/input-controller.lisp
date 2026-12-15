@@ -787,12 +787,6 @@ Return :IDLE and NIL if there is no observed turn, including during job completi
               :cause    cause))))
   nil)
 
-(-> application-input-controller-turn-state (application-input-controller) list)
-(defun application-input-controller-turn-state (controller)
-  "Return :TURN fields for active work and turn cancellation."
-  (list :active-p     (not (null (application-input-controller-active-p controller)))
-        :cancelling-p (not (null (application-input-controller-turn-cancellation-p controller)))))
-
 (-> application-input-controller-turn-active-p
     (application-input-controller)
     boolean)
@@ -829,11 +823,6 @@ The lock of CONTROLLER must be held."
     (when observation
       (setf (application-input-controller--turn-observation controller) (cons ':cancelling token)))
     delivery))
-
-(-> application-input-controller-turn-cancellation-delivery-pending-p (application-input-controller) boolean)
-(defun application-input-controller-turn-cancellation-delivery-pending-p (controller)
-  "Return true if there is a pending cancellation delivery for CONTROLLER."
-  (not (null (application-input-controller--turn-cancellation-delivery controller))))
 
 (-> application-input-controller--consume-turn-cancellation-delivery-p
     (application-input-controller &optional (option cons)) boolean)
@@ -1276,12 +1265,6 @@ work receive steering as soon as possible instead of as follow-ups."
            (application-input-controller-application controller) (getf submission :id))))
       t)))
 
-(-> application-input-controller--request-idle-exit (application-input-controller) boolean)
-(defun application-input-controller--request-idle-exit (controller)
-  "Commit an idle CONTROLLER to exit under the controller lock."
-  (with-lock-held ((application-input-controller-lock controller))
-    (application-input-controller--request-idle-exit-locked controller)))
-
 (-> application-input-controller--request-idle-exit-locked (application-input-controller) boolean)
 (defun application-input-controller--request-idle-exit-locked (controller)
   "Commit an idle CONTROLLER to exit with the controller lock already held."
@@ -1302,16 +1285,6 @@ work receive steering as soon as possible instead of as follow-ups."
   "Stop CONTROLLER for REASON, discarding work and cancelling an active turn."
   (application-input-controller--prepare-shutdown controller reason :interrupt-p t)
   nil)
-
-(-> application-input-controller--turn-cancellation-active-p
-    (application-input-controller)
-    boolean)
-(defun application-input-controller--turn-cancellation-active-p (controller)
-  "Return true while CONTROLLER is still finishing active-turn cancellation."
-  (not
-   (null
-    (with-lock-held ((application-input-controller-lock controller))
-      (application-input-controller-turn-cancellation-p controller)))))
 
 (-> application-input-controller--request-active-turn-cancellation
     (application-input-controller
@@ -2258,16 +2231,6 @@ user messages."
               (setf (gethash key cache) (cons decision reason))
               (values decision reason)))))))
 
-(-> application--auto-command-permission
-    (application string pathname)
-    keyword)
-(defun application--auto-command-permission (application command directory)
-  "Classify COMMAND without ever deferring automatic authorization to a picker."
-  (multiple-value-bind (decision reason)
-      (application--model-command-permission application command directory)
-    (application--apply-classified-command-permission
-     application :decision decision :reason reason)))
-
 (-> application--apply-command-authorization-choice
     (application string pathname
      &key (:choice (option keyword)) (:kind keyword) (:request (option string)))
@@ -2594,14 +2557,6 @@ External tools cannot receive a local command sandbox grant. ASK owns the UI."
         (when (plusp (application-input-controller-steering-promotion-prefix-count controller))
           (decf (application-input-controller-steering-promotion-prefix-count controller))))
       work)))
-
-(-> application-input-controller-pending-work-p
-    (application-input-controller)
-    boolean)
-(defun application-input-controller-pending-work-p (controller)
-  "Return whether ordinary FIFO work is ready for nonblocking dispatch."
-  (with-lock-held ((application-input-controller-lock controller))
-    (application-input-controller--queued-work-ready-locked-p controller)))
 
 (-> application-input-controller-goal-input-pending-p
     (application-input-controller) boolean)

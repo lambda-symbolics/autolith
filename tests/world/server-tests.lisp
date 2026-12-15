@@ -1001,7 +1001,7 @@ the version the client says it is, when it says one."
                          30)
                         (format nil "~S completes in its destination; operations: ~S; turn: ~S"
                                 source (operations)
-                                (application-input-controller-turn-state
+                                (application-input-controller-turn-active-p
                                  (application-input-controller application))))
                        record)))
             (let* ((source "(format t \"hello from autolith tell\")")
