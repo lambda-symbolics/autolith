@@ -2439,11 +2439,11 @@ For each interaction, call SELECT with the offered choices and answer by label."
                           when (and (eq (first record) ':message)
                                     (eq (getf (rest record) :role) ':user))
                             collect (getf (rest record) :content)))
-                 (history (getf (application-client-history-snapshot application) :history))
-                 (answers (loop for record in (getf history :records)
-                                for data = (getf record :data)
-                                when (eq (getf data :role) ':assistant)
-                                  collect (getf data :text))))
+                  (history (getf (application-client-history-snapshot application) :history))
+                  (answers (loop for record in (getf history :records)
+                                 for data = (getf record :data)
+                                 when (eq (getf data :role) ':assistant)
+                                   collect (getf data :text))))
             (test-assert (equal user-messages
                                 '("first message"
                                   "steer this turn"
