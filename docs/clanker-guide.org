@@ -126,7 +126,9 @@ OpenSSL 4 there instead.
 For source development on supported Nix hosts, run =nix develop=. The shell
 provides SBCL, the native libraries and every locked Lisp dependency with its
 compiled files from the pinned flake. Autolith itself loads from the checkout,
-so running and testing it need no bootstrap. To change a dependency, install
+so running and testing it need no bootstrap. The shell sets
+=AUTOLITH_DIRECTORY_NAME= to =autolith-dev=, so development state lives under the
+=autolith-dev= per-user roots instead of personal configuration. To change a dependency, install
 Quicklisp as described above, edit =qlfile=, run =./script/bootstrap= and
 =sbcl --script script/lock-nix-sources.lisp=, and enter the shell again.
 

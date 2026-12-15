@@ -74,13 +74,18 @@
             meta.description = "Run Autolith";
           };
 
-          # The shell loads Autolith from the checkout and every Lisp
-          # dependency from the store, as qlfile.lock pins them through
-          # nix/sources.nix. The native libraries also come from the store, so
-          # the shell needs no Rust or C toolchain.
-          devShells.default = pkgs.mkShell {
-            packages = [ autolith.developmentRuntime pkgs.git pkgs.just ]
-              ++ pkgs.lib.optionals pkgs.stdenv.isLinux [ pkgs.bubblewrap ];
+            # The shell loads Autolith from the checkout and every Lisp
+            # dependency from the store, as qlfile.lock pins them through
+            # nix/sources.nix. Native libraries come from the store. Cargo and
+            # rustc support source bootstrap when a native helper must be rebuilt.
+            devShells.default = pkgs.mkShell {
+              packages = [
+                autolith.developmentRuntime
+                pkgs.cargo
+                pkgs.git
+                pkgs.just
+                pkgs.rustc
+              ] ++ pkgs.lib.optionals pkgs.stdenv.isLinux [ pkgs.bubblewrap ];
             AUTOLITH_SBCL = "${autolith.developmentRuntime}/bin/sbcl";
             AUTOLITH_SBCL_SOURCE_ROOT = "${autolith.sbclSource}";
             AUTOLITH_DEPENDENCY_SOURCE = "asdf";
@@ -94,6 +99,10 @@
               export CL_EXEC_SANDBOX_BWRAP="''${CL_EXEC_SANDBOX_BWRAP:-${pkgs.bubblewrap}/bin/bwrap}"
               export CL_EXEC_SANDBOX_HELPER="${autolith.sandboxHelper}/libexec/cl-exec-sandbox-helper"
             '' + ''
+                # Do not let a parent Autolith redirect this checkout to its packaged source.
+                unset AUTOLITH_SOURCE_ROOT AUTOLITH_NIX_SOURCE_ROOT
+                # Keep development Autolith per-user roots separate from installed profiles.
+                export AUTOLITH_DIRECTORY_NAME=autolith-dev
               # The SBCL wrapper maps each store dependency to its own FASLs.
               # Everything else, the checkout included, compiles to a cache of
               # its own, because Nix and host SBCL can share a version but use

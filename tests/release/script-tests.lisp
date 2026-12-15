@@ -943,9 +943,16 @@ esac
              (make-string 64 :initial-element #\0)))
     (test-write-text
      fake-sbcl
-     "#!/bin/sh
+"#!/bin/sh
 set -eu
 printf 'SBCL %s\\n' \"$*\" >> \"$AUTOLITH_TEST_LOG\"
+if [ -n \"${AUTOLITH_TEST_CAPTURE_XDG-}\" ]; then
+  printf 'XDG_CONFIG_HOME=%s\\n' \"${XDG_CONFIG_HOME-}\" >> \"$AUTOLITH_TEST_LOG\"
+  printf 'XDG_DATA_HOME=%s\\n' \"${XDG_DATA_HOME-}\" >> \"$AUTOLITH_TEST_LOG\"
+  printf 'XDG_STATE_HOME=%s\\n' \"${XDG_STATE_HOME-}\" >> \"$AUTOLITH_TEST_LOG\"
+  printf 'XDG_CACHE_HOME=%s\\n' \"${XDG_CACHE_HOME-}\" >> \"$AUTOLITH_TEST_LOG\"
+  printf 'AUTOLITH_DIRECTORY_NAME=%s\\n' \"${AUTOLITH_DIRECTORY_NAME-}\" >> \"$AUTOLITH_TEST_LOG\"
+fi
 mode=UNKNOWN
 probe=false
 for argument in \"$@\"; do
@@ -1099,6 +1106,40 @@ printf '(:SBCL-GENERATIONS-IMAGE-MANIFEST :VERSION 2\\n)\\n' > \"$active/manifes
                (uiop:directory-exists-p
                 (merge-pathnames "relative/state/autolith/" fixture-root))))
          "the source launcher falls back from relative XDG base directories"))
+        (let* ((personal-config (merge-pathnames "personal-config/" fixture-root))
+               (personal-data   (merge-pathnames "personal-data/" fixture-root))
+               (personal-state  (merge-pathnames "personal-state/" fixture-root))
+               (personal-cache  (merge-pathnames "personal-cache/" fixture-root))
+               (output
+                 (progn
+                   (test-write-text log "")
+                   (release-script-tests--run
+                    (list (namestring launcher) "--from-source")
+                    :environment
+                    (list (format nil "HOME=~A" (namestring home))
+                          (format nil "XDG_CONFIG_HOME=~A" (namestring personal-config))
+                          (format nil "XDG_DATA_HOME=~A" (namestring personal-data))
+                          (format nil "XDG_STATE_HOME=~A" (namestring personal-state))
+                          (format nil "XDG_CACHE_HOME=~A" (namestring personal-cache))
+                          "AUTOLITH_DIRECTORY_NAME=autolith-dev"
+                          "AUTOLITH_TEST_CAPTURE_XDG=1"
+                          (format nil "AUTOLITH_SBCL=~A" (namestring fake-sbcl))
+                          (format nil "AUTOLITH_TEST_LOG=~A" (namestring log))))))
+               (events (uiop:read-file-string log)))
+          (declare (ignore output))
+          (dolist (entry (list (list "XDG_CONFIG_HOME" personal-config)
+                               (list "XDG_DATA_HOME" personal-data)
+                               (list "XDG_STATE_HOME" personal-state)
+                               (list "XDG_CACHE_HOME" personal-cache)))
+            (let ((expected (format nil "~A=~A"
+                                    (first entry)
+                                    (namestring (second entry)))))
+              (test-assert
+               (search expected events)
+               (format nil "source launcher preserves ~A: ~A" expected events))))
+          (test-assert
+           (search "AUTOLITH_DIRECTORY_NAME=autolith-dev" events)
+           (format nil "source launcher preserves its directory name: ~A" events)))
       (multiple-value-bind (output error-output status)
           (release-script-tests--run
            (list (namestring launcher) "--from-source" "fixture-update")
