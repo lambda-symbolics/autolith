@@ -35,25 +35,20 @@
   "Return one consistent catalogue of the operations in APPLICATION.
 
 :ITEMS describes the operations available for headless invocation.
-:COMPLETIONS lists the composer completions for those operations and for the help subjects.
+:COMPLETIONS lists the composer completions for all operations, command options and help subjects.
 :COMMAND-NAMES lists the names and aliases of all commands.
 :REVISION identifies the registry generation of the catalogue."
   (with-extension-registry-transaction
     (let* ((controller (application-input-controller application))
            (busy-p     (and controller (application-input-controller-busy-p controller))))
-      (flet ((admitted (&key include-aliases-p)
-               "Return the admitted operations. Each command is followed by its aliases if INCLUDE-ALIASES-P."
-               (remove-if-not #'application-client-operation-admitted-p
-                              (application-operation-list application :include-aliases-p include-aliases-p))))
-        (list :items         (loop for operation in (admitted)
+      (list :items         (loop for operation in (application-operation-list application)
+                                 when (application-client-operation-admitted-p operation)
                                    collect (application-client-catalog--operation-row operation busy-p))
-              :completions   (append (application-client--operation-completions
-                                      (admitted :include-aliases-p t))
-                                     (application-help-completion-entries application))
-              :command-names (loop for command in (application-command-list)
-                                   append (cons (application-command-name command)
-                                                (application-command-aliases command)))
-              :revision      (application-client--completion-revision application))))))
+            :completions   (application-operation-completion-entries application)
+            :command-names (loop for command in (application-command-list)
+                                 append (cons (application-command-name command)
+                                              (application-command-aliases command)))
+            :revision      (application-client--completion-revision application)))))
 
 (-> application-client--tool-arguments (list) json-object)
 (defun application-client--tool-arguments (arguments)
@@ -133,15 +128,6 @@
     (unless (application-client-operation-admitted-p backend decoded)
       (error 'application-client-operation-unavailable))
     (funcall admit-function backend decoded :queue-p (application-client-operation-queueable-p backend decoded))))
-
-(-> application-client--operation-completions (list) list)
-(defun application-client--operation-completions (operations)
-  "Return the composer completions for OPERATIONS and for the finite options of their commands."
-  (let* ((entries (mapcar #'application-operation-completion-entry operations))
-         (names   (mapcar (lambda (entry) (getf entry :name)) entries)))
-    (append entries
-            (remove-if-not (lambda (entry) (member (getf entry :primary) names :test #'equal))
-                           (application-operation--command-option-completion-entries)))))
 
 (-> application-client-complete (application &key (:kind keyword) (:query string) (:limit (option integer))) list)
 (defun application-client-complete (application &key kind query limit)

@@ -525,8 +525,9 @@ Test that active submission identities are private to their writable scope."
                        "a registered tool is admissible while idle")
           (test-assert (not (find "auth" items :key #'name :test #'equal))
                        "a terminal-owned command is not offered for native invocation")
-          (test-assert (find "(help :commands)" (getf catalogue :completions) :key #'name :test #'equal)
-                       "the completions contain the help subjects"))
+          (test-assert (and (find "(help :commands)" (getf catalogue :completions) :key #'name :test #'equal)
+                            (find "(auth" (getf catalogue :completions) :key #'name :test #'equal))
+                       "the completions contain the help subjects and the terminal-owned commands"))
         (test-call-with-function-replacements
          (list (list 'application-input-controller-busy-p (constantly t)))
          (lambda ()
