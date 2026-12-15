@@ -238,10 +238,6 @@
                          :initform      (make-identifier)
                          :reader        world-server-identity
                          :documentation "The identity of this world process lineage.")
-                        (transition-id
-                         :initform      nil
-                         :accessor      world-server-transition-id
-                         :documentation "The planned transition that produced the current listener.")
                         (stop-connection
                          :initform      nil
                          :accessor      world-server-stop-connection
@@ -509,13 +505,11 @@ A server runs while a process holds the lease of the world."
 
 (-> world-server-mux-identity (world-server) list)
 (defun world-server-mux-identity (server)
-  "Return the world identity and the planned transition for the mux greeting."
-  (let ((transition (world-server-transition-id server))
-        (identity   (world-server-identity server)))
-    (list :pid           (current-process-id)
-          :server-id     identity
-          :generation    (or transition identity)
-          :transition-id transition)))
+  "Return the process and the identity of SERVER for the mux greeting."
+  (let ((identity (world-server-identity server)))
+    (list :pid        (current-process-id)
+          :server-id  identity
+          :generation identity)))
 
 (-> world-server-locator (world-server) list)
 (defun world-server-locator (server)
@@ -1388,12 +1382,8 @@ Wait for lease release outside admission locks. Return channel/state pairs for t
 (defun world-server--check-host-opening (host)
   "Refuse unavailable retained owners instead of constructing competitors."
   (let ((health (world-host-health host)))
-    (when (member health '(:closing :failed :retired :recovering))
-      (error 'world-error :operation (case health
-                                       (:recovering
-                                        ':recovering)
-                                       (otherwise
-                                        ':closing))
+    (when (member health '(:closing :failed :retired))
+      (error 'world-error :operation  ':closing
                          :identifier (world-host-channel host)
                          :message    (format nil "Channel ~A is ~A; retry after its owner finishes the transition."
                                              (conversation-identifier-display (world-host-channel host))

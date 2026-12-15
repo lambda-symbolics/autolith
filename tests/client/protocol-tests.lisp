@@ -451,82 +451,6 @@ Test that one blocked subscription does not delay delivery to another."
                  "Unsubscribe can use the pending-request and writer reserves at the client."))
   nil)
 
-(-> client-protocol-tests--pause-reply (world-mux-item function) t)
-(defun client-protocol-tests--pause-reply (reply function)
-  "Call FUNCTION and block the writer after the first byte of REPLY until FUNCTION returns."
-  (let ((flush   (symbol-function 'world-mux--flush-item))
-        (release (sb-thread:make-semaphore)))
-    (flet ((flush-item (stream item)
-             "Pause the writer after the first byte of REPLY reaches the socket."
-             (if (eq item reply)
-                 (let ((bytes (world-mux-item-payload item)))
-                   (write-byte (aref bytes 0) stream)
-                   (finish-output stream)
-                   (sb-thread:wait-on-semaphore release)
-                   (write-sequence bytes stream :start 1)
-                   (finish-output stream)
-                   nil)
-                 (funcall flush stream item))))
-      (unwind-protect
-           (test-call-with-function-replacements (list (list 'world-mux--flush-item #'flush-item)) function)
-        (sb-thread:signal-semaphore release)))))
-
-(-> client-protocol-tests--checkpoint-output (boolean) null)
-(defun client-protocol-tests--checkpoint-output (cutoff-p)
-  "Quiesce a writer with one frame in flight and another queued."
-  (let* ((listener   (world-server--open-listener 0))
-         (port       (nth-value 1 (sb-bsd-sockets:socket-name listener)))
-         (peer       (make-instance 'sb-bsd-sockets:inet-socket :type ':stream :protocol ':tcp))
-         (server     (world-mux-server-create nil :identity nil))
-         (connection (make-world-mux-connection :server server :physical-ready-p t))
-         (socket     nil))
-    (unwind-protect
-         (progn
-           (sb-bsd-sockets:socket-connect peer #(127 0 0 1) port)
-           (setf socket (sb-bsd-sockets:socket-accept listener))
-           (with-open-stream (stream (world-mux--socket-stream peer))
-             (let* ((first    (world-mux--output-item '(:reply :id 1 :result 1)))
-                    (second   (world-mux--output-item '(:reply :id 2 :result 2)))
-                    (expected (world-mux-item-payload first))
-                    (received (make-array (length expected) :element-type '(unsigned-byte 8))))
-               (client-protocol-tests--pause-reply
-                first
-                (lambda ()
-                  (with-lock-held ((world-mux-connection-lock connection))
-                    (world-mux--start-io connection socket)
-                    (world-mux--enqueue-output connection (list first second)))
-                  (setf (gethash connection (world-mux-server-connections server)) t
-                        (aref received 0) (read-byte stream))
-                  (world-mux-quiesce server :reconnect-id "transition")
-                  (when cutoff-p
-                    (world-mux--finish-checkpoint-output connection))))
-               (let ((end (read-sequence received stream :start 1)))
-                 (test-assert (null (mismatch received expected :end1 end :end2 end))
-                              "Do not splice terminal output into an in-flight reply.")
-                 (if cutoff-p
-                     (test-assert (= end 1) "Cut off the blocked writer after the first byte of the reply.")
-                     (progn
-                       (test-assert (= end (length expected)) "Flush the in-flight reply before GOAWAY.")
-                       (test-assert (equal (world-frame-read stream) '(:reply :id 2 :result 2))
-                                    "Flush the queued reply before GOAWAY.")
-                       (test-assert (equal (world-frame-read stream) '(:goaway :reason :checkpoint :reconnect-id "transition"))
-                                    "Send one checkpoint notice after ordinary output."))))
-               (test-assert (null (world-frame-read stream)) "End the stream after checkpoint output."))))
-      (cond ((world-mux-connection-stream connection)
-             (world-mux--stop connection ':server-stopping)
-             (world-mux--finish-io connection))
-            (socket
-             (sb-bsd-sockets:socket-close socket)))
-      (sb-bsd-sockets:socket-close peer)
-      (sb-bsd-sockets:socket-close listener)))
-  nil)
-
-(-> test-client-protocol-checkpoint-output () null)
-(defun test-client-protocol-checkpoint-output ()
-  "Test that checkpoint output drains in order or ends at the cutoff during a blocked write."
-  (client-protocol-tests--checkpoint-output nil)
-  (client-protocol-tests--checkpoint-output t))
-
 (-> test-client-protocol-skew () null)
 (defun test-client-protocol-skew ()
   "Test that malformed packets fail and unsupported methods receive correlated replies."
@@ -535,8 +459,7 @@ Test that one blocked subscription does not delay delivery to another."
                     "(:reply :id 1 :result nil :result t)"
                     "(:reply :id 1 :result nil :wire-skew-field-71 t :WIRE-SKEW-FIELD-71 nil)"
                     "(:event :subscription-id \"route\" :epoch \"epoch\" :cursor 1 :topic \"state\" :data nil)"
-                    "(:wire-packet-probe :wire-skew-field-71 t :WIRE-SKEW-FIELD-71 nil)"
-                    "(:goaway :reason :checkpoint)"))
+                    "(:wire-packet-probe :wire-skew-field-71 t :WIRE-SKEW-FIELD-71 nil)"))
     (let ((connection (make-world-mux-connection
                        :physical-ready-p t
                        :stream           (flexi-streams:make-in-memory-input-stream

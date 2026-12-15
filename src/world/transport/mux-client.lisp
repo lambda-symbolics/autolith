@@ -19,7 +19,6 @@
          :identifier          (world-mux-ticket-identifier ticket)
          :method              (world-mux-ticket-method ticket)
          :operation-id        (world-mux-ticket-operation-id ticket)
-         :reconnect-id        (world-mux-connection-reconnect-id connection)
          :possibly-executed-p possibly-executed-p))
 
 (-> world-mux--submit-locked (world-mux-connection keyword &key (:fields list) (:route (option world-mux-route)))
@@ -59,38 +58,15 @@ The connection mutex must be held."
        (second outcome))
       (:error
        (let ((failure (second outcome)))
-         (world-mux-reject (getf failure :code) (getf failure :message) (getf failure :details))))
-      (:goaway
-       (error 'world-mux-interrupted :message      "The world connection closed before replying."
-                                     :identifier   (world-mux-ticket-identifier ticket)
-                                     :method       (world-mux-ticket-method ticket)
-                                     :operation-id (world-mux-ticket-operation-id ticket)
-                                     :reconnect-id (second outcome))))))
-
-(-> world-mux--client-ready (world-mux-connection keyword) null)
-(defun world-mux--client-ready (connection method)
-  "Wait for planned recovery except on a route worker or for a history read after hello."
-  (loop while (and (world-mux-connection-recovering-p connection)
-                   (not (world-mux-connection-closing-p connection))
-                   (not (world-mux-connection-closed-p connection))
-                   (not (and (world-mux--method-policy method ':during-recovery-p)
-                             (world-mux-connection-physical-ready-p connection)))
-                   (not (loop for route being the hash-values of (world-mux-connection-routes connection)
-                              thereis (eq (world-mux-route-worker route) (current-thread)))))
-        do (world-mux--wait connection))
-  nil)
+         (world-mux-reject (getf failure :code) (getf failure :message) (getf failure :details)))))))
 
 (-> world-mux-begin-call (world-mux-connection keyword &key (:channel-id (option string)) (:fields list)
-                                                           (:route (option world-mux-route)) (:wait-for-recovery-p boolean)
+                                                           (:route (option world-mux-route))
                                                            (:connection-id (option string)))
     world-mux-ticket)
-(defun world-mux-begin-call (connection method &key channel-id fields route (wait-for-recovery-p t) connection-id)
+(defun world-mux-begin-call (connection method &key channel-id fields route connection-id)
   "Queue a call and return its ticket. Allocate missing mutation IDs in request order."
   (with-lock-held ((world-mux-connection-lock connection))
-    (if wait-for-recovery-p
-        (world-mux--client-ready connection method)
-        (when (world-mux-connection-recovering-p connection)
-          (world-mux-reject ':unavailable "The world connection is recovering.")))
     (when (and connection-id (not (equal connection-id (getf (world-mux-connection-hello connection) :connection-id))))
       (world-mux-reject ':unavailable "The physical world connection changed."))
     (let ((arguments (append (when channel-id (list :channel-id channel-id)) fields)))
@@ -132,16 +108,15 @@ The connection mutex must be held."
         result)))
 
 (-> world-mux-call (world-mux-connection keyword &key (:channel-id (option string)) (:fields list)
-                                                     (:route (option world-mux-route)) (:wait-for-recovery-p boolean)
+                                                     (:route (option world-mux-route))
                                                      (:connection-id (option string))) t)
-(defun world-mux-call (connection method &key channel-id fields route (wait-for-recovery-p t) connection-id)
+(defun world-mux-call (connection method &key channel-id fields route connection-id)
   "Queue an acknowledged call and wait for its result."
   (world-mux-await-call connection
-                        (world-mux-begin-call connection method :channel-id         channel-id
-                                                               :fields              fields
-                                                               :route               route
-                                                               :connection-id       connection-id
-                                                               :wait-for-recovery-p wait-for-recovery-p)))
+                        (world-mux-begin-call connection method :channel-id    channel-id
+                                                               :fields        fields
+                                                               :route         route
+                                                               :connection-id connection-id)))
 
 (-> world-mux--queue-delivery (world-mux-route list integer) boolean)
 (defun world-mux--queue-delivery (route item size)
@@ -278,15 +253,6 @@ The connection mutex must be held."
                (world-mux--client-reply connection packet size))
               ((world-mux--event-p packet)
                (world-mux--client-event connection packet size))
-              ((and (eq (first packet) ':goaway)
-                    (world-mux-connection-physical-ready-p connection)
-                    (world-mux--response-record-p (rest packet) '(:reason :reconnect-id))
-                    (eq (getf (rest packet) :reason) ':checkpoint)
-                    (stringp (getf (rest packet) :reconnect-id)))
-               (setf (world-mux-connection-reconnect-id connection) (getf (rest packet) :reconnect-id)
-                     (world-mux-connection-recovering-p connection) t)
-               (world-mux--stop-locked connection ':checkpoint)
-               (return))
               ((and (world-mux-connection-physical-ready-p connection)
                     (world-mux--extension-p packet))
                nil)
@@ -348,9 +314,7 @@ The connection mutex must be held."
     (unwind-protect
          (loop for item = (with-lock-held ((world-mux-connection-lock connection))
                             (loop until (or (world-mux-route-close-reason route)
-                                            (and (world-mux-queue-head (world-mux-route-queue route))
-                                                 (not (and (world-mux-connection-recovering-p connection)
-                                                           (world-mux-connection-reason connection)))))
+                                            (world-mux-queue-head (world-mux-route-queue route)))
                                   do (world-mux--wait connection))
                             (unless (world-mux-route-close-reason route)
                               (setf (world-mux-route-delivering-p route) t)
@@ -413,7 +377,6 @@ Call READY-FUNCTION with the cut and physical connection ID before later live ev
   (let ((route nil) (ready-p nil))
     (unwind-protect
          (let* ((ticket (with-lock-held ((world-mux-connection-lock connection))
-                          (world-mux--client-ready connection ':subscribe)
                           (when (>= (hash-table-count (world-mux-connection-routes connection)) *world-mux-route-limit*)
                             (world-mux-reject ':busy "The connection cannot admit another subscription."))
                           (let ((identifier (format nil "~D" (incf (world-mux-connection-route-counter connection)))))
@@ -454,9 +417,8 @@ Call READY-FUNCTION with the cut and physical connection ID before later live ev
 
 (-> world-mux--client-handshake (world-mux-connection) null)
 (defun world-mux--client-handshake (connection)
-  "Negotiate a new physical channel and validate any planned transition."
-  (let* ((old       (world-mux-connection-hello connection))
-         (scope     (world-mux-connection-scope connection))
+  "Negotiate hello on the physical channel and record the result in CONNECTION."
+  (let* ((scope     (world-mux-connection-scope connection))
          (ticket    (with-lock-held ((world-mux-connection-lock connection))
                       (world-mux--submit-locked
                        connection ':hello :fields (append (list :versions      '(1)
@@ -465,8 +427,7 @@ Call READY-FUNCTION with the cut and physical connection ID before later live ev
                                                           (when scope
                                                             (list :operation-scope scope))))))
          (hello     (world-mux--ticket-result connection ticket))
-         (server-id (or (getf old :server-id) (getf (world-mux-connection-endpoint connection) :server-id)))
-         (reconnect (world-mux-connection-reconnect-id connection)))
+         (server-id (getf (world-mux-connection-endpoint connection) :server-id)))
     (unless (and (world-mux--response-record-p hello nil)
                  (eql (getf hello :version) 1)
                  (stringp (getf hello :server-id))
@@ -475,8 +436,6 @@ Call READY-FUNCTION with the cut and physical connection ID before later live ev
       (world-mux-reject ':protocol-error "Invalid world hello result."))
     (when (and server-id (not (equal (getf hello :server-id) server-id)))
       (world-mux-reject ':protocol-error "The world endpoint did not match the requested identity."))
-    (when (and reconnect (not (equal (getf hello :transition-id) reconnect)))
-      (world-mux-reject ':transition-mismatch "The world hello did not match the requested checkpoint transition."))
     (with-lock-held ((world-mux-connection-lock connection))
       (when (world-mux-connection-reason connection)
         (world-mux--interrupt connection ticket))
@@ -497,33 +456,9 @@ Call READY-FUNCTION with the cut and physical connection ID before later live ev
       (world-mux--wake connection)))
   nil)
 
-(-> world-mux--client-restore (world-mux-connection) null)
-(defun world-mux--client-restore (connection)
-  "Subscribe existing routes once in identifier order, using only their applied cursors."
-  (let ((routes (with-lock-held ((world-mux-connection-lock connection))
-                  (sort (loop for route being the hash-values of (world-mux-connection-routes connection)
-                              unless (world-mux-route-close-reason route) collect route)
-                        #'< :key (lambda (route) (parse-integer (world-mux-route-identifier route)))))))
-    (dolist (route routes)
-      (handler-case
-          (let ((ticket (with-lock-held ((world-mux-connection-lock connection))
-                          (unless (world-mux-route-close-reason route)
-                            (world-mux--attach-locked route :epoch  (world-mux-route-epoch route)
-                                                            :cursor (world-mux-route-cursor route))))))
-            (when ticket (world-mux--await-ready route ticket)))
-        (world-mux-request-error ()
-          (with-lock-held ((world-mux-connection-lock connection))
-            (world-mux--forget-client-route route ':resync-required)))))
-    (with-lock-held ((world-mux-connection-lock connection))
-      (unless (world-mux-connection-reason connection)
-        (setf (world-mux-connection-recovering-p connection) nil
-              (world-mux-connection-reconnect-id connection) nil)
-        (world-mux--wake connection))))
-  nil)
-
-(-> world-mux--client-physical (world-mux-connection sb-bsd-sockets:socket boolean) null)
-(defun world-mux--client-physical (connection socket recover-p)
-  "Run one physical incarnation, with a reader independent of hello and route preparation."
+(-> world-mux--client-physical (world-mux-connection sb-bsd-sockets:socket) null)
+(defun world-mux--client-physical (connection socket)
+  "Run the physical channel over SOCKET, with a reader independent of hello and route preparation."
   (let ((reader nil))
     (unwind-protect
          (progn
@@ -534,11 +469,6 @@ Call READY-FUNCTION with the cut and physical connection ID before later live ev
              (setf reader (make-thread (lambda () (world-mux--client-reader connection))
                                        :name "Autolith world reader")))
            (world-mux--client-handshake connection)
-           (when recover-p
-             (handler-case (world-mux--client-restore connection)
-               (world-mux-interrupted (condition)
-                 (unless (eq (world-mux-connection-reason connection) ':checkpoint)
-                   (error condition)))))
            (sb-thread:join-thread reader :default nil))
       (world-mux--stop connection ':disconnected)
       (when reader (sb-thread:join-thread reader :default nil))
@@ -547,40 +477,8 @@ Call READY-FUNCTION with the cut and physical connection ID before later live ev
           (handler-case (sb-bsd-sockets:socket-close socket)
             (error () nil)))
       (with-lock-held ((world-mux-connection-lock connection))
-        (maphash (lambda (identifier ticket)
-                   (declare (ignore identifier))
-                   (setf (world-mux-ticket-outcome ticket) (list :goaway (world-mux-connection-reconnect-id connection))))
-                 (world-mux-connection-pending connection))
         (clrhash (world-mux-connection-pending connection))
-        (when (world-mux-connection-recovering-p connection)
-          (loop while (loop for route being the hash-values of (world-mux-connection-routes connection)
-                            thereis (world-mux-route-delivering-p route))
-                do (world-mux--wait connection))
-          (maphash (lambda (identifier route)
-                     (declare (ignore identifier))
-                     (setf (world-mux-route-queue route) (make-world-mux-queue)))
-                   (world-mux-connection-routes connection)))
         (world-mux--wake connection))))
-  nil)
-
-(-> world-mux--client-replace (world-mux-connection) null)
-(defun world-mux--client-replace (connection)
-  "Wait for the replacement at the stable address, or explicit closure."
-  (let* ((endpoint (world-mux-connection-endpoint connection))
-         (host     (or (getf endpoint :host) "127.0.0.1"))
-         (port     (getf endpoint :port)))
-    (loop until (world-mux-connection-closing-p connection)
-          do (handler-case
-                 (progn
-                   (world-mux--client-physical connection (world-mux--connect-socket host port) t)
-                   (return))
-               (world-terminal-error (condition)
-                 (unless (typep (image-daemon:daemon-error-cause condition) 'sb-bsd-sockets:connection-refused-error)
-                   (error condition)))
-               (world-mux-request-error (condition)
-                 (unless (member (world-mux-request-error-code condition) '(:busy :transition-mismatch))
-                   (error condition))))
-             (sleep 0.05)))
   nil)
 
 (-> world-mux--claim-resumption (world-mux-connection world-mux-resumption) null)
@@ -615,22 +513,16 @@ Call READY-FUNCTION with the cut and physical connection ID before later live ev
 
 (-> world-mux--client-owner (world-mux-connection sb-bsd-sockets:socket) null)
 (defun world-mux--client-owner (connection socket)
-  "Own physical incarnations and replace the socket only on a planned transition."
+  "Run the physical channel of CONNECTION over SOCKET, then release the operation scope and close all routes."
   (unwind-protect
-       (handler-case
-           (progn
-             (world-mux--client-physical connection socket nil)
-             (loop while (and (world-mux-connection-recovering-p connection)
-                              (not (world-mux-connection-closing-p connection)))
-                   do (world-mux--client-replace connection)))
+       (handler-case (world-mux--client-physical connection socket)
          (error (condition)
            (with-lock-held ((world-mux-connection-lock connection))
              (setf (world-mux-connection-failure connection) condition))))
     (with-lock-held ((world-mux-connection-lock connection))
       (world-mux--release-resumption connection)
       (setf (world-mux-connection-closed-p connection) t
-            (world-mux-connection-endpoint connection) nil
-            (world-mux-connection-recovering-p connection) nil)
+            (world-mux-connection-endpoint connection) nil)
       (world-mux--wake connection))
     (world-mux--finish-routes connection (or (world-mux-connection-reason connection) ':disconnected)))
   nil)
@@ -675,10 +567,9 @@ on successive connections. Compare the returned scope with the old one before qu
 
 (-> world-mux-begin-close (world-mux-connection &key (:reason keyword)) null)
 (defun world-mux-begin-close (connection &key (reason ':closed))
-  "Disable recovery and shut down physical I/O without joining any thread."
+  "Shut down physical I/O without joining any thread."
   (with-lock-held ((world-mux-connection-lock connection))
-    (setf (world-mux-connection-closing-p connection) t
-          (world-mux-connection-recovering-p connection) nil)
+    (setf (world-mux-connection-closing-p connection) t)
     (world-mux--stop-locked connection reason)))
 
 (-> world-mux-close (world-mux-connection &key (:reason keyword)) null)

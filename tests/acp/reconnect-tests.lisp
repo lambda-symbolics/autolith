@@ -47,8 +47,7 @@
                       (lambda (connection ticket)
                         (when (eq (world-mux-ticket-method ticket) ':submit)
                           (error 'world-mux-interrupted :message      "Injected lost reply."
-                                                        :identifier 7 :method ':submit
-                                                        :reconnect-id "checkpoint-test"))
+                                                        :identifier 7 :method ':submit))
                         (funcall original connection ticket))))
           (lambda ()
             (let* ((failure (handler-case
@@ -64,8 +63,7 @@
                     (equal "interrupted" (agentcomms:json-get data "outcome"))
                     (equal "unknown" (agentcomms:json-get data "executionOutcome"))
                     (eql 7 (agentcomms:json-get data "requestId"))
-                    (equal "submit" (agentcomms:json-get data "command"))
-                    (equal "checkpoint-test" (agentcomms:json-get data "reconnectId")))
+                    (equal "submit" (agentcomms:json-get data "command")))
                "wire error data retains the transmitted request's uncertain execution"))))))))
   nil)
 

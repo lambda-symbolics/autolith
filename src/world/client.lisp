@@ -46,8 +46,7 @@ of each progress event for this operation."
                                       (funcall progress-function (getf data :step) (getf data :description))))))))
     (unwind-protect
          (let ((ticket (with-lock-held (lock)
-                         (let ((ticket (world-mux-begin-call connection ':open :fields              fields
-                                                                               :wait-for-recovery-p nil)))
+                         (let ((ticket (world-mux-begin-call connection ':open :fields fields)))
                            (setf operation (world-mux-ticket-operation-id ticket))
                            ticket))))
            (world-mux-await-call connection ticket))

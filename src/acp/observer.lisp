@@ -560,13 +560,8 @@
                          (or tool-call (format nil "approval:~A" id)) title
                          :name title :kind (if (eq (getf content :kind) ':command) ':execute ':other)
                          :status ':pending :raw-input (agentcomms:json-object "request" (getf content :entry)))))
-    ;; Wait until the route is installed and recovery has finished.
+    ;; Wait until the route is installed.
     (with-lock-held ((channel-subscription-attachment-lock session)) nil)
-    (handler-case
-        (with-lock-held ((world-mux-connection-lock connection))
-          (world-mux--client-ready connection ':answer-interaction))
-      ((or world-mux-request-error world-mux-interrupted) ()
-        (return-from acp-session--approve nil)))
     (acp-session-flush session)
     ;; Hold the subscription lock while checking that the offer is current.
     (unless (with-lock-held ((channel-subscription-lock session))
@@ -587,7 +582,7 @@
                               (world-mux-begin-call
                                connection ':answer-interaction
                                :channel-id (channel-subscription-identifier session) :route route
-                               :connection-id connection-id :wait-for-recovery-p nil
+                               :connection-id connection-id
                                :fields (list :interaction-id id :revision (acp-approval-offer-revision offer)
                                              :action action :value (or choice ':null)))))))
               (when ticket (world-mux-await-call connection ticket)))

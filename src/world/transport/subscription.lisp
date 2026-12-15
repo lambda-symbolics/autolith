@@ -223,7 +223,7 @@ If PROMPT-P is true, track the operation for editor cancellation."
                        (let* ((ticket    (world-mux-begin-call connection method
                                                               :channel-id (channel-subscription-identifier subscription)
                                                               :route      (channel-subscription-route subscription)
-                                                              :fields fields :wait-for-recovery-p nil))
+                                                              :fields fields))
                               (operation (world-mux-ticket-operation-id ticket)))
                          (setf (gethash operation (channel-subscription-settlements subscription)) cell)
                          (when prompt-p (setf (channel-subscription-operation-id subscription) operation))

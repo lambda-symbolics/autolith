@@ -674,10 +674,9 @@ Retire ROUTE if the event cannot be encoded or queued."
             (handler-case (sb-bsd-sockets:socket-close socket)
               (error () nil)))))))
 
-(-> world-mux-quiesce (world-mux-server &key (:reconnect-id (option string))
-                                             (:except (option world-mux-connection))) list)
-(defun world-mux-quiesce (server &key reconnect-id except)
-  "Close admission. Reserve a final GOAWAY after queued output for a checkpoint."
+(-> world-mux-quiesce (world-mux-server &key (:except (option world-mux-connection))) list)
+(defun world-mux-quiesce (server &key except)
+  "Close admission and stop the physical I/O of all connections except EXCEPT. Return those connections."
   (let ((connections (with-lock-held ((world-mux-server-lock server))
                        (setf (world-mux-server-quiescing-p server) t)
                        (loop for connection being the hash-keys of (world-mux-server-connections server)
@@ -685,10 +684,5 @@ Retire ROUTE if the event cannot be encoded or queued."
     (dolist (connection connections)
       (with-lock-held ((world-mux-connection-lock connection))
         (setf (world-mux-connection-draining-p connection) t)
-        (unless (world-mux-connection-reason connection)
-          (if (and reconnect-id (world-mux-connection-physical-ready-p connection))
-              (let ((item (world-mux--output-item (list :goaway :reason ':checkpoint :reconnect-id reconnect-id))))
-                (setf (world-mux-connection-checkpoint-frame connection) (world-mux-item-payload item))
-                (world-mux--wake connection))
-              (world-mux--stop-locked connection ':server-stopping)))))
+        (world-mux--stop-locked connection ':server-stopping)))
     connections))

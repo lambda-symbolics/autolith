@@ -445,8 +445,8 @@
     (unwind-protect
          (test-call-with-function-replacements
           (list (list 'world-mux-call
-                      (lambda (connection method &key channel-id connection-id route fields (wait-for-recovery-p t))
-                        (push (list connection method channel-id connection-id route fields wait-for-recovery-p) requests)
+                      (lambda (connection method &key channel-id connection-id route fields)
+                        (push (list connection method channel-id connection-id route fields) requests)
                         (when rejection
                           (world-mux-reject rejection "The observed turn is no longer available."))
                         '(:status :cancelling))))
@@ -462,7 +462,7 @@
               (test-assert (input-port-apply view ':escape)
                            "Escape consumes an interrupt of the observed turn, including a stale or withdrawn turn.")
               (test-assert (equal requests (list (list connection ':interrupt-turn "channel" "physical" route
-                                                     '(:turn-token "turn/MiXeD") nil)))
+                                                     '(:turn-token "turn/MiXeD"))))
                            "Escape sends only the exact opaque token on the captured route and physical connection.")
               (test-assert (null (terminal-ui-notice (channel-view-ui view)))
                            "The interrupt does not present a local failure notice."))

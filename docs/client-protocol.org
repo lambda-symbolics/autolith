@@ -317,7 +317,6 @@ Include =:cancel-on-disconnect-p t= to request cancellation if the connection
 used to submit the input is lost unexpectedly. You can only use this option
 on non-steering submissions. The server delivers prose through the ordinary
 queue, even during an active turn. This option does not change the source.
-A planned reconnect for a checkpoint does not count as a disconnect.
 
 Before you send the request, register the operation identifier so you can
 match a =:work-finished= event even if it arrives before the reply. The
@@ -585,20 +584,6 @@ identifier for the next subscription.
   read the catalogue again after =:subscription-ready=.
 - For =:stale-incarnation=, reopen the channel with a new operation identifier.
   Subscribe with the new incarnation.
-
-Before a planned checkpoint you may receive a final frame:
-
-#+begin_src lisp
-(:goaway :reason :checkpoint :reconnect-id "r2")
-#+end_src
-
-If you receive =:goaway=, reconnect to the same address. Include the
-previous =:operation-scope= in =:hello=.
-Check that =:server-id= matches the previous server. If you received a
-=:reconnect-id=, compare it with =:transition-id= in the reply. Restore
-subscriptions from the last epoch and cursor you applied. If you recovered
-the previous scope, check interrupted mutations with =:operation-status=.
-Treat EOF without =:goaway= as an ordinary disconnect.
 
 ** Oversized streams and interactions
 

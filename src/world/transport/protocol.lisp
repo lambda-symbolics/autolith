@@ -29,9 +29,6 @@
    (operation-id        :initarg       :operation-id
                         :reader        world-mux-interrupted-operation-id
                         :documentation "The mutation identity to look up, if any.")
-   (reconnect-id        :initarg       :reconnect-id
-                        :reader        world-mux-interrupted-reconnect-id
-                        :documentation "The planned checkpoint identity, if any.")
    (possibly-executed-p :initarg       :possibly-executed-p
                         :initform      t
                         :reader        world-mux-interrupted-possibly-executed-p
@@ -74,10 +71,9 @@
     (:resolve () (:participant-id :designator :channel-id) nil (:lane :query))
     (:quiesce () (:channels) t)
     (:changed (:domains) (:channel-id))
-    (:history (:channel-id) (:before :after :through-record-sequence :limit :sources-p) nil
-     (:lane :query :during-recovery-p t))
+    (:history (:channel-id) (:before :after :through-record-sequence :limit :sources-p) nil (:lane :query))
     (:source-read (:channel-id :source-id :record-cursor) (:before :after :limit) nil
-     (:lane :query :during-recovery-p t :sensitive-p t))
+     (:lane :query :sensitive-p t))
     (:wake-channel (:channel-id) ())
     (:person-unread () ())
     (:stop () () t (:lane :control :server-control-p t :ledger-control-p t)))
@@ -94,7 +90,7 @@ optional policy plist. Policies are independent of mutation and table membership
     (:input-history (:subscription-id) (:start :before :limit))
     (:pending-input (:publication :subscription-id) (:input-id :offset :limit) nil (:lane :query :sensitive-p t))
     (:payload-read (:payload-id :offset :subscription-id) (:release-p) nil
-     (:lane :query :input-required-p nil :sensitive-p t :during-recovery-p t))
+     (:lane :query :input-required-p nil :sensitive-p t))
     (:evaluate (:source) (:subscription-id) t (:sensitive-p t))
     (:evaluated (:evaluation :succeeded-p :text) (:sections :subscription-id) nil (:lane :control :server-control-p t))
     (:start-onboarding (:subscription-id) () nil (:lane :control :server-control-p t))
@@ -143,7 +139,7 @@ optional policy plist. Policies are independent of mutation and table membership
 (defun world-mux--extension-p (packet)
   "Recognize unsupported packets with well-formed record fields."
   (and (world-frame-name-p (first packet))
-       (not (member (first packet) '(:reply :event :goaway)))
+       (not (member (first packet) '(:reply :event)))
        (world-mux--response-record-p (rest packet) nil)))
 
 (-> world-mux--request-id (list) (option (integer 1 #xffffffffffffffff)))

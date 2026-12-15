@@ -44,8 +44,8 @@
              (setf (char text 0) #\x)
              (test-call-with-function-replacements
               (list (list 'world-mux-call
-                          (lambda (candidate method &key channel-id fields route wait-for-recovery-p connection-id)
-                            (declare (ignore candidate method channel-id route wait-for-recovery-p connection-id))
+                          (lambda (candidate method &key channel-id fields route connection-id)
+                            (declare (ignore candidate method channel-id route connection-id))
                             (world-mux-payload-read (gethash (getf fields :subscription-id)
                                                             (world-mux-connection-routes connection)) fields))))
               (lambda ()
@@ -105,8 +105,8 @@
                         "References from another request are rejected before fetching data.")
            (test-call-with-function-replacements
             (list (list 'world-mux-call
-                        (lambda (candidate method &key channel-id fields route wait-for-recovery-p connection-id)
-                          (declare (ignore candidate method channel-id route wait-for-recovery-p connection-id))
+                        (lambda (candidate method &key channel-id fields route connection-id)
+                          (declare (ignore candidate method channel-id route connection-id))
                           (world-mux-payload-read (gethash (getf fields :subscription-id)
                                                           (world-mux-connection-routes connection))
                                                   fields))))

@@ -122,7 +122,6 @@
   (lock (make-lock "Autolith world connection"))
   (changed (make-condition-variable :name "Autolith world connection"))
   (output (make-world-mux-queue))
-  checkpoint-frame
   (work (make-world-mux-queue))
   (control (make-world-mux-queue))
   (queries (make-world-mux-queue))
@@ -130,8 +129,6 @@
   (routes (make-hash-table :test 'equal))
   upload-store
   reason
-  reconnect-id
-  recovering-p
   draining-p
   closing-p
   closed-p
@@ -222,16 +219,14 @@
 (defun world-mux--stop-locked (connection reason)
   "Stop physical I/O once with the mutex held, then wake workers and waiters."
   (unless (world-mux-connection-reason connection)
-    (let ((reason (if (world-mux-connection-checkpoint-frame connection) ':checkpoint reason)))
-      (setf (world-mux-connection-reason connection) reason
-            (world-mux-connection-checkpoint-frame connection) nil
-            (world-mux-connection-physical-ready-p connection) nil)
-      (when (world-mux-connection-server connection)
-        (loop for route being the hash-values of (world-mux-connection-routes connection)
-              unless (world-mux-route-close-reason route)
-                do (when (member reason '(:disconnected :protocol-error :slow-consumer))
-                     (setf (world-mux-route-unexpected-loss-p route) t))
-                   (world-mux--finish-route-locked route reason))))
+    (setf (world-mux-connection-reason connection) reason
+          (world-mux-connection-physical-ready-p connection) nil)
+    (when (world-mux-connection-server connection)
+      (loop for route being the hash-values of (world-mux-connection-routes connection)
+            unless (world-mux-route-close-reason route)
+              do (when (member reason '(:disconnected :protocol-error :slow-consumer))
+                   (setf (world-mux-route-unexpected-loss-p route) t))
+                 (world-mux--finish-route-locked route reason)))
     ; mallet:suppress no-ignore-errors -- the socket may already have failed
     (ignore-errors (sb-bsd-sockets:socket-shutdown (world-mux-connection-socket connection)
                                                   :direction ':io)))
@@ -279,20 +274,6 @@
     (world-mux--stop-locked connection reason)
     sent-p))
 
-(-> world-mux--finish-checkpoint-output (world-mux-connection) null)
-(defun world-mux--finish-checkpoint-output (connection)
-  "Send the reserved GOAWAY at a frame boundary or abort I/O without waiting."
-  (with-lock-held ((world-mux-connection-lock connection))
-    (world-mux--finish-checkpoint-output-locked connection))
-  nil)
-
-(-> world-mux--finish-checkpoint-output-locked (world-mux-connection) null)
-(defun world-mux--finish-checkpoint-output-locked (connection)
-  "Use the reserved terminal frame once, under the connection mutex."
-  (when-let ((frame (world-mux-connection-checkpoint-frame connection)))
-    (world-mux--send-terminal-locked connection frame ':checkpoint))
-  nil)
-
 (-> world-mux--flush-item (stream world-mux-item) null)
 (defun world-mux--flush-item (stream item)
   "Prepare, write and flush the charged FIFO head outside the connection mutex."
@@ -310,12 +291,10 @@
     (handler-case
         (loop for item = (with-lock-held ((world-mux-connection-lock connection))
                            (loop until (or (world-mux-connection-reason connection)
-                                           (world-mux-queue-head queue)
-                                           (world-mux-connection-checkpoint-frame connection))
+                                           (world-mux-queue-head queue))
                                  do (world-mux--wait connection))
                            (unless (world-mux-connection-reason connection)
-                             (or (first (world-mux-queue-head queue))
-                                 (world-mux--finish-checkpoint-output-locked connection))))
+                             (first (world-mux-queue-head queue))))
               while item
               do (world-mux--flush-item stream item)
                  (with-lock-held ((world-mux-connection-lock connection))

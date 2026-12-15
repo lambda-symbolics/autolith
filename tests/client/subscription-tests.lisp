@@ -49,8 +49,8 @@
                                 :connection nil :identifier "channel" :topics '(:state :work-finished))))
     (test-call-with-function-replacements
      (list (list 'world-mux-begin-call
-                 (lambda (connection method &key channel-id route fields wait-for-recovery-p)
-                   (declare (ignore connection channel-id route fields wait-for-recovery-p))
+                 (lambda (connection method &key channel-id route fields)
+                   (declare (ignore connection channel-id route fields))
                    (make-world-mux-ticket :identifier 1 :method method :operation-id "client:1")))
            (list 'world-mux-await-call
                  (lambda (connection ticket)

@@ -321,10 +321,9 @@ The caller must hold the presentation lock of UI."
                                          'client-evaluator
                                          :delivery (lambda (packet)
                                                       (world-mux-call connection ':evaluated
-                                                                      :channel-id          (channel-subscription-identifier view)
-                                                                      :fields              (list* :subscription-id subscription-id (rest packet))
-                                                                      :connection-id       connection-id
-                                                                      :wait-for-recovery-p nil)))))))))
+                                                                      :channel-id    (channel-subscription-identifier view)
+                                                                      :fields        (list* :subscription-id subscription-id (rest packet))
+                                                                      :connection-id connection-id)))))))))
     (when evaluator
       (client-evaluator-start evaluator (cons ':evaluation data))))
   nil)
@@ -886,7 +885,7 @@ REQUESTS replaces the initial requests for mentions and paths."
                  (channel-subscription-route view))))
     (world-mux-call (channel-subscription-connection view) method
                     :channel-id (channel-subscription-identifier view)
-                    :connection-id connection-id :route route :fields fields :wait-for-recovery-p nil)))
+                    :connection-id connection-id :route route :fields fields)))
 
 (-> channel-view--upload (channel-view pathname (option string)) string)
 (defun channel-view--upload (view path connection-id)
@@ -1015,7 +1014,7 @@ REQUESTS replaces the initial requests for mentions and paths."
       (handler-case
           (world-mux-call (channel-subscription-connection view) ':interrupt-turn
                           :channel-id (channel-subscription-identifier view)
-                          :connection-id connection-id :route route :wait-for-recovery-p nil
+                          :connection-id connection-id :route route
                           :fields     (list :turn-token token))
         (world-mux-request-error (condition)
           (unless (member (world-mux-request-error-code condition) '(:conflict :unavailable))

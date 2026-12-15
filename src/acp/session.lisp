@@ -123,8 +123,7 @@
                    "executionOutcome" (if (world-mux-interrupted-possibly-executed-p condition)
                                           "unknown" "not-executed")
                    "requestId" (world-mux-interrupted-identifier condition)
-                   "command" (string-downcase (symbol-name (world-mux-interrupted-method condition)))
-                   "reconnectId" (world-mux-interrupted-reconnect-id condition))))
+                   "command" (string-downcase (symbol-name (world-mux-interrupted-method condition))))))
 
 (-> acp-session-await-invocation (acp-session list) list)
 (defun acp-session-await-invocation (session fields)
@@ -151,10 +150,9 @@ If CLOSING-P, stop further admissions first. Ignore refusal or loss of the route
               (second cancellation)
               (handler-case
                   (let ((ticket (world-mux-begin-call (channel-subscription-connection session) ':cancel
-                                                       :channel-id          (channel-subscription-identifier session)
-                                                       :route               (channel-subscription-route session)
-                                                       :fields              (list :target-operation-id target)
-                                                       :wait-for-recovery-p nil)))
+                                                       :channel-id (channel-subscription-identifier session)
+                                                       :route      (channel-subscription-route session)
+                                                       :fields     (list :target-operation-id target))))
                     (setf (acp-session-cancellation session) (list target ticket))
                     ticket)
                 ((or world-mux-request-error world-mux-interrupted) () nil))))))))

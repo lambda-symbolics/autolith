@@ -761,7 +761,6 @@
   test-client-payload-duplex
   test-client-protocol-reserves
   test-client-protocol-skew
-  test-client-protocol-checkpoint-output
   test-independent-client-loopback)
 
 (define-test-suite client-interaction
