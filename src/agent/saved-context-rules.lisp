@@ -31,19 +31,6 @@
   ()
   (:documentation "A saved context-rule file encountered an input/output failure."))
 
-(define-condition context-rule-save-conflict (context-rule-error)
-  ((rule-id
-    :initarg       :rule-id
-    :reader        context-rule-save-conflict-rule-id
-    :type          string
-    :documentation "The existing rule identifier.")
-   (pathname
-    :initarg       :pathname
-    :reader        context-rule-save-conflict-pathname
-    :type          pathname
-    :documentation "The collection containing the existing rule."))
-  (:documentation "A saved rule ID already exists and replacement was not requested."))
-
 (-> context-rule-saved--scope-p (t) boolean)
 (defun context-rule-saved--scope-p (scope)
   "Return true when SCOPE names a supported saved-rule collection."
@@ -225,46 +212,6 @@ a same-ID global rule for the canonical current workspace."
           (mapcar (lambda (rule)
                     (context-rule-saved--validated configuration :workspace rule))
                   workspace-rules)))))))
-
-(-> context-rule-save (configuration list &key (:scope keyword) (:replace-p boolean)) pathname)
-(defun context-rule-save (configuration rule &key (scope ':workspace) replace-p)
-  "Validate and atomically save RULE, returning its storage pathname.
-
-Duplicate IDs signal CONTEXT-RULE-SAVE-CONFLICT unless REPLACE-P is true."
-  (unless (context-rule-saved--scope-p scope)
-    (error 'context-rule-error :field ':scope
-           :message                   "Saved context-rule scope must be :global or :workspace."))
-  (let* ((pathname      (context-rule-saved-path configuration scope))
-         (lock-pathname (context-rule-saved--lock-path configuration scope))
-         (validated     (context-rule-saved--validated configuration scope rule)))
-    (handler-case
-        (progn
-          (ensure-directories-exist pathname)
-          (ensure-directories-exist lock-pathname)
-          (sexp-store:store-transact
-           (context-rule-saved--store configuration scope)
-           (lambda (current)
-             (let ((existing (find (getf validated :id) current
-                                   :test #'string=
-                                   :key  (lambda (saved) (getf saved :id)))))
-               (when (and existing (not replace-p))
-                 (error 'context-rule-save-conflict
-                        :field    ':id
-                        :message  "A saved context-rule with this ID already exists."
-                        :rule-id  (getf validated :id)
-                        :pathname pathname))
-               (values (if existing
-                           (mapcar (lambda (saved)
-                                     (if (eq saved existing) validated saved))
-                                   current)
-                           (append current (list validated)))
-                       nil t))))
-          pathname)
-      (sexp-store:store-error (cause)
-        (context-rule-saved--storage-failure
-         pathname (sexp-store:store-error-operation cause) cause))
-      (file-error (cause)
-        (context-rule-saved--storage-failure pathname ':write cause)))))
 
 (-> context-rule-saved-contributions (request-context) list)
 (defun context-rule-saved-contributions (request)

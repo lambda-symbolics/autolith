@@ -8,34 +8,6 @@
   (list :id id :when '(:languages ("common-lisp")) :instruction instruction
         :priority 10 :lifetime ':turn))
 
-(-> test-saved-context-rule-persistence-and-replacement () null)
-(defun test-saved-context-rule-persistence-and-replacement ()
-  "Exercise detached persistence, reload, conflict, and replacement."
-  (with-test-configuration (configuration root)
-    (let* ((configuration (configuration-copy configuration :working-directory root))
-           (rule          (saved-context-rule-tests--rule "saved" "Saved advice."))
-           (replacement   (saved-context-rule-tests--rule "saved" "Replaced advice."))
-           (path          (context-rule-saved-path configuration :workspace)))
-      (context-rule-save configuration rule)
-      (test-assert (probe-file path) "saving publishes the snapshot")
-      (test-assert (= 1 (length (context-rule-saved configuration :scope :workspace)))
-                   "saved workspace rules reload")
-      (test-assert (= 1 (length (context-rule-saved
-                                 (configuration-copy configuration)
-                                 :scope :workspace)))
-                   "a fresh configuration reloads saved rules")
-      (test-assert (handler-case
-                       (progn (context-rule-save configuration replacement) nil)
-                     (context-rule-save-conflict () t))
-                   "duplicate IDs require explicit replacement")
-      (context-rule-save configuration replacement :replace-p t)
-      (test-assert (string= "Replaced advice."
-                            (getf (first (context-rule-saved configuration
-                                                              :scope :workspace))
-                                  :instruction))
-                   "replacement updates the existing record")))
-  nil)
-
 (-> test-saved-context-rule-scope-and-precedence () null)
 (defun test-saved-context-rule-scope-and-precedence ()
   "Exercise global/workspace isolation and workspace ID precedence."
@@ -43,12 +15,10 @@
     (let* ((workspace  (configuration-copy configuration :working-directory root))
            (other-root (test-make-temporary-root root))
            (other      (configuration-copy configuration :working-directory other-root)))
-      (context-rule-save workspace
-                         (saved-context-rule-tests--rule "same" "Workspace")
-                         :scope ':workspace)
-      (context-rule-save workspace
-                         (saved-context-rule-tests--rule "same" "Global")
-                         :scope ':global)
+      (saved-context-rule-tests--write-rules
+       workspace ':workspace (list (saved-context-rule-tests--rule "same" "Workspace")))
+      (saved-context-rule-tests--write-rules
+       workspace ':global (list (saved-context-rule-tests--rule "same" "Global")))
       (test-assert (equal '("same") (mapcar (lambda (r) (getf r ':id))
                                             (context-rule-saved workspace)))
                    "workspace rules override global IDs")
@@ -87,6 +57,13 @@
           (write form :stream stream))))
   nil)
 
+(-> saved-context-rule-tests--write-rules (configuration keyword list) null)
+(defun saved-context-rule-tests--write-rules (configuration scope rules)
+  "Write RULES as the saved rule collection of SCOPE."
+  (saved-context-rule-tests--write-form
+   (context-rule-saved-path configuration scope)
+   (list :context-rules :version *context-rule-saved-version* :rules rules)))
+
 (-> saved-context-rule-tests--instructions (configuration conversation) list)
 (defun saved-context-rule-tests--instructions (configuration conversation)
   "Return advice actually selected by the ordinary request resolver."
@@ -105,7 +82,7 @@
            (rule                   (list :id "output" :when '(:output-contains ("distinctive output"))
                                          :instruction "Saved output advice.")))
       (register-context-contributor "saved-test" #'context-rule-saved-contributions)
-      (context-rule-save configuration rule)
+      (saved-context-rule-tests--write-rules configuration ':workspace (list rule))
       (test-assert (null (saved-context-rule-tests--instructions configuration conversation))
                    "saved output predicates require observed assistant evidence")
       (conversation-append-provider-item
@@ -116,10 +93,10 @@
                            (saved-context-rule-tests--instructions configuration conversation))
                    "a saved literal trigger delivers advice on the next request")
       (setf (getf rule :instruction) "Replacement advice.")
-      (context-rule-save (configuration-copy configuration) rule :replace-p t)
+      (saved-context-rule-tests--write-rules configuration ':workspace (list rule))
       (test-assert (equal '("Replacement advice.")
                            (saved-context-rule-tests--instructions configuration conversation))
-                   "another configuration's save is visible to the live resolver")
+                   "a changed rule file is visible to the live resolver")
       (let ((*context-advice-token-budget* 0))
         (test-assert (null (saved-context-rule-tests--instructions configuration conversation))
                      "saved advice uses the ordinary shared token budget"))
@@ -155,105 +132,4 @@
         (test-assert (handler-case (progn (context-rule-saved configuration) nil)
                        (context-rule-corruption-error () t))
                      "malformed collections are rejected as corruption"))))
-  nil)
-
-(-> test-saved-context-rule-save-preserves-corruption () null)
-(defun test-saved-context-rule-save-preserves-corruption ()
-  "Reject corrupt source data before publishing a save."
-  (with-test-configuration (configuration)
-    (let* ((path    (context-rule-saved-path configuration ':global))
-           (corrupt "(:context-rules :version 999 :rules nil)"))
-      (saved-context-rule-tests--write-form path corrupt :raw-p t)
-      (test-assert (handler-case
-                      (progn (context-rule-save configuration
-                                                (saved-context-rule-tests--rule "new" "new")
-                                                :scope ':global)
-                             nil)
-                     (context-rule-corruption-error () t))
-                   "save rejects corrupt source data")
-      (test-assert (equal corrupt (uiop:read-file-string path))
-                   "rejected save preserves the existing corrupt bytes")))
-  nil)
-
-(-> test-saved-context-rule-publication-failures () null)
-(defun test-saved-context-rule-publication-failures ()
-  "Translate directory and atomic replacement failures without losing saved rules."
-  (with-test-configuration (configuration)
-    (let* ((rule   (saved-context-rule-tests--rule "original" "Original advice."))
-           (path   (context-rule-save configuration rule :scope ':global))
-           (before (uiop:read-file-string path))
-           (rename (symbol-function 'uiop:rename-file-overwriting-target)))
-      (test-call-with-function-replacements
-       (list (list 'uiop:rename-file-overwriting-target
-                   (lambda (source target)
-                     (if (equal target path)
-                         (error 'file-error :pathname target)
-                         (funcall rename source target)))))
-       (lambda ()
-         (test-assert (handler-case
-                         (progn (context-rule-save configuration
-                                                   (saved-context-rule-tests--rule "new" "New advice.")
-                                                   :scope ':global)
-                                nil)
-                        (context-rule-io-error () t))
-                      "failed atomic replacement signals a typed storage error")))
-      (test-assert (equal before (uiop:read-file-string path))
-                   "failed publication preserves the previously committed bytes")
-      (test-assert (equal '("original") (mapcar (lambda (item) (getf item :id))
-                                               (context-rule-saved configuration :scope ':global)))
-                   "the previous snapshot is readable after publication failure")
-      (let* ((blocker (merge-pathnames "directory-blocker" (config :data-root configuration)))
-             (blocked (configuration-copy configuration
-                                          :data-root (uiop:ensure-directory-pathname blocker))))
-        (with-open-file (stream blocker :direction ':output :if-exists ':error)
-          (write-string "ordinary file" stream))
-        (test-assert (handler-case (progn (context-rule-save blocked rule :scope ':global) nil)
-                       (context-rule-io-error () t))
-                     "directory failures use the same typed storage boundary"))))
-  nil)
-
-(-> test-saved-context-rule-concurrent-writers () null)
-(defun test-saved-context-rule-concurrent-writers ()
-  "Serialize independent store instances without losing concurrent rule IDs."
-  (with-test-configuration (configuration root)
-    (let ((configuration   (configuration-copy configuration :working-directory root))
-          (lock            (make-lock "saved-rule-test"))
-          (ready-condition (make-condition-variable))
-          (start-condition (make-condition-variable))
-          (ready           0)
-          (start-p         nil)
-          (errors          nil)
-          (threads         nil))
-      (labels ((write-rules (prefix)
-                 (with-lock-held (lock)
-                   (incf ready)
-                   (condition-notify ready-condition)
-                   (loop until start-p do (condition-wait start-condition lock)))
-                 (handler-case
-                     (dotimes (index 6)
-                       (context-rule-save
-                        (configuration-copy configuration)
-                        (saved-context-rule-tests--rule (format nil "~A-~D" prefix index) "Concurrent advice.")))
-                   (error (condition)
-                     (with-lock-held (lock) (push condition errors))))))
-        (unwind-protect
-             (progn
-               (setf threads (loop for prefix in '("first" "second")
-                                   collect (let ((prefix prefix))
-                                             (make-thread (lambda () (write-rules prefix))))))
-               (with-lock-held (lock)
-                 (loop until (= ready 2) do (condition-wait ready-condition lock))
-                 (setf start-p t)
-                 (condition-notify start-condition)
-                 (condition-notify start-condition))
-               (mapc #'join-thread threads)
-               (test-assert (null errors) "independent concurrent saves complete successfully")
-               (test-assert (= 12 (length (context-rule-saved configuration :scope ':workspace)))
-                            "both writers' independent IDs survive locked publication"))
-          (with-lock-held (lock)
-            (setf start-p t)
-            (condition-notify start-condition)
-            (condition-notify start-condition))
-          (dolist (thread threads)
-            (when (thread-alive-p thread) (join-thread thread)))))))
   nil)
