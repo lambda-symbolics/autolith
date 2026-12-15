@@ -295,20 +295,6 @@
                 (getf metadata :retained-source-characters 0))
           (terminal-ui-fullscreen--publish-replacement ui next identifier))))))
 
-(-> terminal-ui-fullscreen--restore-outcome (fullscreen-terminal-ui t list) (option string))
-(defun terminal-ui-fullscreen--restore-outcome (ui identifier metadata)
-  "Restore a pre-resolved invocation without performing history I/O in the renderer."
-  (let ((origin (getf metadata :origin)))
-    (when origin
-      (destructuring-bind (origin-identifier entry origin-metadata) origin
-        (let ((next (terminal-ui-fullscreen--apply-outcome (copy-list origin-metadata) metadata)))
-          (let ((display (terminal-ui-fullscreen--append-entry
-                          ui origin-identifier entry :metadata next)))
-            (when (gethash origin-identifier (fullscreen-terminal-ui-presentation-records ui))
-              (terminal-ui-fullscreen--tag-last ui (list identifier))
-              (terminal-ui--remember-finalized ui (list identifier) :note-output-p nil))
-            display))))))
-
 (-> terminal-ui-fullscreen--apply-presentations (fullscreen-terminal-ui list) null)
 (defun terminal-ui-fullscreen--apply-presentations (ui presentations)
   "Apply ordered semantic PRESENTATIONS to the transcript of UI."
@@ -322,9 +308,7 @@
           (unless (or (terminal-ui-fullscreen--merge-schema-record ui identifier metadata)
                       (and record outcome-p
                            (terminal-ui-fullscreen--replace-record
-                            ui record :identifier identifier :metadata metadata))
-                      (and outcome-p
-                           (terminal-ui-fullscreen--restore-outcome ui identifier metadata)))
+                            ui record :identifier identifier :metadata metadata)))
             (when entry
               (terminal-ui-fullscreen--append-entry ui identifier entry :metadata metadata)))))))
   nil)

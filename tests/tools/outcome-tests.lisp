@@ -52,49 +52,6 @@
                  "completed record identities deduplicate"))
   nil)
 
-(-> test-fullscreen-annotation-restoration () null)
-(defun test-fullscreen-annotation-restoration ()
-  "Restore an annotation's call, deduplicate it, and preserve it through completion."
-  (with-terminal-ui (ui (fullscreen-test--ui (make-instance 'recording-terminal :columns 80)))
-    (let* ((origin (tool-outcome-test--call 1 "restored"))
-           (entry  (append (second origin)
-                           (list (terminal-span ':dim (format nil "~%operation 1: edit"))
-                                 (terminal-span ':dim (format nil "~%operation 2: edit")))))
-           (annotation
-             (list 2 "verdict for original command"
-                   (list :kind ':annotation :call-key '(:call "owner" "restored")
-                         :annotations (list (terminal-span ':annotation (format nil "~%permission verdict")))
-                          :origin     origin))))
-      (setf (second origin) entry
-            (getf (third origin) :entry-layout) (lambda (width) (declare (ignore width)) entry))
-      (fullscreen-test--present ui (list annotation))
-      (test-assert (and (= 1 (fullscreen-test--chunk-count ui))
-                        (search "restored" (tool-outcome-test--text ui))
-                        (search "permission verdict" (tool-outcome-test--text ui)))
-                   "A judgment restores its original invocation in one chunk.")
-      (fullscreen-test--present ui (list annotation))
-      (test-assert (= 1 (fullscreen-test--chunk-count ui))
-                   "Repeated annotation identities do not duplicate the verdict.")
-      (let ((result (tool-outcome-test--result
-                     3 "restored" :state ':failure :body (list (terminal-span ':plain (format nil "~%output"))))))
-        (setf (getf (third result) :entry-transform) #'application--resource-edit-failure-entry)
-        (fullscreen-test--present ui (list result)))
-      (dolist (width '(40 80))
-        (terminal-ui-resize ui width :rows 20)
-        (let* ((text     (tool-outcome-test--text ui))
-               (position (search "permission verdict" text)))
-          (test-assert (and position
-                            (not (search "permission verdict" text :start2 (1+ position)))
-                            (search "output" text))
-                       "Per-operation failure bodies and relayout retain one call-owned judgment.")))
-      (fullscreen-test--present
-       ui (list (list 4 "verdict for missing command in /workspace"
-                      (list :kind ':annotation :call-key '(:call "owner" "missing")
-                             :origin nil))))
-      (test-assert (and (= 2 (fullscreen-test--chunk-count ui))
-                        (search "missing command in /workspace" (tool-outcome-test--text ui)))
-                   "A missing origin displays the self-identifying fallback atomically."))))
-
 (-> test-fullscreen-outcome-retag () null)
 (defun test-fullscreen-outcome-retag ()
   "Keep replacement identity valid through job reassignment."
@@ -190,34 +147,4 @@
                            (tool-outcome-test--text ui)
                            (format nil "  │ completed~%~:[~%~;~]" group)))
                      "job completion preserves the invocation's group, prefix, and entry kind"))))
-  nil)
-
-(-> test-tool-outcome-selection-metadata () null)
-(defun test-tool-outcome-selection-metadata ()
-  "Select lifecycle metadata without decoding a supplied item or formatting failure bodies."
-  (with-test-configuration (configuration)
-    (let* ((application (application-tool-outcome-tests--application configuration))
-           (call        (application-tool-outcome-tests--call 1 "raw"))
-           (item        (json-decode (getf (rest call) :wire-json)))
-           (completion  (application-tool-outcome-tests--completion 2 "exec:raw" :outcome ':failure)))
-      (test-call-with-function-replacements
-       (list (list 'json-decode
-                   (lambda (&rest arguments)
-                     (declare (ignore arguments))
-                     (error "Selection decoded a supplied provider item.")))
-             (list 'application--failure-result-rows
-                   (lambda (&rest arguments)
-                     (declare (ignore arguments))
-                     (error "Selection formatted an unselected failure body."))))
-       (lambda ()
-         (let ((metadata (application--record-tool-outcome-basic
-                          application call nil :item item :metadata-only-p t)))
-           (test-assert (equal (getf metadata :call-key)
-                               (application--tool-outcome-key application ':call "raw"))
-                        "raw provider metadata uses the decoded item"))
-         (let ((metadata (application--record-tool-outcome-basic
-                          application completion nil :metadata-only-p t)))
-           (test-assert (and (eq (getf metadata :state) ':failure)
-                             (null (getf metadata :body)))
-                        "raw completion metadata retains lifecycle state without a body"))))))
   nil)

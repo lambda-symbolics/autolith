@@ -2384,19 +2384,6 @@ column is WIDTH cells, or otherwise wide enough for the longest label present."
          (plusp (length (string-trim '(#\Space #\Tab #\Newline #\Return) text)))
          text)))
 
-(-> application--provider-call (json-object) list)
-(defun application--provider-call (item)
-  "Decode the arguments of a provider call once for presentation and reflow."
-  (let ((source (json-get item "arguments")))
-    (list :name (function-call-canonical-name item) :call-id (json-get item "call_id")
-          :arguments (if (non-empty-string-p source)
-                         (handler-case
-                             (let ((arguments (application--transcript-json source)))
-                               (and (json-object-p arguments) arguments))
-                           (json-error ()
-                             nil))
-                         (json-object)))))
-
 (-> application--tool-call-invocation (list) (option string))
 (defun application--tool-call-invocation (call)
   "Return a Lisp invocation if CALL has a name and a complete argument object."
@@ -2414,33 +2401,6 @@ column is WIDTH cells, or otherwise wide enough for the longest label present."
         (let ((*application-tool-presentation-label* label)
               (*application-tool-call-invocation*    (application--tool-call-invocation call)))
           (application-tool-call-entry (application--find-tool application name) application call)))))
-
-(-> response-item-entry
-    (application json-object &key (:timestamp (option timestamp))
-                                 (:tool-label (option string)))
-    (values (option list) (option list)))
-(defun response-item-entry (application item &key timestamp tool-label)
-  "Return a styled transcript entry for completed provider ITEM."
-  (let ((type (json-get item "type")))
-    (cond
-      ((and (string= (or type "") "message")
-            (eq (item-role item) ':assistant))
-       (let ((text (application--visible-assistant-text item)))
-         (when text
-           (application--render-message
-            application text
-            (application--message-header application :role ':assistant :timestamp timestamp)))))
-      ((string= (or type "") "reasoning")
-       (when (application-reasoning-traces-p application)
-         (let ((summary (response-item-reasoning-summary item)))
-           (when summary
-             (application--reasoning-summary-entry application summary)))))
-      ((string= (or type "") "function_call")
-       (application--call-entry application (application--provider-call item) tool-label))
-      ((string= (or type "") "web_search_call")
-       (application--call-entry application (list :name "web_search" :text (web-search-call-detail item)) nil))
-      (t
-       nil))))
 
 (-> application--job-completion-message-p (list) boolean)
 (defun application--job-completion-message-p (properties)
@@ -2509,11 +2469,6 @@ A channel message shows its sender and channel instead of an operation."
             (setf (gethash key *application-transcript-source-cache*) (funcall build))))
       (funcall build)))
 
-(-> application--transcript-json (string) t)
-(defun application--transcript-json (source)
-  "Decode SOURCE once per resident publication, or directly outside publication."
-  (application--transcript-source-value (list ':json source) (lambda () (json-decode source))))
-
 (-> conversation-record-entry (transcript-presenter list) (values (option list) (option list)))
 (defun conversation-record-entry (application record)
   "Return RECORD's styled transcript entry and any portable Markdown publication."
@@ -2524,30 +2479,6 @@ A channel message shows its sender and channel instead of an operation."
      (application--operation-request-entry application (rest record) (getf (rest record) :time)))
     (:job-completion
      (application--job-completion-entry application (rest record) (getf (rest record) :time)))
-    (:message
-     (let ((properties (rest record)))
-       (when (eq (getf properties :role) :user)
-         (let ((content (getf properties :content)))
-           (cond
-             ((application--job-completion-message-p properties)
-              (application--job-completion-entry application (getf properties :job-completion) (getf properties :time)))
-             ((getf properties :operation-request)
-              (application--operation-request-entry
-               application (getf properties :operation-request) (getf properties :time)))
-             ((or (getf properties :automatic-p)
-                  (application--goal-continuation-message-p content))
-              (application--continuation-entry (application--continuation-label content)))
-             (t
-              (application--render-message
-               application content
-               (application--message-header application :role ':user :timestamp (getf properties :time)))))))))
-    (:provider-item
-     (let ((wire-json (getf (rest record) :wire-json)))
-       (and (stringp wire-json)
-            (response-item-entry application
-                                  (application--transcript-json wire-json)
-                                 :timestamp  (getf (rest record) :time)
-                                 :tool-label (getf (rest record) :tool-label)))))
     (:tool-schemas
      (application--tool-schema-entry application (getf (rest record) :names)))
     (:assistant-yield
@@ -2574,10 +2505,6 @@ A channel message shows its sender and channel instead of an operation."
             (tool                                  (application--find-tool application canonical-name)))
        (when (application--tool-result-visible-p application record)
          (application-tool-result-entry tool application record))))
-    (:summary
-     (let ((notice (compaction-recovery-notice (getf (rest record) :recovery))))
-       (when notice
-          (terminal-notice-line notice))))
     (otherwise
      nil)))
 
@@ -2637,15 +2564,6 @@ A channel message shows its sender and channel instead of an operation."
       (application--compact-tool-result-visible-p
        application (getf (rest record) :tool))))
 
-(-> application--record-presentation-identifier (application list) list)
-(defun application--record-presentation-identifier (application record)
-  "Share cancellation warning identity across immediate output and durable replay."
-  (let ((completion (getf (rest record) :job-completion))
-        (owner      (conversation-identifier (application-conversation application))))
-    (if (eq (getf completion :kind) ':cancellation-warning)
-        (list :cancellation-warning owner (getf completion :id))
-        (list :conversation owner (application--record-sequence record)))))
-
 (-> application--record-entry-semantics (list list) list)
 (defun application--record-entry-semantics (record entry)
   "Describe RECORD's entry kind and spacing independently of its rendered style."
@@ -2658,20 +2576,6 @@ A channel message shows its sender and channel instead of an operation."
          (kind         (first record))
          (group        nil))
     (case kind
-      (:provider-item
-       (let* ((wire (getf properties :wire-json))
-              (item (and wire (application--transcript-json wire)))
-              (type (and item (json-get item "type"))))
-         (cond
-           ((member type '("function_call" "web_search_call") :test #'equal)
-            (setf kind ':tool-call
-                  group (if single-row-p
-                            (or (function-call-canonical-name item) "web search")
-                            ':call)))
-           ((equal type "reasoning")
-            (setf kind ':reasoning))
-           (t
-            (setf kind ':message)))))
       (:tool-call
        (setf group (if single-row-p (getf properties :name) ':call)))
       (:tool-result
@@ -2681,10 +2585,7 @@ A channel message shows its sender and channel instead of an operation."
                 group (when single-row-p
                         (format nil "handoff ~A" (getf properties :tool)))))
          ((and single-row-p (eq (getf properties :status) ':ok))
-          (setf group ':success))))
-      (:message
-       (when (application--job-completion-message-p properties)
-         (setf kind ':job-completion))))
+          (setf group ':success)))))
     (list :entry-kind kind :group group)))
 
 (-> application--record-layout (transcript-presenter list &key (:expanded-input-p boolean)) function)
@@ -2723,35 +2624,17 @@ A channel message shows its sender and channel instead of an operation."
       (let ((*application-transcript-source-cache* cache))
         (application--record-source-characters record)))))
 
-(-> application--history-outcome-presentation (application list) list)
-(defun application--history-outcome-presentation (application metadata)
-  "Format a selected call's raw outcome only when publishing the final page."
-  (let ((record (getf metadata :outcome-record)))
-    (if record
-        (or (getf metadata :outcome-presentation)
-            (setf (getf metadata :outcome-presentation)
-                  (let ((*application-transcript-source-cache*
-                          (getf metadata :outcome-source-cache)))
-                    (application--record-tool-outcome
-                     application record (conversation-record-entry application record)))))
-        metadata)))
-
-(-> application--record-presentation
-    (transcript-presenter list &key (:outcomes (option hash-table)) (:source-cache (option hash-table)) (:identifier t))
-    (option list))
-(defun application--record-presentation (application record &key outcomes source-cache identifier)
-  "Return RECORD's identity, styled entry and explicit presentation semantics."
-  (let ((*application-transcript-source-cache*
-          (or source-cache (make-hash-table :test #'equal)))
+(-> application--record-presentation (transcript-presenter list t) (option list))
+(defun application--record-presentation (application record identifier)
+  "Return IDENTIFIER, the styled entry of RECORD and the presentation semantics of the entry."
+  (let ((*application-transcript-source-cache* (make-hash-table :test #'equal))
         (*application-tool-entry-description* nil))
     (multiple-value-bind (entry markdown)
         (conversation-record-entry application record)
       (let* ((tool-entry-description *application-tool-entry-description*)
              (metadata               (append (application--record-entry-semantics record entry)
                                              (application--record-tool-outcome application record entry)
-                                             (when markdown (list :markdown markdown))))
-             (resolved               (and outcomes (getf metadata :call-key)
-                                          (gethash (getf metadata :call-key) outcomes))))
+                                             (when markdown (list :markdown markdown)))))
         (when (and entry (eq (getf metadata :kind) ':call)
                    tool-entry-description (not (getf metadata :source-input)))
           (setf (getf metadata :tool-entry) tool-entry-description))
@@ -2771,11 +2654,6 @@ A channel message shows its sender and channel instead of an operation."
                   (getf metadata :entry-layout) (lambda (columns) (funcall layout names columns))
                   (getf metadata :source-characters)
                   (loop for name in names sum (length name)))))
-        (when resolved
-          (let ((resolved (application--history-outcome-presentation application resolved)))
-            (dolist (key '(:state :job-key :retain-output-p :handoff :body :body-layout
-                           :body-source-characters))
-              (setf (getf metadata key) (getf resolved key)))))
         (when (and (null entry) (member (getf metadata :kind) '(:result :completion)))
           (setf entry
                 (list (terminal-span
@@ -2785,8 +2663,7 @@ A channel message shows its sender and channel instead of an operation."
                                    (third (getf metadata :job-key)))
                                (getf metadata :state))))))
         (when (or entry (getf metadata :kind))
-          (list (or identifier (application--record-presentation-identifier application record))
-                entry metadata))))))
+          (list identifier entry metadata))))))
 
 (-> application--finish-stream (application) null)
 (defun application--finish-stream (application)

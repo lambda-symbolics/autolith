@@ -465,7 +465,7 @@ Commit parser offsets after successful replacement."
                      :annotations entry :permission-denial-p (getf data :permission-denial-p)
                      :retained-source-characters (terminal-channel-records--source-characters block)))))
       (source
-       (when-let ((presentation (application--record-presentation application source :identifier id)))
+       (when-let ((presentation (application--record-presentation application source id)))
          (setf (getf (third presentation) :retained-source-characters)
                (terminal-channel-records--source-characters block))
          presentation))

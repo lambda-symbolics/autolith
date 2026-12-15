@@ -22,10 +22,9 @@
         append (cons (terminal-span ':plain (string #\Newline))
                      (application--tool-row-spans application row))))
 
-(-> application--tool-result-outcome
-    (transcript-presenter list list &key (:metadata-only-p boolean)) (option list))
-(defun application--tool-result-outcome (application record entry &key metadata-only-p)
-  "Describe RECORD's outcome, omitting formatted body work when METADATA-ONLY-P."
+(-> application--tool-result-outcome (transcript-presenter list list) (option list))
+(defun application--tool-result-outcome (application record entry)
+  "Describe the outcome of tool result RECORD, which has the styled ENTRY."
   (let* ((properties (rest record))
          (call-key   (application--tool-outcome-key
                       application ':call (getf properties :call-id)))
@@ -52,7 +51,7 @@
                                                (equal (getf properties :tool) "resource.edit"))
                                       #'application--resource-edit-failure-entry)
             :handoff                (and handoff (application--tool-execution-handoff-annotation handoff))
-            :body                   (unless (or metadata-only-p handoff)
+            :body                   (unless handoff
                                       (cond
                                         ((and (eq state ':success) entry
                                               (typep (application--find-tool application (getf properties :tool))
@@ -62,10 +61,9 @@
                                         (t
                                          (application--entry-body entry))))))))
 
-(-> application--job-completion-outcome
-    (transcript-presenter list list &key (:metadata-only-p boolean)) (option list))
-(defun application--job-completion-outcome (application completion entry &key metadata-only-p)
-  "Associate a job notice with its invocation, optionally omitting formatted body work."
+(-> application--job-completion-outcome (transcript-presenter list list) (option list))
+(defun application--job-completion-outcome (application completion entry)
+  "Associate the job notice COMPLETION, which has the styled ENTRY, with its invocation."
   (let* ((outcome (getf completion :outcome))
          (job-key (application--tool-outcome-key
                    application ':job (getf completion :job-id)))
@@ -81,52 +79,37 @@
       (list :kind ':completion :job-key job-key :state state
             :retain-output-p (or (not (eq state ':success))
                                  (not (null (getf completion :transcript-shell))))
-            :body            (unless metadata-only-p
-                               (cond
-                                 ((getf completion :transcript-shell)
-                                  (application--entry-body entry))
-                                 ((and (eq state ':failure) (non-empty-string-p summary))
-                                  (application--tool-outcome-body
-                                   application
-                                   (application--failure-result-rows summary)))
-                                 ((eq state ':pending)
-                                  (cons (terminal-span ':plain (string #\Newline)) entry))))))))
+            :body            (cond
+                               ((getf completion :transcript-shell)
+                                (application--entry-body entry))
+                               ((and (eq state ':failure) (non-empty-string-p summary))
+                                (application--tool-outcome-body
+                                 application
+                                 (application--failure-result-rows summary)))
+                               ((eq state ':pending)
+                                (cons (terminal-span ':plain (string #\Newline)) entry)))))))
 
-(-> application--record-tool-outcome-basic
-    (transcript-presenter list list &key (:item t) (:metadata-only-p boolean)) (option list))
-(defun application--record-tool-outcome-basic
-    (application record entry &key (item nil item-supplied-p) metadata-only-p)
-  "Extract RECORD's identity and lifecycle state, reusing decoded provider ITEM.
-
-METADATA-ONLY-P suppresses formatted outcome bodies during history selection."
+(-> application--record-tool-outcome-basic (transcript-presenter list list) (option list))
+(defun application--record-tool-outcome-basic (application record entry)
+  "Return the outcome identity and lifecycle state of RECORD, which has the styled ENTRY."
   (case (first record)
-    ((:provider-item :tool-call)
-     (let* ((native-p (eq (first record) ':tool-call))
-            (fields   (rest record))
-            (wire     (getf fields :wire-json))
-            (item     (if item-supplied-p item (and wire (application--transcript-json wire))))
-            (id       (if native-p (getf fields :call-id)
-                          (and (function-call-item-p item) (json-get item "call_id"))))
-            (name     (if native-p (getf fields :name) (and id (function-call-canonical-name item))))
-            (call-key (application--tool-outcome-key application ':call id)))
+    (:tool-call
+     (let* ((call     (rest record))
+            (name     (getf call :name))
+            (call-key (application--tool-outcome-key application ':call (getf call :call-id))))
        (when (and call-key (not (equal name "web_search")))
          (let* ((tool     (application--find-tool application name))
                 (source-p (typep tool 'lisp-source-input)))
            (append
             (list :kind ':call :call-key call-key :state ':pending :expandable-input-p source-p)
-            (when (and source-p (not metadata-only-p))
-              (let* ((call                               (if native-p fields (application--provider-call item)))
-                     (*application-tool-call-invocation* (application--tool-call-invocation call)))
+            (when source-p
+              (let ((*application-tool-call-invocation* (application--tool-call-invocation call)))
                 (list :source-input
                       (application--lisp-input-description application call (tool-source-argument tool))))))))))
     (:tool-result
-     (application--tool-result-outcome application record entry :metadata-only-p metadata-only-p))
-    ((:message :job-completion)
-     (let ((completion (if (eq (first record) ':job-completion)
-                           (rest record)
-                           (getf (rest record) :job-completion))))
-       (when completion
-         (application--job-completion-outcome application completion entry :metadata-only-p metadata-only-p))))))
+     (application--tool-result-outcome application record entry))
+    (:job-completion
+     (application--job-completion-outcome application (rest record) entry))))
 
 (-> application--record-tool-outcome (transcript-presenter list list) (option list))
 (defun application--record-tool-outcome (application record entry)

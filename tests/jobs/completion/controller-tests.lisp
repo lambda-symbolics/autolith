@@ -93,7 +93,7 @@
                                   (application-conversation application) 10)))
               (replayed (and record
                              (terminal--spans-text
-                              (conversation-record-entry application record)))))
+                              (application-tests--client-entry application record)))))
          (test-assert (null (application-goal application))
                       "the wakeup runs without a session goal")
          (test-assert (and (search "continuing with job results" output)
@@ -508,13 +508,8 @@
                 "an empty final response persists one exact wakeup snapshot")
                (test-assert
                 (equal (first entry)
-                       (first
-                        (response-item-entry application
-                                             (agent-test-message "ordinary"))))
+                       (first (application--message-header application :role ':assistant)))
                 "the notice uses the normal assistant header style")
-               (test-assert
-                (null (response-item-entry application (agent-test-message "")))
-                "an empty provider message has no blank assistant header")
                (test-assert
                 (find (json-encode (agent-test-message ""))
                       (conversation-input-items (application-conversation application))

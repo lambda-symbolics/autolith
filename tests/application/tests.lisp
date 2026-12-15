@@ -2,13 +2,12 @@
 
 ;;;; -- Presentation Test Support --
 
-(-> application-tests--ui-application
-    (&key (:columns integer) (:reasoning-traces-p boolean)) application)
-(defun application-tests--ui-application (&key (columns 40) reasoning-traces-p)
+(-> application-tests--ui-application (&key (:columns integer)) application)
+(defun application-tests--ui-application (&key (columns 40))
   "Return a nonpersistent application presenting into a recording terminal."
   (let ((*configuration-store* nil))
     (make-instance 'application
-                   :configuration (make-configuration :reasoning-traces-p reasoning-traces-p)
+                   :configuration (make-configuration)
                    :tool-registry (make-default-tool-registry)
                    :ui            (terminal-ui-create
                                    :terminal (make-instance 'recording-terminal
@@ -1165,12 +1164,8 @@ For each interaction, call SELECT with the offered choices and answer by label."
                      "Live display and replay show literal output or a shell header without the envelope.")))))))
         (let* ((entry
                 (conversation-record-entry application
-                                           (list :message :role ':user :automatic-p t
-                                                 :content envelope :job-completion
-                                                 (list :job-id "exec:19" :outcome
-                                                       ':success :summary envelope
-                                                       :transcript-shell
-                                                       (list :details details)))))
+                                           (list :job-completion :job-id "exec:19" :outcome ':success
+                                                 :summary envelope :transcript-shell (list :details details))))
                (shown (test-terminal-row-text entry)))
           (test-assert
             (and (search "completed" shown) (search output shown)
@@ -1294,11 +1289,10 @@ For each interaction, call SELECT with the offered choices and answer by label."
                  "The Lisp palette applies across source lines, not to the prompt."))
   (let ((application (application-tests--ui-application :columns 100)))
     (dolist (namespace '("lisp" "self"))
-      (let ((entry (response-item-entry
+      (let ((entry (conversation-record-entry
                     application
-                    (json-object "type" "function_call" "namespace" namespace "name" "eval"
-                                 "arguments" (json-encode
-                                              (json-object "forms" (vector "(list (list 1))")))))))
+                    (list :tool-call :name (format nil "~A.eval" namespace)
+                          :arguments (json-object "forms" (vector "(list (list 1))"))))))
         (test-assert (find ':syntax-parenthesis-2 entry :key #'terminal-span-style)
                      "Lisp evaluation tool inputs receive nesting colors.")))
     (dolist (name '("lisp.eval" "self.eval" "lisp.describe" "lisp.source" "self.diff"))
@@ -1559,7 +1553,7 @@ For each interaction, call SELECT with the offered choices and answer by label."
                               (string= (terminal--spans-text widgets)
                                        (terminal-ui--job-cancel-text identifier))
                               (equal "handoff shell.run"
-                                      (getf (third (application--record-presentation compact record))
+                                      (getf (third (application--record-presentation compact record 1))
                                             :group)))
                          "a running handoff highlights every clickable cancellation token"))
                       (test-assert
@@ -1607,58 +1601,18 @@ For each interaction, call SELECT with the offered choices and answer by label."
 (defun test-transcript-entries ()
   "Test styled transcript entry construction, wrapping, and output bounds."
   (let ((application (application-tests--ui-application :columns 40)))
-    (let ((item
-            (json-object
-             "type" "reasoning"
-             "summary" (json-array
-                        (json-object
-                         "type" "summary_text"
-                         "text" (format nil
-                                        "<thought> Checked the safe path.~%Compared fallback behavior.~C[31m"
-                                        *terminal-escape-character*)))
-             "content" (json-array
-                        (json-object "type" "reasoning_text"
-                                     "text" "raw private reasoning")))))
-      (test-assert (null (response-item-entry application item))
-                   "reasoning summaries stay hidden by default")
-      (let* ((visible-application
-               (application-tests--ui-application
-                :columns            40
-                :reasoning-traces-p t))
-             (entry (response-item-entry visible-application item))
-             (text  (test-terminal-row-text entry)))
-        (test-assert
-         (equal (first entry) (terminal-span :hint "◇ reasoning summary"))
-         "trace mode labels provider-visible reasoning summaries")
-        (test-assert
-         (and (find (terminal-span :dim "  │ ") entry :test #'equal)
-              (search "Checked the safe path." text)
-              (search "Compared fallback behavior." text))
-         "trace mode presents provider summaries beside a subdued rail")
-        (test-assert
-         (every (lambda (line)
-                  (<= (text-cell-width line) 39))
-                (uiop:split-string text :separator '(#\Newline)))
-         "reasoning summary rails stay within the transcript width")
-        (test-assert (not (find *terminal-escape-character* text))
-                     "reasoning summaries neutralize terminal controls")
-        (test-assert (not (search "raw private reasoning" text))
-                     "trace mode never shows raw reasoning content"))
-      (let* ((narrow-application
-               (application-tests--ui-application
-                :columns            20
-                :reasoning-traces-p t))
-             (entry
-               (application--reasoning-summary-entry
-                narrow-application
-                "A deliberately long reasoning summary for a narrow terminal."))
-             (text (test-terminal-row-text entry)))
-        (test-assert
-         (and (> (count (terminal-span :dim "  │ ") entry :test #'equal) 1)
-              (every (lambda (line)
-                       (<= (text-cell-width line) 19))
-                     (uiop:split-string text :separator '(#\Newline))))
-         "reasoning summaries wrap with room for the rail on narrow terminals")))
+    (let* ((narrow-application (application-tests--ui-application :columns 20))
+           (entry
+             (application--reasoning-summary-entry
+              narrow-application
+              "A deliberately long reasoning summary for a narrow terminal."))
+           (text (test-terminal-row-text entry)))
+      (test-assert
+       (and (> (count (terminal-span :dim "  │ ") entry :test #'equal) 1)
+            (every (lambda (line)
+                     (<= (text-cell-width line) 19))
+                   (uiop:split-string text :separator '(#\Newline))))
+       "reasoning summaries wrap with room for the rail on narrow terminals"))
     (let* ((item
              (json-object
               "type" "tool_search_output"
@@ -1727,14 +1681,10 @@ For each interaction, call SELECT with the offered choices and answer by label."
               rows)
        "tool detail columns stay inside their transcript cell budget"))
     (let* ((call
-             (json-object
-              "type" "function_call"
-              "namespace" "resource"
-              "name" "read"
-              "arguments" "{\"uri\":\"workspace:x\"} trailing"))
+             (list :tool-call :name "resource.read" :arguments nil))
            (wide-application
              (application-tests--ui-application :columns 80))
-           (entry (response-item-entry wide-application call))
+           (entry (conversation-record-entry wide-application call))
            (text  (test-terminal-row-text entry)))
       (test-assert
        (and (equal (first entry) (terminal-span :tool "▸ (resource.read)"))
@@ -1743,16 +1693,12 @@ For each interaction, call SELECT with the offered choices and answer by label."
     (let* ((narrow-application
              (application-tests--ui-application :columns 20))
            (entry
-             (response-item-entry
+             (conversation-record-entry
               narrow-application
-              (json-object
-               "type" "function_call"
-               "namespace"
-               (format nil
-                       "unsafe~%~C[31mnamespace-with-a-long-name"
-                       *terminal-escape-character*)
-               "name" "tool-with-a-long-name"
-               "arguments" "{}")))
+              (list :tool-call
+                    :name      (format nil "unsafe~%~C[31mnamespace-with-a-long-name.tool-with-a-long-name"
+                                       *terminal-escape-character*)
+                    :arguments (json-object))))
            (header (terminal-span-text (first entry))))
       (test-assert
        (and (eq (terminal-span-style (first entry)) ':tool)
@@ -1762,20 +1708,18 @@ For each interaction, call SELECT with the offered choices and answer by label."
             (<= (text-cell-width header) 19)
             (char= (char header (1- (length header))) #\…))
        "provider-controlled tool names are sanitized and width-bounded"))
-    (let ((inline (response-item-entry
+    (let ((inline (conversation-record-entry
                    (application-tests--ui-application :columns 100)
-                   (json-object
-                    "type" "function_call" "namespace" "odd" "name" "tool"
-                    "arguments" "{\"z\":false,\"a key)\":true,\"nested\":{\"value\":null}}"))))
+                   (list :tool-call :name "odd.tool"
+                         :arguments (json-decode "{\"z\":false,\"a key)\":true,\"nested\":{\"value\":null}}")))))
       (test-assert (string= (test-terminal-row-text inline)
                             "▸ (odd.tool :|a key)| true :nested.value null :z false)")
                    "short call arguments fold into one header line"))
     (let* ((entry
-             (response-item-entry
+             (conversation-record-entry
               (application-tests--ui-application :columns 40)
-              (json-object
-               "type" "function_call" "namespace" "odd" "name" "tool"
-               "arguments" "{\"z\":false,\"a key)\":true,\"nested\":{\"value\":null}}")))
+              (list :tool-call :name "odd.tool"
+                    :arguments (json-decode "{\"z\":false,\"a key)\":true,\"nested\":{\"value\":null}}"))))
            (lines         (rest (uiop:split-string (test-terminal-row-text entry)
                                                    :separator '(#\Newline))))
            (value-columns (mapcar #'search '("true" "null" "false") lines)))
@@ -1792,19 +1736,16 @@ For each interaction, call SELECT with the offered choices and answer by label."
     (dolist (columns '(24 40 100))
       (dolist (uri '("fact:relevant" "workspace:example" "extension:example"))
         (let* ((entry
-                 (response-item-entry
+                 (conversation-record-entry
                   (application-tests--ui-application :columns columns)
-                  (json-object
-                   "type" "function_call" "namespace" "resource" "name" "edit"
-                   "arguments"
-                   (json-encode
-                    (json-object
-                     "uri" uri "base-revision" "Rfixture"
-                     "operations"
-                     (vector (json-object "op" "fact-assert"
-                                          "title" "TITLE" "scope" "global"
-                                          "tags" (vector "TAG")
-                                          "content" (format nil "first content~%second content"))))))))
+                  (list :tool-call :name "resource.edit"
+                        :arguments (json-object
+                                    "uri" uri "base-revision" "Rfixture"
+                                    "operations"
+                                    (vector (json-object "op" "fact-assert"
+                                                         "title" "TITLE" "scope" "global"
+                                                         "tags" (vector "TAG")
+                                                         "content" (format nil "first content~%second content")))))))
                (lines (uiop:split-string (test-terminal-row-text entry)
                                          :separator '(#\Newline)))
                (value-columns
@@ -1838,16 +1779,12 @@ For each interaction, call SELECT with the offered choices and answer by label."
                      "the fact preview compares observed prose and preserves omitted proposition and tags")))
     (let* ((source (format nil "~{form-line-~D~^~%~}"
                            (loop for index from 1 to 10 collect index)))
-           (entry  (response-item-entry
+           (entry  (conversation-record-entry
                     application
-                    (json-object
-                     "type" "function_call"
-                     "namespace" "self"
-                     "name" "eval"
-                     "arguments" (json-encode
-                                  (json-object
-                                   "forms" (vector source)
-                                   "restart" "CONTINUE")))))
+                    (list :tool-call :name "self.eval"
+                          :arguments (json-object
+                                      "forms" (vector source)
+                                      "restart" "CONTINUE"))))
            (text   (test-terminal-row-text entry)))
       (test-assert
        (and (string= (first (uiop:split-string text :separator '(#\Newline)))
@@ -1866,14 +1803,9 @@ For each interaction, call SELECT with the offered choices and answer by label."
                    "self.eval presents the selected restart in its argument table")
       (test-assert (not (search "{\"forms\"" text))
                    "tool requests never expose raw argument JSON"))
-    (let* ((entry (response-item-entry
+    (let* ((entry (conversation-record-entry
                    application
-                   (json-object
-                    "type" "function_call"
-                    "namespace" "lisp"
-                    "name" "eval"
-                    "arguments" (json-encode
-                                 (json-object "forms" (vector "(+ 1 2)"))))))
+                   (list :tool-call :name "lisp.eval" :arguments (json-object "forms" (vector "(+ 1 2)")))))
            (text  (test-terminal-row-text entry)))
       (test-assert
        (and (eq (terminal-span-style (first entry)) ':tool)
@@ -1881,17 +1813,13 @@ For each interaction, call SELECT with the offered choices and answer by label."
             (search "(+ 1 2)" text)
             (not (search "{\"forms\"" text)))
        "lisp.eval calls show a parenthesized name above their source rail"))
-    (let* ((entry (response-item-entry
+    (let* ((entry (conversation-record-entry
                    (application-tests--ui-application :columns 100)
-                   (json-object
-                    "type" "function_call"
-                    "namespace" "shell"
-                    "name" "run"
-                    "arguments" (json-encode
-                                 (json-object
-                                  "command" "printf hello && printf world"
-                                  "directory" "/tmp/work"
-                                  "timeout-seconds" 30)))))
+                   (list :tool-call :name "shell.run"
+                         :arguments (json-object
+                                     "command" "printf hello && printf world"
+                                     "directory" "/tmp/work"
+                                     "timeout-seconds" 30))))
            (text  (test-terminal-row-text entry)))
       (let ((lines (uiop:split-string text :separator '(#\Newline))))
         (test-assert
@@ -1911,10 +1839,9 @@ For each interaction, call SELECT with the offered choices and answer by label."
                                (json-object "symbol" "*sample*" "value" "(list :x 1)"))))
         (destructuring-bind (namespace name arguments) case
           (let* ((entry
-                   (response-item-entry
+                   (conversation-record-entry
                     (application-tests--ui-application :columns columns)
-                    (json-object "type" "function_call" "namespace" namespace "name" name
-                                 "arguments" (json-encode arguments))))
+                    (list :tool-call :name (format nil "~A.~A" namespace name) :arguments arguments)))
                  (lines (uiop:split-string (test-terminal-row-text entry)
                                            :separator '(#\Newline))))
             (test-assert
@@ -1927,12 +1854,8 @@ For each interaction, call SELECT with the offered choices and answer by label."
                   (every (lambda (line) (< (text-cell-width line) columns)) lines))
              (format nil "~A.~A arguments touch the source rail at ~D columns"
                      namespace name columns))))))
-    (let ((entry (response-item-entry
-                  application
-                  (json-decode
-                   "{\"type\":\"web_search_call\",
-                     \"action\":{\"type\":\"search\",
-                                 \"query\":\"live lisp images\"}}"))))
+    (let ((entry (conversation-record-entry
+                  application (list :tool-call :name "web_search" :text "live lisp images"))))
       (test-assert (equal (first entry) (terminal-span :tool "▸ (web search)"))
                    "web search calls present a styled search header")
       (test-assert (search "live lisp images"
@@ -2108,10 +2031,9 @@ For each interaction, call SELECT with the offered choices and answer by label."
            (width    (text-cell-width expected)))
       (dolist (fits-p '(nil t))
         (let* ((columns (+ width (if fits-p 1 0)))
-               (entry   (response-item-entry
+               (entry   (conversation-record-entry
                          (application-tests--ui-application :columns columns)
-                         (json-object "type" "function_call" "namespace" "odd" "name" "tool"
-                                      "arguments" (json-encode (json-object "value" value)))))
+                         (list :tool-call :name "odd.tool" :arguments (json-object "value" value))))
                (text    (test-terminal-row-text entry)))
           (test-assert
            (if fits-p
@@ -2124,10 +2046,10 @@ For each interaction, call SELECT with the offered choices and answer by label."
                 (every (lambda (line) (< (text-cell-width line) columns))
                        (uiop:split-string text :separator '(#\Newline))))
            "inline and table presentations preserve keyword styling and width bounds")))))
-  (let* ((entry (response-item-entry
+  (let* ((entry (conversation-record-entry
                  (application-tests--ui-application :columns 24)
-                 (json-object "type" "function_call" "namespace" "odd" "name" "tool"
-                              "arguments" "{\"value\":\"alpha beta gamma delta epsilon zeta\"}")))
+                 (list :tool-call :name "odd.tool"
+                       :arguments (json-decode "{\"value\":\"alpha beta gamma delta epsilon zeta\"}"))))
          (text  (test-terminal-row-text entry)))
     (test-assert
      (and (> (count #\Newline text) 1)
@@ -4900,29 +4822,26 @@ For each interaction, call SELECT with the offered choices and answer by label."
                   (list (json-object "name" "reviewer" "task" "Default request")
                         (json-object "name" "reviewer" "task" "Context request"
                                      "context" "Background context")))
-           (let* ((item (task-normalize-arguments arguments))
-                  (call (json-object "type" "function_call" "namespace"
-                                     (tool-namespace run-tool) "name" (tool-name run-tool)
-                                     "arguments" (json-encode arguments))))
-             (dolist (restored-call (list call (json-decode (json-encode call))))
+           (let ((item (task-normalize-arguments arguments)))
+             (dolist (restored (list arguments (json-decode (json-encode arguments))))
                (let ((text (test-terminal-row-text
-                            (response-item-entry application restored-call))))
+                            (conversation-record-entry
+                             application
+                             (list :tool-call :name (tool-canonical-name run-tool) :arguments restored)))))
                  (test-assert
                   (and (= 1 (test-substring-count "reviewer" text))
                        (= 1 (test-substring-count (getf item :task) text))
                        (or (not (getf item :context))
                            (= 1 (test-substring-count (getf item :context) text))))
                   "live and restored child calls show the name and assignment once")))))
-         (let ((call (json-object "type" "function_call" "namespace"
-                                  (tool-namespace run-tool) "name" (tool-name run-tool)
-                                  "arguments" (json-encode
-                                               (json-object "name" "reviewer"
-                                                            "task" "Invalid context"
-                                                            "context" 7)))))
-           (dolist (restored-call (list call (json-decode (json-encode call))))
+         (let ((arguments (json-object "name" "reviewer" "task" "Invalid context" "context" 7)))
+           (dolist (restored (list arguments (json-decode (json-encode arguments))))
              (test-assert
               (search "invalid task request"
-                      (test-terminal-row-text (response-item-entry application restored-call)))
+                      (test-terminal-row-text
+                       (conversation-record-entry
+                        application
+                        (list :tool-call :name (tool-canonical-name run-tool) :arguments restored))))
               "live and restored presentations use execution's request validation")))
          (application-connect-task-presentation application)
          (application-connect-task-presentation application)
@@ -6008,7 +5927,7 @@ For each interaction, call SELECT with the offered choices and answer by label."
                        "the model receives the generated text")
           (test-assert (and record (getf (rest record) :automatic-p))
                        "the request is stored as an automatic message with its metadata")
-          (let ((shown (terminal--spans-text (conversation-record-entry application record))))
+          (let ((shown (terminal--spans-text (application-tests--client-entry application record))))
             (test-assert (and (search "▸ fix-skipped-definitions" shown)
                               (not (search text shown)))
                          "a rendered transcript shows the same notice"))))

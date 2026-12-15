@@ -392,11 +392,9 @@
 (define-test-suite fullscreen
   test-fullscreen-transcript-residency
   test-fullscreen-outcome-batch
-  test-fullscreen-annotation-restoration
   test-transcript-entry-semantics
   test-fullscreen-outcome-retag
   test-fullscreen-outcome-eviction-and-reset
-  test-tool-outcome-selection-metadata
   test-terminal-compact-success-groups
   test-terminal-compact-success-retry
   test-terminal-compact-call-groups
@@ -408,7 +406,6 @@
   test-terminal-fullscreen-source-tool-reflow
   test-terminal-fullscreen-decoded-source-reflow
   test-terminal-fullscreen-lisp-input-expansion
-  test-terminal-fullscreen-source-prose-reflow
   test-terminal-fullscreen-idle-publication-work
   test-terminal-fullscreen-pinned-activities
   test-terminal-fullscreen-small-windows

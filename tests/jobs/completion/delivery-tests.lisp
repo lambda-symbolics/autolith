@@ -93,7 +93,7 @@
                      (record       (first (conversation-records-newest conversation 1)))
                      (properties   (rest record))
                      (application  (application-tests--ui-application :columns 100))
-                     (entry        (conversation-record-entry application record))
+                     (entry        (application-tests--client-entry application record))
                      (text         (test-terminal-row-text entry)))
                 (test-assert
                  (and (getf properties :automatic-p)
@@ -113,16 +113,8 @@
                   (remf (rest older) :job-completion)
                   (test-assert
                    (eq (terminal-span-style
-                        (first (conversation-record-entry application older))) ':notice)
-                   "older completion receipts retain automated attribution without body parsing"))
-                (let ((user (copy-tree record)))
-                  (remf (rest user) :automatic-p)
-                  (remf (rest user) :pending-input-identifier)
-                  (remf (rest user) :job-completion)
-                  (test-assert
-                   (eq (terminal-span-style
-                        (first (conversation-record-entry application user))) ':user)
-                   "a real user message with the same text retains user attribution")))
+                        (first (application-tests--client-entry application older))) ':notice)
+                   "older completion receipts retain automated attribution without body parsing")))
               (test-assert (null (task-completion-deliver fresh))
                            "repeated wakeups do not append duplicate messages")
               (conversation-append-summary (agent-conversation fresh) (make-continuation :intent "Completed the asynchronous work."))

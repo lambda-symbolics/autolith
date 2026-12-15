@@ -926,11 +926,9 @@
 
 (-> fullscreen-test--markdown-presentation (application string integer) list)
 (defun fullscreen-test--markdown-presentation (application source sequence)
-  "Build a durable assistant presentation through APPLICATION's normal renderer."
+  "Return the presentation of a channel message with the Markdown SOURCE. SEQUENCE identifies the presentation."
   (application--record-presentation
-   application
-   (list :provider-item :seq sequence
-         :wire-json     (json-encode (agent-test-message source)))))
+   application (list :operation-request :summary source :message (list :sender-name "peer")) sequence))
 
 (-> fullscreen-test--assert-markdown-replay (fullscreen-terminal-ui integer) null)
 (defun fullscreen-test--assert-markdown-replay (ui width)
@@ -1156,7 +1154,7 @@
 
 (-> test-terminal-fullscreen-decoded-source-reflow () null)
 (defun test-terminal-fullscreen-decoded-source-reflow ()
-  "Reuse publication decoding and semantic source previews through reflow and outcomes."
+  "Reuse semantic source previews through reflow and outcomes."
   (with-test-configuration (configuration)
     (let* ((*fullscreen-transcript-character-limit* 50000)
            (terminal                                (make-instance 'recording-terminal :columns 120 :rows 24))
@@ -1168,27 +1166,21 @@
                                                                  collect (format nil "(let ((value ~D))~%  (list :value value :last-source ~D))"
                                                                                  index index))
                                                             'vector))
-           (call                                    (list :provider-item :seq 1 :wire-json
-                                                          (json-encode
-                                                           (agent-test-call :call-id "decoded-source" :namespace "lisp" :name "eval"
-                                                                            :arguments (json-encode (json-object "forms" forms))))))
+           (call                                    (list :tool-call :call-id "decoded-source" :name "lisp.eval"
+                                                          :arguments (json-object "forms" forms)))
            (result                                  (list :tool-result :seq 2 :call-id "decoded-source" :tool "lisp.eval"
                                                           :status ':ok :output "(:body-source (list :value 42))"))
            (key                                     (application--tool-outcome-key application ':call "decoded-source"))
-           (decode                                  #'json-decode)
            (render                                  #'render-source)
-           (decodes                                 0)
            (renders                                 0))
       (with-terminal-ui (active ui)
         (test-call-with-function-replacements
-         (list (list 'json-decode
-                     (lambda (source) (incf decodes) (funcall decode source)))
-               (list 'render-source
+         (list (list 'render-source
                      (lambda (&rest arguments) (incf renders) (apply render arguments))))
          (lambda ()
-           (fullscreen-test--present active (list (application--record-presentation application call)))
-           (test-assert (and (plusp decodes) (plusp renders))
-                        "the initial publication primes decoding and highlighted source")
+           (fullscreen-test--present active (list (application--record-presentation application call 1)))
+           (test-assert (plusp renders)
+                        "the initial publication primes highlighted source")
            (let* ((viewport       (fullscreen-terminal-ui-viewport active))
                   (initial-weight (terminal-ui-fullscreen--record-source-characters
                                    (gethash key (fullscreen-terminal-ui-presentation-records active))))
@@ -1198,8 +1190,8 @@
                         (gethash key (fullscreen-terminal-ui-presentation-records active)))
 
                       (reflow (needle &key join-source-rows-p)
-                        "Exercise width changes without decoding or highlighting retained source again."
-                        (setf decodes 0 renders 0)
+                        "Exercise width changes without highlighting retained source again."
+                        (setf renders 0)
                         (dolist (width '(32 90 120))
                           (terminal-ui-resize active width :rows 24)
                           (let* ((text   (clinedi:transcript-viewport-chunk-text viewport 0))
@@ -1211,8 +1203,8 @@
                                              text)))
                             (test-assert (search needle source)
                                          (format nil "the retained source contains ~S at width ~D" needle width))))
-                       (test-assert (and (zerop decodes) (zerop renders))
-                                    "width-only reflow reuses decoded values and source-preview spans")))
+                       (test-assert (zerop renders)
+                                    "width-only reflow reuses source-preview spans")))
                (reflow ":value")
                (test-assert (not (search ":last-source 11" (clinedi:transcript-viewport-chunk-text viewport 0)))
                             "the original publication keeps the bounded input preview")
@@ -1238,7 +1230,7 @@
                                    (not (search ":last-source 11" (clinedi:transcript-viewport-chunk-text viewport 0)))
                                    (= weight (terminal-ui-fullscreen--record-source-characters (resident))))
                               "collapse reuses its preview and keeps both retained variants charged"))
-               (fullscreen-test--present active (list (application--record-presentation application result)))
+               (fullscreen-test--present active (list (application--record-presentation application result 2)))
                (test-assert (and (= 1 (fullscreen-test--chunk-count active))
                                  (functionp (getf (resident) :body-layout)))
                             "a folded outcome retains its own primed source layout")
@@ -1256,15 +1248,12 @@
            (ui          (fullscreen-test--ui terminal))
            (application (make-instance 'application :configuration configuration
                                        :conversation (conversation-create configuration) :ui ui))
-           (call        (list :provider-item :seq 1
-                              :wire-json
-                              (json-encode
-                               (agent-test-call :call-id "source-call" :namespace "test" :name "echo"
-                                                :arguments "{\"value\":\"alpha beta gamma delta epsilon zeta eta theta\"}"))))
+           (call        (list :tool-call :call-id "source-call" :name "test.echo"
+                              :arguments (json-decode "{\"value\":\"alpha beta gamma delta epsilon zeta eta theta\"}")))
            (result      (list :tool-result :seq 2 :call-id "source-call" :tool "test.echo"
                               :status ':error :output "A detailed failure whose source wraps under the call.")))
       (with-terminal-ui (active ui)
-        (fullscreen-test--present active (list (application--record-presentation application call)))
+        (fullscreen-test--present active (list (application--record-presentation application call 1)))
         (let* ((viewport (fullscreen-terminal-ui-viewport active))
                (wide     (clinedi:transcript-viewport-chunk-text viewport 0))
                (tag      (clinedi:transcript-viewport-last-tag viewport)))
@@ -1278,7 +1267,7 @@
           (terminal-ui-resize active 120 :rows 16)
           (test-assert (string= wide (clinedi:transcript-viewport-chunk-text viewport 0))
                        "widening restores the original argument source and inline header")
-          (fullscreen-test--present active (list (application--record-presentation application result)))
+          (fullscreen-test--present active (list (application--record-presentation application result 2)))
           (test-assert (= 1 (fullscreen-test--chunk-count active))
                        "the outcome folds into the source-backed invocation")
           (loop for width in '(32 90 120)
@@ -1342,14 +1331,13 @@
                                      (loop for index below 12
                                            collect (format nil "(let ((value ~D)) (list :value value :complete-source \"the complete compact input extends beyond the visible preview\"))" index))
                                      #("(list :expanded-final #.(error \"display only\") absent-package:item)")))
-           (item        (agent-test-call :call-id "expand-call" :namespace "lisp" :name "eval"
-                                         :arguments (json-encode (json-object "forms" forms))))
-           (call        (list :provider-item :seq 1 :wire-json (json-encode item)))
+           (call        (list :tool-call :call-id "expand-call" :name "lisp.eval"
+                              :arguments (json-object "forms" forms)))
            (result      (list :tool-result :seq 2 :call-id "expand-call" :tool "lisp.eval"
                               :status ':error :output "Failure detail")))
       (with-terminal-ui (active ui)
         (terminal-ui-set-input active "draft")
-        (fullscreen-test--present active (list (application--record-presentation application call)))
+        (fullscreen-test--present active (list (application--record-presentation application call 1)))
         (let* ((viewport (fullscreen-terminal-ui-viewport active))
                (tag      (clinedi:transcript-viewport-last-tag viewport))
                (key      (application--tool-outcome-key application ':call "expand-call"))
@@ -1380,7 +1368,7 @@
                                  (format nil "the expanded input aligns the binding values in ~A" short-line))))))
             (let* ((record     (gethash key (fullscreen-terminal-ui-presentation-records active)))
                    (entry      (funcall (getf record :expanded-entry-layout) 100))
-                   (invocation (application--tool-call-invocation (application--provider-call item))))
+                   (invocation (application--tool-call-invocation (rest call))))
               (test-assert (find ':syntax-keyword entry :key #'terminal-span-style)
                            "expanded input uses the existing Lisp syntax renderer")
               (test-assert (and invocation
@@ -1395,7 +1383,7 @@
                                 (search "absent-package:item" (clinedi:transcript-viewport-chunk-text viewport 0))
                                 (equal tag (clinedi:transcript-viewport-last-tag viewport)))
                            "the expanded source wraps without clipping in its original chunk"))
-            (fullscreen-test--present active (list (application--record-presentation application result)))
+            (fullscreen-test--present active (list (application--record-presentation application result 2)))
             (test-assert (and (= 1 (fullscreen-test--chunk-count active))
                               (search ":expanded-final" (clinedi:transcript-viewport-chunk-text viewport 0))
                               (search "Failure detail" (clinedi:transcript-viewport-chunk-text viewport 0)))
@@ -1405,42 +1393,6 @@
                               (search "Failure detail" (clinedi:transcript-viewport-chunk-text viewport 0))
                               (string= "draft" (line-editor-text (terminal-ui-editor active))))
                          "clicking expanded input collapses it without changing the result or composer"))))))
-  nil)
-
-(-> test-terminal-fullscreen-source-prose-reflow () null)
-(defun test-terminal-fullscreen-source-prose-reflow ()
-  "Restore user prose wrapping from source rather than from a width-baked span list."
-  (with-test-configuration (configuration)
-    (let* ((terminal    (make-instance 'recording-terminal :columns 32 :rows 12))
-           (ui          (fullscreen-test--ui terminal))
-           (application (make-instance 'application :configuration configuration
-                                       :conversation (conversation-create configuration) :ui ui))
-           (source      (format nil "~{~A ~}~%An intentional second line."
-                                (loop repeat 8 append '("alpha" "beta" "gamma"))))
-           (record      (list :message :seq 1 :role ':user :content source)))
-      (with-terminal-ui (active ui)
-        (let ((presentation (application--record-presentation application record)))
-          (fullscreen-test--present active (list presentation))
-          (let* ((viewport (fullscreen-terminal-ui-viewport active))
-                 (narrow   (clinedi:transcript-viewport-row-count viewport)))
-            (loop for width in '(80 24 80 32)
-                  do (terminal-ui-resize active width :rows 12)
-                     (let* ((metadata (gethash (first presentation)
-                                               (fullscreen-terminal-ui-presentation-records active)))
-                            (entry    (let ((*application-transcript-layout-columns* width))
-                                        (conversation-record-entry application record))))
-                       (multiple-value-bind (text display regions)
-                           (terminal-ui--finalized-content active entry :group (getf metadata :group))
-                         (declare (ignore display regions))
-                         (test-assert
-                          (string= (concatenate 'string (getf metadata :prefix) text)
-                                   (clinedi:transcript-viewport-chunk-text viewport 0))
-                          "resident prose matches fresh source rendering at every width")))
-                     (when (= width 80)
-                       (test-assert (< (clinedi:transcript-viewport-row-count viewport) narrow)
-                                    "a wider pane unwraps user prose")))
-            (test-assert (= 1 (fullscreen-test--chunk-count active))
-                         "prose round trips retain one publication"))))))
   nil)
 
 (-> test-terminal-fullscreen-idle-publication-work () null)

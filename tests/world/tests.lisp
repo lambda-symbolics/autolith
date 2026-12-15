@@ -1440,13 +1440,7 @@
                                               :notify-p nil))
              (delivery    (first (world-inbox-deliveries configuration "bsecnd2")))
              (entry       (conversation-record-entry
-                           application
-                           (list :message
-                                 :role              :user
-                                 :content           (world-delivery-label delivery)
-                                 :automatic-p       t
-                                 :operation-request (world-delivery-request delivery)
-                                 :time              1000)))
+                           application (list* :operation-request :time 1000 (world-delivery-request delivery))))
              (text        (format nil "~{~A~}"
                                   (loop for span in entry
                                         when (and (consp span) (stringp (rest span)))
@@ -1470,13 +1464,7 @@
                               :notify-p nil)
           (let* ((copy  (first (world-inbox-deliveries configuration "bfirst1")))
                  (entry (conversation-record-entry
-                         application
-                         (list :message
-                               :role              :user
-                               :content           (world-delivery-label copy)
-                               :automatic-p       t
-                               :operation-request (world-delivery-request copy)
-                               :time              1001)))
+                         application (list* :operation-request :time 1001 (world-delivery-request copy))))
                  (text  (format nil "~{~A~}" (mapcar #'termdown:item-text entry))))
             (test-assert (and (eq (world-delivery-kind copy) ':mention)
                               (search (format nil "@~A mentioned from #b-secnd2 by ~A"

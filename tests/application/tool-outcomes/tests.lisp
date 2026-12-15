@@ -14,23 +14,6 @@
                  :ui            (terminal-ui-create
                                  :terminal (make-instance 'recording-terminal :columns 100 :rows 24))))
 
-(-> application-tool-outcome-tests--call (integer string &key (:name string)) list)
-(defun application-tool-outcome-tests--call (sequence call-id &key (name "read"))
-  "Build a sequenced provider function-call record with a visible argument."
-  (list :provider-item :seq sequence :time 0
-        :wire-json (json-encode
-                    (json-object "type" "function_call" "namespace" "resource"
-                                 "name" name "call_id" call-id
-                                 "arguments" "{\"uri\":\"workspace:x\"}"))))
-
-(-> application-tool-outcome-tests--completion
-    (integer string &key (:outcome keyword) (:summary string)) list)
-(defun application-tool-outcome-tests--completion
-    (sequence job-id &key (outcome ':success) (summary "finished"))
-  "Build a sequenced automatic job-completion message."
-  (list :message :seq sequence :time 0 :role ':user :automatic-p t
-        :job-completion (list :job-id job-id :outcome outcome :summary summary)))
-
 (-> test-application-resource-edit-resolved-preview () null)
 (defun test-application-resource-edit-resolved-preview ()
   "Test that anchored edits use resolved lines and retain input group order."

@@ -4238,7 +4238,9 @@
              (setf (application-tool-registry application) registry)
              (dolist (entry
                       (list
-                       (response-item-entry application call)
+                       (conversation-record-entry
+                        application
+                        (list :tool-call :name (tool-canonical-name tool) :arguments (json-object)))
                        (conversation-record-entry
                         application
                         (list :tool-result :tool (tool-canonical-name tool)
@@ -4395,7 +4397,7 @@
                  (dolist (record (list call-record result-record))
                    (test-assert (equal label (getf (rest record) :tool-label))
                                "readable identity survives loading the conversation"))
-                 (let ((text (terminal--spans-text (conversation-record-entry application call-record))))
+                 (let ((text (terminal--spans-text (application-tests--client-entry application call-record))))
                    (test-assert (search label text) "unregistered tool calls use the saved label")
                    (test-assert (not (search (tool-canonical-name tool) text))
                                 "encoded identity is absent from replay presentation"))

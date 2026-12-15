@@ -267,13 +267,10 @@
              (application-connect-transcript-actions application)
              (terminal-ui-append-finalized
               ui ':call
-              (response-item-entry
+              (conversation-record-entry
                application
-               (json-object "type"      "function_call"
-                            "call_id"   "invocation-call"
-                            "namespace" "test-operation"
-                            "name"      "echo"
-                            "arguments" "{\"text\":\"hello\",\"enabled\":false}")))
+               (list :tool-call :call-id "invocation-call" :name "test-operation.echo"
+                     :arguments (json-decode "{\"text\":\"hello\",\"enabled\":false}"))))
              (terminal-ui-set-input ui "Why did ")
              (terminal-ui-process-event ui '(:click 4 1))
              (terminal-ui-process-event ui '(:release 4 1))
