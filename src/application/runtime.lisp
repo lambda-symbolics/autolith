@@ -1980,9 +1980,6 @@ A confirmed deletion may hand off to the inbox, retiring the previous runtime."
    (application--transcript-columns application)
    :base-directory (terminal-ui--completion-root (application-ui application))))
 
-(defparameter *application-transcript-world-reader* nil
-  "A function supplying one durable world snapshot during a transcript replay.")
-
 (-> application--render-message (transcript-presenter string list &key (:footer list) (:mentions list)) list)
 (defun application--render-message (application text header &key footer mentions)
   "Return the Markdown TEXT as a styled message between HEADER and FOOTER.
@@ -2024,7 +2021,8 @@ MENTIONS are the bindings of the mentions in TEXT."
   (let ((name (or author
                   (if (eq role ':user)
                       (or (when (and (typep application 'application) (slot-boundp application 'configuration))
-                            (when-let ((person (world-human-participant (application--transcript-world application))))
+                            (when-let ((person (world-human-participant
+                                                (application--durable-presentation-world application))))
                               (participant-name person)))
                           "user")
                       (application-agent-name application)))))

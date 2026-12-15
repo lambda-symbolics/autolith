@@ -1268,7 +1268,7 @@
 
 (-> test-world-mention-highlighting () null)
 (defun test-world-mention-highlighting ()
-  "Test resolved mentions retain their text and open the participant's current channel."
+  "Test that mentions open the current channel of their participant."
   (with-test-configuration (configuration)
     (world-tests--persisted-conversation configuration "bfirst1" 1000)
     (world-tests--persisted-conversation configuration "bsecnd2" 2000)
@@ -1276,123 +1276,92 @@
       ;; Explicit names take precedence over a different participant's ID.
       (setf human (world-participant-rename configuration (participant-identifier human)
                                             (participant-identifier first-agent)))
-      (let* ((world (world-load configuration))
-             (known (participant-name first-agent))
-             (other (participant-name second-agent))
-             (texts (list "email a@example.com tomorrow"
-                          "@nobody said hi"
-                          (format nil "@~A then @nobody" known)
-                          (format nil "@nobody then @~A" known)
-                          (format nil "@~A@~A" known other)
-                          "a bare @ and @ again"
-                          ""
-                          (format nil "@~A" known)
-                          (format nil "tail @~A" known))))
-        (dolist (text texts)
-          (let ((pieces (world-mention--split-span world (cons ':plain text))))
-            (test-assert (string= text (format nil "~{~A~}" (mapcar #'termdown:item-text pieces)))
-                         (format nil "Mention styling preserves the text of ~S." text))
-            (test-assert (every (lambda (piece)
-                                  (or (eq (termdown:item-role piece) ':plain)
-                                      (and (member (termdown:item-role piece) '(:legend-accent :user))
-                                           (char= (char (termdown:item-text piece) 0) #\@))))
-                                pieces)
-                         "Resolved mentions use participant styles.")))
-        (let ((pieces (world-mention--split-span
-                       world (cons ':plain (format nil "@~A then @nobody" known)))))
-          (test-assert (and (eq (termdown:item-role (first pieces)) ':legend-accent)
-                            (string= (termdown:item-text (first pieces)) (format nil "@~A" known))
-                            (string= (termdown:item-text (second pieces)) " then @nobody"))
-                       "Known mentions use the agent style."))
-        (dolist (participant (list human first-agent second-agent))
-          (let* ((name        (participant-name participant))
-                 (publication (list :source     (format nil "@~A" name)
-                                    :mentions   (list (list name (world-mention--role world name)))
-                                    :finished-p t))
-                 (entry       (terminal-ui--markdown-render publication 40)))
-            (world-tests--call-with-mention-view
-             configuration "bfirst1"
-             (lambda (view ui)
-               (when (eq participant human)
-                 (test-assert (eq (termdown:item-role (find-if #'termdown:widget-p entry)) ':user)
-                              "An explicit human handle takes precedence over an agent ID."))
-               (terminal-ui-append-finalized ui ':mention entry)
-               (let ((destination
-                       (if (eq participant second-agent)
-                           (participant-residence
-                            (world--update-participant
-                             configuration (participant-identifier participant)
-                             :operation ':test :now (get-universal-time)
-                             :change (lambda (world participant)
-                                       (declare (ignore world participant))
-                                       (list :residence "bfirst1"))))
-                           (participant-residence participant))))
-                 (terminal-ui-process-event ui '(:click 3 1))
-                 (terminal-ui-process-event ui '(:release 3 1))
-                 (test-assert (equal (channel-view-exit view)
-                                     (list ':switch :session-id destination))
-                              "A mention click selects the current residence of a person or agent.")))
-             :columns 40)))
-        (world-tests--call-with-mention-view
-         configuration "bfirst1"
-         (lambda (view ui)
-           (let* ((label          (concatenate 'string "@" (participant-name human)))
-                  (participant-id (participant-identifier first-agent))
-                  (source         (format nil "~A~%`~A`~%a~A~%[~A](https://example.test)"
-                                          label label label label)))
-             (flet ((record (sequence text mentions)
-                      (application-transcript--record
-                       "mention-test" :order (list sequence 0) :kind ':message
-                       :data (application-transcript--text ':markdown text :role ':user :mentions mentions))))
-               (terminal-channel-records-reset
-                (channel-view-records view)
-                (list (record 1 source (list (list :label label :participant-id participant-id)))
-                      (record 2 label (list participant-id)))
-                nil))
-             (let ((hits (loop for row from 1 to 12
-                               append (loop for column from 1 to 80
-                                            for action = (terminal-ui-fullscreen--click-action ui column row)
-                                            when (eq (first action) ':open-mention)
-                                              collect (list column row action)))))
-               (test-assert (and (= (length hits) (length label))
-                                 (every (lambda (hit)
-                                          (equal (third hit) (list ':open-mention participant-id)))
-                                        hits))
-                            "Only the prose occurrence has a participant action. Delivery IDs are not bindings.")
-               (destructuring-bind (column row action) (first hits)
-                 (declare (ignore action))
-                 (terminal-ui-process-event ui (list ':click column row))
-                 (terminal-ui-process-event ui (list ':release column row)))
-               (test-assert (equal (channel-view-exit view)
-                                   (list ':switch :session-id (participant-residence first-agent)))
-                            "A click opens the participant by ID even if the label matches another name.")))))
-        (world--update-participant
-         configuration (participant-identifier first-agent)
-         :operation ':test :now (get-universal-time)
-         :change (lambda (world participant)
-                   (declare (ignore world participant))
-                   (list :residence nil)))
-        (dolist (designator (list "@nobody" (participant-identifier first-agent)))
+      (dolist (participant (list human first-agent second-agent))
+        (let* ((name        (participant-name participant))
+               (publication (list :source     (format nil "@~A" name)
+                                  :mentions   (list (list name ':legend-accent))
+                                  :finished-p t))
+               (entry       (terminal-ui--markdown-render publication 40)))
           (world-tests--call-with-mention-view
            configuration "bfirst1"
            (lambda (view ui)
-             (terminal-ui-append-finalized
-              ui ':stale-mention
-              (list (terminal-span ':plain "  ")
-                    (termdown:make-widget ':legend-accent "@gone" (list ':open-mention designator))))
-             (let* ((viewport (fullscreen-terminal-ui-viewport ui))
-                    (before   (clinedi:transcript-viewport-chunk-count viewport)))
+             (terminal-ui-append-finalized ui ':mention entry)
+             (let ((destination
+                     (if (eq participant second-agent)
+                         (participant-residence
+                          (world--update-participant
+                           configuration (participant-identifier participant)
+                           :operation ':test :now (get-universal-time)
+                           :change (lambda (world participant)
+                                     (declare (ignore world participant))
+                                     (list :residence "bfirst1"))))
+                         (participant-residence participant))))
                (terminal-ui-process-event ui '(:click 3 1))
                (terminal-ui-process-event ui '(:release 3 1))
-               (test-assert (and (null (channel-view-exit view))
-                                 (> (clinedi:transcript-viewport-chunk-count viewport) before))
-                            "A stale mention reports the failed lookup in the current view.")))
-           :columns 40)))))
+               (test-assert (equal (channel-view-exit view)
+                                   (list ':switch :session-id destination))
+                            "A mention click selects the current residence of a person or agent.")))
+           :columns 40)))
+      (world-tests--call-with-mention-view
+       configuration "bfirst1"
+       (lambda (view ui)
+         (let* ((label          (concatenate 'string "@" (participant-name human)))
+                (participant-id (participant-identifier first-agent))
+                (source         (format nil "~A~%`~A`~%a~A~%[~A](https://example.test)"
+                                        label label label label)))
+           (flet ((record (sequence text mentions)
+                    (application-transcript--record
+                     "mention-test" :order (list sequence 0) :kind ':message
+                     :data (application-transcript--text ':markdown text :role ':user :mentions mentions))))
+             (terminal-channel-records-reset
+              (channel-view-records view)
+              (list (record 1 source (list (list :label label :participant-id participant-id)))
+                    (record 2 label (list participant-id)))
+              nil))
+           (let ((hits (loop for row from 1 to 12
+                             append (loop for column from 1 to 80
+                                          for action = (terminal-ui-fullscreen--click-action ui column row)
+                                          when (eq (first action) ':open-mention)
+                                            collect (list column row action)))))
+             (test-assert (and (= (length hits) (length label))
+                               (every (lambda (hit)
+                                        (equal (third hit) (list ':open-mention participant-id)))
+                                      hits))
+                          "Only the prose occurrence has a participant action. Delivery IDs are not bindings.")
+             (destructuring-bind (column row action) (first hits)
+               (declare (ignore action))
+               (terminal-ui-process-event ui (list ':click column row))
+               (terminal-ui-process-event ui (list ':release column row)))
+             (test-assert (equal (channel-view-exit view)
+                                 (list ':switch :session-id (participant-residence first-agent)))
+                          "A click opens the participant by ID even if the label matches another name.")))))
+      (world--update-participant
+       configuration (participant-identifier first-agent)
+       :operation ':test :now (get-universal-time)
+       :change (lambda (world participant)
+                 (declare (ignore world participant))
+                 (list :residence nil)))
+      (dolist (designator (list "@nobody" (participant-identifier first-agent)))
+        (world-tests--call-with-mention-view
+         configuration "bfirst1"
+         (lambda (view ui)
+           (terminal-ui-append-finalized
+            ui ':stale-mention
+            (list (terminal-span ':plain "  ")
+                  (termdown:make-widget ':legend-accent "@gone" (list ':open-mention designator))))
+           (let* ((viewport (fullscreen-terminal-ui-viewport ui))
+                  (before   (clinedi:transcript-viewport-chunk-count viewport)))
+             (terminal-ui-process-event ui '(:click 3 1))
+             (terminal-ui-process-event ui '(:release 3 1))
+             (test-assert (and (null (channel-view-exit view))
+                               (> (clinedi:transcript-viewport-chunk-count viewport) before))
+                          "A stale mention reports the failed lookup in the current view.")))
+         :columns 40))))
   nil)
 
 (-> test-world-mention-boundaries () null)
 (defun test-world-mention-boundaries ()
-  "Test an @ inside a word, an address or a path mentions nobody, in sends and in highlighting alike."
+  "Test an @ inside a word, an address or a path mentions nobody, in sends and in mention bindings alike."
   (with-test-configuration (configuration)
     (world-tests--persisted-conversation configuration "bfirst1" 1000)
     (world-tests--persisted-conversation configuration "bsecnd2" 2000)
@@ -1415,11 +1384,8 @@
           (destructuring-bind (text expected) case
             (test-assert (equal (world-message-mentions world text) expected)
                          (format nil "~S mentions ~S" text expected))
-            (let* ((pieces (world-mention--split-span world (cons ':plain text)))
-                   (styled (remove ':plain pieces :key #'termdown:item-role)))
-              (test-assert (and (string= text (format nil "~{~A~}" (mapcar #'termdown:item-text pieces)))
-                                (eq (not (null styled)) (not (null expected))))
-                           (format nil "highlighting of ~S agrees with the scanner" text)))))
+            (test-assert (eq (not (null (application-transcript--mentions world text))) (not (null expected)))
+                         (format nil "the mention bindings of ~S agree with the scanner" text))))
         (test-assert (equal (getf (world-message-send configuration
                                                       :sender   (participant-identifier
                                                                  (world-human-participant world))

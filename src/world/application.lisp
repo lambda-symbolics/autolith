@@ -254,25 +254,11 @@ letters in order. Without a TOKEN, offer active participants by name."
   (handler-case (world-load (application-configuration application))
     (autolith-error () (make-instance 'world))))
 
-(-> application--transcript-world-reader (application) function)
-(defun application--transcript-world-reader (application)
-  "Return a reader that loads the durable world at first use."
-  (let ((world nil))
-    (lambda ()
-      (or world (setf world (application--durable-presentation-world application))))))
-
-(-> application--transcript-world (application) world)
-(defun application--transcript-world (application)
-  "Return the replay's durable world, or read the current one outside replay."
-  (if *application-transcript-world-reader*
-      (funcall *application-transcript-world-reader*)
-      (application--durable-presentation-world application)))
-
 (-> application-resident-agent-name (application) (option string))
 (defun application-resident-agent-name (application)
   "Return the name of the resident agent if the channel has one."
   (when-let ((channel (application-world--served-channel application)))
-    (let ((agent (find ':agent (world-channel-residents (application--transcript-world application) channel)
+    (let ((agent (find ':agent (world-channel-residents (application--durable-presentation-world application) channel)
                        :key #'participant-kind)))
       (and agent (participant-name agent)))))
 
@@ -281,52 +267,6 @@ letters in order. Without a TOKEN, offer active participants by name."
   "Return the resident agent name for transcript headers or the default name."
   (or (and (typep application 'application) (application-resident-agent-name application))
       *world-agent-name*))
-
-(-> application--mention-resolver (application) function)
-(defun application--mention-resolver (application)
-  "Resolve displayed mentions against the durable participant catalogue."
-  (let ((read-world (or *application-transcript-world-reader*
-                        (application--transcript-world-reader application))))
-    (lambda (name)
-      (world-mention--role (funcall read-world) name))))
-
-(-> world-mention--role (world string) (option keyword))
-(defun world-mention--role (world name)
-  "Return the transcript style of participant NAME in WORLD, if present."
-  (when-let ((participant (world-message-participant world name :name-first-p t)))
-    (if (eq (participant-kind participant) ':human) ':user ':legend-accent)))
-
-(-> world-mention--split-span (world cons) list)
-(defun world-mention--split-span (world span)
-  "Return SPAN cut around the @mentions its text resolves in WORLD."
-  (let ((text (rest span)))
-    (terminal-ui--mention-item span text 0 :end    (length text)
-                                          :resolve (lambda (name) (world-mention--role world name)))))
-
-(-> application--message-mentions (string function) list)
-(defun application--message-mentions (source resolve)
-  "Keep only resolved designators from SOURCE for world-independent reflow.
-
-Without escapes, raw tokens suffice as candidates; the decorator checks actual
-prose and word boundaries. With escapes, collect the parser's visible tokens
-as well, so a literal backslash cannot hide the end of an escaped designator."
-  (when (find #\@ source)
-    (let ((seen     (make-hash-table :test #'equal))
-          (mentions nil))
-      (flet ((remember (name)
-               "Remember NAME's portable style once without changing the rendered text."
-               (unless (gethash name seen)
-                 (setf (gethash name seen) t)
-                 (when-let ((role (funcall resolve name))) (push (list name role) mentions)))
-               nil))
-        (loop for at = (position #\@ source) then (position #\@ source :start end)
-              while at
-              for end = (world-mention-end source at)
-              when (> end (1+ at)) do (remember (subseq source (1+ at) end)))
-        (when (find #\\ source)
-          (termdown:markdown-render-chunk
-           (terminal-ui--markdown-renderer 80 :resolve #'remember) source :finished-p t)))
-      (nreverse mentions))))
 
 (-> application-world-attached (application) null)
 (defun application-world-attached (application)

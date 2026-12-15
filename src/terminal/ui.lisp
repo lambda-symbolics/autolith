@@ -2265,27 +2265,24 @@ RESOLVE returns a style and, optionally, a participant ID."
        (nreverse pieces)))))
 
 (-> terminal-ui--markdown-renderer
-    (integer &key (:mentions list) (:resolve (option function)) (:base-directory pathname))
+    (integer &key (:mentions list) (:base-directory pathname))
     termdown:markdown-renderer)
-(defun terminal-ui--markdown-renderer (width &key mentions resolve (base-directory (uiop:getcwd)))
+(defun terminal-ui--markdown-renderer (width &key mentions (base-directory (uiop:getcwd)))
   "Create a message renderer at WIDTH with mentions and local file links.
 
 Each entry in MENTIONS contains a name, a style, and optionally a participant ID."
   (terminal-markdown-renderer
    (max 24 (1- width))
    :base-directory   base-directory
-   :inline-decorator (cond
-                       (resolve
-                        (terminal-ui--mention-decorator resolve))
-                       (mentions
-                        (let ((bindings (make-hash-table :test #'equal)))
-                          (dolist (mention mentions)
-                            (unless (gethash (first mention) bindings)
-                              (setf (gethash (first mention) bindings) mention)))
-                          (terminal-ui--mention-decorator
-                           (lambda (name)
-                             (let ((mention (gethash name bindings)))
-                               (values (second mention) (third mention))))))))))
+   :inline-decorator (when mentions
+                       (let ((bindings (make-hash-table :test #'equal)))
+                         (dolist (mention mentions)
+                           (unless (gethash (first mention) bindings)
+                             (setf (gethash (first mention) bindings) mention)))
+                         (terminal-ui--mention-decorator
+                          (lambda (name)
+                            (let ((mention (gethash name bindings)))
+                              (values (second mention) (third mention)))))))))
 
 (-> terminal-ui--markdown-context () list)
 (defun terminal-ui--markdown-context ()
