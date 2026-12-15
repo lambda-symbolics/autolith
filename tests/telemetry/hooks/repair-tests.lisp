@@ -159,7 +159,7 @@
                    (call "discard" (json-object))
                    (test-assert (eq *test-telemetry-repair-setting* :private-repair-value)
                                 "Discard restores the prior setting value.")
-                   (papercut-assess configuration incident :verdict ':improved :note "Private assessment note")
+                   (test-papercut-assess configuration incident :verdict ':improved :note "Private assessment note")
                    (papercut-mark-closed configuration incident :resolution "Private closure note")))
             (let* ((first-body    (first bodies))
                    (later-body    (second bodies))

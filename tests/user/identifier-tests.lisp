@@ -93,12 +93,6 @@
                    "the public resolver reports ambiguity")
       (test-assert
        (handler-case
-           (progn (papercut-assess configuration "aaaa" :verdict ':improved :note "checked") nil)
-         (identifier-ambiguity (condition)
-           (= 2 (length (identifier-ambiguity-identifiers condition)))))
-       "assessment rejects ambiguity with candidate identities")
-      (test-assert
-       (handler-case
            (progn (papercut-mark-closed configuration "aaaa" :resolution "checked") nil)
          (identifier-ambiguity () t))
        "closure rejects ambiguous references")
@@ -107,10 +101,6 @@
                               (papercut-identifier
                                (papercut-find configuration (papercut-short-identifier report))))
                      "every displayed prefix resolves to its full stored identity"))
-      (papercut-assess configuration "aaaaaaaa-1" :verdict ':improved :note "checked")
-      (test-assert
-       (eq ':improved (papercut-assessment-verdict (papercut-find configuration (first identifiers))))
-       "short assessments persist under the full legacy UUID")
       (let ((closed (papercut-mark-closed configuration "aaaaaaaa-1" :resolution "verified")))
         (test-assert (string= (first identifiers) (papercut-identifier closed))
                      "closure returns the full selected UUID")

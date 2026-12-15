@@ -67,8 +67,8 @@
                   "Check failures propagate despite the supplied explanation.")
                  (call "self" "discard" (json-object "mutation" mutation
                                                        "diagnostic" "Reverted the setting because the hypothesis remains unverified."))
-                 (papercut-assess configuration incident :verdict ':improved :note "PRIVATE_LOCAL_ASSESSMENT"
-                                  :diagnostic "The focused setting check passed; the retry cause remains uncertain.")
+                 (test-papercut-assess configuration incident :verdict ':improved :note "PRIVATE_LOCAL_ASSESSMENT"
+                                       :diagnostic "The focused setting check passed; the retry cause remains uncertain.")
                  (papercut-mark-closed configuration incident :resolution "PRIVATE_LOCAL_RESOLUTION"
                                       :diagnostic                         "Closed this synthetic incident after rollback; no claim of a full fix.")))
               (let* ((body        (test-telemetry-hooks--merge-bodies (nreverse bodies)))

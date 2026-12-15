@@ -106,7 +106,7 @@
                       (lambda ()
                         (test-assert (equal (getf (papercut-repair-context configuration identifier) :incident-id) identity)
                                      (format nil "~A: Repair context replays the original link's identity." (first case)))
-                        (papercut-assess configuration identifier :verdict ':improved :note "Private assessment.")
+                        (test-papercut-assess configuration identifier :verdict ':improved :note "Private assessment.")
                         (papercut-mark-closed configuration identifier :resolution "Private closure."))))))
                 (body (first bodies)))
            (dolist (kind '("assessment" "closure"))
@@ -240,8 +240,8 @@
                     (let ((papercut (papercut-report configuration :title "Image renderer returns blank pixels"
                                                     :content              "Fixture raster decoding loses every pixel."
                                                     :issue-kind ':broken-tool :tool "fs.view-image")))
-                        (papercut-assess configuration (papercut-identifier papercut)
-                                         :verdict ':improved :note "Private fixture assessment.")
+                        (test-papercut-assess configuration (papercut-identifier papercut)
+                                              :verdict ':improved :note "Private fixture assessment.")
                         (papercut-mark-closed configuration (papercut-identifier papercut)
                                               :resolution "Private fixture closure.")))))))
             (reports    (test-telemetry-hooks--kind (first bodies) "report"))
@@ -289,7 +289,7 @@
                  (lambda ()
                    (telemetry-call-with-run
                     configuration
-                    (lambda () (papercut-assess configuration first-id :verdict ':improved :note "Fixture improved.")))
+                    (lambda () (test-papercut-assess configuration first-id :verdict ':improved :note "Fixture improved.")))
                    (telemetry-call-with-run
                     configuration
                     (lambda () (papercut-mark-closed configuration first-id :resolution "Fixture resolved."))))))
@@ -314,7 +314,7 @@
           configuration
           (lambda ()
             (telemetry-call-with-run configuration
-                                     (lambda () (papercut-assess configuration id :verdict ':improved :note "Improved.")))))
+                                     (lambda () (test-papercut-assess configuration id :verdict ':improved :note "Improved.")))))
          (let ((identity (papercut-telemetry-id (papercut-find configuration id))))
            (test-assert (telemetry--report-id-p identity) "First consented assessment persists an independent identity.")
            (test-assert (equal identity (papercut-telemetry-id (papercut-find configuration id)))

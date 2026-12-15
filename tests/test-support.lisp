@@ -692,3 +692,35 @@ Returns the identity pathname of the deleted conversation."
         capture-identifier
         (application-recovery-input-vault--capture-state state (get-universal-time)))))
     capture-identifier))
+
+
+;;;; -- Papercut Fixtures --
+
+(-> test-papercut-assess
+    (configuration string &key (:verdict keyword) (:note string) (:diagnostic (option string)))
+    tool-result)
+(defun test-papercut-assess (configuration identifier &key verdict note diagnostic)
+  "Assess the active papercut IDENTIFIER through resource.read and resource.edit.
+Return the result of the edit, or the result of the read if the read fails."
+  (let* ((registry (make-default-tool-registry))
+         (context  (make-instance 'tool-context
+                                  :configuration configuration
+                                  :worker        nil
+                                  :conversation  (conversation-create configuration)))
+         (uri      (resource-item-uri "papercut" identifier))
+         (read     (test-resource-call registry context :namespace "resource"
+                                                         :name      "read"
+                                                         :arguments (list "uri" uri))))
+    (if (tool-result-success-p read)
+        (test-resource-call
+         registry context
+         :namespace "resource"
+         :name      "edit"
+         :arguments (list "uri" uri
+                          "base-revision" (test-resource-field (tool-result-content read) "Revision: ")
+                          "operations" (vector (apply #'json-object
+                                                      "op" "papercut-assess"
+                                                      "verdict" (string-downcase verdict)
+                                                      "note" note
+                                                      (when diagnostic (list "diagnostic" diagnostic))))))
+        read)))

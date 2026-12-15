@@ -47,17 +47,15 @@
             "new and legacy papercuts begin unassessed")
            (dolist (verdict '(:worse :unchanged :too-early))
              (let* ((note     (format nil "Latest outcome is ~A." verdict))
-                    (assessed
-                      (papercut-assess configuration identifier
-                                       :verdict verdict
-                                       :note    note))
-                    (replayed (papercut-find configuration identifier)))
+                    (replayed (progn
+                                (test-papercut-assess configuration identifier
+                                                      :verdict verdict
+                                                      :note    note)
+                                (papercut-find configuration identifier))))
                (test-assert
-                (and (eq (papercut-assessment-verdict assessed) verdict)
-                     (string= (papercut-assessment-note assessed) note)
-                     (typep (papercut-assessed-at assessed) 'timestamp)
-                     (eq (papercut-assessment-verdict replayed) verdict)
-                     (string= (papercut-assessment-note replayed) note))
+                (and (eq (papercut-assessment-verdict replayed) verdict)
+                     (string= (papercut-assessment-note replayed) note)
+                     (typep (papercut-assessed-at replayed) 'timestamp))
                 "assessment replay retains the latest verdict, note, and timestamp")
                (test-assert
                 (papercut-tests--error-p
@@ -67,24 +65,22 @@
                     :resolution "This outcome does not permit closure.")))
                 "worse, unchanged, and too-early assessments prevent closure")))
            (test-assert
-            (papercut-tests--error-p
-             (lambda ()
-               (papercut-assess configuration identifier
-                                :verdict ':unknown
-                                :note    "Invalid verdict.")))
+            (not (tool-result-success-p
+                  (test-papercut-assess configuration identifier
+                                        :verdict ':unknown
+                                        :note    "Invalid verdict.")))
             "papercut assessments reject unknown verdicts")
            (test-assert
-            (papercut-tests--error-p
-             (lambda ()
-               (papercut-assess
-                configuration identifier
-                :verdict ':improved
-                :note    (make-string (1+ *papercut-assessment-note-limit*)
-                                      :initial-element #\x))))
+            (not (tool-result-success-p
+                  (test-papercut-assess
+                   configuration identifier
+                   :verdict ':improved
+                   :note    (make-string (1+ *papercut-assessment-note-limit*)
+                                         :initial-element #\x))))
             "papercut assessment notes have a hard size bound")
-           (papercut-assess configuration identifier
-                            :verdict ':improved
-                            :note    "The intervention now works reliably.")
+           (test-papercut-assess configuration identifier
+                                 :verdict ':improved
+                                 :note    "The intervention now works reliably.")
            (test-assert
             (eq (papercut-assessment-verdict
                  (papercut-find configuration identifier))
@@ -96,11 +92,10 @@
            (test-assert (null (papercut-find configuration identifier))
                         "improved papercuts may be closed")
            (test-assert
-            (papercut-tests--error-p
-             (lambda ()
-               (papercut-assess configuration identifier
-                                :verdict ':improved
-                                :note    "Closed reports cannot be reassessed.")))
+            (not (tool-result-success-p
+                  (test-papercut-assess configuration identifier
+                                        :verdict ':improved
+                                        :note    "Closed reports cannot be reassessed.")))
             "closed papercuts cannot be assessed")
            (let ((legacy
                    (papercut-report

@@ -700,36 +700,6 @@ its first consented telemetry identity without recording another report."
                                              :diagnostic  diagnostic)))
      papercut t)))
 
-(-> papercut-assess
-    (configuration string &key (:verdict keyword) (:note string) (:diagnostic (option string)))
-    papercut)
-(defun papercut-assess (configuration identifier &key verdict note diagnostic)
-  "Append an effectiveness assessment for active papercut IDENTIFIER."
-  (setf diagnostic (telemetry-diagnostic-text diagnostic))
-  (unless (non-empty-string-p identifier)
-    (error 'papercut-error
-           :message    "Papercut identifier must be a non-empty string."
-           :pathname   (configuration-papercut-path configuration)
-           :identifier nil))
-  (unless (member verdict '(:improved :worse :unchanged :too-early))
-    (error 'papercut-error
-           :message    "Papercut assessment verdict must be improved, worse, unchanged, or too-early."
-           :pathname   (configuration-papercut-path configuration)
-           :identifier identifier))
-  (let ((validated-note
-          (papercut--validate-text
-           note "assessment note" *papercut-assessment-note-limit*)))
-    (let ((papercut
-            (with-lock-held (*papercut-lock*)
-              (papercut--transact
-               configuration
-               (lambda (active)
-                 (papercut--assess-unlocked
-                  configuration identifier :active active :verdict verdict
-                                           :note validated-note :diagnostic diagnostic))))))
-      (papercut--note-repair papercut verdict diagnostic)
-      papercut)))
-
 (-> papercut--mark-closed-unlocked
     (configuration non-empty-string non-empty-string &key (:active list) (:diagnostic (option string)))
     (values list papercut boolean))
