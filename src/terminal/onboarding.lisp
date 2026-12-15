@@ -3,8 +3,9 @@
 ;;;; -- Onboarding Client --
 
 (defstruct (onboarding-client (:constructor onboarding-client--make))
-  "The local composer and reading position for an onboarding interaction."
-  descriptor ui host-ui source (top 0) regions help-error-p demo-running-p)
+  "The client owns the lessons, private composer and reading position for one tour."
+  descriptor ui host-ui source (top 0) regions help-error-p demo-running-p
+  pages introduction (index 0) completed)
 
 (-> onboarding-client-create (terminal-ui list) onboarding-client)
 (defun onboarding-client-create (ui descriptor)
@@ -291,12 +292,10 @@
       (error () nil))))
 
 (-> onboarding-client--answer (onboarding-client keyword &optional t) list)
-(defun onboarding-client--answer (client action &optional (value ':null))
-  "Return an identified answer for an advertised ACTION and VALUE."
-  (let ((descriptor (onboarding-client-descriptor client)))
-    (when (and (find action (getf descriptor :actions) :key (lambda (item) (getf item :id)))
-               (find action (getf descriptor :answer-schema) :key (lambda (item) (getf item :action))))
-      (list (getf descriptor :id) (getf descriptor :revision) action value))))
+(defun onboarding-client--answer (client action &optional value)
+  "Return ACTION and VALUE if the user can take that action on the current page."
+  (when (member action (getf (onboarding-client-descriptor client) :actions))
+    (list action value)))
 
 (-> onboarding-client--submit (onboarding-client) list)
 (defun onboarding-client--submit (client)

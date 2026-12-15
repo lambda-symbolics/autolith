@@ -1,6 +1,6 @@
 (in-package #:autolith)
 
-;;;; -- Onboarding Interactions --
+;;;; -- Local Onboarding --
 
 (define-condition application-onboarding-error (error)
   ((result :initarg :result :reader application-onboarding-error-result
@@ -9,12 +9,6 @@
   (:report (lambda (condition stream)
              (format stream "The fixed onboarding demo returned ~S instead of 3."
                      (application-onboarding-error-result condition)))))
-
-(defvar *application-onboarding-lock* (make-lock "Autolith onboarding")
-  "The lock used to admit one tour per application.")
-
-(defvar *application-onboarding-tours* (make-hash-table :test #'eq)
-  "The applications with a tour in progress.")
 
 (-> application-onboarding--exercise ((option keyword) keyword) list)
 (defun application-onboarding--exercise (exercise stage)
@@ -63,72 +57,122 @@
                     "hint-auth-input"))))))
     (if name (onboarding-source-text name) "")))
 
-(-> application-onboarding--actions (list boolean) list)
-(defun application-onboarding--actions (exercise back-p)
-  "Return the actions for EXERCISE. Include Back if BACK-P is true."
-  (let ((primary (or (getf exercise :action) ':next))
-        (skip    (getf (getf exercise :skip) :action)))
-    (append (list (list :id primary :label (onboarding-source-text
-                                            (if exercise "action-check" "action-next"))))
-            (when skip
-              (list (list :id skip :label (if (eq skip ':next) "Continue" "Skip sign-in"))))
-            '((:id :skip-page :label "Skip page"))
-            (when back-p
-              '((:id :back :label "Back")))
-            '((:id :refuse :label "End tour") (:id :cancel :label "Cancel")))))
-
-(-> application-onboarding--page
-    (list &key (:index (integer 1)) (:count (integer 1)) (:introduction string)
-               (:stage keyword) (:result (option string)))
-    list)
-(defun application-onboarding--page (page &key index count introduction stage result)
-  "Return the title, content, actions and answer schema for a revision of PAGE."
-  (let* ((exercise (getf page :exercise))
+(-> onboarding-client--show (onboarding-client &optional keyword (option string)) null)
+(defun onboarding-client--show (client &optional (stage ':input) result)
+  "Show the current lesson of CLIENT at STAGE with any exercise RESULT."
+  (let* ((pages    (onboarding-client-pages client))
+         (index    (onboarding-client-index client))
+         (page     (nth index pages))
+         (exercise (getf page :exercise))
          (input    (application-onboarding--exercise exercise stage))
-         (actions  (application-onboarding--actions input (> index 1)))
-         (body     (getf page :body)))
-    (list :title         (getf page :title)
-          :content       (list :page-id (getf page :id) :page-version (getf page :version)
-                               :index index :count count :introduction introduction :stage stage
-                               :spans body :hint (application-onboarding--hint exercise stage)
-                               :result result :exercise input)
-          :actions       actions
-          :answer-schema (loop for action in actions
-                               for id = (getf action :id)
-                               collect (list :action id :schema (if (eq id ':help)
-                                                                    '(:type :string)
-                                                                    '(:type :null)))))))
+         (skip     (getf (getf input :skip) :action)))
+    (onboarding-client--update
+     client
+     (list :title   (getf page :title)
+           :content (list :index (1+ index) :count (length pages) :introduction (onboarding-client-introduction client)
+                          :stage stage :spans (getf page :body) :hint (application-onboarding--hint exercise stage)
+                          :result result :exercise input)
+           :actions (append (list (or (getf input :action) ':next) ':skip-page ':refuse ':cancel)
+                            (when skip (list skip))
+                            (when (plusp index) '(:back)))))))
 
-(-> application-onboarding--authenticate (application) keyword)
-(defun application-onboarding--authenticate (application)
-  "Ask the user to sign in. Offer model selection if the user signs in or skips sign-in.
+(-> channel-view--setting-value (setting t) t)
+(defun channel-view--setting-value (setting value)
+  "Restore the typed option of SETTING that corresponds to VALUE."
+  (if (stringp value)
+      (or (find value (setting-options setting *configuration*)
+                      :key #'application-client--setting-wire-value :test #'equal)
+          (if (typep setting 'pathname-setting) (pathname value) value))
+      value))
 
-Return :RESULT after offering model selection. Return :CANCELLED if the user
-cancels sign-in, :DISCONNECTED if the client disconnects during sign-in, or
-:FAILED if sign-in fails or is unavailable."
-  (multiple-value-bind (outcome provider) (application-authenticate application nil ':onboarding)
-    (case outcome
-      ((:authenticated :skipped)
-       (multiple-value-bind (model selected-provider) (application--pick-model application :provider provider)
-         (when model
-           (application-set-model application model :provider selected-provider)))
-       ':result)
-      (:cancelled
-       ':cancelled)
-      (:disconnected
-       ':disconnected)
-      ((:unavailable :failed)
-       ':failed))))
+(-> channel-view--setting-choice (setting list) list)
+(defun channel-view--setting-choice (setting records)
+  "Return the local choice for SETTING from RECORDS or the terminal configuration."
+  (let* ((name    (setting-name setting))
+         (id      (string-downcase name))
+         (local-p (member name '(:terminal-theme :keybinds :boot-screen-linger-p)))
+         (record  (unless local-p
+                    (find id records :key (lambda (item) (getf item :name)) :test #'equal))))
+    (when (or local-p record)
+      (let* ((value        (if local-p
+                               (configuration-setting-value *configuration* setting)
+                               (channel-view--setting-value setting (getf record :value))))
+             (source       (if local-p
+                               (configuration-setting-source *configuration* name)
+                               (find (getf record :source) '(:environment :pending :override :durable :session)
+                                     :test #'string-equal)))
+             (origin       (application--setting-source-text source setting))
+             (adjustable-p (if local-p (application--setting-adjustable-p setting) (getf record :adjustable-p))))
+        (list :id id :label (setting-label setting) :group (string-downcase (setting-group setting))
+              :detail (setting-render-value setting value)
+              :description (format nil "~A~:[ · read-only~;~]" origin adjustable-p)
+              :origin origin :setting setting :current value :record record :adjustable-p adjustable-p
+              :options (if local-p
+                           (setting-options setting *configuration*)
+                           (mapcar (lambda (option) (channel-view--setting-value setting option))
+                                   (getf record :options))))))))
 
-(-> application-onboarding--lesson (application keyword t) (values keyword (option string)))
-(defun application-onboarding--lesson (application action value)
-  "Run the onboarding exercise for ACTION. Use VALUE as the help topic for :HELP.
+(-> channel-view--adjust-setting (channel-view list) keyword)
+(defun channel-view--adjust-setting (view choice)
+  "Offer the options of CHOICE on VIEW and return the picker outcome."
+  (let* ((setting (getf choice :setting))
+         (record  (getf choice :record))
+         (options (getf choice :options))
+         (current (getf choice :current))
+         (items   (loop for option in options
+                        for index from 0
+                        collect (list :id (write-to-string index) :label (setting-render-value setting option)
+                                      :description (if (equal option current) "current" "")))))
+    (multiple-value-bind (status id)
+        (channel-view-pick view (list :kind ':picker :title (setting-label setting)
+                                      :content (list :choices items :search-p t
+                                                     :default-id (when-let ((index (position current options :test #'equal)))
+                                                                   (write-to-string index)))))
+      (when (eq status ':result)
+        (let ((index (parse-integer id)))
+          (if record
+              (channel-subscription-call view ':set-setting :name (getf record :name)
+                                         :value (nth index (getf record :options)) :revision (getf record :revision))
+              (let ((name  (setting-name setting))
+                    (value (nth index options)))
+                (setf (config name *configuration*) value)
+                (when (eq name ':terminal-theme)
+                  (terminal-ui-set-theme (channel-view-ui view) value))))))
+      status)))
 
-Return the next page stage and the result text, if any. The stage is :RESULT
-for :HELP, :DEMO and :SETTINGS. For :AUTHENTICATE, return the sign-in stage."
+(-> channel-view--settings (channel-view) keyword)
+(defun channel-view--settings (view)
+  "Browse settings on VIEW until cancellation or disconnection. Return the lesson stage."
+  (loop with hint = nil
+        for records = (getf (channel-subscription-call view ':settings) :items)
+        for choices = (loop for setting in (application--grouped-settings *configuration*)
+                            for choice = (channel-view--setting-choice setting records)
+                            when choice collect choice)
+        do (multiple-value-bind (status id)
+               (channel-view-pick view (list :kind ':picker :title "settings"
+                                             :content (list :choices choices :search-p t :visible-count 15 :hint hint)))
+             (unless (eq status ':result)
+               (return (if (eq status ':disconnected) status ':result)))
+             (let* ((choice (find id choices :key (lambda (item) (getf item :id)) :test #'equal))
+                    (label  (getf choice :label))
+                    (detail (getf choice :detail)))
+               (cond
+                 ((not (getf choice :adjustable-p))
+                  (setf hint (format nil "~A is ~A (~A). It is read-only in a running session."
+                                     label detail (getf choice :origin))))
+                 ((getf choice :options)
+                  (setf hint nil)
+                  (when (eq (channel-view--adjust-setting view choice) ':disconnected)
+                    (return ':disconnected)))
+                 (t
+                  (setf hint (format nil "~A is ~A. Change it with (settings :~A VALUE)." label detail id))))))))
+
+(-> channel-view--lesson (channel-view keyword t) (values keyword (option string)))
+(defun channel-view--lesson (view action value)
+  "Run ACTION outside the display lock. Return the next stage and optional result text."
   (ecase action
     (:help
-     (values ':result (application-operation-help application (unless (string= value "") value))))
+     (values ':result (getf (channel-subscription-call view ':operations :topic value) :help)))
     (:demo
      (let ((thread (bordeaux-threads:make-thread (lambda () (+ 1 2))
                                                 :name "Autolith onboarding Lisp demo")))
@@ -137,108 +181,100 @@ for :HELP, :DEMO and :SETTINGS. For :AUTHENTICATE, return the sign-in stage."
            (error 'application-onboarding-error :result result)))
        (values ':result (onboarding-source-text "async-result"))))
     (:settings
-     (application--settings-page application)
-     (values ':result nil))
+     (values (channel-view--settings view) nil))
     (:authenticate
-     (values (application-onboarding--authenticate application) nil))))
+     (values (channel-view-sign-in view :onboarding-p t) nil))))
 
-(-> application-onboarding--present (application &key (:pages list) (:introduction string)) keyword)
-(defun application-onboarding--present (application &key pages introduction)
-  "Present PAGES to the admitted client and record explicit acknowledgements."
-  (let* ((configuration (application-configuration application))
-         (catalogue     (coerce pages 'vector))
-         (count         (length catalogue))
-         (completed     (make-array count :element-type 'bit :initial-element 0))
-         (index         0)
-         (stage         ':input)
-         (result        nil)
-         (interaction   nil))
-    (unwind-protect
-         (loop
-           for page = (aref catalogue index)
-           for fields = (application-onboarding--page page :index (1+ index) :count count
-                                                            :introduction introduction :stage stage
-                                                            :result result)
-           do (if interaction
-                  (unless (apply #'application-interaction-revise interaction fields)
-                    (return (if (application-interaction-available-p application ':onboarding)
-                                ':interrupted
-                                ':disconnected)))
-                  (unless (setf interaction (apply #'application-interaction-open application
-                                                   :kind ':onboarding fields))
-                    (return ':unavailable)))
-              (multiple-value-bind (action value reason) (application-interaction-await interaction)
-                (unless (eq reason ':accepted)
-                  (return (if (eq reason ':disconnected) ':disconnected ':interrupted)))
-                (ecase action
-                  (:cancel
-                   (return ':interrupted))
-                  (:refuse
-                   (let ((pending (loop for candidate across catalogue
-                                        for offset from 0
-                                        if (zerop (bit completed offset))
-                                          collect candidate)))
-                     (when pending
-                       (onboarding-state-record configuration pending ':refused)))
-                   (return ':refused))
-                  (:back
-                   (decf index)
-                   (setf stage ':input result nil))
-                  ((:next :skip-page :skip-authentication)
-                   (when (zerop (bit completed index))
-                     (onboarding-state-record configuration (list page) ':completed)
-                     (setf (bit completed index) 1))
-                   (when (= (incf index) count)
-                     (return ':completed))
-                   (setf stage ':input result nil))
-                  ((:help :demo :settings :authenticate)
-                   (multiple-value-setq (stage result)
-                     (application-onboarding--lesson application action value))
-                   (when (or (eq stage ':disconnected)
-                             (not (application-interaction-available-p application ':onboarding)))
-                     (return ':disconnected))))))
-      (when interaction
-        (application-interaction-close interaction)))))
+(-> channel-view-onboard (channel-view &key (:new-only-p boolean)) null)
+(defun channel-view-onboard (view &key new-only-p)
+  "Start the local tour on VIEW. For startup, show only enabled pending lessons."
+  (let* ((state   (when new-only-p (channel-subscription-call view ':onboarding-state)))
+         (ui      (channel-view-ui view))
+         (dialogs (channel-view-interactions view)))
+    (when (or (not new-only-p) (and (getf state :enabled-p) (getf state :pending)))
+      (let* ((*onboarding-source-snapshot* (onboarding-source--read))
+             (pages (onboarding-pages *configuration*))
+             (selected (if new-only-p
+                           (loop for page in pages
+                                 when (member (getf page :id) (getf state :pending) :test #'equal)
+                                   collect page)
+                           pages)))
+        (when selected
+          (with-terminal-ui-locked (ui)
+            (unless (or (channel-view-exit view) (channel-view-interactions-tour dialogs))
+              (let ((client (onboarding-client-create ui nil)))
+                (setf (onboarding-client-pages client) selected
+                      (onboarding-client-introduction client)
+                      (onboarding-source-text (if (< (length selected) (length pages)) "introduction-new" "introduction")))
+                (onboarding-client--show client)
+                (setf (channel-view-interactions-tour dialogs) (channel-view-interaction--make :onboarding client))
+                (channel-view-interactions-paint dialogs))))))))
+  nil)
 
-(-> application-onboard (application &key (:new-only-p boolean)) keyword)
-(defun application-onboard (application &key new-only-p)
-  "Present the tour to the admitted client. If NEW-ONLY-P is true, present pending revisions."
-  (block nil
-    (unless (application-interaction-available-p application ':onboarding)
-      (return ':unavailable))
-    (let ((admitted-p nil))
-      (unwind-protect
-           (progn
-             (with-lock-held (*application-onboarding-lock*)
-               (when (gethash application *application-onboarding-tours*)
-                 (return ':busy))
-               (setf admitted-p t
-                     (gethash application *application-onboarding-tours*) t))
-             (let* ((*onboarding-source-snapshot* (onboarding-source--read))
-                    (configuration                (application-configuration application))
-                    (pages                        (onboarding-pages configuration))
-                    (selected                     (if new-only-p
-                                                      (onboarding-state-pending configuration pages)
-                                                      pages)))
-               (if selected
-                   (application-onboarding--present
-                    application :pages        selected
-                                :introduction (onboarding-source-text
-                                               (if (< (length selected) (length pages))
-                                                   "introduction-new"
-                                                   "introduction")))
-                   ':completed)))
-        (when admitted-p
-          (with-lock-held (*application-onboarding-lock*)
-            (remhash application *application-onboarding-tours*)))))))
+(-> channel-view--tour-action (channel-view onboarding-client list) (values keyword (option string)))
+(defun channel-view--tour-action (view client answer)
+  "Apply ANSWER outside the UI lock. Return the next stage and optional result, or :CLOSE and NIL."
+  (let* ((pages (onboarding-client-pages client))
+         (index (onboarding-client-index client))
+         (id    (getf (nth index pages) :id)))
+    (destructuring-bind (action value) answer
+      (ecase action
+        (:cancel
+         (values ':close nil))
+        (:refuse
+         (let ((pending (loop for page in pages
+                              for name = (getf page :id)
+                              unless (member name (onboarding-client-completed client) :test #'equal)
+                                collect name)))
+           (when pending
+             (channel-subscription-call view ':onboarding-record :lessons pending :status ':refused)))
+         (values ':close nil))
+        (:back
+         (decf (onboarding-client-index client))
+         (values ':input nil))
+        ((:next :skip-page :skip-authentication)
+         (unless (member id (onboarding-client-completed client) :test #'equal)
+           (channel-subscription-call view ':onboarding-record :lessons (list id) :status ':completed)
+           (push id (onboarding-client-completed client)))
+         (values (if (= (incf (onboarding-client-index client)) (length pages)) ':close ':input) nil))
+        ((:help :demo :settings :authenticate)
+         (channel-view--lesson view action value))))))
 
-(-> application-onboarding-startup (application &key (:owner (option string))) keyword)
-(defun application-onboarding-startup (application &key owner)
-  "Present pending first-run lessons to OWNER if onboarding is enabled. Return the outcome."
-  (let ((*application-interaction-owner* owner))
-    (if (config :onboarding-p (application-configuration application))
-        (application-onboard application :new-only-p t)
-        ':unavailable)))
+(-> channel-view--tour-event (channel-view t) boolean)
+(defun channel-view--tour-event (view event)
+  "Handle EVENT on the local card unless a nested dialog owns input. Return true for a consumed event."
+  (let* ((ui      (channel-view-ui view))
+         (dialogs (channel-view-interactions view))
+         (entry   (with-terminal-ui-locked (ui)
+                    (unless (channel-view-interactions-entries dialogs)
+                      (channel-view-interactions-tour dialogs)))))
+    (when entry
+      (let* ((client (channel-view-interaction-onboarding entry))
+             (*onboarding-source-snapshot* (onboarding-client-source client))
+             (answer (with-terminal-ui-locked (ui)
+                       (let ((choice (onboarding-client--event client event)))
+                         (setf (onboarding-client-demo-running-p client) (eq (first choice) ':demo)
+                               (channel-view-interaction-waiting-p entry) (not (null choice)))
+                         (channel-view-interactions-paint dialogs)
+                         choice))))
+        (when answer
+          (handler-case
+              (multiple-value-bind (stage result) (channel-view--tour-action view client answer)
+                (with-terminal-ui-locked (ui)
+                  (when (eq entry (channel-view-interactions-tour dialogs))
+                    (setf (channel-view-interaction-waiting-p entry) nil
+                          (channel-view-interaction-notice entry) nil)
+                    (if (member stage '(:close :disconnected))
+                        (setf (channel-view-interactions-tour dialogs) nil)
+                        (onboarding-client--show client stage result))
+                    (channel-view-interactions-paint dialogs))))
+            (autolith-error (condition)
+              (with-terminal-ui-locked (ui)
+                (setf (channel-view-interaction-waiting-p entry) nil
+                      (onboarding-client-demo-running-p client) nil
+                      (channel-view-interaction-notice entry) (princ-to-string condition))
+                (channel-view-interactions-paint dialogs))))))
+      t)))
 
 (define-application-command application--builtin-onboard-command
     (:name              "onboard"
@@ -248,7 +284,7 @@ for :HELP, :DEMO and :SETTINGS. For :AUTHENTICATE, return the sign-in stage."
      :description       "replay the onboarding tour"
      :tip               "Use `(onboard)` to replay the internal onboarding guide."
      :busy-behavior     :apply
-     :terminal-behavior :shared)
+     :terminal-behavior :exclusive)
     (application)
-  (application-onboard application)
-  ':continue)
+  (declare (ignore application))
+  (error 'configuration-error :message "This command requires an attached client."))

@@ -47,10 +47,6 @@
     :initform      (make-hash-table :test #'equal)
     :reader        client-hub-submissions
     :documentation "Owner and operation metadata for unsettled submissions.")
-   (onboarding-route
-    :initform      nil
-    :accessor      client-hub-onboarding-route
-    :documentation "Exact route claiming the asynchronous startup tour.")
    (change-function
     :initform      nil
     :accessor      client-hub-change-function
@@ -692,31 +688,6 @@
     (when committed-p
       (client-hub-note-change hub))
     committed-p))
-
-(-> application-client-start-onboarding (application t) list)
-(defun application-client-start-onboarding (application route)
-  "Claim one asynchronous startup tour for an eligible admitted route."
-  (let ((hub (application-client-hub application)))
-    (with-lock-held ((client-hub-lock hub))
-      (when (and (null (client-hub-onboarding-route hub))
-                 (member route (client-hub-routes hub))
-                 (application-interaction-route-eligible-p route ':onboarding))
-        (setf (client-hub-onboarding-route hub) route)
-        (flet ((release ()
-                 (with-lock-held ((client-hub-lock hub))
-                   (setf (client-hub-onboarding-route hub) nil))))
-          (handler-case
-              (make-thread (lambda ()
-                             (unwind-protect
-                                  (let ((*application-client-route* route))
-                                    (application-onboarding-startup application :owner (world-mux-route-principal route)))
-                               (release)))
-                           :name "Autolith channel onboarding")
-            (error (condition)
-              (setf (client-hub-onboarding-route hub) nil)
-              (error condition))))
-        (return-from application-client-start-onboarding (list :status ':started))))
-    (list :status ':unavailable)))
 
 (-> application-clients-publish-state (application) null)
 (defun application-clients-publish-state (application)

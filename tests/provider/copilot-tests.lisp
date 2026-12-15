@@ -370,16 +370,19 @@
                                                                                  :output-stream output :input-file-descriptor -1
                                                                                 :columns       80))))
                        (hub          (application-client-hub application))
-                       (connection   (make-world-mux-connection
-                                      :capabilities '(:interactions :protected-interactions)))
+                       (connection   (make-world-mux-connection))
                        (route        (make-world-mux-route :connection connection :principal "owner"
                                                           :topics *application-interaction-topics*)))
                    (with-lock-held ((client-hub-lock hub))
                      (push route (client-hub-routes hub)))
                    (unwind-protect
-                        (let ((*application-client-route*      route)
-                              (*application-interaction-owner* "owner"))
-                          (test-assert (eq (application-authenticate application "copilot") ':authenticated)
+                        (let* ((*application-client-route* route)
+                               (reply (application-client-auth-start application "copilot" ':device-code))
+                               (id    (getf reply :auth-id)))
+                          (loop while (eq (getf reply :status) ':pending)
+                                do (sleep 0.01)
+                                   (setf reply (application-client-auth-status application id)))
+                          (test-assert (eq (getf reply :status) ':authenticated)
                                        "In-session sign-in succeeds on the admitted route."))
                      (client-hub--route-cleanup application route ':test-finished))
                    (let ((agent (and (slot-boundp application 'agent) (application-agent application))))

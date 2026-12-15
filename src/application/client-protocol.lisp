@@ -5,7 +5,7 @@
     (:settings () () nil (:lane :query :input-required-p nil))
     (:models () () nil (:lane :query :input-required-p nil))
     (:set-setting (:name :value) (:revision) t)
-    (:operations () () nil (:lane :query :input-required-p nil))
+    (:operations () (:topic) nil (:lane :query :input-required-p nil))
     (:complete (:kind :query) (:limit) nil (:lane :query :input-required-p nil))
     (:invoke () (:operation :arguments :input :subscription-id) t)
     (:jobs () (:cursor :limit) nil (:lane :query :input-required-p nil))
@@ -98,7 +98,7 @@
         for type = (case name
                      ((:operation :job-id :uri :name :operation-id :subscription-id :resource-id)
                       'non-empty-string)
-                     ((:input :content :query)
+                     ((:input :content :query :topic)
                       'string)
                      (:revision
                       '(option string))
@@ -127,9 +127,20 @@
   (list :current (configuration-model-provider-name (application-configuration application))
         :items   (loop for registration in (provider-registrations)
                        for name = (provider-registration-name registration)
+                       for methods = (provider-registration-sign-in-methods registration)
+                       for provider = (when (member ':api-key methods)
+                                        (provider-authentication-provider (application-configuration application) name))
+                       for manager = (when provider (provider-credential-manager provider))
                        collect (list :name        name
                                      :description (provider-registration-description registration)
-                                     :methods     (provider-registration-sign-in-methods registration)))))
+                                     :methods     methods
+                                     :label       (when provider
+                                                    (if (provider-registration-authenticator registration)
+                                                        (provider-account-label provider)
+                                                        (credential-manager-provider-label manager)))
+                                     :note        (when (and (typep manager 'api-key-credential-manager)
+                                                             (not (provider-registration-authenticator registration)))
+                                                    (api-key-login-note manager))))))
 
 (-> application-client--authenticate (application string &key (:key (option string)) (:method (option keyword)) (:challenge (option function))) list)
 (defun application-client--authenticate (application name &key key method challenge)
@@ -291,7 +302,10 @@
           (:set-setting
            (apply #'application-client-set-setting application arguments))
           (:operations
-           (application-client-operations application))
+           (let ((topic (getf arguments :topic)))
+             (append (when topic
+                       (list :help (application-operation-help application (unless (string= topic "") topic))))
+                     (application-client-operations application))))
           (:complete
            (apply #'application-client-complete application arguments))
           (:invoke

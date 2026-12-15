@@ -441,10 +441,9 @@ Test that one blocked subscription does not delay delivery to another."
     (world-mux-begin-call connection ':status)
     (test-assert
      (eq ':busy (handler-case
-                   (world-mux-begin-call connection ':start-onboarding
-                                         :channel-id "channel" :fields '(:subscription-id "route"))
+                   (world-mux-begin-call connection ':onboarding-state :channel-id "channel")
                  (world-mux-request-error (condition) (world-mux-request-error-code condition))))
-     "Start-onboarding is refused at the ordinary client limit despite access to the server reserve.")
+     "A request for onboarding state uses the ordinary client capacity.")
     (world-mux-begin-call connection ':unsubscribe :fields '(:subscription-id "route"))
     (test-assert (and (= 2 (hash-table-count (world-mux-connection-pending connection)))
                       (= 2 (world-mux-queue-frames (world-mux-connection-output connection))))

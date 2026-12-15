@@ -2412,7 +2412,8 @@ show."
      :busy-behavior     :apply
      :terminal-behavior :exclusive)
     (application &optional provider-name method)
-  (application-authenticate application provider-name method)
+  (declare (ignore provider-name method))
+  (application-present application (terminal-failure-line "Sign in from a client that supports private sign-in prompts."))
   ':continue)
 
 (define-application-command application--builtin-model-command

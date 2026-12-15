@@ -922,6 +922,24 @@ REQUESTS replaces the initial requests for mentions and paths."
     ((or file-error stream-error) ()
      (channel-view--upload-failure view "The local image could not be read."))))
 
+(-> channel-view--local-command (channel-view list) boolean)
+(defun channel-view--local-command (view form)
+  "Run a literal client command on VIEW. Return NIL if FORM requires server evaluation."
+  (cond
+    ((equal form '(onboard))
+     (channel-view-onboard view))
+    ((equal form '(settings))
+     (channel-view--settings view))
+    ((equal form '(model))
+     (channel-view-pick-model view :effort-p t))
+    ((equal form '(effort))
+     (channel-view-pick-effort view))
+    ((and (eq (first form) 'auth) (<= (length form) 3)
+          (typep (second form) '(or null string)) (typep (third form) '(or null keyword)))
+     (channel-view-sign-in view :provider (second form) :method (third form)))
+    (t
+     (return-from channel-view--local-command nil)))
+  t)
 (-> channel-view--submit (channel-view (or string user-message-input) &key (:steer-p boolean) (:retained list)) list)
 (defun channel-view--submit (view payload &key steer-p retained)
   "Send PAYLOAD with retained and local attachments. Cache ready IDs until admission."
@@ -929,6 +947,9 @@ REQUESTS replaces the initial requests for mentions and paths."
          (ready         (channel-view-ready-uploads view))
          (images        (user-message-input-image-pathnames payload))
          (uploads       (getf retained :uploads)))
+    (when (and (not uploads) (not images)
+               (channel-view--local-command view (application-client--read-invocation (user-message-input-text payload))))
+      (return-from channel-view--submit nil))
     (unless (equal connection-id (channel-view-upload-connection-id view))
       (clrhash ready)
       (setf (channel-view-upload-connection-id view) connection-id))
@@ -1147,7 +1168,7 @@ During submission, leave composer input queued and never start a nested submissi
         (channel-view-interactions-dispatch dialogs ':poll))
       (return-from channel-view--read-input t))
     (unless (and (with-terminal-ui-locked (ui)
-                   (and (or (not dialog-only-p) (channel-view-interactions-open-p dialogs))
+                   (and (or (not dialog-only-p) (channel-view-interactions-entries dialogs))
                         (not (channel-view-interactions-waiting-p dialogs))))
                  (terminal-input-ready-p pane))
       (return-from channel-view--read-input nil))
@@ -1162,6 +1183,10 @@ During submission, leave composer input queued and never start a nested submissi
         ((let ((*channel-view-answer-connection-id*
                  (with-terminal-ui-locked (ui) (channel-view-interaction-connection-id view))))
            (channel-view-interactions-dispatch dialogs event))
+         nil)
+        ((channel-view--pick-event view event)
+         nil)
+        ((and (not dialog-only-p) (channel-view--tour-event view event))
          nil)
         ((eq event ':interrupt)
          (channel-view--finish view (list ':detached)))
@@ -1216,6 +1241,130 @@ The server can request an answer before it admits the submitted command."
       (sleep *channel-view-poll-seconds*)))
   nil)
 
+(-> channel-view--pick-event (channel-view t) boolean)
+(defun channel-view--pick-event (view event)
+  "Handle EVENT for the local dialog on VIEW and return true if it consumed the event."
+  (let ((dialogs (channel-view-interactions view))
+        (ui      (channel-view-ui view)))
+    (with-terminal-ui-locked (ui)
+      (when-let ((entry (channel-view-interactions-local-picker dialogs)))
+        (unless (channel-view-interactions-entries dialogs)
+          (let* ((pane   (terminal-ui-terminal ui))
+                 (answer (channel-view-interaction--event entry event :height (max 1 (- (terminal-rows pane) 2)))))
+            (case (third answer)
+              ((:choose :submit)
+               (setf (channel-view-interactions-selection dialogs) (list ':result (fourth answer))))
+              (:cancel
+               (setf (channel-view-interactions-selection dialogs) (list ':cancelled nil)))
+              (otherwise
+               (channel-view-interactions-paint dialogs)))))
+        t))))
+
+(-> channel-view-pick (channel-view list) (values keyword t))
+(defun channel-view-pick (view descriptor)
+  "Return the picker outcome and the selected ID, or NIL if no item was selected."
+  (channel-view--dialog view (list* :actions '((:id :choose) (:id :cancel))
+                                    :answer-schema '((:action :choose :schema (:type :string))
+                                                     (:action :cancel :schema (:type :null)))
+                                    descriptor)))
+
+(-> channel-view--dialog (channel-view list &key (:poll (option function))) (values keyword t))
+(defun channel-view--dialog (view descriptor &key poll)
+  "Show DESCRIPTOR and return the local outcome and answer. Call POLL outside the UI lock
+until it returns a result or the user leaves the dialog. Remote dialogs take priority."
+  (let* ((ui      (channel-view-ui view))
+         (dialogs (channel-view-interactions view))
+         (entry   (channel-view-interaction--create descriptor ui)))
+    (unwind-protect
+         (progn
+           (with-terminal-ui-locked (ui)
+             (setf (channel-view-interactions-selection dialogs) nil
+                   (channel-view-interactions-local-picker dialogs) entry)
+             (channel-view-interactions-paint dialogs))
+           (loop
+             (with-terminal-ui-locked (ui)
+               (when (or (channel-view-exit view) (not (eq entry (channel-view-interactions-local-picker dialogs))))
+                 (return (values ':disconnected nil)))
+               (when-let ((selection (channel-view-interactions-selection dialogs)))
+                 (return (values (first selection) (second selection)))))
+             (when poll
+               (when-let ((result (funcall poll)))
+                 (return (values ':result result))))
+             (channel-view--step view)))
+      (with-terminal-ui-locked (ui)
+        (channel-view-interaction--clear entry)
+        (setf (channel-view-interactions-local-picker dialogs) nil
+              (channel-view-interactions-selection dialogs) nil)
+        (channel-view-interactions-paint dialogs)))))
+
+(-> channel-view--model-choices (list (option string)) list)
+(defun channel-view--model-choices (catalog provider)
+  "Return the choices in CATALOG for PROVIDER or for the current and credentialed providers."
+  (let ((filter (and provider (provider--canonical-name provider)))
+        (active (getf catalog :provider)))
+    (loop for item in (getf catalog :items)
+          for name = (getf item :provider)
+          for id = (getf item :selection-id)
+          for current-p = (and (equal name active) (equal (getf item :id) (getf catalog :model)))
+          when (if filter
+                   (equal name filter)
+                   (or (equal name active) (getf item :credential-stored-p)))
+            collect (list :id id :label id :group name :current-p current-p
+                          :model (getf item :id) :provider name
+                          :description (format nil "~{~A~^; ~}"
+                                               (remove nil (list (when current-p "current")
+                                                                 (getf item :description))))))))
+
+(-> channel-view-pick-effort (channel-view) keyword)
+(defun channel-view-pick-effort (view)
+  "Select and apply a reasoning effort on VIEW. Return :RESULT, :CANCELLED or :DISCONNECTED."
+  (handler-case
+      (let* ((settings (getf (channel-subscription-call view ':settings) :items))
+             (record   (find "reasoning-effort" settings :key (lambda (item) (getf item :name)) :test #'equal))
+             (current  (getf record :value))
+             (choices  (loop for effort in (getf record :options)
+                             collect (list :id effort :label effort
+                                           :description (if (equal effort current) "current" "")))))
+        (unless choices
+          (terminal-ui-append-finalized (channel-view-ui view) (list ':view-notice (make-identifier))
+                                        (terminal-notice-line "No supported reasoning efforts exist."))
+          (return-from channel-view-pick-effort ':cancelled))
+        (multiple-value-bind (status effort)
+            (channel-view-pick view (list :kind ':picker :title "pick the reasoning effort"
+                                          :content (list :choices choices :search-p t :default-id current)))
+          (when (eq status ':result)
+            (channel-subscription-call view ':invoke :operation "effort" :arguments (list effort)))
+          status))
+    ((or channel-subscription-unavailable world-mux-interrupted) ()
+      ':disconnected)))
+
+(-> channel-view-pick-model (channel-view &key (:provider (option string)) (:effort-p boolean)) keyword)
+(defun channel-view-pick-model (view &key provider effort-p)
+  "Select and apply a model on VIEW, optionally restricted to PROVIDER.
+If EFFORT-P is true, offer the supported efforts after applying the model.
+Return :RESULT, :CANCELLED or :DISCONNECTED. Cancelling effort keeps the selected model."
+  (handler-case
+      (let* ((catalog (channel-subscription-call view ':models))
+             (choices (channel-view--model-choices catalog provider))
+             (current (find-if (lambda (item) (getf item :current-p)) choices)))
+        (unless choices
+          (terminal-ui-append-finalized (channel-view-ui view) (list ':view-notice (make-identifier))
+                                        (terminal-notice-line "No registered provider models exist."))
+          (return-from channel-view-pick-model ':cancelled))
+        (multiple-value-bind (status id)
+            (channel-view-pick view (list :kind ':picker :title "pick the model"
+                                          :content (list :choices choices :visible-count 15 :search-p t
+                                                         :default-id (getf current :id))))
+          (when (eq status ':result)
+            (let ((choice (find id choices :test #'equal :key (lambda (item) (getf item :id)))))
+              (channel-subscription-call view ':invoke :operation "model"
+                                         :arguments (list (getf choice :model) ':provider (getf choice :provider))))
+            (when (and effort-p (eq (channel-view-pick-effort view) ':disconnected))
+              (return-from channel-view-pick-model ':disconnected)))
+          status))
+    ((or channel-subscription-unavailable world-mux-interrupted) ()
+      ':disconnected)))
+
 (-> channel-view--present-notes (channel-view &key (:notice (option string)) (:client-version (option string))) null)
 (defun channel-view--present-notes (view &key notice client-version)
   "Show NOTICE and any known client and server version mismatch below the transcript."
@@ -1261,7 +1410,7 @@ The server can request an answer before it admits the submitted command."
       (:start
        (unless (or (channel-view-read-only-p view)
                    (with-terminal-ui-locked (ui) (channel-view-exit view)))
-         (handler-case (channel-subscription-call view ':start-onboarding)
+         (handler-case (channel-view-onboard view :new-only-p t)
            (world-mux-request-error (condition)
              (unless (eq (world-mux-request-error-code condition) ':unavailable)
                (channel-view--failure view condition)))

@@ -59,6 +59,25 @@ only when ROUTE is exactly SUBMIT-ORIGIN."
       (world-mux-reject ':permission-denied "Watch subscriptions cannot modify a channel.")))
   nil)
 
+(-> application-client-onboarding (configuration keyword list) list)
+(defun application-client-onboarding (configuration method fields)
+  "Record any acknowledgements in FIELDS for METHOD and return the lesson IDs by status."
+  (let ((pages (onboarding-pages configuration)))
+    (when (eq method ':onboarding-record)
+      (let ((lessons (getf fields :lessons))
+            (status  (getf fields :status)))
+        (unless (and (consp lessons) (proper-list-p lessons) (every #'stringp lessons)
+                     (typep status 'onboarding-state-status))
+          (world-mux-reject ':invalid-arguments "Supply lesson identifiers and a completion or refusal."))
+        (let ((selected (loop for id in lessons
+                              collect (find id pages :key (lambda (page) (getf page :id)) :test #'equal))))
+          (unless (onboarding-state--pages-p selected)
+            (world-mux-reject ':invalid-arguments "Supply distinct identifiers of current lessons."))
+          (onboarding-state-record configuration selected status))))
+    (multiple-value-bind (pending completed refused) (onboarding-state-pending configuration pages)
+      (list :enabled-p (config :onboarding-p configuration) :completed completed :refused refused
+            :pending (mapcar (lambda (page) (getf page :id)) pending)))))
+
 (-> world-mux-dispatch-channel
     (t t keyword &key (:fields list) (:upload-store t) (:ledger (option world-operation-ledger))
                      (:handle (option world-operation-handle)) (:request-id (option (integer 1 #xffffffffffffffff)))) t)
@@ -117,9 +136,8 @@ only when ROUTE is exactly SUBMIT-ORIGIN."
          (world-frame-error (condition)
            (world-mux-reject ':frame-limit "An input history entry exceeds the physical frame limits."
                             (list :reason (world-frame-error-reason condition))))))
-      (:start-onboarding
-       (application-client--check-fields fields nil)
-       (application-client-start-onboarding application route))
+      ((:onboarding-state :onboarding-record)
+       (application-client-onboarding *configuration* method fields))
       (:state
        (when fields
          (world-mux-reject ':invalid-arguments "The state request takes no fields."))

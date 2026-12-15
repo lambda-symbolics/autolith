@@ -105,7 +105,7 @@ Test that disconnect preserves an accepted durable answer and discards a protect
    (lambda (application event admit)
      (let* ((hub    (application-client-hub application))
             (dialog (application-interaction-open
-                     application :owner "owner" :kind ':onboarding :title "Example"
+                     application :owner "owner" :kind ':approval :title "Example"
                      :actions       '((:id :submit) (:id :cancel) (:id :impossible))
                      :answer-schema '((:action :submit :schema (:type :string :max-length 3))
                                       (:action :cancel :schema (:type :null))
@@ -151,7 +151,7 @@ Test that disconnect preserves an accepted durable answer and discards a protect
          (test-assert (eq ':cancelled (application-interaction-close page))
                       "A completed poll cannot override an accepted cancellation."))
        (let ((protected (application-interaction-open
-                         application :owner "owner" :kind ':onboarding :title "Protected"
+                         application :owner "owner" :kind ':picker :title "Protected"
                          :protected-p t :actions '((:id :submit))
                          :answer-schema '((:action :submit
                                            :schema (:type :object :required ("enabled" "none" "items")

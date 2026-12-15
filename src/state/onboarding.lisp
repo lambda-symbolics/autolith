@@ -132,23 +132,24 @@ A read alone never publishes that reset; a successful record replaces the file."
            :pathname (onboarding-state-path configuration) :operation ':validate))
   nil)
 
-(-> onboarding-state-pending (configuration list) list)
+(-> onboarding-state-pending (configuration list) (values list list list))
 (defun onboarding-state-pending (configuration pages)
-  "Return PAGES whose versions have not been completed or refused, in input order.
-Page objects and opaque lesson fields are returned unchanged. Missing state
-acknowledges nothing. Invalid or unsupported state signals ONBOARDING-STATE-ERROR."
+  "Return pending PAGES, completed identifiers and refused identifiers in input order.
+Missing state acknowledges nothing. Invalid or unsupported state signals ONBOARDING-STATE-ERROR."
   (onboarding-state--check-pages configuration pages)
   (onboarding-state--call
    configuration
    (lambda (store)
      (let ((acknowledged (sexp-store:store-read store)))
-       (remove-if
-        (lambda (page)
-          (let ((previous (find (getf page :id) acknowledged
-                                :key  (lambda (entry) (getf entry :id))
-                                :test #'string=)))
-            (and previous (>= (getf previous :version) (getf page :version)))))
-        pages)))))
+       (loop for page in pages
+             for id = (getf page :id)
+             for previous = (find id acknowledged :key (lambda (entry) (getf entry :id)) :test #'equal)
+             if (or (null previous) (< (getf previous :version) (getf page :version)))
+               collect page into pending
+             else if (eq (getf previous :status) ':completed)
+                    collect id into completed
+             else collect id into refused
+             finally (return (values pending completed refused)))))))
 
 (-> onboarding-state-record (configuration list onboarding-state-status) null)
 (defun onboarding-state-record (configuration pages status)

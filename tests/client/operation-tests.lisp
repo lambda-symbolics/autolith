@@ -485,13 +485,49 @@ Test that active submission identities are private to their writable scope."
                          (declare (ignore candidate))
                          (push ':picker events)
                          nil))
-                 (list 'application-present (constantly nil)))
-           (lambda ()
-             (application-client-dispatch application ':invoke
-                                          '(:operation "model" :arguments ("example" :provider "chatgpt"))
-                                          :admit-function #'invoke))))
-        (test-assert (equal events '(("example" "chatgpt")))
-                     "an interactive client can select a model and provider without an effort picker"))))
+                (list 'application-set-reasoning-effort
+                      (lambda (candidate effort)
+                        (declare (ignore candidate))
+                        (push effort events)
+                        nil))
+                (list 'application-present (constantly nil))
+                (list 'channel-subscription-call
+                      (lambda (view method &rest fields)
+                        (declare (ignore view))
+                        (case method
+                          (:models
+                           '(:model "example" :provider "chatgpt"
+                             :items ((:id "first" :provider "other" :selection-id "other/first" :credential-stored-p t)
+                                     (:id "example" :provider "chatgpt" :selection-id "chatgpt/example"))))
+                          (:settings
+                           '(:items ((:name "reasoning-effort" :value "high" :options ("low" "high")))))
+                          (otherwise
+                           (application-client-dispatch application method fields :admit-function #'invoke))))))
+          (lambda ()
+            (let* ((terminal (make-instance 'recording-terminal :columns 80 :rows 24))
+                   (ui       (terminal-ui-create :terminal terminal :editor (line-editor-create)))
+                   (view     (make-instance 'channel-view :connection (make-world-mux-connection)
+                                                          :identifier "models" :topics nil :read-only-p nil))
+                   (inputs   '(:submit :submit :submit :escape :detach)))
+              (setf (channel-view-ui view) ui
+                    (channel-view-interactions view) (channel-view-interactions-create ui #'error))
+              (test-call-with-function-replacements
+               (list (list 'channel-view--step
+                           (lambda (target)
+                             (assert inputs)
+                             (let ((event (pop inputs)))
+                               (if (eq event ':detach)
+                                   (channel-view-interactions-close (channel-view-interactions target))
+                                   (channel-view--pick-event target event)))
+                             nil)))
+               (lambda ()
+                 (test-assert (eq (channel-view-pick-model view) ':result) "Enter selects the current model.")
+                 (test-assert (eq (channel-view-pick-model view :provider "OTHER" :effort-p t) ':result)
+                              "A provider filter restricts the choices before effort selection.")
+                 (test-assert (eq (channel-view-pick-model view) ':cancelled) "Escape cancels selection.")
+                 (test-assert (eq (channel-view-pick-model view) ':disconnected) "Detach closes the picker.")))))))
+        (test-assert (equal events '("high" ("first" "other") ("example" "chatgpt")))
+                     "The client applies the selected models and the requested effort in order."))))
   (client-operation-tests--native-queues)
   nil)
 

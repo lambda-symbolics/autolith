@@ -2,7 +2,7 @@
 
 ;;;; -- Semantic Interactions --
 
-(defparameter *application-interaction-kinds* '(:picker :approval :restart :form :page :onboarding :fact-manager)
+(defparameter *application-interaction-kinds* '(:picker :approval :restart :form :page :fact-manager)
   "The supported semantic interaction kinds for client negotiation.")
 
 (defparameter *application-interaction-owner* nil
@@ -201,8 +201,6 @@ supplied, require that revision number. Return two NIL values if the update fail
                   (case (getf descriptor :kind)
                     (:fact-manager
                      (not (eq action ':cancel)))
-                    (:onboarding
-                     (not (member action '(:cancel :refuse))))
                     (:restart
                      (member action '(:choose :diagnose :cancel-diagnosis :back)))
                     (:picker

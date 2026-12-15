@@ -99,6 +99,8 @@
          (verified-at (gethash key (client-hub-verified-models hub))))
     (list :id                  (provider-model-name model)
           :provider            (provider-registration-name registration)
+          :selection-id        (provider-model-selection-id (provider-model-name model) registration)
+          :description         (provider-model-description model)
           :credential-stored-p stored-p
           :recently-verified-p (and verified-at (< (- (get-universal-time) verified-at) 3600))
           :context-window      (provider-model-context-window model))))
@@ -106,10 +108,14 @@
 (-> application-client-models (application) list)
 (defun application-client-models (application)
   "Return the registered provider models without exposing credentials."
-  (let ((configuration (application-configuration application)))
-    (list :items
+  (let* ((configuration (application-configuration application))
+         (current       (configuration-model-registration configuration)))
+    (list :model (config :model configuration) :provider (and current (provider-registration-name current))
+          :items
           (loop for registration in (provider-registrations)
-                for stored-p = (eq (provider-credential-status configuration registration :refresh-p nil) ':available)
+                for stored-p = (handler-case
+                                   (eq (provider-credential-status configuration registration :refresh-p nil) ':available)
+                                 (error () nil))
                 append (loop for model in (provider-registration-models registration)
                              collect (application-client--model-item application registration model
                                                                     :stored-p stored-p))))))

@@ -97,7 +97,8 @@ optional policy plist. Policies are independent of mutation and table membership
     (:auth-cancel (:subscription-id :auth-id) () t (:lane :control :sensitive-p t))
     (:evaluate (:source) (:subscription-id) t (:sensitive-p t))
     (:evaluated (:evaluation :succeeded-p :text) (:sections :subscription-id) nil (:lane :control :server-control-p t))
-    (:start-onboarding (:subscription-id) () nil (:lane :control :server-control-p t))
+    (:onboarding-state () (:subscription-id))
+    (:onboarding-record (:lessons :status) (:subscription-id) t)
     (:answer-interaction (:interaction-id :revision :action) (:value :subscription-id) t
      (:lane :control :server-control-p t :ledger-control-p t :sensitive-p t)))
   "Channel method declarations in the same format as *WORLD-MUX-WORLD-METHODS*.")

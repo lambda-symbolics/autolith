@@ -83,7 +83,7 @@ If ARGUMENTS are omitted, use the registered command policy."
                (some (lambda (kind)
                        (application-interaction-available-p
                         application kind :owner *application-interaction-owner*))
-                     '(:picker :onboarding :auth :facts)))))
+                     '(:picker :auth :facts)))))
     (application-operation-invoke operation application arguments
                                   :context (and (typep operation 'application-tool-operation)
                                                 (application-tool-context application)))))

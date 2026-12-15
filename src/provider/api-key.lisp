@@ -433,6 +433,14 @@ the stored key and the store remains the fallback."
                          "The ~A API key could not be validated; check the network."
                          label))))))
 
+(-> api-key-login-note (api-key-credential-manager) (option string))
+(defun api-key-login-note (manager)
+  "Return the name and precedence of the environment override for MANAGER, if any."
+  (let ((bootstrap (credential-manager-bootstrap-source manager)))
+    (when (typep bootstrap 'environment-api-key-credential-source)
+      (format nil "~A overrides the stored key when set."
+              (cl-rfc8628:environment-credential-source-environment-variable bootstrap)))))
+
 (-> api-key-login
     (api-key-credential-manager &key
                                 (:stream stream)
@@ -450,13 +458,8 @@ the stored key and the store remains the fallback."
               *api-key-input-file-descriptor*))
        validate)
   "Prompt for MANAGER's API key, optionally validate it, and persist it."
-  (let* ((label     (credential-manager-provider-label manager))
-         (bootstrap (credential-manager-bootstrap-source manager))
-         (note
-           (when (typep bootstrap 'environment-api-key-credential-source)
-             (format nil "~A overrides the stored key when set."
-                     (cl-rfc8628:environment-credential-source-environment-variable
-                      bootstrap))))
+  (let* ((label (credential-manager-provider-label manager))
+         (note  (api-key-login-note manager))
          (key
            (string-trim
             *line-whitespace*

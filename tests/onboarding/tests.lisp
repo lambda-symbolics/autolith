@@ -1,6 +1,6 @@
 (in-package #:autolith)
 
-;;;; -- Onboarding Interactions --
+;;;; -- Local Onboarding --
 
 (-> onboarding-tests--call (function) t)
 (defun onboarding-tests--call (function)
@@ -20,75 +20,52 @@
   (list :id name :version version :title name :exercise exercise
         :body (list (list :style ':plain :text name))))
 
-(-> onboarding-tests--drive (application list function) keyword)
-(defun onboarding-tests--drive (application pages answer)
-  "Present PAGES on an admitted route and return the tour outcome.
-
-Call ANSWER with the current descriptor. ANSWER returns an action and an
-optional value, or :DETACH to disconnect the route."
-  (let* ((hub        (application-client-hub application))
-         (principal  "owner")
-         (connection (make-world-mux-connection :capabilities '(:interactions)))
-         (route      (make-world-mux-route :connection connection :principal principal
-                                           :topics *application-interaction-topics*))
-         (await      (symbol-function 'application-interaction-await)))
+(-> onboarding-tests--drive (application list function) null)
+(defun onboarding-tests--drive (application pages drive)
+  "Start a local tour of PAGES. Call DRIVE with the view and route requests to APPLICATION."
+  (let* ((*configuration* (application-configuration application))
+         (terminal (make-instance 'recording-terminal :columns 80 :rows 24))
+         (ui (terminal-ui-create :terminal terminal :editor (line-editor-create)))
+         (view (make-instance 'channel-view :connection (make-world-mux-connection)
+                                            :identifier "tour" :topics nil :read-only-p nil)))
+    (setf (channel-view-ui view) ui
+          (channel-view-interactions view) (channel-view-interactions-create ui #'error))
     (test-call-with-function-replacements
      (list (list 'onboarding-pages (lambda (configuration) (declare (ignore configuration)) pages))
-           (list 'world-mux-route-publish
-                 (lambda (route topic &key cursor data operation-id)
-                   (declare (ignore route topic cursor data operation-id))
-                   t))
-           (list 'application-interaction-await
-                 (lambda (interaction)
-                   (let ((descriptor (application-interaction-descriptor interaction)))
-                     (multiple-value-bind (action value) (funcall answer descriptor)
-                       (if (eq action ':detach)
-                           (with-lock-held ((client-hub-lock hub))
-                             (setf (client-hub-routes hub) (remove route (client-hub-routes hub)))
-                             (application-interactions-admission-changed-locked application))
-                           (application-interaction-answer application principal
-                                                           :interaction-id (getf descriptor :id)
-                                                           :revision       (getf descriptor :revision)
-                                                           :action         action
-                                                           :value          (or value ':null)))))
-                   (funcall await interaction))))
+           (list 'channel-subscription-call
+                 (lambda (target method &rest fields)
+                   (test-assert (eq target view) "The tour uses the attached view.")
+                   (if (member method '(:operations :settings :set-setting))
+                       (application-client-dispatch application method fields)
+                       (application-client-onboarding *configuration* method fields)))))
      (lambda ()
-       (let ((*application-client-route* route))
-         (with-lock-held ((client-hub-lock hub))
-           (push route (client-hub-routes hub)))
-         (unwind-protect (application-onboarding-startup application :owner principal)
-           (with-lock-held ((client-hub-lock hub))
-             (setf (client-hub-routes hub) (remove route (client-hub-routes hub))))))))))
+       (channel-view-onboard view :new-only-p t)
+       (funcall drive view))))
+  nil)
+
+(-> onboarding-tests--content (channel-view) list)
+(defun onboarding-tests--content (view)
+  "Return the active card on VIEW, or NIL after the tour closes."
+  (when-let ((entry (channel-view-interactions-tour (channel-view-interactions view))))
+    (getf (onboarding-client-descriptor (channel-view-interaction-onboarding entry)) :content)))
 
 (-> test-onboarding-first-startup () null)
 (defun test-onboarding-first-startup ()
-  "Test that onboarding requires an admitted client and omits acknowledged pages."
+  "Test that startup omits acknowledged lessons and manual replay includes them."
   (onboarding-tests--call
    (lambda (application configuration)
-     (let ((pages (list (onboarding-tests--page "first") (onboarding-tests--page "second")))
-           (seen  nil))
-       (test-assert (eq (application-onboarding-startup application :owner "owner") ':unavailable)
-                    "startup without an admitted client does not open a tour")
-       (test-assert
-        (eq ':completed
-            (onboarding-tests--drive
-             application pages
-             (lambda (descriptor)
-               (let ((content (getf descriptor :content)))
-                 (push (list (getf content :page-id) (getf content :index) (getf content :count)) seen)
-                 (test-assert (eq (getf descriptor :kind) ':onboarding) "the client receives an onboarding page")
-                 (test-assert (eq (application-onboarding-startup application :owner "owner") ':busy)
-                              "a second tour cannot take an occupied application"))
-               ':next)))
-        "the admitted owner finishes both pages")
-       (test-assert (equal (reverse seen) '(("first" 1 2) ("second" 2 2)))
-                    "pages arrive in catalog order")
-       (test-assert (null (onboarding-state-pending configuration pages)) "both pages are acknowledged")
-       (test-assert (eq ':completed
-                        (onboarding-tests--drive application pages
-                                                 (lambda (descriptor)
-                                                   (error "Unexpected acknowledged page: ~S" descriptor))))
-                    "startup does not reopen acknowledged pages"))))
+     (let ((pages (list (onboarding-tests--page "first") (onboarding-tests--page "second"))))
+       (onboarding-tests--drive
+        application pages
+        (lambda (view)
+          (dolist (index '(1 2))
+            (test-assert (= index (getf (onboarding-tests--content view) :index)) "Lessons appear in order.")
+            (channel-view--tour-event view ':submit))
+          (test-assert (null (onboarding-state-pending configuration pages)) "Both pages are acknowledged.")
+          (channel-view-onboard view :new-only-p t)
+          (test-assert (null (onboarding-tests--content view)) "Startup omits acknowledged lessons.")
+          (input-port-apply view ':command "(onboard)")
+          (test-assert (= 2 (getf (onboarding-tests--content view) :count)) "Replay includes both lessons."))))))
   nil)
 
 (-> test-onboarding-version-selection () null)
@@ -102,18 +79,13 @@ optional value, or :DETACH to disconnect the route."
             (pages (list first new)))
        (onboarding-state-record configuration (list first) ':completed)
        (onboarding-state-record configuration (list old) ':refused)
-       (test-assert
-        (eq ':completed
-            (onboarding-tests--drive
-             application pages
-             (lambda (descriptor)
-               (let ((content (getf descriptor :content)))
-                 (test-assert (equal (list (getf content :page-id) (getf content :page-version)
-                                           (getf content :index) (getf content :count))
-                                     '("second" 2 1 1))
-                              "only the new revision is offered"))
-               ':next)))
-        "the new revision can be completed")
+       (onboarding-tests--drive
+        application pages
+        (lambda (view)
+          (let ((content (onboarding-tests--content view)))
+            (test-assert (and (= 1 (getf content :count)) (equal (getf content :spans) (getf new :body)))
+                         "Only the new revision is offered."))
+          (channel-view--tour-event view ':submit)))
        (test-assert (null (onboarding-state-pending configuration pages)) "the new revision is acknowledged"))))
   nil)
 
@@ -122,28 +94,24 @@ optional value, or :DETACH to disconnect the route."
   "Test that cancellation and disconnect preserve completed pages.
 
 Test that explicit refusal acknowledges the remaining pages."
-  (dolist (scenario '((:cancel :interrupted) (:detach :disconnected) (:refuse :refused)))
-    (destructuring-bind (action outcome) scenario
-      (onboarding-tests--call
-       (lambda (application configuration)
-         (let* ((first (onboarding-tests--page "first" :exercise ':help))
-                (later (list (onboarding-tests--page "second") (onboarding-tests--page "third")))
-                (pages (cons first later))
-                (steps (list (cons "first" ':skip-page) (cons "second" ':back)
-                             (cons "first" ':skip-page) (cons "second" action))))
-           (test-assert
-            (eq outcome
-                (onboarding-tests--drive
-                 application pages
-                 (lambda (descriptor)
-                   (let ((step (pop steps)))
-                     (test-assert (string= (getf (getf descriptor :content) :page-id) (first step))
-                                  "going back revisits the completed page")
-                     (rest step)))))
-            "the final action determines the outcome")
-           (test-assert (equal (onboarding-state-pending configuration pages)
-                               (unless (eq action ':refuse) later))
-                        "only an explicit refusal acknowledges the remaining pages"))))))
+  (dolist (event '(:interrupt :detach :escape))
+    (onboarding-tests--call
+     (lambda (application configuration)
+       (let* ((later (list (onboarding-tests--page "second") (onboarding-tests--page "third")))
+              (pages (cons (onboarding-tests--page "first" :exercise ':help) later)))
+         (onboarding-tests--drive
+          application pages
+          (lambda (view)
+            (channel-view--tour-event view ':complete)
+            (channel-view--tour-event view ':back)
+            (test-assert (= 1 (getf (onboarding-tests--content view) :index)) "Back revisits the first page.")
+            (channel-view--tour-event view ':complete)
+            (if (eq event ':detach)
+                (channel-view-interactions-close (channel-view-interactions view))
+                (channel-view--tour-event view event))
+            (test-assert (null (onboarding-tests--content view)) "The tour closes.")))
+         (test-assert (equal (onboarding-state-pending configuration pages) (unless (eq event ':escape) later))
+                      "Only explicit refusal acknowledges the remaining pages.")))))
   nil)
 
 (-> test-onboarding-exercises () null)
@@ -151,101 +119,68 @@ Test that explicit refusal acknowledges the remaining pages."
   "Test that the exercises show help, report the Lisp result and open the settings picker."
   (onboarding-tests--call
    (lambda (application configuration)
-     (declare (ignore configuration))
      (let ((pages (list (onboarding-tests--page "help" :exercise ':help)
                         (onboarding-tests--page "async" :exercise ':async)
-                        (onboarding-tests--page "settings" :exercise ':settings)))
-           (step  0))
-       (test-assert
-        (eq ':completed
-            (onboarding-tests--drive
-             application pages
-             (lambda (descriptor)
-               (let* ((content (getf descriptor :content))
-                      (result  (getf content :result)))
-                 (ecase (incf step)
-                   (1
-                    (values ':help ""))
-                   (2
-                    (test-assert (string= result (application-operation-help application))
-                                 "help returns the overview")
-                    (values ':help ":workspace"))
-                   (3
-                    (test-assert (string= result (application-operation-help application ':workspace))
-                                 "another topic replaces the previous help result")
-                    ':next)
-                   (4
-                    ':demo)
-                   (5
-                    (test-assert (and (eq (getf content :stage) ':result) (search "3" result))
-                                 "the background exercise returns the fixed result")
-                    ':next)
-                   (6
-                    ':settings)
-                   (7
-                    (test-assert (and (eq (getf descriptor :kind) ':picker) (getf content :choices))
-                                 "the settings exercise opens a picker with available settings")
-                    ':cancel)
-                   (8
-                    (test-assert (and (eq (getf descriptor :kind) ':onboarding) (eq (getf content :stage) ':result))
-                                 "closing the picker returns to the tour")
-                    ':next))))))
-        "all three exercises can be acknowledged"))))
+                        (onboarding-tests--page "settings" :exercise ':settings))))
+       (onboarding-tests--drive
+        application pages
+        (lambda (view)
+          (flet ((submit (text)
+                   (channel-view--tour-event view (list ':paste text))
+                   (channel-view--tour-event view ':submit)
+                   (getf (onboarding-tests--content view) :result)))
+            (test-assert (equal (submit "(help)") (application-operation-help application)) "Help opens the overview.")
+            (test-assert (equal (submit "(help :workspace)") (application-operation-help application "workspace"))
+                         "Another topic replaces the previous help result.")
+            (submit "continue")
+            (test-assert (search "3" (submit "? (+ 1 2)")) "The background exercise returns the fixed result.")
+            (channel-view--tour-event view ':submit)
+            (let ((*terminal-theme*       *terminal-theme*)
+                  (*terminal-style-table* *terminal-style-table*)
+                  (events                 '((:insert "theme") :submit (:insert "almighty") :submit
+                                            (:insert "onboarding") :submit :down :submit :escape)))
+              (test-call-with-function-replacements
+               (list (list 'channel-view--step
+                           (lambda (target)
+                             (assert events)
+                             (channel-view--pick-event target (pop events))
+                             nil)))
+               (lambda () (submit "(settings)")))
+              (test-assert (eq (config :terminal-theme) ':almighty) "The local theme changes.")
+              (test-assert (not (config :onboarding-p)) "The channel setting changes through the picker."))
+            (test-assert (eq (getf (onboarding-tests--content view) :stage) ':result) "The tour resumes after settings.")
+            (channel-view--tour-event view ':submit))))
+       (test-assert (null (onboarding-state-pending configuration pages)) "All three lessons can be completed."))))
   nil)
 
 (-> test-onboarding-authentication () null)
 (defun test-onboarding-authentication ()
-  "Test that model selection follows successful or skipped sign-in.
-
-Test that a failed or cancelled sign-in leaves the page pending until acknowledged."
-  (dolist (scenario '((:authenticated "provider" :result :next :completed 1)
-                      (:skipped nil :result :next :completed 1)
-                      (:failed nil :failed :skip-authentication :completed 0)
-                      (:cancelled nil :cancelled :cancel :interrupted 0)
-                      (:disconnected nil nil nil :disconnected 0)))
-    (destructuring-bind (status provider stage action outcome picks) scenario
-      (onboarding-tests--call
-       (lambda (application configuration)
-         (let ((pages        (list (onboarding-tests--page "auth" :exercise ':authentication)))
-               (picker-calls 0)
-               (set-calls    0))
-           (test-call-with-function-replacements
-            (list (list 'application-authenticate
-                        (lambda (target name method)
-                          (test-assert (and (eq target application) (null name) (eq method ':onboarding))
-                                       "onboarding uses the provider authentication flow")
-                          (values status provider)))
-                  (list 'application--pick-model
-                        (lambda (target &key ((:provider filter)))
-                          (test-assert (and (eq target application) (equal filter provider))
-                                       "successful sign-in filters models by the selected provider")
-                          (incf picker-calls)
-                          (values "model" "provider")))
-                  (list 'application-set-model
-                        (lambda (target model &key provider)
-                          (test-assert (and (eq target application) (equal model "model") (equal provider "provider"))
-                                       "the selected model and provider are applied together")
-                          (incf set-calls))))
-            (lambda ()
-              (test-assert
-               (eq outcome
-                   (onboarding-tests--drive
-                    application pages
-                    (lambda (descriptor)
-                      (if (= (getf descriptor :revision) 1)
-                          ':authenticate
-                          (progn
-                            (test-assert (eq stage (getf (getf descriptor :content) :stage))
-                                         "the descriptor reports the auth outcome")
-                            (when (member stage '(:failed :cancelled))
-                              (test-assert (find ':authenticate (getf descriptor :actions)
-                                                 :key (lambda (entry) (getf entry :id)))
-                                           "the user can retry authentication"))
-                            action)))))
-               "authentication controls whether the tour can be finished")))
-           (test-assert (and (= picks picker-calls) (= picks set-calls))
-                        "only authenticated or skipped outcomes offer a model change")
-           (test-assert (equal (onboarding-state-pending configuration pages)
-                               (unless (eq outcome ':completed) pages))
-                        "only the follow-up acknowledgement completes the lesson"))))))
+  "Test that users can retry or skip sign-in and that only acknowledgement completes the lesson."
+  (dolist (status '(:result :failed :cancelled :disconnected))
+    (onboarding-tests--call
+     (lambda (application configuration)
+       (let ((pages (list (onboarding-tests--page "auth" :exercise ':authentication))))
+         (onboarding-tests--drive
+          application pages
+          (lambda (view)
+            (test-call-with-function-replacements
+             (list (list 'channel-view-sign-in
+                         (lambda (target &key onboarding-p)
+                           (test-assert (and (eq target view) onboarding-p) "The exercise requests interactive sign-in.")
+                           status)))
+             (lambda ()
+               (channel-view--tour-event view '(:paste "(auth)"))
+               (channel-view--tour-event view ':submit)))
+            (let ((content (onboarding-tests--content view)))
+              (test-assert (eq (getf content :stage) (unless (eq status ':disconnected) status))
+                           "The card reflects the sign-in outcome.")
+              (when (member status '(:failed :cancelled))
+                (test-assert (eq (getf (getf content :exercise) :action) ':authenticate) "Users can retry sign-in."))
+              (when (eq status ':failed)
+                (channel-view--tour-event view '(:paste "continue")))
+              (when (member status '(:result :failed))
+                (channel-view--tour-event view ':submit)))))
+         (test-assert (equal (onboarding-state-pending configuration pages)
+                             (when (member status '(:cancelled :disconnected)) pages))
+                      "Only acknowledgement completes the lesson.")))))
   nil)
