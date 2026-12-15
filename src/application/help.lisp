@@ -159,7 +159,7 @@ All commands: `(help :commands)` · Full reference: `(help :all)`")))
        (application-help--operation-list
         "Local Lisp" (application-help--operations-of-kind operations ':local)))
       ((string= name "keybinds")
-       (application-help--keybinds-document application))
+       (application-help--keybinds-document (application-configuration application)))
       ((string= name "all")
        (format nil "~A~%~%~A~%~%~A~%~%~A"
                (application-help--command-document operations)
@@ -167,7 +167,7 @@ All commands: `(help :commands)` · Full reference: `(help :all)`")))
                 "Local Lisp" (application-help--operations-of-kind operations ':local))
                (application-help--operation-list
                 "Tools" (application-help--operations-of-kind operations ':tool))
-               (application-help--keybinds-document application)))
+               (application-help--keybinds-document (application-configuration application))))
       ((find name (application-help--tool-namespaces operations) :test #'string-equal)
        (application-help--operation-list
         (format nil "~A tools" name)
@@ -178,10 +178,10 @@ All commands: `(help :commands)` · Full reference: `(help :all)`")))
       (t
        nil))))
 
-(-> application-help--keybinds-document (application) string)
-(defun application-help--keybinds-document (application)
-  "Describe the user's effective bindings from the same configuration as terminal input."
-  (let ((bindings (config :keybinds (application-configuration application))))
+(-> application-help--keybinds-document (configuration) string)
+(defun application-help--keybinds-document (configuration)
+  "Describe the terminal bindings in CONFIGURATION."
+  (let ((bindings (config :keybinds configuration)))
     (with-output-to-string (stream)
       (format stream "## Terminal keybindings~%~%")
       (loop for (action keys description) in (terminal-keybinds-snapshot bindings)

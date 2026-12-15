@@ -336,14 +336,13 @@ HEADER-P renders field labels rather than status values."
               (if (symbolp name) (bounded-string (symbol-name name) :limit 128) "CONDITION"))
           (error () "CONDITION"))))
 
-(-> world-terminal-client-screen-create (&key (:panel t) (:keybinds hash-table)) world-terminal-screen)
-(defun world-terminal-client-screen-create (&key panel (keybinds *terminal-keybinds-default*))
-  "Return a screen for standard input and output.
-Place PANEL beside the session and use KEYBINDS as the local keybindings."
+(-> world-terminal-client-screen-create (&key (:panel t) (:configuration (option configuration))) world-terminal-screen)
+(defun world-terminal-client-screen-create (&key panel configuration)
+  "Return a screen with PANEL and the current bindings from CONFIGURATION."
   (multiple-value-bind (rows columns)
       (terminal-current-size)
     (let ((terminal (stream-terminal-create
-                     :keybinds              keybinds
+                     :configuration         configuration
                      :rows                  rows
                      :columns               columns
                      :input-file-descriptor (terminal-standard-input-file-descriptor))))

@@ -172,31 +172,27 @@ do not generally have reversible semantics."
                      :layer    layer
                      :cause    cause))))))))
 
-(-> user-init-load-site (configuration &key (:stream stream)) (option pathname))
-(defun user-init-load-site (configuration &key (stream *error-output*))
-  "Load only CONFIGURATION's site initialization layer, degrading on failure.
-
-The terminal client paints its own theme table and screen, so it loads the site
-layer in its own process before that presentation is built. Only the site layer
-loads: trusted directory and personal initialization belong to the world server.
-A failing site file restores its registrations, reports one bounded line on
-STREAM, and leaves the caller with the stock presentation. A repeated call
-replaces its registrations, so a resumed application may load it again."
+(-> user-init-load-client-layer (configuration (member :site :user) &key (:stream stream)) (option pathname))
+(defun user-init-load-client-layer (configuration layer &key (stream *error-output*))
+  "Load LAYER for the client and report a failure on STREAM without stopping startup."
   (handler-case
-      (user-init-load configuration :layers '(:site))
+      (let ((previous (config :terminal-theme configuration)))
+        (prog1 (user-init-load configuration :layers (list layer))
+          (unless (eq previous (config :terminal-theme configuration))
+            (terminal-theme-install (config :terminal-theme configuration)))))
     (sb-sys:interactive-interrupt (condition)
       (error condition))
     (serious-condition (condition)
-      (user-init--report-site-failure configuration stream condition))))
+      (let ((pathname (ignore-errors
+                        (ecase layer
+                          (:site (configuration-site-init-path configuration))
+                          (:user (configuration-user-init-path configuration))))))
+        (format stream "~&Autolith: ~(~A~) initialization failed~@[ at ~A~]: ~A~%"
+                layer pathname (bounded-string (princ-to-string condition) :limit 400))
+        (finish-output stream))
+      nil)))
 
-(-> user-init--report-site-failure (configuration stream serious-condition) null)
-(defun user-init--report-site-failure (configuration stream condition)
-  "Report a failed client site load in one bounded line on STREAM."
-  (let ((pathname (or (handler-case (configuration-site-init-path configuration)
-                        (error () nil))
-                      "the site root")))
-    (format stream "~&Autolith: site initialization failed at ~A: ~A~%"
-            pathname
-            (bounded-string (princ-to-string condition) :limit 400))
-    (finish-output stream))
-  nil)
+(-> user-init-load-site (configuration &key (:stream stream)) (option pathname))
+(defun user-init-load-site (configuration &key (stream *error-output*))
+  "Load the site layer of CONFIGURATION and report any failure on STREAM."
+  (user-init-load-client-layer configuration ':site :stream stream))

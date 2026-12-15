@@ -3,7 +3,6 @@
 ;;;; -- Channel View --
 
 ;;; Lay out the transcript, interactions, and composer in a pane on the client.
-;;; Use the bindings from the channel without consulting the local terminal.
 
 (defparameter *channel-view-poll-seconds* 0.01
   "How long a view sleeps between looks at its terminal when no input waits.")
@@ -18,9 +17,6 @@
 
 ;;;; -- Pane Terminals --
 
-(defparameter *pane-terminal-local-keybinds-p* nil
-  "Whether to use local keybindings for the boot reader of a channel pane.")
-
 (defclass pane-terminal (terminal)
   ((screen
     :initarg       :screen
@@ -33,8 +29,6 @@
     :reader         pane-terminal-request-function
     :type           (option function)
      :documentation "The function that handles a side panel request during boot, or NIL.")
-   (keybinds :initform nil :accessor pane-terminal-keybinds :type list
-             :documentation "The last accepted wire rows and decoded table, or NIL for local bindings.")
    (completion-snapshot :initform nil :accessor pane-terminal-completion-snapshot :type list
                         :documentation "Draft text, cursor, matching entries and continuation requests.")
    (completion-more-p :initform nil :accessor pane-terminal-completion-more-p :type boolean
@@ -82,24 +76,16 @@ side panel takes."))
   "Return NIL: a pane shows frames, never plain output."
   nil)
 
-(-> pane-terminal--effective-keybinds (pane-terminal) (option hash-table))
-(defun pane-terminal--effective-keybinds (terminal)
-  "Return the channel bindings of TERMINAL, or NIL if local bindings apply."
-  (unless *pane-terminal-local-keybinds-p*
-    (second (pane-terminal-keybinds terminal))))
-
 (-> pane-terminal--read-event (pane-terminal &key (:preserve-interrupt-p boolean)) t)
 (defun pane-terminal--read-event (terminal &key preserve-interrupt-p)
   "Read and filter an event for TERMINAL with the effective keybindings."
-  (with-terminal-keybinds ((pane-terminal--effective-keybinds terminal))
-    (let ((screen (pane-terminal-screen terminal)))
-      (world-terminal-screen-filter-event screen (world-terminal-screen-read-event screen)
-                                          :preserve-interrupt-p preserve-interrupt-p))))
+  (let ((screen (pane-terminal-screen terminal)))
+    (world-terminal-screen-filter-event screen (world-terminal-screen-read-event screen)
+                                        :preserve-interrupt-p preserve-interrupt-p)))
 
 (defmethod terminal-input-ready-p ((terminal pane-terminal))
   "Return whether the screen's terminal has input."
-  (with-terminal-keybinds ((pane-terminal--effective-keybinds terminal))
-    (world-terminal-screen-input-ready-p (pane-terminal-screen terminal))))
+  (world-terminal-screen-input-ready-p (pane-terminal-screen terminal)))
 
 (defmethod terminal-read-event ((terminal pane-terminal))
   "Read one event for a modal reader of the pane, less what the side panel takes.
@@ -154,16 +140,15 @@ The caller must hold the presentation lock of UI."
      &key (cursor-row 0) (cursor-column 0) (cursor-visible-p t) whole-screen-p)
   "Give the screen ROWS as the pane's complete frame; it paints what changed."
   (declare (ignore painter))
-  (with-terminal-keybinds ((pane-terminal--effective-keybinds terminal))
-    (world-terminal-screen-show-frame
-     (pane-terminal-screen terminal)
-     (clinedi:make-frame-snapshot rows
-                                  :height (max 1 (terminal-rows terminal))
-                                  :width  (max 1 (terminal-columns terminal)))
-     :cursor-row       cursor-row
-     :cursor-column    cursor-column
-     :cursor-visible-p cursor-visible-p
-     :whole-screen-p   whole-screen-p))
+  (world-terminal-screen-show-frame
+   (pane-terminal-screen terminal)
+   (clinedi:make-frame-snapshot rows
+                                :height (max 1 (terminal-rows terminal))
+                                :width  (max 1 (terminal-columns terminal)))
+   :cursor-row       cursor-row
+   :cursor-column    cursor-column
+   :cursor-visible-p cursor-visible-p
+   :whole-screen-p   whole-screen-p)
   nil)
 
 (defmethod terminal-screen-invalidate ((terminal pane-terminal) painter)
@@ -229,8 +214,7 @@ The caller must hold the presentation lock of UI."
   "End VIEW with EXIT unless it already ends for another reason."
   (with-terminal-ui-locked ((channel-view-ui view))
     (unless (channel-view-exit view)
-      (setf (channel-view-exit view) exit
-            (pane-terminal-keybinds (terminal-ui-terminal (channel-view-ui view))) nil)))
+      (setf (channel-view-exit view) exit)))
   nil)
 
 (-> channel-view--failure (channel-view autolith-error) null)
@@ -364,49 +348,6 @@ The caller must hold the presentation lock of UI."
                                         :steering-count steering-count :queued-count queued-count))))
   nil)
 
-(-> channel-view--keybind-table (t) (option hash-table))
-(defun channel-view--keybind-table (rows)
-  "Decode keybinding ROWS. Return NIL for malformed rows and skip unknown action names."
-  (block nil
-    (unless (proper-list-p rows)
-      (return nil))
-    (let ((table  (make-hash-table :test #'eq))
-          (owners (make-hash-table :test #'equal)))
-      (dolist (row rows)
-        (unless (and (typep row '(cons string (cons list (cons (or string null) null))))
-                     (proper-list-p (second row))
-                     (every #'stringp (second row)))
-          (return nil))
-        (destructuring-bind (name keys description) row
-          (when-let ((action (find-symbol name ':keyword)))
-            (when (gethash action table)
-              (return nil))
-            (dolist (key keys)
-              (let* ((event (terminal-keybinds--event key))
-                     (owner (and event (gethash event owners))))
-                (when (or (null event) (and owner (not (eq owner action))))
-                  (return nil))
-                (setf (gethash event owners) action)))
-            (setf (gethash action table) (cons keys description)))))
-      table)))
-
-(-> channel-view--update-keybinds (pane-terminal list) boolean)
-(defun channel-view--update-keybinds (pane state)
-  "Apply the keybindings in STATE if supplied. Return true if the table changed."
-  (multiple-value-bind (indicator rows) (get-properties state '(:keybinds))
-    (let ((previous (pane-terminal-keybinds pane)))
-      (cond
-        ((null indicator)
-         nil)
-        ((eq rows ':default)
-         (not (null (shiftf (pane-terminal-keybinds pane) nil))))
-        ((and previous (equal rows (first previous)))
-         nil)
-        (t
-         (when-let ((table (channel-view--keybind-table rows)))
-           (setf (pane-terminal-keybinds pane) (list rows table))
-           t))))))
-
 (-> channel-view--set-activities (channel-view list) null)
 (defun channel-view--set-activities (view rows)
   "Replace the public job and child rows of VIEW. Hold the UI lock."
@@ -448,15 +389,6 @@ The caller must hold the presentation lock of UI."
                      (stringp (getf row :label))
                      (typep (getf row :elapsed-ms) '(integer 0)))
              collect row)))
-  nil)
-
-(-> channel-view--set-theme (terminal-ui t) null)
-(defun channel-view--set-theme (ui name)
-  "Install the local theme matching wire NAME, if known."
-  (when (and (stringp name) (<= (length name) 64))
-    (when-let ((theme (find name *terminal-themes* :test #'string-equal :key #'terminal-theme-name)))
-      (unless (eq theme *terminal-theme*)
-        (terminal-ui-set-theme ui (terminal-theme-name theme)))))
   nil)
 
 (-> channel-view--show-interruption (channel-view t t) null)
@@ -501,7 +433,6 @@ Clear the notice if the cancelling turn ended. Hold the UI lock."
   "Install the semantic STATE and update the status and prompt hint for the pane. Hold the UI lock."
   (let* ((ui                 (channel-view-ui view))
          (old                (channel-view-state view))
-         (keybinds-changed-p (channel-view--update-keybinds (terminal-ui-terminal ui) state))
          (title              (getf state :title))
          (usage              (getf state :usage))
          (used               (unless (getf state :inbox-p) (getf usage :context-used)))
@@ -516,11 +447,10 @@ Clear the notice if the cancelling turn ended. Hold the UI lock."
         (setf (channel-view-completion-refresh-p view) t)))
     (setf (channel-view-state view)
           (loop with merged = (copy-list state)
-                  for key in '(:queue :terminal-theme :compacting-p :annealing-progress :activities :live-job-count)
+                  for key in '(:queue :compacting-p :annealing-progress :activities :live-job-count)
                 when (and (not (get-properties state (list key))) (get-properties old (list key)))
                   do (setf merged (list* key (getf old key) merged))
                 finally (return merged)))
-    (channel-view--set-theme ui (getf state :terminal-theme))
     (channel-view--show-interruption view (getf old :turn-state) (getf state :turn-state))
     (multiple-value-bind (key compacting-p) (get-properties state '(:compacting-p))
       (when (and key (typep compacting-p 'boolean))
@@ -548,9 +478,7 @@ Clear the notice if the cancelling turn ended. Hold the UI lock."
                                       :compaction-limit (and used (getf usage :compaction-limit))
                                       :estimated-p      (and used (not (getf usage :context-measured-p))))
     (when (get-properties state '(:queue))
-      (channel-view--show-pending-input view (getf state :queue)))
-    (when (and keybinds-changed-p (terminal-ui-started-p ui) (not (terminal-ui-live-output-suspended-p ui)))
-      (channel-view--paint view)))
+      (channel-view--show-pending-input view (getf state :queue))))
   nil)
 
 (defmethod channel-subscription-prepare-attachment ((view channel-view) cut &key replay-p)
@@ -572,7 +500,6 @@ Clear the notice if the cancelling turn ended. Hold the UI lock."
         (setf (channel-view-interaction-connection-id view) nil)
         (terminal-ui-set-route-judgments ui nil)
         (channel-view-interactions-close (channel-view-interactions view))
-        (channel-view--set-theme ui (getf (if resumed-p (getf cut :state) state) :terminal-theme))
         (channel-view--show-pending-input view nil)
         (unless resumed-p
           (terminal-channel-records-reset (channel-view-records view)
@@ -581,8 +508,6 @@ Clear the notice if the cancelling turn ended. Hold the UI lock."
                 (channel-view-resync-p view) nil
                 (channel-view-history-fill-p view) t)
           (channel-view--refresh-history-bound view)
-          (unless (get-properties state '(:keybinds))
-            (setf (pane-terminal-keybinds (terminal-ui-terminal ui)) nil))
           (channel-view--set-state view state)))))
   nil)
 
@@ -923,10 +848,47 @@ REQUESTS replaces the initial requests for mentions and paths."
     ((or file-error stream-error) ()
      (channel-view--upload-failure view "The local image could not be read."))))
 
+(-> channel-view--theme-setting (channel-view &optional keyword) list)
+(defun channel-view--theme-setting (view &optional name)
+  "Apply NAME if supplied and return the current theme as styled text."
+  (let ((setting (configuration-setting *configuration* ':terminal-theme)))
+    (if name
+        (progn
+          (terminal-theme-find name)
+          (setf (config :terminal-theme) name)
+          (terminal-ui-set-theme (channel-view-ui view) name)
+          (append (application-lisp--source-entry "(config :terminal-theme)")
+                  (list (terminal-span ':success " => "))
+                  (application-lisp--value-spans (prin1-to-string name))))
+        (list (terminal-span ':notice
+                             (format nil "~A is ~A (~A). ~A"
+                                     (setting-label setting)
+                                     (setting-render-value setting (config :terminal-theme))
+                                     (application--setting-source-text
+                                      (configuration-setting-source *configuration* ':terminal-theme) setting)
+                                     (setting-documentation setting)))))))
+
 (-> channel-view--local-action (channel-view list) (option function))
 (defun channel-view--local-action (view form)
   "Return a local action for literal FORM or NIL for server evaluation."
   (cond
+    ((and (eq (first form) 'setkey)
+          (every (lambda (item)
+                   (or (typep item '(or null keyword string))
+                       (and (consp item) (eq (first item) 'quote) (proper-list-p item) (= (length item) 2))))
+                 (rest form)))
+     (lambda ()
+       (apply #'setkey (loop for item in (rest form) collect (if (consp item) (second item) item)))))
+    ((and (eq (first form) 'settings) (eq (second form) ':terminal-theme)
+          (or (= (length form) 2) (and (= (length form) 3) (keywordp (third form)))))
+     (lambda () (apply #'channel-view--theme-setting view (cddr form))))
+    ((equal form '(help :keybinds))
+     (lambda ()
+       (let ((ui (channel-view-ui view)))
+         (terminal-ui--markdown-render
+          (list :source (application-help--keybinds-document *configuration*) :finished-p t)
+          (terminal-columns (terminal-ui-terminal ui))
+          :base-directory (terminal-ui--completion-root ui)))))
     ((equal form '(onboard))
      (lambda () (channel-view-onboard view)))
     ((equal form '(settings))
@@ -952,11 +914,20 @@ REQUESTS replaces the initial requests for mentions and paths."
       (flet ((show (spans)
                (terminal-ui-append-finalized (channel-view-ui view) (list ':local (make-identifier)) spans)))
         (show (application-lisp--source-entry source))
-        (funcall action)
-        (show (cons (terminal-span ':success "⇒ ")
-                    (if (member (first form) '(model effort))
-                        (list (terminal-span ':dim "no values"))
-                        (application-lisp--value-spans "NIL")))))
+        (let ((result (handler-case (funcall action)
+                        ((or configuration-error terminal-theme-error) (condition)
+                          (show (list (terminal-span ':notice (format nil "! aborted: ~A" condition))))
+                          (return-from channel-view--local-command t)))))
+          (when (and (rest form) (member (first form) '(help settings)))
+            (show result))
+          (show (cons (terminal-span ':success "⇒ ")
+                      (case (first form)
+                        ((model effort)
+                         (list (terminal-span ':dim "no values")))
+                        (setkey
+                         (application-lisp--value-spans (application-lisp-render-value result)))
+                        (otherwise
+                         (application-lisp--value-spans "NIL")))))))
       t)))
 
 (-> channel-view--submit (channel-view (or string user-message-input) &key (:steer-p boolean) (:retained list)) list)
@@ -1124,8 +1095,7 @@ REQUESTS replaces the initial requests for mentions and paths."
   (let ((screen (channel-view-screen view))
         (pane   (terminal-ui-terminal (channel-view-ui view))))
     (when (shiftf *terminal-resize-pending-p* nil)
-      (with-terminal-keybinds ((pane-terminal--effective-keybinds pane))
-        (world-terminal-screen-refresh-size screen)))
+      (world-terminal-screen-refresh-size screen))
     (world-terminal-screen-take-resize screen)
     (multiple-value-bind (rows columns) (world-terminal-screen-pane-size screen)
       (values rows columns
@@ -1252,12 +1222,10 @@ The server can request an answer before it admits the submitted command."
 (-> channel-view--step (channel-view) null)
 (defun channel-view--step (view)
   "Update the pane and process one waiting local input event."
-  (let* ((screen (channel-view-screen view))
-         (ui     (channel-view-ui view))
-         (pane   (terminal-ui-terminal ui)))
+  (let ((screen (channel-view-screen view))
+        (ui     (channel-view-ui view)))
     (channel-view--drop-disconnected-judgments view)
-    (with-terminal-keybinds ((pane-terminal--effective-keybinds pane))
-      (world-terminal-screen-tick screen))
+    (world-terminal-screen-tick screen)
     (channel-view--follow-size view)
     (channel-view--refresh view)
     (channel-view--refresh-completions view)
@@ -1422,8 +1390,7 @@ Return :RESULT, :CANCELLED or :DISCONNECTED. Cancelling effort keeps the selecte
 (-> channel-view--boot (channel-view &key (:notice (option string)) (:linger-p boolean)) null)
 (defun channel-view--boot (view &key notice linger-p)
   "Run the boot screen and request onboarding only if the user chooses the presentation."
-  (let ((*pane-terminal-local-keybinds-p* t)
-        (ui                               (channel-view-ui view)))
+  (let ((ui (channel-view-ui view)))
     (case (terminal-ui-boot-sequence
            ui :linger-p linger-p :notice notice
               :halted-function (lambda ()

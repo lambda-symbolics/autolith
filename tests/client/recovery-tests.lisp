@@ -488,32 +488,8 @@
                                  (world-mux-route-identifier (channel-subscription-route view)))
                             ;; Use the editing reader for the string stream without native terminal mode.
                            (setf (terminal-interactive-p terminal) t)
-                           (test-assert (eq (terminal-read-event pane) ':left)
-                                        "The pane decodes Ctrl-A with the bindings from the cut.")
-                           (loop for (action event) in '((:test-channel-key-action :test-channel-key-action)
-                                                         (nil nil) (:default :end) (:right :right))
-                                 for bindings = (if (eq action ':default)
-                                                    *terminal-keybinds-default*
-                                                    (make-hash-table :test #'eq))
-                                 for expected = (cond
-                                                  ((eq action ':default)
-                                                   ':default)
-                                                  (action
-                                                   (list (list (symbol-name action) (list "Ctrl-A") nil))))
-                                 do (when (consp expected)
-                                      (setf (gethash action bindings) (cons "Ctrl-A" nil)))
-                                    (setf (config :keybinds configuration) bindings)
-                                    (test-assert
-                                     (task-tests--wait-until
-                                      (lambda ()
-                                        (with-terminal-ui-locked ((channel-view-ui view))
-                                          (multiple-value-bind (present rows)
-                                              (get-properties (channel-view-state view) '(:keybinds))
-                                            (and present (equal rows expected)))))
-                                      5)
-                                     "The pane receives the binding change on the native route.")
-                                    (test-assert (eq (terminal-read-event pane) event)
-                                                 "The pane decodes Ctrl-A with the live bindings."))
+                           (test-assert (eq (terminal-read-event pane) ':end)
+                                        "The pane uses the local Ctrl-A binding while attached.")
                            (error cause)))
                       (error (condition) condition)))
                 "The setup error is signalled as itself despite failures during cleanup.")
@@ -566,7 +542,7 @@
            (progn
              (channel-subscription-prepare-attachment view fresh)
              (channel-subscription-attachment-ready view fresh "old-connection")
-             (test-assert (and (eq (terminal-theme-name *terminal-theme*) ':almighty)
+             (test-assert (and (eq (terminal-theme-name *terminal-theme*) ':autolith)
                                (= 200 (terminal-ui-context-used ui))
                                (terminal-ui-context-estimated-p ui)
                                (equal (mapcar #'terminal-span-style (terminal-ui-idle-status-details ui))

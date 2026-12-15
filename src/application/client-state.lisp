@@ -192,45 +192,6 @@
                                            (equal left-value right-value))))))
               left right)))
 
-(-> application-client--default-keybinds-p (hash-table) boolean)
-(defun application-client--default-keybinds-p (table)
-  "Return true if TABLE has the same bindings and descriptions as the defaults."
-  (and (= (hash-table-count table) (hash-table-count *terminal-keybinds-default*))
-       (loop for action being the hash-keys of *terminal-keybinds-default* using (hash-value entry)
-             always (multiple-value-bind (current present-p) (gethash action table)
-                      (and present-p (equal current entry))))))
-
-(-> application-client--keybinds-snapshot-matches-p (hash-table list) boolean)
-(defun application-client--keybinds-snapshot-matches-p (table rows)
-  "Compare TABLE to the saved wire ROWS without allocating a new projection."
-  (and (= (hash-table-count table) (length rows))
-       (loop for (name keys description) in rows
-             always (multiple-value-bind (entry present-p) (gethash (find-symbol name :keyword) table)
-                      (let ((bound (first entry)))
-                        (and present-p (equal (rest entry) description)
-                             (if (stringp bound)
-                                 (and keys (null (rest keys)) (string= bound (first keys)))
-                                 (equal bound keys))))))))
-
-(-> application-client--keybinds (application configuration) (or list (eql :default)))
-(defun application-client--keybinds (application configuration)
-  "Return the default marker or a detached snapshot of the keybindings."
-  (let* ((table (config :keybinds configuration))
-         (hub   (application-client-hub application))
-         (rows  (client-hub-keybinds-snapshot hub)))
-    (cond
-      ((application-client--default-keybinds-p table)
-       (setf (client-hub-keybinds-snapshot hub) nil)
-       ':default)
-      ((application-client--keybinds-snapshot-matches-p table rows)
-       rows)
-      (t
-       (setf (client-hub-keybinds-snapshot hub)
-             (loop for (action keys description) in (terminal-keybinds-snapshot table)
-                   collect (list (symbol-name action)
-                                 (mapcar #'copy-seq (terminal-keybinds--labels keys))
-                                 (and description (copy-seq description)))))))))
-
 (defmethod (setf application-tool-registry) :after ((registry tool-registry) (application application))
   "Invalidate operation completions when APPLICATION adopts a different registry."
   (extension-registry--advance-generation))
@@ -245,7 +206,7 @@
 (-> application-client-state (application &key (:interactions list) (:usage list) (:queue list)) list)
 (defun application-client-state (application &key interactions queue
                                                 (usage (client-hub-usage (application-client-hub application))))
-  "Return channel state fields. Include :PENDING-INPUT if PENDING-INPUT is non-NIL."
+  "Return the channel state with the supplied interactions, queue and usage."
   (let ((configuration (application-configuration application))
         (activity      (application-activity application))
         (controller    (application-input-controller application)))
@@ -255,8 +216,6 @@
                           :activity           (application-client--activity-label (first activity))
                           :elapsed-ms         (when activity (task--milliseconds-between (second activity) (get-internal-real-time)))
                           :worked-seconds     (third activity)
-                          :keybinds           (application-client--keybinds application configuration)
-                          :terminal-theme     (symbol-name (config :terminal-theme configuration))
                           :compacting-p       (application-compacting-p application)
                           :annealing-progress (annealing-progress-running-snapshot configuration)
                           :provider           (config :model-provider configuration)

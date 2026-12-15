@@ -566,6 +566,8 @@ server loads every layer itself when it creates an application."
         (when status
           (uiop:quit status)))
       (return-from main--start-session nil))
+    (when (and (main--interactive-input-p) (not pristine-p) (not authenticate-p))
+      (user-init-load-client-layer configuration ':user))
     (when read-only-p
       (unless (main--interactive-input-p)
         (error 'configuration-error :message "Read-only opening requires an interactive terminal."))
@@ -939,8 +941,8 @@ With CANCELLABLE-P, let Esc cancel the switch while waiting for FUNCTION."
            (setf panel (world-client-sidebar connection))
            (setf screen
                  (world-terminal-client-screen-create
-                  :panel    panel
-                  :keybinds (config :keybinds configuration)))
+                  :panel         panel
+                  :configuration configuration))
            (multiple-value-bind (session-id started-p incarnation)
                (main--call-with-channel-loading
                 screen (if welcome-p "Loading home" "Opening channel")

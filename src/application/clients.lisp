@@ -75,10 +75,6 @@
     :initform      nil
     :accessor      client-hub-usage
     :documentation "Latest provider usage, as an immutable list of (NAME COUNT) pairs.")
-   (keybinds-snapshot
-    :initform      nil
-    :accessor      client-hub-keybinds-snapshot
-    :documentation "The latest immutable keybinding snapshot for channel state.")
    (verified-models
     :initform      (make-hash-table :test #'equal :synchronized t)
     :reader        client-hub-verified-models
