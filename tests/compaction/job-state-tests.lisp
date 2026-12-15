@@ -53,17 +53,19 @@
      (task-completion-deliver parent)
      (test-assert (zerop (getf (task-unfinished-work-snapshot parent) :total))
                   "delivered jobs are finished")
-     (test-call-with-function-replacements
-      (list (list 'task-continuity-records
-                  (lambda (viewer)
-                    (declare (ignore viewer))
-                    (error "A complete index must not scan every job directory."))))
-      (lambda ()
-        (test-assert (zerop (getf (task-unfinished-work-snapshot parent) :total))
-                     "a complete index answers without a full scan")
-        (job-completion-tests--start parent runtime)
-        (test-assert (= 1 (getf (task-unfinished-work-snapshot parent) :total))
-                     "admission notes a new job in the index before its record exists")))))
+     (let ((map-records (symbol-function 'task-continuity-map-records)))
+       (test-call-with-function-replacements
+        (list (list 'task-continuity-map-records
+                    (lambda (viewer function &rest options)
+                      (unless (member :execution-ids options)
+                        (error "A complete index must not scan every job directory."))
+                      (apply map-records viewer function options))))
+        (lambda ()
+          (test-assert (zerop (getf (task-unfinished-work-snapshot parent) :total))
+                       "a complete index answers without a full scan")
+          (job-completion-tests--start parent runtime)
+          (test-assert (= 1 (getf (task-unfinished-work-snapshot parent) :total))
+                       "admission notes a new job in the index before its record exists"))))))
   nil)
 
 (-> test-compaction-job-state-delivery () null)

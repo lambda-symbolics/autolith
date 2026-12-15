@@ -109,13 +109,6 @@ If EXECUTION-IDS is supplied, only the listed executions are scanned. Return NIL
           (funcall function entry)))))
   nil)
 
-(-> task-continuity-records (agent) list)
-(defun task-continuity-records (viewer)
-  "Return owned durable records from existing task storage."
-  (let ((records nil))
-    (task-continuity-map-records viewer (lambda (entry) (push entry records)))
-    (nreverse records)))
-
 (-> task-continuity-directory-entries (agent pathname) list)
 (defun task-continuity-directory-entries (viewer directory)
   "Return the owned durable record or bounded diagnostic of one job DIRECTORY.

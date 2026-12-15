@@ -85,8 +85,12 @@
                                          :conversation (conversation-create configuration :identifier "continuity-child"
                                                                              :parent-identifier       "continuity-owner")))
             (execution     (session-job-execution-identifier job)))
-       (test-assert (null (task-continuity-records other)) "Another conversation has no durable ownership")
-       (test-assert (null (task-continuity-records child)) "A child cannot inspect its parent or siblings")
+       (flet ((records (viewer)
+                (let ((records nil))
+                  (task-continuity-map-records viewer (lambda (entry) (push entry records)))
+                  records)))
+         (test-assert (null (records other)) "Another conversation has no durable ownership")
+         (test-assert (null (records child)) "A child cannot inspect its parent or siblings"))
        (test-assert
         (task-continuity-tests--refused-p
           (lambda () (task-continuity-declare child orchestrator execution :image "image" :repl "recovery"))
