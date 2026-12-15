@@ -2,19 +2,6 @@
 
 ;;;; -- Subsystem Tests --
 
-(-> test--write-sparse-lisp-core (pathname) pathname)
-(defun test--write-sparse-lisp-core (pathname)
-  "Write a sparse file large enough to pass saved-core shape validation."
-  (ensure-directories-exist pathname)
-  (with-open-file (stream pathname
-                          :direction         ':output
-                          :if-exists         ':supersede
-                          :if-does-not-exist ':create
-                          :element-type      '(unsigned-byte 8))
-    (file-position stream (minimum-lisp-image-core-size))
-    (write-byte 0 stream))
-  pathname)
-
 (-> test--write-lisp-worker-text (pathname string) pathname)
 (defun test--write-lisp-worker-text (pathname content)
   "Replace PATHNAME with exact UTF-8 CONTENT."
@@ -45,22 +32,18 @@
 
 (-> test-lisp-image-manifests () null)
 (defun test-lisp-image-manifests ()
-  "Test Autolith's saved-image inventory, prompt, pool, and error translation."
+  "Test that saved images are listed with notes and reserved names are rejected."
   (let* ((configuration (test-configuration))
          (root          (test-configuration-root configuration))
          (identifier    "instrumented-compiler")
-         (directory     (lisp-image--directory configuration identifier))
-         (core          (merge-pathnames "worker.core" directory))
          (pool          (lisp-worker-pool-create configuration)))
     (unwind-protect
          (progn
-           (test--write-sparse-lisp-core core)
-           (lisp-image-publish-manifest
+           (lisp-worker-save-image
             configuration
-            :identifier        identifier
-            :parent-identifier (pristine-lisp-image-identifier)
-            :note              "Traces compiler type derivation for comparison."
-            :core-pathname     core)
+            (lisp-worker-manager-start pool "default" "pristine")
+            :identifier identifier
+            :note       "Traces compiler type derivation for comparison.")
            (let ((inventory (lisp-image-render-inventory configuration)))
              (test-assert
               (and (search "pristine  compatible  immutable base" inventory)
@@ -69,20 +52,22 @@
               "the image inventory distinguishes the pristine base and saved image"))
            (test-assert
             (search "Traces compiler type derivation"
-                    (lisp-image-prompt-notes configuration))
+                    (lisp-image-prompt-entries configuration))
             "the prompt inventory includes durable image notes")
-           ;; Exercise named pool registration without booting the sparse core.
-           (test-call-with-function-replacements
-            (list (list 'sbcl-worker-start #'identity))
-            (lambda ()
-               (lisp-worker-manager-start pool "compiler" identifier)))
+           (lisp-worker-manager-start pool "compiler" identifier)
            (test-assert
-            (search "compiler  stopped  image instrumented-compiler"
+            (search "compiler  running  image instrumented-compiler"
                     (lisp-worker-manager-render pool))
             "the REPL inventory identifies the saved image selected for a named worker")
            (test-assert
             (handler-case
-                (progn (lisp-image--validate-identifier "pristine") nil)
+                (progn
+                  (lisp-worker-save-image
+                   configuration
+                   (lisp-worker-manager-worker pool "default")
+                   :identifier "pristine"
+                   :note       "Reserved image identifier.")
+                  nil)
               (lisp-image-error (condition)
                 (string= (tool-error-tool-name condition) "lisp.images")))
             "the library image failure is translated for the Autolith images tool"))
@@ -335,7 +320,7 @@
                                 t))
                             "forms must be an array rather than one string")))
            (test-assert (search "alpha  running  image pristine"
-                                (lisp-worker-pool-render pool))
+                                (lisp-worker-manager-render pool))
                         "the worker pool lists each active REPL and image")
            (let* ((workspace           (merge-pathnames "moved-workspace/" root))
                   (moved-configuration nil))
@@ -385,9 +370,6 @@
                 (worker-error ()
                   t))
               "a failed REPL workspace change reports a worker error")
-             (test-assert
-              (equal (lisp-worker-pool-configuration pool) configuration)
-              "a failed REPL workspace change retains the pool configuration")
              (let ((marker
                      (lisp-worker-request alpha :eval
                                           '(:forms ("(1+ *pool-value*)")))))
@@ -409,8 +391,8 @@
                     '(:forms ("(boundp '*pool-value*)")))))
              (test-assert (equal (getf (rest result) :values) '("NIL"))
                           "reset replaces only the selected REPL heap"))
-           (lisp-worker-pool-stop pool "beta")
-           (test-assert (not (search "beta" (lisp-worker-pool-render pool)))
+           (lisp-worker-manager-stop-worker pool "beta")
+           (test-assert (not (search "beta" (lisp-worker-manager-render pool)))
                         "stopping one REPL leaves it out of the pool"))
       (sbcl-worker-pool-stop-all pool)
       (platform-delete-directory-tree *platform* root :validate t :if-does-not-exist ':ignore)))

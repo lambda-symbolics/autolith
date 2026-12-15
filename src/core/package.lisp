@@ -1090,7 +1090,6 @@
                 #:symbol-lambda-list
                 #:value-binding-restore)
   (:import-from #:sbcl-workers
-                #:+minimum-sbcl-worker-core-size+
                 #:sbcl-worker-manager-change-working-directory
                 #:sbcl-worker-manager-render
                 #:sbcl-worker-manager-reset
@@ -1103,7 +1102,6 @@
                 #:sbcl-worker-change-working-directory
                 #:sbcl-worker-create
                 #:sbcl-worker-environment
-                #:sbcl-worker-environment-context
                 #:sbcl-worker-environment-create
                 #:sbcl-worker-cancel-request
                 #:sbcl-worker-error
@@ -1122,10 +1120,8 @@
                 #:sbcl-worker-image-note
                 #:sbcl-worker-image-parent-identifier
                 #:sbcl-worker-image-plausible-core-p
-                #:sbcl-worker-image-publish-manifest
                 #:sbcl-worker-image-scan
                 #:sbcl-worker-image-staging-directory
-                #:sbcl-worker-image-validate-identifier
                 #:sbcl-worker-main
                 #:sbcl-worker-manager-detach-inherited-processes
                 #:sbcl-worker-name
@@ -1133,11 +1129,8 @@
                 #:sbcl-worker-pool
                 #:sbcl-worker-pool-change-working-directory
                 #:sbcl-worker-pool-create
-                #:sbcl-worker-pool-environment
-                #:sbcl-worker-pool-render
                 #:sbcl-worker-pool-reset
                 #:sbcl-worker-pool-start
-                #:sbcl-worker-pool-stop
                 #:sbcl-worker-pool-stop-all
                 #:sbcl-worker-pool-worker
                 #:sbcl-worker-request

@@ -6,10 +6,6 @@
   "A persistent isolated process managed by sbcl-workers."
   'sbcl-worker)
 
-(deftype lisp-worker-pool ()
-  "A named collection of isolated processes managed by sbcl-workers."
-  'sbcl-worker-pool)
-
 (-> lisp-repl--validate-name (string) string)
 (defun lisp-repl--validate-name (name)
   "Return valid REPL NAME or signal WORKER-ERROR."
@@ -97,28 +93,13 @@
 
 ;;;; -- Named Worker Pool Adapters --
 
-(-> lisp-worker-pool-create (configuration) lisp-worker-pool)
+(-> lisp-worker-pool-create (configuration) sbcl-worker-pool)
 (defun lisp-worker-pool-create (configuration)
   "Create an empty named Lisp worker pool for CONFIGURATION."
   (lisp-worker--call
    (lambda ()
      (sbcl-worker-pool-create
       (lisp-worker--environment configuration)))))
-
-(-> lisp-worker-pool-configuration (lisp-worker-pool) configuration)
-(defun lisp-worker-pool-configuration (pool)
-  "Return the Autolith configuration currently associated with POOL."
-  (sbcl-worker-environment-context
-   (sbcl-worker-pool-environment pool)))
-
-(-> lisp-worker-pool-stop
-    (lisp-worker-pool string &key (:if-missing keyword))
-    null)
-(defun lisp-worker-pool-stop (pool name &key (if-missing :error))
-  "Stop and forget named REPL NAME."
-  (lisp-worker--call
-   (lambda ()
-     (sbcl-worker-pool-stop pool name :if-missing if-missing))))
 
 ;;; A manager is one worker, a named pool, or NIL; sbcl-workers' manager
 ;;; protocol addresses all three, and these wrappers translate its failures.
@@ -159,11 +140,6 @@
   "Stop and forget named REPL NAME represented by MANAGER."
   (lisp-worker--call (lambda () (sbcl-worker-manager-stop-worker manager name)))
   nil)
-
-(-> lisp-worker-pool-render (lisp-worker-pool) string)
-(defun lisp-worker-pool-render (pool)
-  "Return a concise model-visible list of named REPLs and their images."
-  (sbcl-worker-pool-render pool))
 
 (-> lisp-worker-manager-render (t) string)
 (defun lisp-worker-manager-render (manager)
