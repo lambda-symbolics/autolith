@@ -1975,33 +1975,23 @@ A confirmed deletion may hand off to the inbox, retiring the previous runtime."
 (-> application--markdown-body (application string) list)
 (defun application--markdown-body (application text)
   "Return sanitized TEXT rendered as Markdown at the current effective pane width."
-  (nth-value 0
-             (terminal-ui--markdown-render
-              (list :source text :finished-p t)
-              (application--transcript-columns application)
-              :base-directory (terminal-ui--completion-root (application-ui application)))))
+  (terminal-ui--markdown-render
+   (list :source text :finished-p t)
+   (application--transcript-columns application)
+   :base-directory (terminal-ui--completion-root (application-ui application))))
 
 (defparameter *application-transcript-world-reader* nil
   "A function supplying one durable world snapshot during a transcript replay.")
 
-(-> application--render-message
-    (transcript-presenter string list &key (:footer list) (:mentions list) (:active-p boolean) (:state list))
-    (values list list list))
-(defun application--render-message
-    (application text header &key footer active-p state
-                              (mentions (when (typep application 'application)
-                                          (application--message-mentions
-                                           text (application--mention-resolver application)))))
-  "Return the styled message, its Markdown source and the incremental renderer state."
-  (let ((markdown (list :source text :header header :footer footer :mentions mentions
-                        :stream-p active-p :finished-p (not active-p))))
-    (multiple-value-bind (committed tail next)
-        (terminal-ui--markdown-render markdown (application--transcript-columns application)
-                                      :state          state
-                                      :base-directory (terminal-ui--completion-root (application-ui application)))
-      (values (append committed (loop for row in tail
-                                      append (append row (list (terminal-span ':plain (string #\Newline))))))
-              markdown next))))
+(-> application--render-message (transcript-presenter string list &key (:footer list) (:mentions list)) list)
+(defun application--render-message (application text header &key footer mentions)
+  "Return the Markdown TEXT as a styled message between HEADER and FOOTER.
+
+MENTIONS are the bindings of the mentions in TEXT."
+  (terminal-ui--markdown-render
+   (list :source text :header header :footer footer :mentions mentions :finished-p t)
+   (application--transcript-columns application)
+   :base-directory (terminal-ui--completion-root (application-ui application))))
 
 (-> application--timestamp-text
     ((option timestamp))
@@ -2412,7 +2402,7 @@ column is WIDTH cells, or otherwise wide enough for the longest label present."
                   (uiop:string-prefix-p "completion:" receipt)))
          t)))
 
-(-> application--operation-request-entry (transcript-presenter list t) (values list (option list)))
+(-> application--operation-request-entry (transcript-presenter list t) list)
 (defun application--operation-request-entry (application request timestamp)
   "Show the operation that generated a model request instead of its text.
 
@@ -2469,9 +2459,9 @@ A channel message shows its sender and channel instead of an operation."
             (setf (gethash key *application-transcript-source-cache*) (funcall build))))
       (funcall build)))
 
-(-> conversation-record-entry (transcript-presenter list) (values (option list) (option list)))
+(-> conversation-record-entry (transcript-presenter list) (option list))
 (defun conversation-record-entry (application record)
-  "Return RECORD's styled transcript entry and any portable Markdown publication."
+  "Return the styled transcript entry of RECORD."
   (case (first record)
     (:side-status
      (copy-tree (getf (rest record) :spans)))
@@ -2629,41 +2619,39 @@ A channel message shows its sender and channel instead of an operation."
   "Return IDENTIFIER, the styled entry of RECORD and the presentation semantics of the entry."
   (let ((*application-transcript-source-cache* (make-hash-table :test #'equal))
         (*application-tool-entry-description* nil))
-    (multiple-value-bind (entry markdown)
-        (conversation-record-entry application record)
-      (let* ((tool-entry-description *application-tool-entry-description*)
-             (metadata               (append (application--record-entry-semantics record entry)
-                                             (application--record-tool-outcome application record entry)
-                                             (when markdown (list :markdown markdown)))))
-        (when (and entry (eq (getf metadata :kind) ':call)
-                   tool-entry-description (not (getf metadata :source-input)))
-          (setf (getf metadata :tool-entry) tool-entry-description))
-        (when (and entry (not (getf metadata :markdown)))
-          (setf (getf metadata :entry-layout) (application--record-layout application record)
-                (getf metadata :source-characters) (application--record-source-weight record))
-          (when (getf metadata :expandable-input-p)
-            (setf (getf metadata :expanded-entry-layout)
-                  (application--record-layout application record :expanded-input-p t))))
-        (when (and entry (eq (getf metadata :entry-kind) ':tool-schemas))
-          (let* ((names  (getf (rest record) :names))
-                 (layout (lambda (names columns)
-                           (let ((*application-transcript-layout-columns* columns))
-                             (application--tool-schema-entry application names)))))
-            (setf (getf metadata :schema-names) names
-                  (getf metadata :schema-layout) layout
-                  (getf metadata :entry-layout) (lambda (columns) (funcall layout names columns))
-                  (getf metadata :source-characters)
-                  (loop for name in names sum (length name)))))
-        (when (and (null entry) (member (getf metadata :kind) '(:result :completion)))
-          (setf entry
-                (list (terminal-span
-                       ':tool
-                       (format nil "· ~A: ~A"
-                               (or (third (getf metadata :call-key))
-                                   (third (getf metadata :job-key)))
-                               (getf metadata :state))))))
-        (when (or entry (getf metadata :kind))
-          (list identifier entry metadata))))))
+    (let* ((entry                  (conversation-record-entry application record))
+           (tool-entry-description *application-tool-entry-description*)
+           (metadata               (append (application--record-entry-semantics record entry)
+                                           (application--record-tool-outcome application record entry))))
+      (when (and entry (eq (getf metadata :kind) ':call)
+                 tool-entry-description (not (getf metadata :source-input)))
+        (setf (getf metadata :tool-entry) tool-entry-description))
+      (when entry
+        (setf (getf metadata :entry-layout) (application--record-layout application record)
+              (getf metadata :source-characters) (application--record-source-weight record))
+        (when (getf metadata :expandable-input-p)
+          (setf (getf metadata :expanded-entry-layout)
+                (application--record-layout application record :expanded-input-p t))))
+      (when (and entry (eq (getf metadata :entry-kind) ':tool-schemas))
+        (let* ((names  (getf (rest record) :names))
+               (layout (lambda (names columns)
+                         (let ((*application-transcript-layout-columns* columns))
+                           (application--tool-schema-entry application names)))))
+          (setf (getf metadata :schema-names) names
+                (getf metadata :schema-layout) layout
+                (getf metadata :entry-layout) (lambda (columns) (funcall layout names columns))
+                (getf metadata :source-characters)
+                (loop for name in names sum (length name)))))
+      (when (and (null entry) (member (getf metadata :kind) '(:result :completion)))
+        (setf entry
+              (list (terminal-span
+                     ':tool
+                     (format nil "· ~A: ~A"
+                             (or (third (getf metadata :call-key))
+                                 (third (getf metadata :job-key)))
+                             (getf metadata :state))))))
+      (when (or entry (getf metadata :kind))
+        (list identifier entry metadata)))))
 
 (-> application--finish-stream (application) null)
 (defun application--finish-stream (application)

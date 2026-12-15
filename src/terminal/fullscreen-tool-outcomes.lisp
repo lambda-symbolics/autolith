@@ -106,9 +106,6 @@
     (multiple-value-bind (text display regions) (funcall layout width (getf record :prefix ""))
       (return-from terminal-ui-fullscreen--record-content
         (values text display regions))))
-  (when (getf record :markdown)
-    (return-from terminal-ui-fullscreen--record-content
-      (terminal-ui-fullscreen--markdown-content ui record width)))
   (let* ((layout      (or (and (getf record :input-expanded-p)
                                (getf record :expanded-entry-layout))
                           (getf record :entry-layout)))
@@ -151,21 +148,13 @@
        (weight :body-source-characters)
        (weight :retained-source-characters)
        (loop for span in (append (getf record :annotations) (getf record :handoff))
-             sum (length (terminal-span-text span)))
-       (let ((markdown (getf record :markdown)))
-         (if markdown
-             (+ (length (getf markdown :source))
-               (loop for (name) in (getf markdown :mentions) sum (length name))
-               (loop for item in (append (getf markdown :header) (getf markdown :footer))
-                     sum (length (termdown:item-text item))))
-             0)))))
+             sum (length (terminal-span-text span))))))
 
 (-> terminal-ui-fullscreen--record-layout-function
     (fullscreen-terminal-ui list) (option function))
 (defun terminal-ui-fullscreen--record-layout-function (ui record)
   "Keep RECORD's source callback with its chunk until replacement or eviction."
-  (when (or (getf record :markdown) (getf record :entry-layout) (getf record :body-layout)
-            (getf record :content-layout))
+  (when (or (getf record :entry-layout) (getf record :body-layout) (getf record :content-layout))
     (lambda (width)
       (terminal-ui-fullscreen--record-content ui record width))))
 
@@ -184,7 +173,7 @@
   "Append one resident source-backed entry under stable IDENTIFIER."
   (let* ((group  (getf metadata :group))
          (record (terminal-ui-fullscreen--entry-record ui identifier metadata)))
-    (unless (or (getf metadata :markdown) (getf metadata :content-layout) (getf metadata :entry-layout))
+    (unless (or (getf metadata :content-layout) (getf metadata :entry-layout))
       (setf (getf record :entry) entry))
     (multiple-value-bind (text display regions)
         (terminal-ui-fullscreen--record-content
@@ -195,8 +184,7 @@
               (getf record :body) nil))
       (when (getf record :body-layout)
         (setf (getf record :body) nil))
-      (when (or (eq (getf record :kind) ':call) (getf record :markdown)
-                (getf record :entry-layout) (getf record :content-layout))
+      (when (or (eq (getf record :kind) ':call) (getf record :entry-layout) (getf record :content-layout))
         (terminal-ui-fullscreen--index-record ui record))
       (clinedi:transcript-viewport-append
        (fullscreen-terminal-ui-viewport ui) text display :regions regions :tag (getf record :tag)

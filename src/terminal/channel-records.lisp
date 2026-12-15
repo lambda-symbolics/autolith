@@ -232,25 +232,24 @@ Callers hold the lock of UI while they read or update this state."
        (application--reasoning-summary-entry application source))
       (:message
        (let ((mentions (terminal-channel-records--mention-bindings (getf data :mentions))))
-         (nth-value 0
-                    (if (getf data :delivery)
-                        (application--channel-message-entry
-                         application
-                         (list :summary source
-                               :message (list :kind        (getf data :delivery)
-                                              :sender      (getf data :participant-id)
-                                              :sender-name (getf data :author)
-                                              :target      (getf data :channel-id)
-                                              :source      (getf data :source-channel-id)
-                                              :mentioned   (getf data :mentioned)))
-                         (getf record :time)
-                         :mentions mentions)
-                        (application--render-message
-                         application source
-                         (application--message-header application :role      (getf data :role)
-                                                                  :author    (getf data :author)
-                                                                  :timestamp (getf record :time))
-                         :mentions mentions)))))
+         (if (getf data :delivery)
+             (application--channel-message-entry
+              application
+              (list :summary source
+                    :message (list :kind        (getf data :delivery)
+                                   :sender      (getf data :participant-id)
+                                   :sender-name (getf data :author)
+                                   :target      (getf data :channel-id)
+                                   :source      (getf data :source-channel-id)
+                                   :mentioned   (getf data :mentioned)))
+              (getf record :time)
+              :mentions mentions)
+             (application--render-message
+              application source
+              (application--message-header application :role      (getf data :role)
+                                                       :author    (getf data :author)
+                                                       :timestamp (getf record :time))
+              :mentions mentions))))
       (:compaction
        (terminal-notice-line source))
       (otherwise

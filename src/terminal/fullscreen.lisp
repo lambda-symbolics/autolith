@@ -179,34 +179,6 @@
 
 ;;;; -- Incremental Transcript and Reflow --
 
-(-> terminal-ui-fullscreen--markdown-record (fullscreen-terminal-ui list) (option list))
-(defun terminal-ui-fullscreen--markdown-record (ui tag)
-  "Return the resident semantic Markdown record named by any identifier in TAG."
-  (loop for identifier in tag
-        for record = (gethash identifier (fullscreen-terminal-ui-presentation-records ui))
-        when (getf record :markdown) return record))
-
-(-> terminal-ui-fullscreen--markdown-content
-    (fullscreen-terminal-ui list integer) (values string string list))
-(defun terminal-ui-fullscreen--markdown-content (ui record width)
-  "Render RECORD's original Markdown at WIDTH, retaining its structural separators."
-  (multiple-value-bind (spans tail state)
-      (terminal-ui--markdown-render
-       (getf record :markdown) width :state (getf record :markdown-state)
-       :base-directory                      (terminal-ui--completion-root ui))
-    (declare (ignore tail))
-    (setf (getf record :markdown-state) state)
-    (let ((prefix (getf record :prefix "")))
-      (multiple-value-bind (text display regions)
-          (if (getf (getf record :markdown) :stream-p)
-              (values (terminal--spans-text spans)
-                      (terminal--render-spans (terminal-ui-terminal ui) spans)
-                      (termdown:widget-regions spans))
-              (terminal-ui--finalized-content ui spans :group (getf record :group)))
-        (values (if (zerop (length prefix)) text (concatenate 'string prefix text))
-                (if (zerop (length prefix)) display (concatenate 'string prefix display))
-                (termdown:shift-regions regions (length prefix)))))))
-
 (-> terminal-ui-fullscreen--ensure-width (fullscreen-terminal-ui integer) null)
 (defun terminal-ui-fullscreen--ensure-width (ui width)
   "Replay resident source callbacks once when WIDTH changes."

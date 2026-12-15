@@ -2379,22 +2379,13 @@ before consuming its parser so a failed finalization cannot be retried on it."
                       :base-directory base-directory :renderer renderer :pending pending))
               (not (null reuse-p))))))
 
-(-> terminal-ui--markdown-render
-    (list integer &key (:state list) (:base-directory pathname)) (values list list list))
-(defun terminal-ui--markdown-render (publication width &key state (base-directory (uiop:getcwd)))
-  "Return committed spans, speculative rows and reusable local state at WIDTH."
-  (multiple-value-bind (rows tail next reuse-p)
-      (terminal-ui--markdown-advance publication width :state state :base-directory base-directory)
-    (let ((committed (if reuse-p (append (getf state :rows) rows) rows)))
-      (when next
-        (setf (getf next :rows) committed))
-      (values
-       (append (getf publication :header)
-               (loop for row in (if (and (getf publication :stream-p) (getf publication :finished-p))
-                                    (append committed (list nil)) committed)
-                     append (append row (list (terminal-span ':plain (string #\Newline)))))
-               (getf publication :footer))
-       tail next))))
+(-> terminal-ui--markdown-render (list integer &key (:base-directory pathname)) list)
+(defun terminal-ui--markdown-render (publication width &key (base-directory (uiop:getcwd)))
+  "Return the header, the Markdown rows and the footer of the finished PUBLICATION at WIDTH."
+  (append (getf publication :header)
+          (loop for row in (terminal-ui--markdown-advance publication width :base-directory base-directory)
+                append (append row (list (terminal-span ':plain (string #\Newline)))))
+          (getf publication :footer)))
 
 (-> terminal-ui--stream-output (terminal list) (values string string list))
 (defun terminal-ui--stream-output (terminal rows)

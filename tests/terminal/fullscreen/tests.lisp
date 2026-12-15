@@ -930,6 +930,20 @@
   (application--record-presentation
    application (list :operation-request :summary source :message (list :sender-name "peer")) sequence))
 
+(-> fullscreen-test--markdown-metadata (string) list)
+(defun fullscreen-test--markdown-metadata (source)
+  "Return presentation metadata that lays out the Markdown SOURCE at the width of the transcript."
+  (list :entry-layout      (lambda (width)
+                             (terminal-ui--markdown-render (list :source source :finished-p t) width))
+        :source-characters (length source)))
+
+(-> fullscreen-test--chunk-record (fullscreen-terminal-ui t) (option list))
+(defun fullscreen-test--chunk-record (ui chunk)
+  "Return the resident presentation record of CHUNK in UI, if there is one."
+  (some (lambda (identifier)
+          (gethash identifier (fullscreen-terminal-ui-presentation-records ui)))
+        (clinedi::viewport-chunk-tag chunk)))
+
 (-> fullscreen-test--assert-markdown-replay (fullscreen-terminal-ui integer) null)
 (defun fullscreen-test--assert-markdown-replay (ui width)
   "Check resident Markdown against a fresh rendering at WIDTH."
@@ -937,11 +951,10 @@
          (chunks   (clinedi::transcript-viewport--chunks viewport)))
     (loop for chunk across chunks
           for index from 0
-          for record = (terminal-ui-fullscreen--markdown-record
-                        ui (clinedi::viewport-chunk-tag chunk))
+          for record = (fullscreen-test--chunk-record ui chunk)
           when record
             do (test-assert
-                (string= (nth-value 0 (terminal-ui-fullscreen--markdown-content ui record width))
+                (string= (nth-value 0 (terminal-ui-fullscreen--record-content ui record width))
                          (clinedi:transcript-viewport-chunk-text viewport index))
                 "resident Markdown is freshly rendered from its original source")))
   nil)
@@ -1079,22 +1092,22 @@
     (with-terminal-ui (active ui)
       (fullscreen-test--present
        active (loop for identifier in '(:first :second)
-                    collect (list identifier source (list :markdown (list :source source :finished-p t)))))
+                    collect (list identifier source (fullscreen-test--markdown-metadata source))))
       (terminal-ui-process-event active ':scroll-top)
       (let* ((viewport (fullscreen-terminal-ui-viewport active))
              (text     (clinedi:transcript-viewport-chunk-text viewport 0))
              (index    (fullscreen-terminal-ui-presentation-records active))
              (top      (fullscreen-test--top active))
-             (render   (symbol-function 'terminal-ui-fullscreen--markdown-content))
+             (render   (symbol-function 'terminal-ui-fullscreen--record-content))
              (calls    0))
         ;; A publication notices geometry before applying its new operation.
         (setf (terminal-columns terminal) 72)
         (test-call-with-function-replacements
-         (list (list 'terminal-ui-fullscreen--markdown-content
-                     (lambda (observed record width)
+         (list (list 'terminal-ui-fullscreen--record-content
+                     (lambda (observed record width &rest arguments)
                        (when (= 2 (incf calls))
                          (error 'simple-error :format-control "Synthetic Markdown render failure."))
-                       (funcall render observed record width))))
+                       (apply render observed record width arguments))))
          (lambda ()
            (test-assert
             (handler-case (progn (terminal-ui-append-finalized active ':retry "later") nil)
@@ -1118,7 +1131,7 @@
       (with-terminal-ui (active ui)
         (fullscreen-test--present
          active (loop for identifier below 50
-                      collect (list identifier source (list :markdown (list :source source :finished-p t)))))
+                      collect (list identifier source (fullscreen-test--markdown-metadata source))))
         (let* ((viewport (fullscreen-terminal-ui-viewport active))
                (chunks   (clinedi::transcript-viewport--chunks viewport))
                (index    (fullscreen-terminal-ui-presentation-records active)))
@@ -1132,20 +1145,16 @@
           (loop for width in '(72 32 72)
                 do (terminal-ui-resize active width :rows 12)
                    (loop for chunk across (clinedi::transcript-viewport--chunks viewport)
-                         for record = (terminal-ui-fullscreen--markdown-record
-                                       active (clinedi::viewport-chunk-tag chunk))
-                         for markdown = (getf record :markdown)
+                         for record = (fullscreen-test--chunk-record active chunk)
                          do (multiple-value-bind (text display regions)
-                                (terminal-ui-fullscreen--markdown-content active record width)
+                                (terminal-ui-fullscreen--record-content active record width)
                               (let ((fresh (clinedi:make-transcript-viewport :width width)))
                                 (clinedi:transcript-viewport-append fresh text display :regions regions)
                                 (test-assert
                                  (= (clinedi::viewport-chunk-weight chunk)
                                     (+ (clinedi::viewport-chunk-weight
                                         (aref (clinedi::transcript-viewport--chunks fresh) 0))
-                                       (length (getf markdown :source))
-                                       (loop for span in (getf markdown :header)
-                                             sum (length (terminal-span-text span)))))
+                                       (length source)))
                                  "each width replay charges retained source exactly once")))))))))
   nil)
 
@@ -1404,7 +1413,7 @@
       (fullscreen-test--present
        active (loop with source = "Resident paragraph with enough words to wrap."
                     for identifier below 30
-                    collect (list identifier source (list :markdown (list :source source :finished-p t)))))
+                    collect (list identifier source (fullscreen-test--markdown-metadata source))))
       (let ((checkpoints 0)
             (copies      0)
             (renders     0)

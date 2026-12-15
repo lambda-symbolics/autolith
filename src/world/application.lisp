@@ -569,8 +569,7 @@ With DELIVER-P NIL, commit the send and leave delivery and admission to the call
         (when (and served deliver-p)
           (application-world-deliver application))))))
 
-(-> application--channel-message-entry
-    (transcript-presenter list (option timestamp) &key (:mentions list)) (values list &optional list))
+(-> application--channel-message-entry (transcript-presenter list (option timestamp) &key (:mentions list)) list)
 (defun application--channel-message-entry (application request timestamp &key mentions)
   "Return the transcript entry for a message or runtime lifecycle notice.
 
