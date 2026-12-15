@@ -139,7 +139,6 @@ offered only while the typed prefix no longer matches its primary."
 (-> terminal-ui-create
     (&key (:terminal terminal) (:editor (option line-editor)) (:prompt string)
      (:placeholder string) (:completions list)
-     (:completion-function (option function))
      (:completion-root (option pathname))
      (:path-search-function (option function))
      (:mention-function (option function))
@@ -148,7 +147,7 @@ offered only while the typed prefix no longer matches its primary."
     terminal-ui)
 (defun terminal-ui-create
     (&key terminal editor (prompt "> ") (placeholder "") completions
-       completion-function completion-root path-search-function mention-function
+       completion-root path-search-function mention-function
        message-header-prefixes
        (clock-function #'internal-real-time-seconds))
   "Create a UI for TERMINAL.
@@ -169,11 +168,6 @@ as messages. MENTION-FUNCTION completes @ participant names."
   (unless (every #'terminal-completion-p completions)
     (error 'terminal-error
            :message   "Every completion entry needs a name and a description."
-           :operation ':create-ui
-           :cause     nil))
-  (unless (typep completion-function '(option function))
-    (error 'terminal-error
-           :message   "The completion provider must be a function or NIL."
            :operation ':create-ui
            :cause     nil))
   (unless (typep completion-root '(option pathname))
@@ -203,7 +197,6 @@ as messages. MENTION-FUNCTION completes @ participant names."
                  :message-header-prefixes message-header-prefixes
                  :placeholder             placeholder
                  :completions             completions
-                 :completion-function     completion-function
                  :completion-root
                  (and completion-root
                       (uiop:ensure-directory-pathname completion-root))
@@ -544,28 +537,21 @@ The width is NIL if the editor text differs from the text used for layout."
 
 ;;;; -- Operation Completion Suggestions --
 
-(-> terminal-ui--completion-snapshot (terminal-ui) (values t t))
-(defun terminal-ui--completion-snapshot (ui)
-  "Return UI's raw completions and optional provider revision."
-  (if (terminal-ui-completion-function ui)
-      (funcall (terminal-ui-completion-function ui))
-      (values (terminal-ui-completions ui) nil)))
-
 (-> terminal-ui--validate-completions (t) list)
 (defun terminal-ui--validate-completions (completions)
   "Validate a captured completion snapshot before use."
     (unless (and (listp completions)
                  (every #'terminal-completion-p completions))
       (error 'terminal-error
-             :message   "The completion provider returned invalid entries."
+             :message   "The completion entries are invalid."
              :operation ':complete
              :cause     nil))
   completions)
 
 (-> terminal-ui--current-completions (terminal-ui) list)
 (defun terminal-ui--current-completions (ui)
-  "Return and validate UI's current static or dynamically provided completions."
-  (terminal-ui--validate-completions (terminal-ui--completion-snapshot ui)))
+  "Return the validated completions of UI."
+  (terminal-ui--validate-completions (terminal-ui-completions ui)))
 
 (-> terminal-ui--operation-completion-prefix-p (string) boolean)
 (defun terminal-ui--operation-completion-prefix-p (text)

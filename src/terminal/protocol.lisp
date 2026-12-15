@@ -211,13 +211,6 @@ hide its side panel while such frames show, as during the boot screen."))
     :accessor      terminal-ui-completions
     :type          list
     :documentation "Completion entries offered while typing an interactive command.")
-   (completion-function
-    :initarg  :completion-function
-    :initform nil
-    :accessor terminal-ui-completion-function
-    :type     (option function)
-    :documentation
-    "Optional function returning the current completion entries on demand.")
    (completion-root
     :initarg  :completion-root
     :initform nil

@@ -285,8 +285,6 @@ The caller must hold the presentation lock of UI."
                                      :placeholder             *terminal-placeholder*)))
     (setf (channel-view-ui view) ui
           (channel-view-records view) (terminal-channel-records-create ui)
-          ;; Use the channel's operations, not the transcript renderer's local provider.
-          (terminal-ui-completion-function ui) nil
           (channel-view-interactions view)
           (channel-view-interactions-create
            ui (lambda (id revision action value)

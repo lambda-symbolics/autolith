@@ -476,108 +476,17 @@ local-user override."
       (values (subseq paths 0 (min limit (length paths)))
               (or more-p (> (length paths) limit))))))
 
-(-> application-path--completion-provider
-    (function &key (:on-ready (option function)) (:paged-p boolean)) function)
-(defun application-path--completion-provider (search-function &key on-ready paged-p)
-  "Return a background completion function that caches one query and window.
-
-The returned function accepts a query and optional window size. It returns paths,
-a continuation flag and a readiness flag. Results expire after two seconds."
-  (let ((lock         (make-lock "path completion"))
-        (requested    nil)
-        (completed    nil)
-        (completed-at 0)
-        (paths        nil)
-        (more-p       nil)
-        (running-p    nil))
-    (labels ((gather ()
-               (loop
-                 (let* ((request (with-lock-held (lock) requested))
-                        (result  (handler-case
-                                     (multiple-value-list
-                                      (if paged-p
-                                          (funcall search-function (first request) (second request))
-                                          (funcall search-function (first request))))
-                                   (error () nil))))
-                   (when (with-lock-held (lock)
-                           (setf completed request
-                                 completed-at (get-internal-real-time)
-                                 paths (first result)
-                                 more-p (second result))
-                           (when (equal requested request)
-                             (setf running-p nil)
-                             t))
-                     (when on-ready
-                       (handler-case (funcall on-ready)
-                         (error () nil)))
-                     (return))))))
-      (lambda (query &optional (limit *terminal-path-completion-limit*))
-        (with-lock-held (lock)
-          (setf requested (list (copy-seq query) limit))
-          (unless (or running-p
-                      (and (equal requested completed)
-                           (< (- (get-internal-real-time) completed-at)
-                              (* 2 internal-time-units-per-second))))
-            (setf running-p t)
-            (handler-case (make-thread #'gather :name "Autolith path completion")
-              (error ()
-                (setf running-p nil))))
-          (if (equal requested completed)
-              (values paths more-p t)
-              (values nil nil nil)))))))
-
-(-> application-operation-connect-ui (application) application)
-(defun application-operation-connect-ui (application)
-  "Connect APPLICATION's UI to its dynamic per-session operation
- and fff path completions."
-  (let ((ui (and (slot-boundp application 'ui)
-                 (application-ui application))))
-    (when (typep ui 'terminal-ui)
-       (let ((entries    nil)
-             (generation nil)
-             (registry   nil)
-             (revision   nil))
-         (setf (terminal-ui-completion-function ui)
-               (lambda ()
-                 ;; Painting holds the UI lock. A registry writer may need that UI,
-                  ;; so keep the last complete catalog and retry on the next poll.
-                 (sb-thread:with-recursive-lock
-                     (*extension-registry-transaction-lock* :wait-p nil)
-                   (let ((current-generation *extension-registry-generation*)
-                         (current-registry
-                           (and (slot-boundp application 'tool-registry)
-                                (application-tool-registry application))))
-                     (unless (and (eql generation current-generation)
-                                  (eq registry current-registry))
-                       (setf entries (application-operation-completion-entries application)
-                             generation current-generation
-                              registry current-registry
-                              revision (cons nil nil)))))
-                 (values entries revision))))
-      (let ((provider (application-path--completion-provider
-                       (lambda (query limit)
-                         (application-path-search-files application query :limit limit))
-                       :paged-p  t
-                       :on-ready (lambda ()
-                                   (with-terminal-ui-locked (ui)
-                                     (terminal-ui--refresh-path-completions ui)
-                                     (when (terminal-ui-started-p ui)
-                                       (terminal-ui--repaint-live ui)))))))
-        (setf (terminal-ui-path-search-function ui)
-              (lambda (query) (funcall provider query *terminal-path-completion-limit*))))
-      (when (slot-boundp application 'configuration)
-        (setf (terminal-ui-completion-root ui)
-              (config :working-directory
-               (application-configuration application))))))
-  application)
-
 (defmethod initialize-instance :after ((application application) &key)
-  "Connect a newly initialized APPLICATION to operation completion."
+  "Register a newly initialized APPLICATION for operations and give its UI the working directory."
   (with-extension-registry-transaction
     (when-let ((registry (application-operation--registry application)))
       (application-operation--validate-registry registry *application-command-index*))
     (setf (gethash application *application-operation-applications*) t))
-  (application-operation-connect-ui application))
+  (when (and (slot-boundp application 'ui)
+             (application-ui application)
+             (slot-boundp application 'configuration))
+    (setf (terminal-ui-completion-root (application-ui application))
+          (config :working-directory (application-configuration application)))))
 
 
 ;;;; -- Lisp Argument Boundary --

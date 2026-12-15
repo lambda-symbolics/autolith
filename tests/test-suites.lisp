@@ -1478,7 +1478,6 @@
   test-terminal-path-completion
   test-terminal-path-completion-history
   test-terminal-mention-completion
-  test-terminal-path-completion-background
   test-terminal-modal-selection
   test-terminal-fullscreen-picker-capacity
   test-terminal-picker-detail-column

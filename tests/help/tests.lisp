@@ -232,7 +232,9 @@
                             (application-operation-completion-entries application)
                             :test #'string= :key (lambda (entry) (getf entry :name))))
                 "a topic and command collision produces one ergonomic completion")
-               (setf (terminal-interactive-p terminal) t)
+               (setf (terminal-interactive-p terminal) t
+                     (terminal-ui-completions ui)
+                     (getf (application-client-operations application) :completions))
                (line-editor-set-text editor "(h")
                (test-assert
                 (not (find "(help :workspace)" (terminal-ui--matching-completions ui)

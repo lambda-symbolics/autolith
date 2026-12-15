@@ -372,7 +372,8 @@
       (application-operation-tests--application)
     (declare (ignore terminal tool))
     (unwind-protect
-         (let* ((provider (terminal-ui-completion-function (application-ui application)))
+         (let* ((provider (lambda ()
+                            (getf (application-client-operations application) :completions)))
                 (registry (application-tool-registry application))
                 (probe    (make-instance
                            'application-operation-test-tool
@@ -389,34 +390,6 @@
                   (names (mapcar (lambda (entry) (getf entry :name)) after)))
              (test-assert (find "(fresh.probe" names :test #'string=)
                           "tool registration rebuilds the catalog with the new operation")))
-      (platform-delete-directory-tree *platform* root :validate t :if-does-not-exist ':ignore)))
-  nil)
-
-(-> test-completion-catalog-locked-fallback () null)
-(defun test-completion-catalog-locked-fallback ()
-  "Verify completion keeps the last catalog when another thread holds the registry lock."
-  (multiple-value-bind (application root terminal tool)
-      (application-operation-tests--application)
-    (declare (ignore terminal tool))
-    (unwind-protect
-         (let* ((provider (terminal-ui-completion-function (application-ui application)))
-                (before   (funcall provider))
-                (entered  (sb-thread:make-semaphore))
-                (release  (sb-thread:make-semaphore))
-                (holder
-                  (sb-thread:make-thread
-                   (lambda ()
-                      (with-recursive-lock-held
-                          (*extension-registry-transaction-lock*)
-                        (sb-thread:signal-semaphore entered)
-                        (sb-thread:wait-on-semaphore release))))))
-           (unwind-protect
-                (progn
-                  (sb-thread:wait-on-semaphore entered)
-                  (test-assert (eq before (funcall provider))
-                               "a held registry lock keeps the last complete catalog"))
-             (sb-thread:signal-semaphore release)
-             (sb-thread:join-thread holder)))
       (platform-delete-directory-tree *platform* root :validate t :if-does-not-exist ':ignore)))
   nil)
 
@@ -534,7 +507,6 @@
   (test-tool-boolean-argument)
   (test-application-operation-binding-conflicts)
   (test-completion-catalog-invalidation)
-  (test-completion-catalog-locked-fallback)
   (multiple-value-bind (application root terminal tool)
       (application-operation-tests--application)
     (unwind-protect
@@ -550,9 +522,7 @@
                         "operation lookup resolves command symbols case-insensitively")
            (test-assert (eq (application-operation-kind tool-operation) ':tool)
                         "operation lookup resolves dotted tool names case-insensitively")
-           (let* ((provider    (terminal-ui-completion-function
-                                (application-ui application)))
-                  (entries     (and provider (funcall provider)))
+           (let* ((entries     (getf (application-client-operations application) :completions))
                   (entry-names (mapcar (lambda (entry) (getf entry :name))
                                        entries))
                   (resource-entry
@@ -570,8 +540,6 @@
                                   (string= (getf entry :name)
                                            "(test-operation.echo"))
                                 entries)))
-             (test-assert (functionp provider)
-                          "applications install a dynamic operation completion provider")
              (test-assert (find "(help" entry-names :test #'string=)
                           "completion offers the help command")
              (test-assert (member "(exit)" entry-names :test #'string=)

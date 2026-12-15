@@ -898,26 +898,6 @@
                   (equal (user-message-input-image-pathnames payload)
                          (list image)))
              "follow-up cycling preserves image attachments"))))))
-  (let* ((terminal (make-instance 'recording-terminal :columns 60))
-         (completions
-           '((:name "(help)" :argument nil :description "show this reference")))
-         (ui       (terminal-ui-create
-                    :terminal            terminal
-                    :completion-function (lambda () completions))))
-    (with-terminal-ui (active-ui ui)
-      (terminal-ui-process-event active-ui '(:insert "(n"))
-      (test-assert
-       (not (search "(new)" (recording-terminal-output terminal)))
-       "a dynamic completion provider initially omits unregistered commands")
-      (setf completions
-            '((:name "(help)" :argument nil :description "show this reference")
-              (:name "(new)" :argument nil :description "start a conversation")))
-      (test-assert
-       (find "(new)"
-             (terminal-ui--matching-completions active-ui)
-             :key  (lambda (entry) (getf entry :name))
-             :test #'string=)
-       "dynamic command completion observes registry changes without rebuilding UI")))
   nil)
 
 (-> test-terminal-lisp-operation-completion () null)
@@ -1220,62 +1200,6 @@
           (test-assert (and (eq action ':changed) (null payload)
                             (string= (line-editor-text (terminal-ui-editor active)) "read @pending"))
                        "Tab while waiting for @ suggestions does not submit the draft")))))
-  nil)
-
-(-> test-terminal-path-completion-background () null)
-(defun test-terminal-path-completion-background ()
-  "Keep completion responsive, coalesce pending queries and cache their results."
-  (let* ((lock      (make-lock "completion test"))
-         (gate      (make-condition-variable :name "completion test"))
-         (release-p nil)
-         (entered-p nil)
-         (queries   nil)
-         (ready     0)
-         (provider
-           (application-path--completion-provider
-            (lambda (query)
-              (with-lock-held (lock)
-                (push query queries)
-                (when (string= query "a")
-                  (setf entered-p t)
-                  (loop until release-p
-                        do (condition-wait gate lock :timeout 2))))
-              (when (string= query "fail")
-                (error 'terminal-error :message "completion unavailable"
-                                       :operation ':complete :cause nil))
-              (list (concatenate 'string query ".lisp")))
-            :on-ready (lambda () (with-lock-held (lock) (incf ready))))))
-    (unwind-protect
-         (progn
-           (test-assert (null (funcall provider "a"))
-                        "an unfinished search returns immediately")
-           (test-assert (task-tests--wait-until
-                         (lambda () (with-lock-held (lock) entered-p)) 2)
-                        "the search runs independently of input")
-           (test-assert (and (null (funcall provider "ab"))
-                             (null (funcall provider "abc")))
-                        "new queries do not wait for an older search")
-           (with-lock-held (lock)
-             (setf release-p t)
-             (condition-notify gate))
-           (test-assert (task-tests--wait-until
-                         (lambda () (equal (funcall provider "abc") '("abc.lisp"))) 2)
-                        "only results for the latest query are returned")
-           (dotimes (index 5) (funcall provider "abc"))
-           (test-assert (with-lock-held (lock) (equal (reverse queries) '("a" "abc")))
-                        "pending intermediate queries and repeated paints do not repeat searches")
-           (funcall provider "fail")
-           (test-assert (task-tests--wait-until
-                         (lambda () (with-lock-held (lock) (>= ready 2))) 2)
-                        "a failed search publishes an empty completed result")
-           (test-assert (null (funcall provider "fail"))
-                        "failure does not return another query's stale results")
-           (test-assert (task-tests--wait-until
-                         (lambda () (equal (funcall provider "ok") '("ok.lisp"))) 2)
-                        "completion recovers on the next query"))
-      (with-lock-held (lock)
-        (setf release-p t)
-        (condition-notify gate))))
   nil)
 
 (-> test-terminal-path-completion-history () null)
