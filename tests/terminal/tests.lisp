@@ -1372,62 +1372,6 @@
                    "descriptions start in one column after the widest detail")))
   nil)
 
-(-> terminal-tests--call-without-host-size (function) t)
-(defun terminal-tests--call-without-host-size (function)
-  "Call FUNCTION with native geometry unavailable and noninteractive I/O.
-
-Resize tests drive size changes through COLUMNS and LINES."
-  (with-open-stream (*terminal-io*
-                      (make-two-way-stream (make-string-input-stream "")
-                                           (make-string-output-stream)))
-    (test-call-with-function-replacements
-     (list (list 'clinedi:terminal-file-descriptor-size
-                 (lambda (file-descriptor)
-                   (declare (ignore file-descriptor))
-                   (values nil nil))))
-     function)))
-
-(-> test-terminal-application-read-resize () null)
-(defun test-terminal-application-read-resize ()
-  "Test that the outer application refreshes size before dispatching a read event."
-  (let* ((previous-columns            (uiop:getenv "COLUMNS"))
-         (previous-lines              (uiop:getenv "LINES"))
-         (*terminal-resize-pending-p* nil)
-         (terminal
-           (make-instance
-            'scripted-terminal
-            :columns 60
-            :events  (list :submit)
-            :read-callback
-            (lambda ()
-              (platform-setenv "COLUMNS" "19")
-              (platform-setenv "LINES" "9")
-              (setf *terminal-resize-pending-p* t))))
-         (ui                          (terminal-ui-create :terminal terminal)))
-    (unwind-protect
-         (terminal-tests--call-without-host-size
-          (lambda ()
-            (with-terminal-ui (active-ui ui)
-              (test-assert
-               (eq (application-read-terminal-event active-ui) :submit)
-               "the application preserves the event read during resize")
-              (test-assert
-               (= (terminal-columns terminal) 19)
-               "the application refreshes width before event dispatch")
-              (test-assert
-               (= (terminal-rows terminal) 9)
-               "the application refreshes height before event dispatch")
-              (test-assert
-               (null *terminal-resize-pending-p*)
-               "the application consumes a resize raised during read"))))
-      (if previous-columns
-          (platform-setenv "COLUMNS" previous-columns)
-          (platform-unsetenv "COLUMNS"))
-      (if previous-lines
-          (platform-setenv "LINES" previous-lines)
-          (platform-unsetenv "LINES"))))
-  nil)
-
 (-> test-terminal-non-tty-fallback () null)
 (defun test-terminal-non-tty-fallback ()
   "Test application submission and transcript output through non-TTY transport."

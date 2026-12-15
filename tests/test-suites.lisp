@@ -1481,7 +1481,6 @@
   test-terminal-modal-selection
   test-terminal-fullscreen-picker-capacity
   test-terminal-picker-detail-column
-  test-terminal-application-read-resize
   test-terminal-non-tty-fallback)
 
 (define-test-suite world-terminal

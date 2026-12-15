@@ -438,17 +438,6 @@ Clicking the rendered call's header inserts it into the composer.")
 ;;;; -- Construction and Reconnection --
 
 
-(-> application-pending-terminal-size
-    (terminal-ui)
-    (option (cons (integer 1) (integer 1))))
-(defun application-pending-terminal-size (ui)
-  "Consume a pending local resize and return the measured rows and columns, or NIL."
-  (declare (ignore ui))
-  (when (shiftf *terminal-resize-pending-p* nil)
-    (multiple-value-bind (rows columns)
-        (terminal-current-size)
-      (cons rows columns))))
-
 (-> application-terminal-ui-create
     (&key (:client-pane list) (:configuration (option configuration)) (:inbox-p boolean))
     terminal-ui)

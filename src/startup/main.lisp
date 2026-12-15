@@ -190,13 +190,6 @@ presents the warning in the first channel it opens only."
                        (application--expected-error-entry condition))
   nil)
 
-(-> application-read-terminal-event (terminal-ui) t)
-(defun application-read-terminal-event (ui)
-  "Read one UI event, applying pending resizes before and after the blocking read."
-  (terminal-ui-refresh-size ui #'application-pending-terminal-size)
-  (prog1 (terminal-ui-read-event ui)
-    (terminal-ui-refresh-size ui #'application-pending-terminal-size)))
-
 (-> application--initial-work-items ((option string)) list)
 (defun application--initial-work-items (initial-command)
   "Return controller work for an initial command, when supplied."
