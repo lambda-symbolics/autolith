@@ -931,8 +931,7 @@
                                                nil))))))
              (test-assert
               (and (search "API key was saved" message) (not (search key message))
-                   (not (search key (get-output-stream-string output)))
-                   (not (secret-use-active-p)))
+                   (not (search key (get-output-stream-string output))))
               "API-key authentication replaces keys without exposing them"))
            (let ((conversation
                   (conversation-create provider-configuration :identifier

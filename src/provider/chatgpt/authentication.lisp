@@ -58,7 +58,7 @@
                  :error-type              'authentication-error
                  :bounded-string-function #'bounded-string
                  :display-function        display-function
-                 :secret-function #'call-with-secret-use :label "ChatGPT"
+                 :label                   "ChatGPT"
                  :success-response        "ChatGPT authorization was received. Return to Autolith."
                  :failure-response        "ChatGPT authorization failed. Return to Autolith."
                  :mismatch-response       "ChatGPT authorization did not match this login."))

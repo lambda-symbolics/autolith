@@ -71,9 +71,8 @@
          (list (list 'vertex--token-request
                      (lambda (url &key headers content)
                        (declare (ignore headers content))
-                       (test-assert (and *credentials-in-request-scope* (secret-use-active-p)
-                                         (equal url "https://oauth2.googleapis.com/token"))
-                                    "ADC refresh runs inside checkpoint secret accounting")
+                       (test-assert (equal url "https://oauth2.googleapis.com/token")
+                                    "ADC refresh posts to the token endpoint")
                        (incf exchanges)
                        (values (json-encode (json-object "access_token" "test-access" "expires_in" 60
                                                         "token_type" "Bearer"))
@@ -106,12 +105,11 @@
                   (list (list 'provider-post-event-stream
                               (lambda (url body &key headers)
                                 (test-assert
-                                 (and *credentials-in-request-scope* (secret-use-active-p)
-                                      (equal (response-header headers "Authorization") "Bearer test-access")
+                                 (and (equal (response-header headers "Authorization") "Bearer test-access")
                                       (equal (response-header headers "x-goog-user-project") "quota-project")
                                       (search "/projects/test-project/locations/global/" url)
                                       (not (json-get (json-decode body) "model")))
-                                 "Vertex sends scoped OAuth credentials to the resource project")
+                                 "Vertex sends OAuth credentials to the resource project")
                                 (setf posted t)
                                 (values (make-string-input-stream (vertex-test--fixture name)) 200 nil))))
                   (lambda ()
@@ -124,8 +122,7 @@
              (test-assert (equal (oauth-credentials-access-token credentials) "test-access")
                           "forced refresh accepts a newly issued short-lived token")))))
       (test-assert (= exchanges 3) "each provider attempt or forced load exchanges a fresh token")
-      (test-assert (and (not (secret-use-active-p))
-                        (string= document (read-file-text path))
+      (test-assert (and (string= document (read-file-text path))
                         (not (probe-file (configuration-auth-path base))))
-                   "credential ownership ends without copying or changing ADC")))
+                   "the requests neither copy nor change ADC")))
   nil)

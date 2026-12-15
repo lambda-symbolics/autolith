@@ -254,12 +254,11 @@
 
 (-> authentication-tests--test-provider-api-key-prompts () null)
 (defun authentication-tests--test-provider-api-key-prompts ()
-  "Test built-in API-key providers use the shared hidden prompt and secret scope."
-  (let* ((configuration       (test-configuration))
-         (root                (test-configuration-root configuration))
-         (calls               nil)
-         (secret-use-active-p nil)
-         (input-descriptor    nil))
+  "Test that the built-in API-key providers use the shared hidden prompt."
+  (let* ((configuration    (test-configuration))
+         (root             (test-configuration-root configuration))
+         (calls            nil)
+         (input-descriptor nil))
     (unwind-protect
          (test-call-with-function-replacements
           (list
@@ -273,7 +272,6 @@
            (list 'anthropic-validate-api-key
                  (lambda (key)
                    (declare (ignore key))
-                   (setf secret-use-active-p (secret-use-active-p))
                    nil)))
           (lambda ()
             (anthropic-api-key-login
@@ -288,14 +286,10 @@
                    (search "overrides the stored key" (second call)))
                  calls))
      "Anthropic uses the shared labeled prompt with override guidance")
-    (test-assert
-     (and secret-use-active-p
-          (= input-descriptor 17)
-          (not (secret-use-active-p)))
-     "API-key login forwards its descriptor, validates in secret scope, and releases it"))
-  (let* ((configuration       (test-configuration))
-         (root                (test-configuration-root configuration))
-         (secret-use-active-p nil))
+    (test-assert (= input-descriptor 17)
+                 "API-key login forwards its descriptor"))
+  (let* ((configuration (test-configuration))
+         (root          (test-configuration-root configuration)))
     (unwind-protect
          (test-call-with-function-replacements
           (list
@@ -308,7 +302,6 @@
            (list 'anthropic-validate-api-key
                  (lambda (key)
                    (declare (ignore key))
-                   (setf secret-use-active-p (secret-use-active-p))
                    (error 'authentication-error
                           :message "synthetic API-key validation failure"))))
           (lambda ()
@@ -323,11 +316,7 @@
                (authentication-error ()
                  t))
              "API-key login propagates validation failure")))
-      (platform-delete-directory-tree *platform* root :validate t :if-does-not-exist ':ignore))
-    (test-assert
-     (and secret-use-active-p
-          (not (secret-use-active-p)))
-     "API-key validation failure releases its secret scope"))
+      (platform-delete-directory-tree *platform* root :validate t :if-does-not-exist ':ignore)))
   nil)
 
 (-> authentication-tests--test-api-key-store () null)

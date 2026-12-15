@@ -292,7 +292,6 @@
          (access-token
            (device-authentication-test--jwt
             (json-object "chatgpt_account_id" account-id)))
-         (secret-guard-observed-p                        nil)
          (*device-authentication-test-saved-credentials* nil))
     (flet ((request (&key method url headers content)
              (declare (ignore method headers content))
@@ -323,7 +322,6 @@
 
            (poll (client authorization)
              (declare (ignore client))
-             (setf secret-guard-observed-p (secret-use-active-p))
              (test-assert
               (string= (device-authorization-user-code authorization)
                        "INJECTED-CODE")
@@ -348,9 +346,6 @@
            :stream         stream
            :open-browser-p nil))
         (test-assert
-         secret-guard-observed-p
-         "device authorization holds the process-wide transient-secret guard")
-        (test-assert
          (string= (oauth-credentials-account-id
                    *device-authentication-test-saved-credentials*)
                   account-id)
@@ -362,24 +357,20 @@
   "Verify pending responses stop at the configured polling deadline."
   (let ((clock                                          0)
         (poll-count                                     0)
-        (request-guard-observed-p                       nil)
         (*device-authentication-test-saved-credentials* nil))
     (flet ((request (&key method url headers content)
              (declare (ignore method headers content))
              (if (uiop:string-suffix-p
                   url
                   "/api/accounts/deviceauth/usercode")
-                 (progn
-                   (setf request-guard-observed-p
-                         (secret-use-active-p))
-                   (values
-                    (json-encode
-                     (json-object
-                      "device_auth_id" "device-timeout"
-                      "user_code" "TIMEOUT-CODE"
-                      "interval" "5"))
-                    200
-                    nil))
+                 (values
+                  (json-encode
+                   (json-object
+                    "device_auth_id" "device-timeout"
+                    "user_code" "TIMEOUT-CODE"
+                    "interval" "5"))
+                  200
+                  nil)
                  (progn
                    (incf poll-count)
                    (values "{}" 403 nil))))
@@ -397,9 +388,6 @@
                 :clock-function   #'now
                 :poll-timeout     10))
              (authorization (device-authentication-request-code client)))
-        (test-assert
-         request-guard-observed-p
-         "direct device-code requests hold the transient-secret guard")
         (device-authentication-test--signals
          (lambda ()
            (device-authentication-complete

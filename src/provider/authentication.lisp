@@ -2,41 +2,6 @@
 
 ;;;; -- OAuth Credentials --
 
-(defvar *credentials-in-request-scope* nil
-  "True only while provider credentials are dynamically available to a request.")
-
-(defvar *active-secret-use-lock*
-  (make-lock "Autolith active secret use")
-  "The lock protecting the process-wide active secret-use counter.")
-
-(defvar *active-secret-use-count* 0
-  "The number of live provider or MCP operations that may retain secrets.")
-
-(defvar *secret-use-depth* 0
-  "The dynamic nesting depth of secret-bearing operations on this thread.")
-
-(-> call-with-secret-use (function) t)
-(defun call-with-secret-use (function)
-  "Call FUNCTION while counting its use of transient secrets."
-  (with-lock-held (*active-secret-use-lock*)
-    (incf *active-secret-use-count*))
-  (let ((*secret-use-depth* (1+ *secret-use-depth*)))
-    (unwind-protect
-         (funcall function)
-      (with-lock-held (*active-secret-use-lock*)
-        (decf *active-secret-use-count*)
-        (when (minusp *active-secret-use-count*)
-          (setf *active-secret-use-count* 0)
-          (error 'authentication-error
-                 :message
-                 "The active secret-use counter became inconsistent."))))))
-
-(-> secret-use-active-p () boolean)
-(defun secret-use-active-p ()
-  "Return true while any thread may retain transient secret values."
-  (with-lock-held (*active-secret-use-lock*)
-    (plusp *active-secret-use-count*)))
-
 (defparameter *provider-authentication-read-key-function* nil
   "The optional function that reads a private API key given a provider label and note.")
 
@@ -285,13 +250,6 @@ The file belongs to another tool, so a symbolic link to it is followed."
 (defgeneric call-with-credentials (manager function &key force-refresh)
   (:documentation "Call FUNCTION inside the manager's credential request and secret scopes."))
 
-(defmethod call-with-credentials :around
-    ((manager credential-manager) function &key force-refresh)
-  "Mark credential ownership for the complete load and request."
-  (declare (ignore function force-refresh))
-  (let ((*credentials-in-request-scope* t))
-    (call-next-method)))
-
 (defmethod call-with-credentials
     ((manager credential-manager) function &key force-refresh)
   "Use the OAuth manager's normal loading and refresh policy."
@@ -306,8 +264,6 @@ The file belongs to another tool, so a symbolic link to it is followed."
 
 
 ;;;; -- cl-rfc8628 Host Wiring --
-
-(setf cl-rfc8628:*secret-region-function* #'call-with-secret-use)
 
 (setf cl-rfc8628:*credential-error-class* 'authentication-error
       cl-rfc8628:*credentials-unavailable-class* 'credentials-unavailable

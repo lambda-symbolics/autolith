@@ -167,9 +167,7 @@ Discard provider stream output and return the authentication status."
                 (*terminal-io*     io)
                 (*query-io*        io)
                 (*debug-io*        io))
-            (call-with-secret-use
-             (lambda ()
-               (provider-authenticate-with-method provider method :stream output :open-browser-p nil)))
+            (provider-authenticate-with-method provider method :stream output :open-browser-p nil)
             ':authenticated)
         (error () ':failed)))))
 

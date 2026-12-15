@@ -169,8 +169,7 @@
          (id-token                         (test-account-jwt "account-login"))
          (*chatgpt-test-saved-credentials* nil)
          (output                           (make-string-output-stream))
-         (browser-url                      nil)
-         (secret-guard-observed-p          nil))
+         (browser-url                      nil))
     (chatgpt-oauth-login
      manager
      :stream           output
@@ -191,7 +190,6 @@
                   stream)
                  (finish-output stream))
             (usocket:socket-close socket)))
-        (setf secret-guard-observed-p (secret-use-active-p))
         (chatgpt-oauth-await-loopback listener expected-state :timeout (min timeout 5)))
      :request-function
      (lambda (&key url content)
@@ -213,8 +211,6 @@
             (search "code_challenge_method=S256" browser-url)
             (search browser-url text))
        "ChatGPT login uses the fixed localhost redirect and PKCE"))
-    (test-assert secret-guard-observed-p
-                 "ChatGPT login keeps transient OAuth data in secret scope")
     (test-assert
      (and *chatgpt-test-saved-credentials*
           (string= (oauth-credentials-access-token

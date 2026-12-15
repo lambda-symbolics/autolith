@@ -23,14 +23,12 @@
 (-> acp-mcp--credential-scope (list function) t)
 (defun acp-mcp--credential-scope (values function)
   "Call FUNCTION with literal ACP credentials dynamically scoped and redacted."
-  (call-with-secret-use
-   (lambda ()
-     (let ((credentials (remove-duplicates (mapcar #'rest values) :test #'string=)))
-       (let ((*mcp-active-credential-values* credentials)
-             (*mcp-active-credential-redaction-marker*
-              (safe-redaction-marker *mcp-credential-redaction-marker*
-                                     credentials)))
-         (funcall function))))))
+  (let ((credentials (remove-duplicates (mapcar #'rest values) :test #'string=)))
+    (let ((*mcp-active-credential-values* credentials)
+          (*mcp-active-credential-redaction-marker*
+           (safe-redaction-marker *mcp-credential-redaction-marker*
+                                  credentials)))
+      (funcall function))))
 
 (-> acp-mcp--project-ingress (t t) t)
 (defun acp-mcp--project-ingress (kind value)

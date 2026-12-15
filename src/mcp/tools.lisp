@@ -251,24 +251,22 @@
                    (not allow-incomplete-p))
           (error *mcp-active-environment-missing-condition*))
         (funcall function))
-      (call-with-secret-use
-       (lambda ()
-         (multiple-value-bind (snapshot missing-condition)
-             (mcp-tools--resolve-environment-snapshot configuration)
-          (let* ((credential-values
-                   (mcp-tools--scope-credential-values configuration snapshot))
-                 (*mcp-active-environment-configuration* configuration)
-                 (*mcp-active-environment-snapshot*      snapshot)
-                 (*mcp-active-environment-missing-condition*
-                   missing-condition)
-                 (*mcp-active-credential-values*         credential-values)
-                 (*mcp-active-credential-redaction-marker*
-                   (safe-redaction-marker
-                    *mcp-credential-redaction-marker*
-                    credential-values)))
-             (when (and missing-condition (not allow-incomplete-p))
-               (error missing-condition))
-             (funcall function)))))))
+      (multiple-value-bind (snapshot missing-condition)
+          (mcp-tools--resolve-environment-snapshot configuration)
+       (let* ((credential-values
+                (mcp-tools--scope-credential-values configuration snapshot))
+              (*mcp-active-environment-configuration* configuration)
+              (*mcp-active-environment-snapshot*      snapshot)
+              (*mcp-active-environment-missing-condition*
+                missing-condition)
+              (*mcp-active-credential-values*         credential-values)
+              (*mcp-active-credential-redaction-marker*
+                (safe-redaction-marker
+                 *mcp-credential-redaction-marker*
+                 credential-values)))
+          (when (and missing-condition (not allow-incomplete-p))
+            (error missing-condition))
+          (funcall function)))))
 
 (-> mcp-tools--sanitized-diagnostic (t &key (:limit (integer 1))) string)
 (defun mcp-tools--sanitized-diagnostic (value &key (limit 1000))
@@ -888,13 +886,11 @@ Keep server instructions verbatim. Redact credentials or project the other field
          runtime function
          :snapshot          *mcp-active-environment-snapshot*
          :missing-condition *mcp-active-environment-missing-condition*)
-        (call-with-secret-use
-         (lambda ()
-           (multiple-value-bind (snapshot missing-condition)
-               (mcp-tools--resolve-environment-snapshot configuration)
-             (mcp-tools--call-cleanup-with-snapshot
-              runtime function :snapshot snapshot
-              :missing-condition         missing-condition)))))))
+        (multiple-value-bind (snapshot missing-condition)
+            (mcp-tools--resolve-environment-snapshot configuration)
+          (mcp-tools--call-cleanup-with-snapshot
+           runtime function :snapshot snapshot
+           :missing-condition         missing-condition)))))
 
 (-> mcp-tools--aggregate-budget-error
     (mcp-server-runtime

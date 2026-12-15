@@ -140,26 +140,24 @@ repeats. NIL leaves caching to the provider's own placement."))
   (let* ((manager       (provider-credential-manager provider))
          (source        (credential-manager-primary-source manager))
          (provider-name (provider-account-label provider)))
-    (call-with-secret-use
-     (lambda ()
-        (let ((api-key (api-key-read-hidden
-                        provider-name
-                        :stream (or stream *standard-output*))))
-         (setf api-key
-               (and api-key
-                    (string-trim *line-whitespace* api-key)))
-         (unless (non-empty-string-p api-key)
-           (error 'credentials-unavailable
-                  :message
-                  (format nil "No ~A API key was entered; ~A."
-                          provider-name
-                          (credential-manager-login-hint manager))
-                  :searched-paths
-                  (list (credential-source-pathname source))))
-         (api-key-credential-manager-save-key manager api-key)
-         (format nil
-                 "~A API key was saved in Autolith's private credential store."
-                 provider-name))))))
+    (let ((api-key (api-key-read-hidden
+                    provider-name
+                    :stream (or stream *standard-output*))))
+     (setf api-key
+           (and api-key
+                (string-trim *line-whitespace* api-key)))
+     (unless (non-empty-string-p api-key)
+       (error 'credentials-unavailable
+              :message
+              (format nil "No ~A API key was entered; ~A."
+                      provider-name
+                      (credential-manager-login-hint manager))
+              :searched-paths
+              (list (credential-source-pathname source))))
+     (api-key-credential-manager-save-key manager api-key)
+     (format nil
+             "~A API key was saved in Autolith's private credential store."
+             provider-name))))
 
 (defmethod provider-authenticate ((provider openai-compatible-provider)
                                   &key stream open-browser-p)

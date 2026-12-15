@@ -164,17 +164,14 @@
 
 (-> opencode-provider-test--login () null)
 (defun opencode-provider-test--login ()
-  "Test hidden OpenCode key entry, secret scope, and private persistence."
-  (let* ((configuration            (opencode-provider-test--configuration))
-         (root                     (test-configuration-root configuration))
-         (manager                  (opencode-credential-manager-create configuration))
-         (original-save            (symbol-function 'credential-source-save))
-         (read-secret-use-active-p nil)
-         (save-secret-use-active-p nil)
-         (observed-provider        nil)
-         (observed-note            nil)
-         (observed-descriptor      nil)
-         (stored                   nil))
+  "Test hidden OpenCode key entry and private persistence."
+  (let* ((configuration       (opencode-provider-test--configuration))
+         (root                (test-configuration-root configuration))
+         (manager             (opencode-credential-manager-create configuration))
+         (observed-provider   nil)
+         (observed-note       nil)
+         (observed-descriptor nil)
+         (stored              nil))
     (unwind-protect
          (test-call-with-function-replacements
           (list
@@ -182,15 +179,10 @@
                  (lambda (provider-name
                           &key input input-file-descriptor stream note)
                    (declare (ignore input stream))
-                   (setf read-secret-use-active-p (secret-use-active-p)
-                         observed-provider provider-name
+                   (setf observed-provider provider-name
                          observed-note note
                          observed-descriptor input-file-descriptor)
-                   "  opencode-test-key  "))
-           (list 'credential-source-save
-                 (lambda (source credentials)
-                   (setf save-secret-use-active-p (secret-use-active-p))
-                   (funcall original-save source credentials))))
+                   "  opencode-test-key  ")))
           (lambda ()
             (let ((*api-key-input-file-descriptor* 23))
               (test-assert
@@ -205,11 +197,6 @@
                   (credential-source-load
                    (credential-manager-primary-source manager)))))
       (platform-delete-directory-tree *platform* root :validate t :if-does-not-exist ':ignore))
-    (test-assert
-     (and read-secret-use-active-p
-          save-secret-use-active-p
-          (not (secret-use-active-p)))
-     "OpenCode reads and saves the key only inside secret-use scope")
     (test-assert
      (and (string= observed-provider "OpenCode Go")
           (= observed-descriptor 23)
@@ -244,8 +231,6 @@
                  t))
              "OpenCode rejects an empty entered key")))
       (platform-delete-directory-tree *platform* root :validate t :if-does-not-exist ':ignore)))
-  (test-assert (not (secret-use-active-p))
-               "OpenCode releases secret-use scope after login failure")
   nil)
 
 (-> opencode-provider-test--authentication-bootstrap () null)

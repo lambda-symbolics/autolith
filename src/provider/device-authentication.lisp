@@ -31,14 +31,12 @@ The challenge must close successfully before credentials can be saved."
   "Use a private challenge for device login if one is available."
   (declare (ignore stream open-browser-p))
   (if-let ((present *provider-authentication-challenge-function*))
-    (call-with-secret-use
-     (lambda ()
-       (let* ((authorization (device-authentication-request-code client))
-              (body          (with-output-to-string (output)
-                               (device-authentication-display-code client authorization output)))
-              (*provider-device-authentication-poll-wrapper*
-                (lambda (wait) (funcall present "Device sign-in" body wait))))
-         (device-authentication-complete client authorization manager))))
+    (let* ((authorization (device-authentication-request-code client))
+           (body          (with-output-to-string (output)
+                            (device-authentication-display-code client authorization output)))
+           (*provider-device-authentication-poll-wrapper*
+             (lambda (wait) (funcall present "Device sign-in" body wait))))
+      (device-authentication-complete client authorization manager))
     (call-next-method)))
 
 
@@ -68,66 +66,62 @@ The challenge must close successfully before credentials can be saved."
 (defmethod device-authentication-request-code
     ((client openai-device-authentication-client))
   "Request a fresh user code from CLIENT's configured OpenAI issuer."
-  (call-with-secret-use
-   (lambda ()
-     (let* ((document
-              (device-authentication-json-request
-               :client       client
-               :url          (device-authentication-issuer-url
-                              client
-                              "/api/accounts/deviceauth/usercode")
-               :content-type "application/json"
-               :content      (json-encode
-                              (json-object
-                               "client_id"
-                               (device-authentication-client-id client)))
-               :stage        ':request-code))
-            (device-authorization-id
-              (json-get document "device_auth_id"))
-            (user-code
-              (or (json-get document "user_code")
-                  (json-get document "usercode")))
-            (poll-interval
-              (device-authentication-poll-interval
-               (json-get document "interval"))))
-       (unless (and (non-empty-string-p device-authorization-id)
-                    (non-empty-string-p user-code))
-         (device-authentication-fail
-          :stage   ':request-code
-          :message "The device authorization response omitted required fields."))
-       (make-instance 'device-authorization
-                      :verification-url
-                      (device-authentication-issuer-url client "/codex/device")
-                      :user-code               user-code
-                      :device-authorization-id device-authorization-id
-                      :poll-interval           poll-interval)))))
+  (let* ((document
+           (device-authentication-json-request
+            :client       client
+            :url          (device-authentication-issuer-url
+                           client
+                           "/api/accounts/deviceauth/usercode")
+            :content-type "application/json"
+            :content      (json-encode
+                           (json-object
+                            "client_id"
+                            (device-authentication-client-id client)))
+            :stage        ':request-code))
+         (device-authorization-id
+           (json-get document "device_auth_id"))
+         (user-code
+           (or (json-get document "user_code")
+               (json-get document "usercode")))
+         (poll-interval
+           (device-authentication-poll-interval
+            (json-get document "interval"))))
+    (unless (and (non-empty-string-p device-authorization-id)
+                 (non-empty-string-p user-code))
+      (device-authentication-fail
+       :stage   ':request-code
+       :message "The device authorization response omitted required fields."))
+    (make-instance 'device-authorization
+                   :verification-url
+                   (device-authentication-issuer-url client "/codex/device")
+                   :user-code               user-code
+                   :device-authorization-id device-authorization-id
+                   :poll-interval           poll-interval)))
 
 (defmethod device-authentication-complete
     ((client openai-device-authentication-client)
      (authorization device-authorization)
      (manager credential-manager))
   "Poll AUTHORIZATION, exchange the code, and save the credentials."
-  (call-with-secret-use
-   (lambda ()
-     (let* ((authorization-code
-              (funcall
-               (device-authentication-client-poll-function client)
-               client
-               authorization))
-            (primary-source (credential-manager-primary-source manager)))
-       (unless (typep authorization-code 'device-authorization-code)
-         (device-authentication-fail
-          :stage   ':poll
-          :message "The device authorization poll returned an invalid result."))
-       (let ((credentials
-               (device-authentication--exchange-code
-                :client             client
-                :authorization-code authorization-code
-                :source-path        (credential-source-pathname primary-source))))
-         (credential-manager-accept-account
-          manager credentials :allow-change t)
-         (credential-source-save primary-source credentials))
-       t))))
+  (let* ((authorization-code
+           (funcall
+            (device-authentication-client-poll-function client)
+            client
+            authorization))
+         (primary-source (credential-manager-primary-source manager)))
+    (unless (typep authorization-code 'device-authorization-code)
+      (device-authentication-fail
+       :stage   ':poll
+       :message "The device authorization poll returned an invalid result."))
+    (let ((credentials
+            (device-authentication--exchange-code
+             :client             client
+             :authorization-code authorization-code
+             :source-path        (credential-source-pathname primary-source))))
+      (credential-manager-accept-account
+       manager credentials :allow-change t)
+      (credential-source-save primary-source credentials))
+    t))
 
 
 ;;;; -- ChatGPT Device Authentication Construction and Presentation --

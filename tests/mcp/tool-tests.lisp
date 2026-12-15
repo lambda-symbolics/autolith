@@ -40,12 +40,7 @@
     :initform      0
     :accessor      test-mcp-transport-close-count
     :type          (integer 0)
-    :documentation "The number of explicit close operations.")
-   (close-secret-use-p
-    :initform      nil
-    :accessor      test-mcp-transport-close-secret-use-p
-    :type          boolean
-    :documentation "Whether close ran inside the transient secret-use guard."))
+    :documentation "The number of explicit close operations."))
   (:documentation "A deterministic in-memory MCP transport for Autolith tests."))
 
 (defmethod mcp-transport-open ((transport test-mcp-transport))
@@ -101,7 +96,6 @@
   (with-lock-held ((test-mcp-transport-lock transport))
     (incf (test-mcp-transport-close-count transport))
     (setf (test-mcp-transport-binding transport) nil
-          (test-mcp-transport-close-secret-use-p transport) (secret-use-active-p)
           (test-mcp-transport-requests transport) nil
           (test-mcp-transport-notifications transport) nil))
   nil)
@@ -1842,8 +1836,7 @@
                   transport
                   (lambda ()
                     (test-assert
-                     (and (secret-use-active-p)
-                          (member credential *mcp-active-credential-values* :test #'string=))
+                     (member credential *mcp-active-credential-values* :test #'string=)
                      "The listener exchange binds the configured credential")
                     (mcparen::mcp-http--listener-record-failure
                      transport (mcparen::mcp-http-transport-listener-generation transport) failure)
@@ -1873,8 +1866,7 @@
                        (null (mcparen:mcp-transport-error-cause retained)))
                   "The listener retains a detached condition, not the original failure")
                  (test-assert
-                  (and (not (secret-use-active-p))
-                       (not (member credential *mcp-active-credential-values* :test #'string=))
+                  (and (not (member credential *mcp-active-credential-values* :test #'string=))
                        (let ((diagnostic (princ-to-string retained)))
                          (and (search "Listener fixture:" diagnostic)
                               (test-mcp--credential-redacted-p diagnostic credential))))
@@ -3897,11 +3889,8 @@
                 "one registry discovers a change and every registry reconciles it"))
              (tool-registry-close-runtime-state registry)
              (test-assert
-              (and
-               (= (test-mcp-transport-close-count transport) 1)
-               (test-mcp-transport-close-secret-use-p transport)
-               (not (secret-use-active-p)))
-              "a shared MCP manager closes once inside transient secret use")
+              (= (test-mcp-transport-close-count transport) 1)
+              "a shared MCP manager closes once")
              (mcp-server-runtime-connect
               (first (mcp-manager-runtimes manager)))
              (test-assert

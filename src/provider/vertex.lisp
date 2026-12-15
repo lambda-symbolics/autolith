@@ -61,9 +61,7 @@
     ((manager vertex-credential-manager) function &key force-refresh)
   "Call FUNCTION with a newly refreshed token."
   (declare (ignore force-refresh))
-  (call-with-secret-use
-   (lambda ()
-     (funcall function (credential-manager-load manager)))))
+  (funcall function (credential-manager-load manager)))
 
 
 ;;;; -- Vertex Product Adapters --

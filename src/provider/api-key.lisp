@@ -111,28 +111,26 @@
 (defmethod credential-source-save ((source api-key-credential-source)
                                    (credentials oauth-credentials))
   "Atomically save CREDENTIALS' API key in SOURCE's private store."
-  (call-with-secret-use
-   (lambda ()
-     (let ((api-key (oauth-credentials-access-token credentials)))
-       (unless (non-empty-string-p api-key)
-         (error 'authentication-error
-                :message (format nil "The ~A API key is empty."
-                                 (credential-source-label source))))
-       (let* ((pathname (credential-source-pathname source))
-              (provider-name
-                (api-key--canonical-provider-name
-                 (api-key-credential-source-provider-name source))))
-          (handler-case
-              (sexp-store:store-transact
-               (api-key--store pathname)
-               (lambda (entries)
-                 (let ((previous (api-key--entry-for provider-name entries))
-                       (current  (list :provider :provider-name provider-name :api-key api-key)))
-                   (values (append (remove previous entries :test #'eq) (list current))
-                           nil t))))
-            (sexp-store:store-error ()
-              (api-key--invalid-store pathname))))
-       credentials))))
+  (let ((api-key (oauth-credentials-access-token credentials)))
+    (unless (non-empty-string-p api-key)
+      (error 'authentication-error
+             :message (format nil "The ~A API key is empty."
+                              (credential-source-label source))))
+    (let* ((pathname (credential-source-pathname source))
+           (provider-name
+             (api-key--canonical-provider-name
+              (api-key-credential-source-provider-name source))))
+       (handler-case
+           (sexp-store:store-transact
+            (api-key--store pathname)
+            (lambda (entries)
+              (let ((previous (api-key--entry-for provider-name entries))
+                    (current  (list :provider :provider-name provider-name :api-key api-key)))
+                (values (append (remove previous entries :test #'eq) (list current))
+                        nil t))))
+         (sexp-store:store-error ()
+           (api-key--invalid-store pathname))))
+    credentials))
 
 
 ;;;; -- Interactive API-Key Input --
@@ -306,22 +304,20 @@ the stored key and the store remains the fallback."
     oauth-credentials)
 (defun api-key-credential-manager-save-key (manager api-key)
   "Save API-KEY for MANAGER and return request-scoped credentials."
-  (call-with-secret-use
-   (lambda ()
-     (let* ((source (credential-manager-primary-source manager))
-            (credentials
-              (make-instance
-               'oauth-credentials
-               :access-token  api-key
-               :refresh-token nil
-               :id-token      nil
-               :account-id
-               (format nil "api-key/~A"
-                       (api-key--canonical-provider-name
-                        (api-key-credential-source-provider-name source)))
-               :expires-at    nil
-               :source-path   (credential-source-pathname source))))
-       (credential-source-save source credentials)))))
+  (let* ((source (credential-manager-primary-source manager))
+         (credentials
+           (make-instance
+            'oauth-credentials
+            :access-token  api-key
+            :refresh-token nil
+            :id-token      nil
+            :account-id
+            (format nil "api-key/~A"
+                    (api-key--canonical-provider-name
+                     (api-key-credential-source-provider-name source)))
+            :expires-at    nil
+            :source-path   (credential-source-pathname source))))
+    (credential-source-save source credentials)))
 
 
 ;;;; -- Environment API-Key Credential Sources --
@@ -454,29 +450,27 @@ the stored key and the store remains the fallback."
               *api-key-input-file-descriptor*))
        validate)
   "Prompt for MANAGER's API key, optionally validate it, and persist it."
-  (call-with-secret-use
-   (lambda ()
-     (let* ((label     (credential-manager-provider-label manager))
-            (bootstrap (credential-manager-bootstrap-source manager))
-            (note
-              (when (typep bootstrap 'environment-api-key-credential-source)
-                (format nil "~A overrides the stored key when set."
-                        (cl-rfc8628:environment-credential-source-environment-variable
-                         bootstrap))))
-            (key
-              (string-trim
-               *line-whitespace*
-               (or (api-key-read-hidden
-                    label
-                    :input                 input
-                    :input-file-descriptor input-file-descriptor
-                    :stream                stream
-                    :note                  note)
-                   ""))))
-       (unless (non-empty-string-p key)
-         (error 'authentication-error
-                :message (format nil "No ~A API key was entered." label)))
-       (when validate
-         (funcall validate key))
-       (api-key-credential-manager-persist-key manager key)
-       (format nil "~A authentication was saved by Autolith." label)))))
+  (let* ((label     (credential-manager-provider-label manager))
+         (bootstrap (credential-manager-bootstrap-source manager))
+         (note
+           (when (typep bootstrap 'environment-api-key-credential-source)
+             (format nil "~A overrides the stored key when set."
+                     (cl-rfc8628:environment-credential-source-environment-variable
+                      bootstrap))))
+         (key
+           (string-trim
+            *line-whitespace*
+            (or (api-key-read-hidden
+                 label
+                 :input                 input
+                 :input-file-descriptor input-file-descriptor
+                 :stream                stream
+                 :note                  note)
+                ""))))
+    (unless (non-empty-string-p key)
+      (error 'authentication-error
+             :message (format nil "No ~A API key was entered." label)))
+    (when validate
+      (funcall validate key))
+    (api-key-credential-manager-persist-key manager key)
+    (format nil "~A authentication was saved by Autolith." label)))

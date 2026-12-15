@@ -248,13 +248,11 @@ are normalized after executable init and cache loading establish their provider.
 With REFRESH-P, acquire request credentials, which may refresh them. Otherwise
 inspect only local sources. Availability in that mode does not verify a token."
   (handler-case
-      (call-with-secret-use
-       (lambda ()
-         (let* ((provider (funcall (provider-registration-factory registration) configuration))
-                (manager  (provider-credential-manager provider)))
-           (if refresh-p
-               (call-with-credentials manager (constantly ':available))
-               (credential-manager-local-status manager)))))
+      (let* ((provider (funcall (provider-registration-factory registration) configuration))
+             (manager  (provider-credential-manager provider)))
+        (if refresh-p
+            (call-with-credentials manager (constantly ':available))
+            (credential-manager-local-status manager)))
     (credentials-unavailable ()
       ':missing)
     (configuration-error ()
