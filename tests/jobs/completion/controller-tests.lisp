@@ -77,32 +77,28 @@
 
 (-> test-job-completion-controller-continuation-notice () null)
 (defun test-job-completion-controller-continuation-notice ()
-  "Name a completion wakeup as job results, live and replayed, without any goal."
+  "Test that clients see a job notice for a completion without a goal."
   (job-completion-controller-tests--fixture
    (lambda (application controller notices)
      (funcall notices (list (job-completion-controller-tests--notice application "only")))
-     (let ((terminal (terminal-ui-terminal (application-ui application))))
-       (recording-terminal-reset terminal)
-       (application-input-controller--run-work
-        controller (application-input-controller--next-work controller))
-       (let* ((output   (recording-terminal-output terminal))
-              (record   (find-if (lambda (record)
-                                   (equal (getf (rest record) :content)
-                                          *application-job-completion-continuation-prompt*))
-                                 (conversation-records-newest
-                                  (application-conversation application) 10)))
-              (replayed (and record
-                             (terminal--spans-text
-                              (application-tests--client-entry application record)))))
-         (test-assert (null (application-goal application))
-                      "the wakeup runs without a session goal")
-         (test-assert (and (search "continuing with job results" output)
-                           (not (search "goal continues" output)))
-                      "a live completion wakeup is not announced as a goal continuation")
-         (test-assert (and replayed
-                           (search "continuing with job results" replayed)
-                           (not (search "Continue the current work" replayed)))
-                      "the replayed wakeup shows the same notice instead of its prompt"))))))
+     (application-input-controller--run-work
+      controller (application-input-controller--next-work controller))
+     (let* ((record   (find-if (lambda (record)
+                                 (equal (getf (rest record) :content)
+                                        *application-job-completion-continuation-prompt*))
+                               (conversation-records-newest
+                                (application-conversation application) 10)))
+            (replayed (and record
+                           (terminal--spans-text
+                            (application-tests--client-entry application record)))))
+       (test-assert (null (application-goal application))
+                    "the wakeup runs without a session goal")
+       (test-assert (and replayed
+                         (search "continuing with job results" replayed)
+                         (not (search "goal continues" replayed))
+                         (not (search "Continue the current work" replayed)))
+                    "The client shows the job notice instead of the prompt or a goal continuation."))))
+  nil)
 
 (-> test-job-completion-controller-ticket-delivery () null)
 (defun test-job-completion-controller-ticket-delivery ()
@@ -152,7 +148,6 @@
      (lambda (application controller notices)
        (let* ((conversation (application-conversation application))
               (provider     (application-provider application))
-              (terminal     (terminal-ui-terminal (application-ui application)))
               (work
                 (if (eq work-kind ':operation-request)
                     (list ':operation-request
@@ -167,12 +162,14 @@
                                (list (job-completion-controller-tests--notice
                                       application "refused-completion" :mission-id mission-id)))
                       (application-input-controller--next-work controller)))))
-         (recording-terminal-reset terminal)
          (application-input-controller--run-work controller work)
          (test-assert (= 1 (application-input-controller-work-status controller))
                       "the refused automatic turn reports a failed prompt")
-         (test-assert (search "cyber_policy" (recording-terminal-output terminal))
-                      "the provider refusal is visible in the terminal")
+         (let ((history (getf (application-client-history-snapshot application) :history)))
+           (test-assert (loop for record in (getf history :records)
+                              for spans = (getf (getf record :data) :spans)
+                              thereis (and spans (search "cyber_policy" (test-entry-text (application-spans-decode spans)))))
+                        "The client receives the provider refusal."))
          (test-assert (find-if
                        (lambda (record)
                          (and (eq (first record) ':turn-aborted)
@@ -667,8 +664,8 @@
              (test-assert (null (application-job-completions--take-maintenance controller)) "closed selection leaves the outcome pending"))
            (when work (application-input-controller--run-work controller work))
            (test-assert (and (= 1 (length (task-completion-pending parent)))
-                             (zerop (length (recording-terminal-output (terminal-ui-terminal (application-ui application))))))
-                        "a stale ticket cannot consume or display across a closed boundary")
+                             (null (conversation-pending-input-identifiers (application-conversation application))))
+                        "A stale ticket cannot consume the result or record a receipt.")
            (close-boundary nil)
            (setf close-on-scan-p t)
            (test-call-with-function-replacements
@@ -685,7 +682,7 @@
            (close-boundary nil)
            (when work (application-input-controller--run-work controller work))
            (test-assert (and (null (task-completion-pending parent))
-                             (plusp (length (recording-terminal-output (terminal-ui-terminal (application-ui application))))))
+                             (= 1 (length (conversation-pending-input-identifiers (application-conversation application)))))
                         "finishing the edit or resuming permits the deferred result exactly once"))))))
   nil)
 
@@ -752,27 +749,24 @@
          (job-completion-tests--start parent (task-completion--runtime parent))
          (application-mission-stop application ':blocked "Scratch second result needs a decision.")
          (job-completion-controller-tests--ready parent)
-         (let* ((fresh    (application-job-completions--take-maintenance controller))
-                (mixed    (copy-tree fresh))
-                (terminal (terminal-ui-terminal (application-ui application))))
+         (let* ((fresh (application-job-completions--take-maintenance controller))
+                (mixed (copy-tree fresh)))
            (test-assert (getf (second fresh) :terminal-notice-p) "second genuine result has a fresh terminal ticket")
            (setf (getf (second mixed) :events)
                  (append (getf (second old) :events) (getf (second fresh) :events)))
-           (recording-terminal-reset terminal)
            (application-input-controller--run-work controller mixed)
            (test-assert (and (= 1 (length (task-completion-pending parent)))
-                             (zerop (length (recording-terminal-output terminal))))
-                        "rejecting a partly stale ticket leaves the fresh outcome pending and undisplayed")
+                             (= 1 (length (conversation-pending-input-identifiers (application-conversation application)))))
+                        "A partly stale ticket leaves the fresh outcome pending without a second receipt.")
            (let ((selected (application-job-completions--take-maintenance controller)))
              (test-assert (equal fresh selected) "normal reselection retains precisely the fresh event")
              (when selected (application-input-controller--run-work controller selected)))
            (test-assert (and (null (task-completion-pending parent))
-                             (plusp (length (recording-terminal-output terminal)))
                              (= 2 (length (conversation-pending-input-identifiers (application-conversation application)))))
                         "normal selection delivers the fresh result once with its own receipt")
-           (recording-terminal-reset terminal)
            (application-input-controller--run-work controller fresh)
-           (test-assert (zerop (length (recording-terminal-output terminal))) "fresh-ticket replay cannot repeat presentation")))))
+           (test-assert (= 2 (length (conversation-pending-input-identifiers (application-conversation application))))
+                        "A replay does not add another receipt.")))))
    :unknown-usage 0)
   nil)
 
