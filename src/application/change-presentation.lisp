@@ -250,7 +250,7 @@ observation. Otherwise return FUNCTION's values."
       uri))
 
 (defmethod application-tool-call-entry
-    ((tool resource-edit-tool) (application transcript-presenter) (call list))
+    ((tool resource-edit-presentation) (application transcript-presenter) (call list))
   "Present resource.edit operations through resource-specific change adapters."
   (declare (ignore tool))
   (let* ((arguments  (getf call :arguments))

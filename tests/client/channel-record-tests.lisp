@@ -136,7 +136,15 @@
                  "presentation" :order '(2 0) :kind ':tool-call
                  :data (list :name "lisp.eval" :call-id "lisp"
                              :arguments (json-object "forms" (vector "(+ 1 2)")))))
-         (later (channel-record-test--record 3 "later")))
+         (edit  (application-transcript--record
+                 "presentation" :order '(3 0) :kind ':tool-call
+                 :data (list :name "resource.edit" :call-id "edit"
+                             :arguments (json-object
+                                         "uri" "workspace:example.lisp"
+                                         "operations" (vector (json-object "op" "insert-after" "line" 40
+                                                                           "content" "(defun answer ()
+  42)"))))))
+         (later (channel-record-test--record 4 "later")))
     (test-call-with-function-replacements
      (list (list 'search--validated-library-path
                  (lambda (configuration)
@@ -151,13 +159,16 @@
               (renderer (channel-view-records view))
               (key      (application--tool-outcome-key
                          (terminal-channel-records-presenter renderer) ':call "lisp")))
-         (terminal-channel-records-reset renderer (list shell lisp later) nil)
+         (terminal-channel-records-reset renderer (list shell lisp edit later) nil)
+         (test-assert (some (lambda (text) (and (search "41" text) (search "(defun answer" text)))
+                            (channel-record-test--contents ui))
+                      "The client displays inserted source beside its line number.")
          (test-assert (some (lambda (text) (search "$ printf hello" text))
                             (channel-record-test--contents ui))
                       "Read-only replay includes the shell source rail.")
          (let ((rows (channel-record-test--rows ui)))
            (terminal-channel-records-reset renderer (list later) nil)
-           (test-assert (terminal-channel-records-prepend renderer (list shell lisp))
+           (test-assert (terminal-channel-records-prepend renderer (list shell lisp edit))
                         "An older page of rich calls can be prepended.")
            (test-assert (equal rows (channel-record-test--rows ui))
                         "Prepend reproduces the rich replay rows and styles."))
