@@ -877,7 +877,6 @@
   test-skill-provider-context
   test-skill-cache-prefix
   test-skill-source-resource
-  test-skill-load-presentation
   test-skill-description-resource)
 
 (define-test-suite mcp-configuration

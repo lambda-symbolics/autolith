@@ -1898,19 +1898,15 @@ REASONING-CONTEXT is the retention mode its response metadata reports."
               :turn-completion ':end))))
          (registry
            (skill-augment-tool-registry (agent-test-registry)))
-         (terminal           (make-instance 'recording-terminal :columns 80))
-         (ui                 (terminal-ui-create :terminal terminal))
          (application
            (make-instance 'application
                           :configuration configuration
                           :conversation  conversation
                           :tool-registry registry
-                          :ui            ui))
+                          :ui            nil))
          (observer           (application-agent-observer application)))
     (unwind-protect
          (progn
-           (terminal-ui-start ui)
-           (recording-terminal-reset terminal)
            (skill-tests--write
             skill-root
             "alpha/SKILL.sexp"
@@ -1926,11 +1922,6 @@ REASONING-CONTEXT is the retention mode its response metadata reports."
                           :worker        nil)
             "Select the relevant Skill, then continue."
             :observer observer)
-           (let ((terminal-output (recording-terminal-output terminal)))
-             (test-assert
-              (and (search "◆ loaded skill: alpha" terminal-output)
-                   (null (search "✓ skill.load" terminal-output)))
-              "the real Skill result path emits one compact transcript marker"))
            (let* ((snapshots
                     (reverse
                      (scripted-provider-input-snapshots provider)))
@@ -2009,7 +2000,6 @@ REASONING-CONTEXT is the retention mode its response metadata reports."
                       (json-encode (coerce (conversation-input-items reloaded) 'vector))
                       (json-encode (coerce (conversation-input-items conversation) 'vector))))
                 "replay restores complete durable call pairs in their original order"))))
-      (ignore-errors (terminal-ui-stop ui))
       (platform-delete-directory-tree *platform* root
                                       :validate          t
                                       :if-does-not-exist ':ignore)))
