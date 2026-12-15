@@ -957,10 +957,6 @@ excerpt in the error report."
 (defun image-commit--base-source-commit (parent)
   "Return the known tracked source revision beneath PARENT or this image."
   (or (and parent (image-commit-source-commit parent))
-      (and (boundp '*checkpoint-core-probe-record*)
-           (let ((record (symbol-value '*checkpoint-core-probe-record*)))
-             (and (listp record)
-                  (getf (rest record) :git-commit))))
       (getf (rest (image-running-build-record)) :source-commit)))
 
 (-> image-commit-publish

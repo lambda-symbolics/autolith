@@ -418,7 +418,7 @@ Clicking the rendered call's header inserts it into the composer.")
   "Return whether provider requests that re-read uncached context are reported.")
 
 (defvar *active-application* nil
-  "The live application root retained in saved generations.")
+  "The live application root.")
 
 (setf *configuration-default-function*
       (lambda ()

@@ -718,7 +718,7 @@ them."
           (list
            'self-status-tool
            "self" "status"
-            "Summarize live and selected image state, pending mutations and retained generations."
+            "Summarize live and selected image state and pending mutations."
            empty-schema)
           (list
            'self-discard-tool

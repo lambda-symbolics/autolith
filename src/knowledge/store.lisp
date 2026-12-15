@@ -3,7 +3,7 @@
 ;;;; -- Knowledge Log --
 
 ;;; Structured knowledge is an append-only log beside the fact log. Older
-;;; Autolith generations never read it, so a rollback keeps every prose fact
+;;; Autolith versions never read it, so a downgrade keeps every prose fact
 ;;; readable. Records define schemas, record evidence, assert supports for
 ;;; claims, and retract supports. Reading folds the log into a KNOWLEDGE-BASE
 ;;; with indexes; appends extend the cached fold when the log keeps its identity.
@@ -466,8 +466,8 @@ Without a configuration, as in standalone tool registries, knowledge is active."
 (defun knowledge--reduce (pathname base record)
   "Fold one validated RECORD into fresh BASE.
 
-Records of kinds this generation does not know are skipped, so a log written
-by a newer generation stays readable after a rollback."
+Records of kinds this version does not know are skipped, so a log written
+by a newer version stays readable after a downgrade."
   (flet ((fail (message)
            (error 'knowledge-error
                   :code    ':corrupt
