@@ -782,8 +782,7 @@ drag is a click: the selection ends and the transcript action there runs."
                             (multiple-value-bind (rows cursor-row cursor-column)
                                 (terminal-ui-fullscreen--frame ui now)
                               (terminal-ui-fullscreen-paint
-                               ui :rows rows :cursor-row cursor-row :cursor-column cursor-column))
-                            (terminal-ui--note-command-paint ui (terminal-ui--command-visible-activities ui))))
+                               ui :rows rows :cursor-row cursor-row :cursor-column cursor-column))))
                         (when (and (plusp (length display)) (terminal-plain-output-p terminal))
                           (clinedi:terminal-write-text terminal display)
                           (terminal-flush terminal)))))

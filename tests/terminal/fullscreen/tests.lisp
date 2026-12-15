@@ -294,18 +294,18 @@
       (loop for index below 60
             do (terminal-ui-append-finalized ui index (format nil "history ~D" index)))
       (terminal-ui-set-status ui "receiving response")
-      (terminal-ui-set-command-activities
-       ui (list (list :id "exec:1" :type ':tool :index 1 :tool "shell.run"
-                      :description "Build the release" :state ':running
-                      :duration-ms 1000 :detached t)
-                (list :id "exec:2" :type ':tool :index 2 :tool "rlm.infer"
-                      :description "Review source" :state ':running
-                      :duration-ms 1000 :detached t)))
-      (terminal-ui-set-agent-activities
-       ui (list (list :id "review-3" :index 3 :agent "reviewer" :state ':running
-                      :current-tool "resource.read" :current-tool-duration-ms 1000
-                      :recent-tools nil :request-count 1 :duration-ms 1000
-                      :assignment "Review the patch." :detached t)))
+      (terminal-ui-set-route-activities
+       ui
+       (list (list :id "exec:1" :type ':tool :index 1 :tool "shell.run"
+                   :description "Build the release" :state ':running
+                   :duration-ms 1000 :detached t)
+             (list :id "exec:2" :type ':tool :index 2 :tool "rlm.infer"
+                   :description "Review source" :state ':running
+                   :duration-ms 1000 :detached t))
+       (list (list :id "review-3" :index 3 :agent "reviewer" :state ':running
+                   :current-tool "resource.read" :current-tool-duration-ms 1000
+                   :recent-tools nil :request-count 1 :duration-ms 1000
+                   :assignment "Review the patch." :detached t)))
       (setf (terminal-ui-preview-rows ui) (list (list (terminal-span ':plain "preview-live"))))
       (terminal-ui-set-notice ui "notice-live" :duration-seconds 100)
       (terminal-ui-set-pending-inputs ui '("steer-live") '("queued-live"))
@@ -785,10 +785,12 @@
                 (terminal-ui-set-input ui (second action)))))
       (dolist (state '(:queued :running))
         (terminal-ui-set-input ui "draft")
-        (terminal-ui-set-command-activities
-         ui (list (list :id identifier :type ':tool :index 7
-                        :tool "shell.run" :description "Build 中文 release"
-                        :state state :duration-ms 1000 :detached t)))
+        (terminal-ui-set-route-activities
+         ui
+         (list (list :id identifier :type ':tool :index 7
+                     :tool "shell.run" :description "Build 中文 release"
+                     :state state :duration-ms 1000 :detached t))
+         nil)
         (terminal-ui--paint-live ui)
         (let* ((frame (map 'list #'clinedi:ansi-strip (fullscreen-test--frame ui)))
                (row   (position-if (lambda (text) (search "(job.cancel" text)) frame))
@@ -808,7 +810,7 @@
       (test-assert (null (fullscreen-terminal-ui-pinned-actions ui))
                    "resizing below the action width clears stale hit regions")
       (terminal-ui-resize ui 100 :rows 20)
-      (terminal-ui-set-command-activities ui nil)
+      (terminal-ui-set-route-activities ui nil nil)
       (terminal-ui--paint-live ui)
       (test-assert (null (fullscreen-terminal-ui-pinned-actions ui))
                    "completed commands expose no cancellation hit regions")))

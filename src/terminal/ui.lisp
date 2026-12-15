@@ -48,9 +48,6 @@ Higher values keep the label bright longer. A value of one fades along a cosine.
 (defparameter *terminal-ui-command-visible-limit* 8
   "The maximum queued and running primary commands shown above the modeline.")
 
-(defparameter *terminal-ui-command-pending-completion-limit* 64
-  "The maximum completed primary commands retained until their first paint.")
-
 (defparameter *terminal-ui-choice-column-gap* 4
   "The cells separating candidate row columns, measured from the widest visible label.")
 
@@ -1387,25 +1384,6 @@ its parenthesis open, and are dropped once the name closes it itself."
       row-width)
      (getf activity :id))))
 
-(-> terminal-ui--command-presentation-activities (terminal-ui) list)
-(defun terminal-ui--command-presentation-activities (ui)
-  "Return current and not-yet-painted completed command rows in job order."
-  (let ((current (terminal-ui-command-activities ui)))
-    (sort
-     (append
-      (copy-list current)
-      (remove-if
-       (lambda (pending)
-         (find (getf pending :id)
-               current
-               :key  (lambda (activity)
-                       (getf activity :id))
-               :test #'string=))
-       (copy-list (terminal-ui-command-pending-completions ui))))
-     #'<
-     :key (lambda (activity)
-            (getf activity :index)))))
-
 (-> terminal-ui--annealing-progress (terminal-ui) list)
 (defun terminal-ui--annealing-progress (ui)
   "Return running progress shared by UI's workspace channels, or NIL."
@@ -1423,7 +1401,7 @@ its parenthesis open, and are dropped once the name closes it itself."
     (or (terminal-ui-status ui)
         (terminal-ui-judgments ui)
         (terminal-ui-compacting-p ui)
-        (terminal-ui--command-presentation-activities ui)
+        (terminal-ui-command-activities ui)
         (terminal-ui-agent-activities ui)
         (terminal-ui-preview-function ui)
         (terminal-ui-preview-rows ui)))))
@@ -1454,7 +1432,7 @@ its parenthesis open, and are dropped once the name closes it itself."
   (remove-if-not
    (lambda (activity)
      (eq inference-p (tool-recursive-inference-p (getf activity :tool))))
-   (terminal-ui--command-presentation-activities ui)))
+   (terminal-ui-command-activities ui)))
 
 (-> terminal-ui--command-row-demand (terminal-ui &optional boolean) (integer 0))
 (defun terminal-ui--command-row-demand (ui &optional inference-p)
@@ -1520,12 +1498,6 @@ its parenthesis open, and are dropped once the name closes it itself."
             header-row-count
             (not (null overflow-row-p))
             (- (length activities) visible-count))))
-
-(-> terminal-ui--command-visible-activities (terminal-ui) list)
-(defun terminal-ui--command-visible-activities (ui)
-  "Return the execution activities represented by rows in UI's next paint."
-  (append (nth-value 1 (terminal-ui--command-activity-selection ui))
-          (nth-value 1 (terminal-ui--command-activity-selection ui t))))
 
 (-> terminal-ui--command-activity-rows-at
     (terminal-ui real integer &key (:inference-p boolean))
@@ -1677,10 +1649,10 @@ its parenthesis open, and are dropped once the name closes it itself."
     ((terminal-ui-compacting-p ui)
      (let ((started-at (or (terminal-ui-compaction-started-at ui) now)))
        (values started-at started-at)))
-    ((or (terminal-ui--command-presentation-activities ui)
+    ((or (terminal-ui-command-activities ui)
          (terminal-ui-agent-activities ui))
      (let* ((activities
-              (append (terminal-ui--command-presentation-activities ui)
+              (append (terminal-ui-command-activities ui)
                       (terminal-ui-agent-activities ui)))
             (started-at
               (or (loop for activity in activities
@@ -1748,7 +1720,7 @@ selects the phase origin."
             (or (not (tool-recursive-inference-p (getf activity :tool "")))
                 (< (- now (getf activity :progress-at now))
                    *terminal-ui-stale-status-seconds*))))
-     (append (terminal-ui--command-presentation-activities ui)
+     (append (terminal-ui-command-activities ui)
              (terminal-ui-agent-activities ui))))))
 
 (-> terminal-ui--status-signature-at (terminal-ui real) list)
@@ -1767,7 +1739,7 @@ selects the phase origin."
     (option list))
 (defun terminal-ui--animation-signature-at (ui now)
   "Return visible status, flash, command, child, and context values."
-  (let ((commands     (terminal-ui--command-presentation-activities ui))
+  (let ((commands     (terminal-ui-command-activities ui))
         (agents       (terminal-ui-agent-activities ui))
         (compacting-p (terminal-ui-compacting-p ui))
         (annealing    (terminal-ui--annealing-progress ui))
@@ -2425,25 +2397,6 @@ Every row ends on a fresh line and regions index the plain output."
               (terminal-ui-notice-deadline ui) nil)
         t)
       nil))
-
-(-> terminal-ui--note-command-paint (terminal-ui list) null)
-(defun terminal-ui--note-command-paint (ui activities)
-  "Mark ACTIVITIES visible and release painted pending command completions."
-  (let ((identifiers
-          (mapcar (lambda (activity)
-                    (getf activity :id))
-                  activities)))
-    (setf (terminal-ui-command-unpainted-identifiers ui)
-          (remove-if
-           (lambda (identifier)
-             (member identifier identifiers :test #'string=))
-           (terminal-ui-command-unpainted-identifiers ui))
-          (terminal-ui-command-pending-completions ui)
-          (remove-if
-           (lambda (activity)
-             (member (getf activity :id) identifiers :test #'string=))
-           (terminal-ui-command-pending-completions ui))))
-  nil)
 
 (-> terminal-ui--paint-live
     (terminal-ui &optional (option real))
@@ -3109,35 +3062,6 @@ Reuse that clock until the ID disappears."
           (sanitize-text (getf activity :assignment) :single-line-p t)
           :detached      (not (null (getf activity :detached))))))
 
-(defgeneric terminal-ui-set-agent-activities (ui activities)
-  (:documentation
-   "Replace UI's queued and running child-agent presentation state."))
-
-(defmethod terminal-ui-set-agent-activities ((ui terminal-ui) activities)
-  "Replace UI's queued and running child-agent presentation state.
-
-The responsive input reader coalesces worker notifications with animation
-frames, so this function never paints directly from a child thread."
-  (unless (every #'terminal-agent-activity-p activities)
-    (error 'terminal-error
-           :message   "Every child-agent activity must be a valid live snapshot."
-           :operation ':set-agent-activities
-           :cause     nil))
-  (let* ((observed-at (funcall (terminal-ui-clock-function ui)))
-         (safe-activities
-           (sort
-            (mapcar (lambda (activity)
-                      (terminal-ui--sanitize-agent-activity
-                       activity observed-at))
-                    activities)
-            #'<
-            :key (lambda (activity)
-                   (getf activity :index)))))
-    (with-terminal-ui-locked (ui)
-      (unless (equal safe-activities (terminal-ui-agent-activities ui))
-        (setf (terminal-ui-agent-activities ui) safe-activities))))
-  ui)
-
 (-> terminal-ui--sanitize-command-activity (list real) list)
 (defun terminal-ui--sanitize-command-activity (activity observed-at)
   "Return a display-safe detached copy of one command ACTIVITY at OBSERVED-AT."
@@ -3156,93 +3080,6 @@ frames, so this function never paints directly from a child thread."
         :observed-at observed-at
         :detached    (not (null (getf activity :detached)))))
 
-(-> terminal-ui--bounded-command-completions (list) list)
-(defun terminal-ui--bounded-command-completions (activities)
-  "Return ACTIVITIES in job order within the pending completion bound."
-  (let ((ordered
-          (sort (copy-list activities)
-                #'<
-                :key (lambda (activity)
-                       (getf activity :index)))))
-    (subseq ordered
-            0
-            (min (length ordered)
-                 *terminal-ui-command-pending-completion-limit*))))
-
-(defgeneric terminal-ui-set-command-activities (ui activities)
-  (:documentation
-   "Replace UI's queued and running primary command presentation state."))
-
-(defmethod terminal-ui-set-command-activities ((ui terminal-ui) activities)
-  "Replace UI's queued and running primary command presentation state.
-
-Commands that finish before their first reader-owned paint are retained
-individually within a fixed bound. This function never paints from a worker
-thread."
-  (unless (every #'terminal-command-activity-p activities)
-    (error 'terminal-error
-           :message   "Every command activity must be a valid live snapshot."
-           :operation ':set-command-activities
-           :cause     nil))
-  (let* ((observed-at (funcall (terminal-ui-clock-function ui)))
-         (safe-activities
-           (sort
-            (mapcar (lambda (activity)
-                      (terminal-ui--sanitize-command-activity
-                       activity observed-at))
-                    activities)
-            #'<
-            :key (lambda (activity)
-                   (getf activity :index)))))
-    (with-terminal-ui-locked (ui)
-      (let ((current (terminal-ui-command-activities ui)))
-        (unless (equal safe-activities current)
-          (let* ((current-unpainted
-                   (terminal-ui-command-unpainted-identifiers ui))
-                 (new-identifiers
-                   (mapcar (lambda (activity)
-                             (getf activity :id))
-                           safe-activities))
-                 (removed-unpainted
-                   (loop for activity in current
-                         for identifier = (getf activity :id)
-                         when (and
-                               (member identifier current-unpainted
-                                       :test #'string=)
-                               (not (member identifier new-identifiers
-                                            :test #'string=)))
-                           collect activity))
-                 (removed-identifiers
-                   (mapcar (lambda (activity)
-                             (getf activity :id))
-                           removed-unpainted))
-                 (pending
-                   (remove-if
-                    (lambda (activity)
-                      (let ((identifier (getf activity :id)))
-                        (or (member identifier new-identifiers :test #'string=)
-                            (member identifier removed-identifiers
-                                    :test #'string=))))
-                    (terminal-ui-command-pending-completions ui)))
-                 (next-unpainted
-                   (loop for activity in safe-activities
-                         for identifier = (getf activity :id)
-                         when (or
-                               (member identifier current-unpainted
-                                       :test #'string=)
-                               (not (find identifier current
-                                          :key  (lambda (old-activity)
-                                                  (getf old-activity :id))
-                                          :test #'string=)))
-                           collect identifier)))
-            (setf (terminal-ui-command-activities ui) safe-activities
-                  (terminal-ui-command-unpainted-identifiers ui)
-                  next-unpainted
-                  (terminal-ui-command-pending-completions ui)
-                  (terminal-ui--bounded-command-completions
-                   (append pending removed-unpainted))))))))
-  ui)
-
 (-> terminal-ui--route-activity-rows (list list function &key (:now real)) list)
 (defun terminal-ui--route-activity-rows (rows current sanitize &key (now 0))
   "Sanitize ROWS in index order and keep the observation time of unchanged rows."
@@ -3257,7 +3094,7 @@ thread."
 (-> terminal-ui-set-route-activities (terminal-ui list list) null)
 (defun terminal-ui-set-route-activities (ui commands agents)
   "Replace the route activity in UI with valid rows from COMMANDS and AGENTS.
-Keep the observation time of unchanged rows. Do not queue completion rows."
+Keep the observation time of unchanged rows."
   (with-terminal-ui-locked (ui)
     (let ((now (funcall (terminal-ui-clock-function ui))))
       (setf (terminal-ui-command-activities ui)
@@ -3267,18 +3104,6 @@ Keep the observation time of unchanged rows. Do not queue completion rows."
             (terminal-ui--route-activity-rows agents (terminal-ui-agent-activities ui)
                                              #'terminal-ui--sanitize-agent-activity :now now))))
   nil)
-
-(defgeneric terminal-ui-clear-command-activities (ui)
-  (:documentation
-   "Unconditionally discard every current and pending primary command row of UI."))
-
-(defmethod terminal-ui-clear-command-activities ((ui terminal-ui))
-  "Unconditionally discard every current and pending primary command row."
-  (with-terminal-ui-locked (ui)
-    (setf (terminal-ui-command-activities ui) nil
-          (terminal-ui-command-unpainted-identifiers ui) nil
-          (terminal-ui-command-pending-completions ui) nil))
-  ui)
 
 (defgeneric terminal-ui--refresh-completions (ui)
   (:documentation "Refresh UI's published completion catalog under its presentation lock."))

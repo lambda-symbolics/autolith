@@ -19,11 +19,13 @@
                   (activities nil))
              (labels ((publish (activity)
                         (push activity activities)
-                        (terminal-ui-set-command-activities
-                         ui (list (list :id "exec:stream" :type ':tool :index 1
-                                        :tool "rlm.infer" :description activity
-                                        :state ':running :duration-ms 0
-                                        :activity-age-ms 0 :detached t))))
+                        (terminal-ui-set-route-activities
+                         ui
+                         (list (list :id "exec:stream" :type ':tool :index 1
+                                     :tool "rlm.infer" :description activity
+                                     :state ':running :duration-ms (round (* clock 1000))
+                                     :activity-age-ms 0 :detached t))
+                         nil))
 
                       (exercise (event-callback)
                         (funcall event-callback

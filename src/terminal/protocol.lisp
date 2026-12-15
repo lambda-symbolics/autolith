@@ -408,18 +408,6 @@ hide its side panel while such frames show, as during the boot screen."))
     :type     list
     :documentation
     "Sanitized queued and running primary command summaries in stable order.")
-   (command-unpainted-identifiers
-    :initform nil
-    :accessor terminal-ui-command-unpainted-identifiers
-    :type     list
-    :documentation
-    "Current command identifiers that have not reached a reader-owned paint.")
-   (command-pending-completions
-    :initform nil
-    :accessor terminal-ui-command-pending-completions
-    :type     list
-    :documentation
-    "Bounded completed command snapshots awaiting their first visible paint.")
    (status-rendered-signature
     :initform nil
     :accessor terminal-ui-status-rendered-signature

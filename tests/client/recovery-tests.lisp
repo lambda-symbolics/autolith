@@ -582,7 +582,6 @@
              (deliver ':activities '(:activities nil :live-job-count 0))
              (test-assert (and (null (terminal-ui-command-activities ui))
                                (null (terminal-ui-agent-activities ui))
-                               (null (terminal-ui-command-pending-completions ui))
                                (zerop (getf (channel-view-state view) :live-job-count))
                                (equal (getf (channel-view-state view) :title) "Channel")
                                (terminal-ui-compacting-p ui))
