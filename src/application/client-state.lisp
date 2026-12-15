@@ -360,6 +360,8 @@
                           :permission-modes   (application-client-permission-modes)
                           :turn-state         turn-state
                           :turn-token         turn-token
+                          :turn-exit-status   (when (and controller (eq turn-state ':idle))
+                                                (application-input-controller-turn-exit-status controller))
                           :usage              (application-client--usage application usage)
                           :live-job-count     (application-client-live-job-count application)
                           :goal               (application-client--goal application)

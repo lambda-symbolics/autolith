@@ -225,6 +225,8 @@ Request =:state= for a snapshot of the channel. The result includes:
 - =:session-id=, =:inbox-unread=, =:fast-mode-p= and =:git-branch= for the modeline.
 - =:provider=, =:model=, =:effort=, =:permission-mode= and =:permission-modes=
   for the current configuration.
+- =:turn-exit-status= gives the last turn result when idle. Zero means success,
+  130 means cancellation, and other nonzero values mean failure.
 - =:turn-state=, =:turn-token=, =:usage=, =:goal= and =:plan= for the current turn.
   In =:usage=, distinguish the request token count in =:input= from the
   current context size in =:context-used=. Check =:context-measured-p= to

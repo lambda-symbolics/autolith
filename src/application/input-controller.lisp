@@ -143,6 +143,11 @@
     :accessor      application-input-controller--turn-observation
     :type          (option cons)
     :documentation "The immutable pair of the active turn state and token, or NIL if idle.")
+   (turn-exit-status
+    :initform      0
+    :accessor      application-input-controller-turn-exit-status
+    :type          (integer 0)
+    :documentation "The exit status of the last observed turn for attached terminals.")
    (active-work-kind
     :initform nil
     :accessor application-input-controller-active-work-kind
@@ -2964,6 +2969,8 @@ External tools cannot receive a local command sandbox grant. ASK owns the UI."
                            (list ':project-adaptation-offer))
           (setf (application-input-controller-project-adaptation-offer-p controller) nil))
         (setf observed-p (not (null (application-input-controller--turn-observation controller))))
+        (when observed-p
+          (setf (application-input-controller-turn-exit-status controller) marker-status))
         (setf (application-input-controller-active-p controller) nil
               (application-input-controller-active-work-kind controller) nil
               (application-input-controller-running-message-work controller) nil

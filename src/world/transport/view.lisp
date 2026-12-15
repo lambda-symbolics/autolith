@@ -458,6 +458,29 @@ The caller must hold the presentation lock of UI."
         (terminal-ui-set-theme ui (terminal-theme-name theme)))))
   nil)
 
+(-> channel-view--report-turn (channel-view list) null)
+(defun channel-view--report-turn (view old)
+  "Report a turn transition to the terminal. Defer the report while a dialog owns the status."
+  (let* ((ui       (channel-view-ui view))
+         (dialogs  (channel-view-interactions view))
+         (state    (channel-view-state view))
+         (previous (getf old :turn-state))
+         (outcome  (getf state :turn-exit-status))
+         (status   (case (getf state :turn-state)
+                     ((:running :cancelling)
+                      ':working)
+                     (:idle
+                      (when (member previous '(:running :cancelling))
+                        (terminal--program-status-outcome
+                         (or outcome (if (eq previous ':cancelling) 130 0))))))))
+    (when status
+      (cond
+        ((channel-view-interactions-saved-program-status dialogs)
+         (setf (channel-view-interactions-saved-program-status dialogs) (list status nil)))
+        ((not (eq status (first (terminal-ui-program-status ui))))
+         (terminal-ui-report-program-status ui status)))))
+  nil)
+
 (-> channel-view--set-state (channel-view list) null)
 (defun channel-view--set-state (view state)
   "Install the semantic STATE and update the status and prompt hint for the pane. Hold the UI lock."
@@ -496,6 +519,9 @@ The caller must hold the presentation lock of UI."
                                             *terminal-placeholder*)))
     (when (and (stringp title) (not (equal title (getf old :title))))
       (terminal-ui-set-window-title ui title))
+    (when (stringp title)
+      (setf (terminal-ui-program-status-title-function ui) (lambda () title)))
+    (channel-view--report-turn view old)
     (setf (terminal-ui-status-position-suppressed-p ui) (not (non-empty-string-p (getf state :model))))
     (terminal-ui-set-idle-status-details ui details)
     (terminal-ui-set-status ui status :details        (and status (cons (terminal-span ':status-dim "  ") details))
@@ -1291,8 +1317,8 @@ The server can request an answer before it admits the submitted command."
   nil)
 
 (-> channel-view--release (channel-view t boolean) null)
-(defun channel-view--release (view resize-watch report-error-p)
-  "Release VIEW. If REPORT-ERROR-P is true, signal the first cleanup error."
+(defun channel-view--release (view resize-watch completed-p)
+  "Release VIEW. If COMPLETED-P is true, signal the first cleanup error."
   (let ((ui          (channel-view-ui view))
         (first-error nil))
     (flet ((release (function)
@@ -1303,6 +1329,11 @@ The server can request an answer before it admits the submitted command."
       (with-terminal-ui-locked (ui)
         (channel-view--finish view (list ':detached))
         (release (lambda () (channel-view-interactions-close (channel-view-interactions view))))
+        ;; Detaching leaves the turn running on the server.
+        (when (and completed-p (member (first (channel-view-exit view)) '(:detached :switch))
+                   (terminal-ui-started-p ui)
+                   (member (first (terminal-ui-program-status ui)) '(:working :blocked)))
+          (release (lambda () (terminal-ui-report-program-status ui ':idle))))
         (release (lambda () (channel-view--save-draft view))))
       (when resize-watch
         (setf *terminal-resize-pending-p* t)
@@ -1310,7 +1341,7 @@ The server can request an answer before it admits the submitted command."
         (ignore-errors (platform-unwatch-terminal-resize *platform* resize-watch)))
       (release (lambda () (channel-subscription-close view)))
       (release (lambda () (terminal-ui-stop ui))))
-    (when (and first-error report-error-p)
+    (when (and first-error completed-p)
       (error first-error)))
   nil)
 
