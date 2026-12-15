@@ -264,7 +264,7 @@
          (let ((terminal (make-instance 'recording-terminal :columns 100 :rows 12)))
            (with-terminal-ui (ui (terminal-ui-create :terminal terminal :prompt "> "))
              (setf (application-ui application) ui)
-             (application-connect-transcript-actions application)
+             (terminal-ui-connect-transcript-actions ui)
              (terminal-ui-append-finalized
               ui ':call
               (conversation-record-entry

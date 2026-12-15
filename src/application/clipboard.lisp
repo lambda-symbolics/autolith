@@ -72,12 +72,3 @@ user's own."
         (lambda (action)
           (terminal-ui-transcript-action ui action)))
   nil)
-
-(-> application-connect-transcript-actions (application) null)
-(defun application-connect-transcript-actions (application)
-  "Route clicks on the transcript of APPLICATION's own terminal UI to its actions."
-  (let ((ui (and (slot-boundp application 'ui)
-                 (application-ui application))))
-    (when (typep ui 'terminal-ui)
-      (terminal-ui-connect-transcript-actions ui)))
-  nil)

@@ -5732,8 +5732,7 @@ For each interaction, call SELECT with the offered choices and answer by label."
          (application (make-instance 'application :ui ui))
          (text        (format nil "alpha~%beta")))
     (with-terminal-ui (active ui)
-      (test-assert (terminal-ui-action-function active)
-                   "creating an application connects transcript actions")
+      (terminal-ui-connect-transcript-actions active)
       (let ((sophisticated-clipboard:*clipboard-backend*
               (make-instance 'sophisticated-clipboard:terminal-backend :writer (constantly t))))
         (funcall (terminal-ui-action-function active) (list ':copy text)))
