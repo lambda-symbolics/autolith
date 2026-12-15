@@ -327,16 +327,6 @@ The caller must hold the active controller's publication lock when one exists."
          remaining)))
   nil)
 
-(-> application-recovery-input-vault--replace-capture (application string list) null)
-(defun application-recovery-input-vault--replace-capture
-    (application identifier capture)
-  "Replace or remove APPLICATION's vault capture IDENTIFIER atomically."
-  (application-recovery-input-vault--call-with-publication-lock
-   application
-   (lambda ()
-     (application-recovery-input-vault--replace-capture-locked
-      application identifier capture))))
-
 (-> application-recovery-input-vault--sync-pending-locked
     (application list &key (:create-p boolean))
     null)
@@ -361,31 +351,6 @@ The caller must hold the active controller's publication lock when one exists."
               state
               (or (getf existing :captured-at) (get-universal-time)))))))))
   nil)
-
-(-> application-recovery-input-vault-capture-message
-    (application (or string user-message-input) &key (:identifier string))
-    string)
-(defun application-recovery-input-vault-capture-message
-    (application input &key identifier)
-  "Persist INPUT as one vault capture and return its identifier."
-  (let* ((capture-identifier
-           (or identifier (make-identifier)))
-         (state
-           (list :snapshot-identifier             capture-identifier
-                 :active-work                     nil
-                 :active-work-identifier          nil
-                 :steering-in-flight-items        nil
-                 :steering-items                  nil
-                 :work-items                      (list (list ':message (user-message-input-copy input)))
-                 :vault-capture-identifiers       nil
-                 :steering-promotion-prefix-count 0
-                 :legacy-p                        nil)))
-    (application-recovery-input-vault--replace-capture
-     application
-     capture-identifier
-     (application-recovery-input-vault--capture-state
-      state (get-universal-time)))
-    capture-identifier))
 
 
 ;;;; -- Capture and Deletion --

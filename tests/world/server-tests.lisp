@@ -2691,7 +2691,7 @@ the version the client says it is, when it says one."
                                      (lambda (event)
                                        (with-lock-held (event-lock)
                                          (push (rest event) events))))))
-              (application-input-controller-begin-external-work controller)
+              (test-input-controller-begin-external-work controller)
               (unwind-protect
                    (test-call-with-function-replacements
                     (list (list 'world-message-notify (constantly nil))
@@ -2766,7 +2766,7 @@ the version the client says it is, when it says one."
                                      "The picker sends navigation and prefills a tell draft during the turn.")
                         (test-assert (equal picks '(:channel :switch))
                                      "Both argument-free commands reach their pickers in order."))))
-               (application-input-controller-finish-external-work controller)))))))))
+               (test-input-controller-finish-external-work controller)))))))))
   nil)
 
 (-> test-world-channel-interrupt-turn () null)
@@ -2800,9 +2800,9 @@ the version the client says it is, when it says one."
 
                    (call-with-turn (function)
                      "Hold an unowned turn active until FUNCTION exits."
-                     (assert (application-input-controller-begin-external-work controller))
+                     (assert (test-input-controller-begin-external-work controller))
                      (unwind-protect (funcall function)
-                       (application-input-controller-finish-external-work controller))))
+                       (test-input-controller-finish-external-work controller))))
               (call-with-turn
                (lambda ()
                  (setf first-token (getf (state) :turn-token))

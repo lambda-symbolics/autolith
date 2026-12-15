@@ -3067,10 +3067,10 @@ For each interaction, call SELECT with the offered choices and answer by label."
                   "Tab input remains queued after promoted steering.")
                  (application-input-controller-submit-primary-prompt controller "promoted companion")
                  (application-input-controller--finish-work controller)
-                 (application-input-controller-begin-external-work controller)
+                 (test-input-controller-begin-external-work controller)
                  (application-input-controller--enqueue controller ':message "last follow-up")
                  (application-input-controller-submit-primary-prompt controller "new steer")
-                 (application-input-controller-finish-external-work controller)
+                 (test-input-controller-finish-external-work controller)
                  (let ((state (input-state-from-form
                                (snapshot-read (configuration-pending-inputs-path
                                                configuration (conversation-pathname (application-conversation application))))
@@ -4935,8 +4935,8 @@ For each interaction, call SELECT with the offered choices and answer by label."
             (equal (application-input-controller--state restored-after-append :work-items)
                    '((:message "edited follow later")))
             "Restart filters the appended active message without promoting the pending steering.")
-           (application-input-controller-begin-external-work restored-after-append :kind ':idle-compaction)
-           (application-input-controller-finish-external-work restored-after-append)
+           (test-input-controller-begin-external-work restored-after-append :kind ':idle-compaction)
+           (test-input-controller-finish-external-work restored-after-append)
            (application-input-controller--prepare-shutdown
             restored-after-append ':interrupt)
            (application-input-controller--publish-counts restored-after-append)

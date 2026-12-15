@@ -612,3 +612,83 @@ Returns the identity pathname of the deleted conversation."
    (lambda ()
      (application-input-controller--route-submission controller input :steer-p steer-p)))
   nil)
+
+(-> test-input-controller-take-queued-work (application-input-controller) (option list))
+(defun test-input-controller-take-queued-work (controller)
+  "Take the next queued work of CONTROLLER without waiting, or return NIL if none is queued."
+  (let ((work (with-lock-held ((application-input-controller-lock controller))
+                (when-let ((work (application-input-controller--take-queued-work-locked controller)))
+                  (setf (application-input-controller-active-work-kind controller) (first work))
+                  (application-input-controller--observe-activation-locked controller)
+                  work))))
+    (when work
+      (application-input-controller--persist-pending controller)
+      (application-input-controller--publish-turn-state controller)
+      (application-input-controller--publish-counts controller))
+    work))
+
+(-> test-input-controller-begin-external-work
+    (application-input-controller &key (:kind keyword))
+    boolean)
+(defun test-input-controller-begin-external-work
+    (controller &key (kind ':message))
+  "Mark one runner-free external turn active without consuming FIFO work."
+  (let ((started-p
+          (with-lock-held ((application-input-controller-lock controller))
+            (unless (or (application-input-controller-stopping-p controller)
+                        (application-input-controller-active-p controller))
+              (setf (slot-value controller 'main-thread) (current-thread)
+                    (application-input-controller-active-p controller) t
+                    (application-input-controller-active-work-kind controller) kind
+                    (application-input-controller-primary-steering-p controller) (eq kind ':message))
+              (application-input-controller--observe-activation-locked controller)
+              (sb-thread:condition-broadcast (application-input-controller-condition-variable controller))
+              t))))
+    (when started-p
+      (application-input-controller--publish-turn-state controller))
+    started-p))
+
+(-> test-input-controller-finish-external-work (application-input-controller) null)
+(defun test-input-controller-finish-external-work (controller)
+  "Finish a runner-free external turn using native promotion and cleanup."
+  (unwind-protect
+       (progn
+         (with-lock-held ((application-input-controller-lock controller))
+           (setf (application-input-controller-primary-steering-p controller) nil)
+           (when (application-input-controller-active-work controller)
+             (deque-push-front
+              (application-input-controller-work-items controller)
+              (application-input-controller-active-work controller))
+             (incf (application-input-controller-steering-promotion-prefix-count controller))))
+         (application-input-controller--finish-work controller)
+         (application-input-controller--persist-pending controller :error-p t))
+    (with-lock-held ((application-input-controller-lock controller))
+      (setf (slot-value controller 'main-thread) nil)))
+  nil)
+
+(-> test-recovery-input-vault-store-message
+    (application (or string user-message-input) &key (:identifier string))
+    string)
+(defun test-recovery-input-vault-store-message
+    (application input &key identifier)
+  "Persist INPUT as one vault capture and return its identifier."
+  (let* ((capture-identifier
+           (or identifier (make-identifier)))
+         (state
+           (list :snapshot-identifier             capture-identifier
+                 :active-work                     nil
+                 :active-work-identifier          nil
+                 :steering-in-flight-items        nil
+                 :steering-items                  nil
+                 :work-items                      (list (list ':message (user-message-input-copy input)))
+                 :vault-capture-identifiers       nil
+                 :steering-promotion-prefix-count 0
+                 :legacy-p                        nil)))
+    (application-recovery-input-vault--call-with-publication-lock
+     application
+     (lambda ()
+       (application-recovery-input-vault--replace-capture-locked
+        application
+        capture-identifier
+        (application-recovery-input-vault--capture-state state (get-universal-time)))))
+    capture-identifier))

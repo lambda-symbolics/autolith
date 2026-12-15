@@ -229,7 +229,7 @@
                      (test-assert (task-tests--wait-until
                                    (lambda () (not (application-input-controller-busy-p controller))) 5)
                                   "The deletion command finishes before unrelated work starts.")
-                     (application-input-controller-begin-external-work controller)
+                     (test-input-controller-begin-external-work controller)
                      (setf external-p t))
                    (when (eq mode ':execution)
                      (let ((orchestrator (application--task-orchestrator source)))
@@ -247,6 +247,6 @@
                (job-cancel queued-job)
                (job-await queued-job :timeout-seconds 5))
              (when external-p
-               (application-input-controller-finish-external-work controller))
+               (test-input-controller-finish-external-work controller))
              (channel-deletion-tests--set-routes source nil)))))))
   nil)

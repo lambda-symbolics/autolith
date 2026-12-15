@@ -254,7 +254,7 @@
                              "The restore terminates after publishing pending work and before deleting the capture."))))
            (application-input-controller-stop controller)
            (setf controller (application-input-controller-create application))
-           (let* ((active   (application-input-controller-take-queued-work controller))
+           (let* ((active   (test-input-controller-take-queued-work controller))
                   (promoted (application-input-controller--take-promoted-steering controller))
                   (steering (application-input-controller--take-steering controller)))
              (test-assert
@@ -272,7 +272,7 @@
                                                    :pending-input-identifier identifier)
                  (application-input-controller--acknowledge-steering controller identifier)))
              (application-input-controller--finish-work controller)
-             (let ((follow-up  (application-input-controller-take-queued-work controller))
+             (let ((follow-up  (test-input-controller-take-queued-work controller))
                    (identifier (application-input-controller-active-work-identifier controller)))
                (test-assert (equal follow-up '(:message "newer follow-up"))
                             "The ordinary follow-up dispatches as a separate turn.")
@@ -290,7 +290,7 @@
             (and (zerop (application-input-controller-vault-restore controller))
                  (null (application-recovery-input-vault-captures application))
                  (zerop (application-input-controller-vault-restore controller))
-                 (null (application-input-controller-take-queued-work controller))
+                 (null (test-input-controller-take-queued-work controller))
                  (null (application-input-controller--take-steering controller)))
             "Marker-only restart retires both the represented capture and the receipted steer without replays."))
       (when controller
@@ -925,7 +925,7 @@
          (progn
            (configuration-ensure-directories configuration)
            (setf identifier
-                 (application-recovery-input-vault-capture-message
+                 (test-recovery-input-vault-store-message
                   application "child steer"))
            (let* ((captures
                     (application-recovery-input-vault-captures application))
@@ -1041,7 +1041,7 @@
                       (setf capture-started-p t)
                      (condition-notify capture-gate-condition))
                     (handler-case
-                        (application-recovery-input-vault-capture-message
+                        (test-recovery-input-vault-store-message
                          application "concurrent child prompt"
                          :identifier "concurrent-child-capture")
                       (error (error)
