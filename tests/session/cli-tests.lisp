@@ -38,15 +38,9 @@
     (let ((directory  (world-workspace-name (config :working-directory configuration)))
           (connection (make-world-mux-connection :scope "test"))
           (catalogue  (world-catalogue-create configuration)))
-      (multiple-value-bind (human home)
-          (world-participant-create configuration :kind ':human :name "user"
-                                    :home (list :workspace directory))
-        (let ((remote (world-channel-create configuration :owner (participant-identifier human)
-                                            :workspace           (namestring (merge-pathnames "other/" root)))))
-          (dolist (residence (list (channel-identifier home) (channel-identifier home)
-                                  (channel-identifier remote)))
-            (world-participant-create configuration :kind ':agent :name (make-identifier)
-                                      :residence residence))))
+      (world-channel-register configuration "blocal1" :workspace directory)
+      (world-channel-register configuration "blocal2" :workspace directory)
+      (world-channel-register configuration "bremote" :workspace (namestring (merge-pathnames "other/" root)))
       (test-call-with-function-replacements
        (list (list 'world-mux-call
                    (lambda (caller method &key fields)
@@ -55,7 +49,7 @@
        (lambda ()
          (multiple-value-bind (total local) (main--welcome-agent-counts connection directory)
            (test-assert (and (= total 3) (= local 2))
-                        "The welcome counts agents by residence, including two in the same channel.")))))
+                        "Two local agents and one remote agent are counted by workspace.")))))
     (let* ((message (format nil "The channel is busy.~CWait for it.~C" #\Newline #\Escape))
            (refusal (make-condition 'world-mux-request-error :code ':conflict :message message
                                                             :details '("Private recovery data")))

@@ -69,17 +69,16 @@
   "Exercise durable personal ownership and shared authority through resource tools."
   (with-test-configuration (configuration root)
     (let* ((registry (make-default-tool-registry))
-           (human    (world-participant-create configuration :kind ':human :name "person"
-                                               :home (list :workspace (namestring root))))
-           (top      (world-participant-create configuration :kind ':agent :name "primary"
-                                             :home     (list :workspace (namestring root))
-                                               :parent (participant-identifier human)))
-           (child    (world-participant-create configuration :kind ':agent :name "helper"
-                                             :home     (list :workspace (namestring root))
-                                               :parent (participant-identifier top)))
-           (sibling  (world-participant-create configuration :kind ':agent :name "sibling"
-                                             :home     (list :workspace (namestring root))
-                                               :parent (participant-identifier top))))
+           (inbox    (world-ensure-inbox configuration))
+           (top      (nth-value 1 (world-channel-register configuration "bprimary" :name "primary"
+                                                                                   :workspace (namestring root)
+                                                                                   :parent (channel-identifier inbox))))
+           (child    (nth-value 1 (world-channel-register configuration "bhelper" :name "helper"
+                                                                                  :workspace (namestring root)
+                                                                                  :parent (participant-residence top))))
+           (sibling  (nth-value 1 (world-channel-register configuration "bsibling" :name "sibling"
+                                                                                   :workspace (namestring root)
+                                                                                   :parent (participant-residence top)))))
       (labels ((context (participant &key (configuration configuration))
                  "Reconstruct an ordinary runtime for a durable participant."
                  (make-instance 'tool-context :configuration configuration :worker nil

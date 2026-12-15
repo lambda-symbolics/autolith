@@ -1164,46 +1164,6 @@ no longer exists keeps its absolute name, so a channel outlives its workspace."
            :operation operation))
   value)
 
-(-> world--generate-identifier (world timestamp) string)
-(defun world--generate-identifier (world timestamp)
-  "Allocate a participant identifier unused in WORLD for TIMESTAMP."
-  (handler-case
-      (identifier-generate
-       :timestamp  timestamp
-       :namespace  "world-participant"
-       :occupied-p (lambda (candidate)
-                     (not (null (world-participant-find world candidate)))))
-    (identifier-error (condition)
-      (error 'world-error
-             :message   (identifier-error-message condition)
-             :pathname  nil
-             :operation ':create-participant))))
-
-(-> world-channel-create
-    (configuration &key (:id (option string)) (:owner string) (:workspace string)
-                        (:title (option string)) (:parent (option string))
-                        (:now timestamp))
-    channel)
-(defun world-channel-create
-    (configuration &key id owner workspace title parent (now (get-universal-time)))
-  "Create a channel owned by existing participant OWNER with canonical WORKSPACE.
-
-ID names the channel and its history conversation; when omitted, a conversation
-identifier is allocated for it."
-  (world--transact
-   configuration
-   (lambda (world)
-     (world--require-participant world owner ':create-channel)
-     (let ((channel (world--new-channel configuration world
-                                       :home      (list :id        id
-                                                        :workspace workspace
-                                                        :title     title
-                                                        :parent    parent)
-                                       :owner     owner
-                                       :now       now
-                                       :operation ':create-channel)))
-       (values (list (world--channel-record channel)) channel)))))
-
 (-> world--new-channel
     (configuration world &key (:home list) (:owner string) (:now timestamp)
                               (:operation keyword))
@@ -1402,73 +1362,6 @@ in the same transaction that registers a new agent."
         (when (and (world--name-p title) (not (equal title (channel-title channel))))
           (world-channel-update configuration identifier :title title))
         participant))))
-
-(-> world-participant-create
-    (configuration &key (:kind participant-kind) (:name string) (:residence (option string))
-                        (:name-source (member :initial :explicit))
-                        (:home list) (:parent (option string)) (:settings list)
-                        (:id (option string)) (:now timestamp))
-    (values participant channel))
-(defun world-participant-create
-    (configuration &key kind name residence home parent (settings nil settings-p)
-                        (name-source ':explicit) id (now (get-universal-time)))
-  "Create a participant of KIND named NAME and return it with its residence channel.
-
-RESIDENCE names an existing channel. HOME instead describes a new channel the
-participant owns and resides in, as a plist of :id, :workspace, :title and
-:parent, created in the same transaction. Exactly one of the two is given.
-A generated identifier is reserved only until the participant's record is
-written, so reservations never pile up in a long-running process."
-  (let ((generated nil))
-    (unwind-protect
-         (values-list
-          (world--transact
-           configuration
-           (lambda (world)
-            (let ((identifier (or id (setf generated (world--generate-identifier world now)))))
-             (check-type name-source (member :initial :explicit))
-             (when (world-participant-find world identifier)
-               (error 'world-error
-                      :message    (format nil "Participant ~A already exists." identifier)
-                      :pathname   nil
-                      :operation  ':create-participant
-                      :identifier identifier))
-             (unless (if residence (null home) home)
-               (error 'world-error
-                      :message    "A participant is created with either an existing residence or a new home channel."
-                      :pathname   nil
-                      :operation  ':create-participant
-                      :identifier identifier))
-             (when parent (world--require-participant world parent ':create-participant))
-             (unless (world-settings-p (and settings-p settings))
-               (error 'world-error
-                      :message    "Participant settings must be a bounded plist of portable values."
-                      :pathname   nil
-                      :operation  ':create-participant
-                      :identifier identifier))
-             (let* ((channel     (if home
-                                     (world--new-channel configuration world
-                                                         :home      home
-                                                         :owner     identifier
-                                                         :now       now
-                                                         :operation ':create-participant)
-                                     (world--require-channel world residence ':create-participant)))
-                    (participant (make-instance 'participant
-                                                :identifier  identifier
-                                                :kind        kind
-                                                :name        (world--validate-name
-                                                              name ':create-participant)
-                                                :name-source name-source
-                                                :parent      parent
-                                                :residence   (channel-identifier channel)
-                                                :settings    (copy-list settings)
-                                                :created-at  now
-                                                :updated-at  now)))
-               (values (append (when home (list (world--channel-record channel)))
-                               (list (world--participant-record participant)))
-                       (list participant channel)))))))
-      (when generated
-        (identifier-release generated :namespace "world-participant")))))
 
 (-> world--update-participant
     (configuration string &key (:operation keyword) (:now timestamp) (:change function))
@@ -1679,39 +1572,6 @@ none of them is reassigned or chosen as the heir."
                             :id   (participant-identifier participant)
                             :time now))
                     doomed))))
-
-(-> world-participant-delete
-    (configuration string &key (:recursive-p boolean) (:now timestamp))
-    list)
-(defun world-participant-delete (configuration identifier &key recursive-p (now (get-universal-time)))
-  "Delete participant IDENTIFIER and return the deleted identifiers.
-
-A participant with children is deleted only with RECURSIVE-P, together with
-every descendant. Private state the participant owns is the caller's to
-remove; this store holds only identities and relationships."
-  (world--transact
-   configuration
-   (lambda (world)
-     (let ((participant (world--require-active-participant world identifier ':delete-participant)))
-       (when (and (not recursive-p) (world-participant-children world identifier))
-         (error 'world-error
-                :message    (format nil "Participant ~A has children; delete them first or recursively."
-                                    identifier)
-                :pathname   nil
-                :operation  ':delete-participant
-                :identifier identifier))
-       (let ((records (world--participant-deletion-records world participant now)))
-         (values records
-                 (loop for record in records
-                       when (eq (first record) ':participant-deleted)
-                         collect (getf (rest record) :id))))))))
-
-(-> world-channel-delete
-    (configuration string &key (:participants list) (:now timestamp))
-    list)
-(defun world-channel-delete (configuration identifier &key participants (now (get-universal-time)))
-  "Delete IDENTIFIER and its listed resident PARTICIPANTS, after deleting nested channels."
-  (world-channels-delete configuration (list identifier) :participants participants :now now))
 
 (-> world-channels-delete
     (configuration list &key (:participants list) (:now timestamp)

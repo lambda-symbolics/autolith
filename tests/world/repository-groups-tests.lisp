@@ -170,13 +170,10 @@
            (linked (merge-pathnames "durable-worktree/workspace/" root))
            (other  (world-repository-tests--initialize (merge-pathnames "other-repository/" root))))
       (world-repository-tests--git main (list "worktree" "add" "-qb" "durable" (namestring linked)))
-      (multiple-value-bind (human home)
-          (world-participant-create configuration :kind ':human :name "repository-owner"
-                                    :home (list :workspace (namestring main)))
-        (let* ((child  (world-channel-create configuration :id "durable-child"
-                                              :owner           (participant-identifier human)
-                                              :parent          (channel-identifier home)
-                                              :workspace       (namestring linked)))
+      (let ((home (world-channel-register configuration "durable-root" :workspace (namestring main))))
+        (let* ((child  (world-channel-register configuration "durable-child"
+                                                           :parent    (channel-identifier home)
+                                                           :workspace (namestring linked)))
                (key    (channel-repository-key child))
                (origin (channel-repository-directory child)))
           (test-assert (and key (equal origin (world-workspace-name main)))
@@ -200,17 +197,14 @@
   (with-test-configuration (configuration root)
     (let* ((main    (world-repository-tests--initialize (merge-pathnames "observed-main/" root)))
            (missing (merge-pathnames "removed/workspace/" root)))
-      (multiple-value-bind (human home)
-          (world-participant-create configuration :kind ':human :name "repository-owner"
-                                    :home (list :workspace (namestring main)))
-        (declare (ignore home))
+      (let ((inbox (world-ensure-inbox configuration)))
         (let ((legacy
                 (test-call-with-function-replacements
                  (list (list 'world-repository-resolve-directory
                              (lambda (directory) (declare (ignore directory)) nil)))
                  (lambda ()
-                   (world-channel-create configuration :id "first-observed"
-                                         :owner (participant-identifier human) :workspace (namestring main))))))
+                   (world-channel-register configuration "first-observed"
+                                                           :parent (channel-identifier inbox) :workspace (namestring main))))))
           (let* ((channels   (list legacy))
                  (remembered (world-repository-remember configuration channels
                                                        (world-repository-groups channels nil)))
@@ -221,9 +215,9 @@
             (world-repository-remember configuration remembered (world-repository-groups remembered nil))
             (test-assert (equal bytes (uiop:read-file-string (configuration-world-path configuration)))
                          "Repeated positive resolution does not append duplicate facts.")))
-        (let* ((legacy   (world-channel-create configuration :id "removed-legacy"
-                                               :owner            (participant-identifier human)
-                                               :workspace        (namestring missing)))
+        (let* ((legacy   (world-channel-register configuration "removed-legacy"
+                                                              :parent    (channel-identifier inbox)
+                                                              :workspace (namestring missing)))
                (metadata (world-repository-tests--metadata configuration "removed" :path missing :source main))
                (channels (list legacy))
                (groups   (world-repository-groups channels nil))
@@ -251,16 +245,16 @@
                    (test-call-with-function-replacements
                     (list (list 'world-repository-resolve-directory
                                 (lambda (directory) (declare (ignore directory)) nil)))
-                    (lambda () (world-channel-create configuration :id identifier
-                                                     :owner            (participant-identifier human)
-                                                     :workspace        (namestring main)))))
+                    (lambda () (world-channel-register configuration identifier
+                                                                        :parent    (channel-identifier inbox)
+                                                                        :workspace (namestring main)))))
                  (channels   (list legacy))
                  (groups     (world-repository-groups channels nil)))
             (ecase action
               (:relocate
                (world-channel-update configuration identifier :workspace (namestring missing)))
               (:delete
-               (world-channel-delete configuration identifier)))
+               (world-channels-delete configuration (list identifier) :participants (list identifier))))
             (world-repository-remember configuration channels groups)
             (let ((current (world-channel-find (world-load configuration) identifier)))
               (test-assert (ecase action
@@ -293,10 +287,7 @@
                                                (namestring main)))
         (world-repository-tests--git main '("commit" "--allow-empty" "-qm" "fixture"))
         (let ((key (concatenate 'string "git:" (world-workspace-name admin))))
-          (multiple-value-bind (human home)
-              (world-participant-create configuration :kind ':human :name "origin-owner"
-                                        :home (list :workspace (namestring main)))
-            (declare (ignore home))
+          (let ((inbox (world-ensure-inbox configuration)))
             (let* ((channels
                      (test-call-with-function-replacements
                       (list (list 'world-repository-resolve-directory
@@ -304,12 +295,12 @@
                                     (declare (ignore directory))
                                     (list :key key :directory old-main))))
                       (lambda ()
-                        (list (world-channel-create configuration :id "removed-origin"
-                                                    :owner            (participant-identifier human)
-                                                    :workspace        (namestring removed))
-                              (world-channel-create configuration :id "live-origin"
-                                                    :owner            (participant-identifier human)
-                                                    :workspace        (namestring main))))))
+                        (list (world-channel-register configuration "removed-origin"
+                                                                  :parent    (channel-identifier inbox)
+                                                                  :workspace (namestring removed))
+                              (world-channel-register configuration "live-origin"
+                                                                  :parent    (channel-identifier inbox)
+                                                                  :workspace (namestring main))))))
                    (channels (if reverse-p (reverse channels) channels))
                    (groups   (world-repository-groups channels nil)))
               (test-assert (and (= 1 (length groups))
@@ -333,9 +324,9 @@
                         (lambda ()
                           (loop for identifier in '("fallback-one" "fallback-two")
                                 for name in '("missing-one/" "missing-two/")
-                                collect (world-channel-create configuration :id identifier
-                                                              :owner            (participant-identifier human)
-                                                              :workspace        (namestring (merge-pathnames name root)))))))
+                                collect (world-channel-register configuration identifier
+                                                                             :parent    (channel-identifier inbox)
+                                                                             :workspace (namestring (merge-pathnames name root)))))))
                      (fallbacks (if reverse-p (reverse fallbacks) fallbacks))
                      (groups    (world-repository-groups fallbacks nil))
                      (bytes     (uiop:read-file-string (configuration-world-path configuration))))

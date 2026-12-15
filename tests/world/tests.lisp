@@ -50,95 +50,65 @@
 
 (-> test-world-persistence () null)
 (defun test-world-persistence ()
-  "Test participants and channels persist with derived residents and subscribers."
+  "Test that participants and channels persist with derived residents and subscribers."
   (with-test-configuration (configuration root)
-    (let ((workspace (world-tests--workspace root "project")))
-      (multiple-value-bind (human home)
-          (world-participant-create configuration
-                                    :kind ':human
-                                    :name "user"
-                                    :home (list :workspace workspace :title "Lobby")
-                                    :now  1000)
-        (test-assert (and (eq (participant-kind human) ':human)
-                          (string= (participant-residence human) (channel-identifier home))
-                          (string= (channel-owner home) (participant-identifier human))
-                          (string= (channel-workspace home) workspace)
-                          (string= (channel-title home) "Lobby"))
-                     "a participant created with a home owns and resides in that channel")
-        (let* ((side  (world-channel-create configuration
-                                            :id        "b-side"
-                                            :owner     (participant-identifier human)
-                                            :workspace workspace
-                                            :parent    (channel-identifier home)
-                                            :now       1001))
-               (agent (world-participant-create configuration
-                                                :kind      ':agent
-                                                :name      "autolith"
-                                                :residence (channel-identifier side)
-                                                :parent    (participant-identifier human)
-                                                :settings  '(:model "gpt-5" :reasoning-effort "medium")
-                                                :now       1002)))
-          (test-assert (and (string= (channel-identifier side) "b-side")
-                            (equal (channel-parent side) (channel-identifier home)))
-                       "an explicit channel identifier and parent are kept")
-          (world-participant-subscribe configuration (participant-identifier human) "b-side"
-                                       :now 1003)
-          (world-participant-update configuration (participant-identifier agent)
-                                    :settings '(:model "gpt-5" :reasoning-effort "medium")
-                                    :now      1005)
-          (world-channel-update configuration "b-side" :title "Side work" :now 1006)
-          (let* ((world (world-load configuration))
-                 (agent (world-participant-find world (participant-identifier agent)))
-                 (human (world-participant-find world (participant-identifier human)))
-                 (side  (world-channel-find world "b-side")))
-            (test-assert (and (string= (participant-residence agent) "b-side")
-                              (= (participant-updated-at agent) 1005)
-                              (equal (participant-settings agent)
-                                     '(:model "gpt-5" :reasoning-effort "medium")))
-                         "participant updates reload from the log")
-            (test-assert (and (string= (channel-title side) "Side work")
-                              (= (channel-updated-at side) 1006))
-                         "channel updates reload from the log")
-            (test-assert (equal (mapcar #'participant-identifier (world-channel-residents world "b-side"))
-                                (list (participant-identifier agent)))
-                         "channel residents are derived from participant residence")
-            (test-assert (equal (mapcar #'participant-identifier
-                                        (world-channel-subscribers world "b-side"))
-                                (list (participant-identifier human)))
-                         "subscribers are derived from subscriptions")
-            (test-assert (equal (mapcar #'channel-identifier (world-channels world))
-                                (list "b-side" (channel-identifier home)))
-                         "channels list most recently changed first")
-            (test-assert (equal (mapcar #'channel-identifier
-                                        (world-channel-children world (channel-identifier home)))
-                                (list "b-side"))
-                         "nested channels are found by parent")
-            (test-assert (eq (world-human-participant world) human)
-                         "the human participant is found by kind")
-            (test-assert (equal (participant-subscriptions human) '("b-side"))
-                         "subscriptions are stored on the participant")
-            (world-participant-unsubscribe configuration (participant-identifier human) "b-side"
-                                           :now 1007)
-            (test-assert (null (participant-subscriptions
-                                (world-participant-find (world-load configuration)
-                                                        (participant-identifier human))))
-                         "unsubscribing removes the channel")
-            (test-assert (handler-case
-                             (progn (world-participant-create configuration
-                                                              :kind      ':agent
-                                                              :name      "two homes"
-                                                              :residence "b-side"
-                                                              :home      (list :workspace workspace))
-                                    nil)
-                           (world-error () t))
-                         "a participant takes either a residence or a home, not both"))))))
+    (let* ((workspace (world-tests--workspace root "project"))
+           (inbox     (world-ensure-inbox configuration :now 1000))
+           (human     (world-human-participant (world-load configuration))))
+      (multiple-value-bind (side agent)
+          (world-channel-register configuration "b-side" :workspace workspace
+                                                         :parent    (channel-identifier inbox)
+                                                         :name      "autolith"
+                                                         :title     "Side task"
+                                                         :now       1002)
+        (test-assert (and (string= (channel-identifier side) "b-side")
+                          (equal (channel-parent side) (channel-identifier inbox))
+                          (string= (channel-title side) "Side task"))
+                     "The supplied identifier, parent and title are persisted.")
+        (world-participant-subscribe configuration (participant-identifier human) "b-side" :now 1003)
+        (world-participant-update configuration (participant-identifier agent)
+                                  :settings '(:model "gpt-5" :reasoning-effort "medium")
+                                  :now      1005)
+        (world-channel-update configuration "b-side" :title "Side work" :now 1006)
+        (let* ((world (world-load configuration))
+               (agent (world-participant-find world (participant-identifier agent)))
+               (human (world-participant-find world (participant-identifier human)))
+               (side  (world-channel-find world "b-side")))
+          (test-assert (and (string= (participant-residence agent) "b-side")
+                            (= (participant-updated-at agent) 1005)
+                            (equal (participant-settings agent)
+                                   '(:model "gpt-5" :reasoning-effort "medium")))
+                       "Participant updates reload from the log.")
+          (test-assert (and (string= (channel-title side) "Side work")
+                            (= (channel-updated-at side) 1006)
+                            (string= (channel-workspace side) workspace))
+                       "Channel metadata reloads from the log.")
+          (test-assert (equal (mapcar #'participant-identifier (world-channel-residents world "b-side"))
+                              (list (participant-identifier agent)))
+                       "Channel residents are derived from participant residence.")
+          (test-assert (equal (mapcar #'participant-identifier (world-channel-subscribers world "b-side"))
+                              (list (participant-identifier human)))
+                       "Subscribers are derived from subscriptions.")
+          (test-assert (equal (mapcar #'channel-identifier (world-channels world))
+                              (list "b-side" (channel-identifier inbox)))
+                       "Channels are listed in order of most recent change.")
+          (test-assert (equal (mapcar #'channel-identifier
+                                     (world-channel-children world (channel-identifier inbox)))
+                              (list "b-side"))
+                       "Nested channels are found by parent.")
+          (test-assert (and (eq (participant-kind human) ':human)
+                            (eq (world-human-participant world) human))
+                       "The human participant is found by kind.")
+          (test-assert (equal (participant-subscriptions human) '("b-side"))
+                       "Subscriptions are stored on the participant.")
+          (world-participant-unsubscribe configuration (participant-identifier human) "b-side" :now 1007)
+          (test-assert (null (participant-subscriptions
+                              (world-participant-find (world-load configuration) (participant-identifier human))))
+                       "The channel is removed from subscriptions after unsubscription.")))))
   (with-test-configuration (configuration root)
     (let* ((directory (world-tests--workspace root "remembered"))
            (key       (concatenate 'string "git:" directory ".git/")))
-      (multiple-value-bind (human home)
-          (world-participant-create configuration :kind ':human :name "repository-owner"
-                                    :home (list :workspace directory))
-        (declare (ignore human))
+      (let ((home (world-channel-register configuration "brepository" :workspace directory)))
         (let* ((attributed (world--copy-channel home :repository-key key :repository-directory directory))
                (record     (world--channel-record attributed))
                (legacy     (copy-list record)))
@@ -169,113 +139,41 @@
 
 (-> test-world-deletion-rules () null)
 (defun test-world-deletion-rules ()
-  "Test deletion keeps residents explicit and channels under human control."
+  "Test that channel deletion requires explicit residents and removes their subscriptions."
   (with-test-configuration (configuration root)
-    (let ((workspace (world-tests--workspace root "project")))
-      (multiple-value-bind (human lobby)
-          (world-participant-create configuration
-                                    :kind ':human
-                                    :name "user"
-                                    :home (list :workspace workspace :id "b-lobby")
-                                    :now  2000)
-        (multiple-value-bind (lead task)
-            (world-participant-create configuration
-                                      :kind   ':agent
-                                      :name   "lead"
-                                      :parent (participant-identifier human)
-                                      :home   (list :workspace workspace :id "b-task"
-                                                    :parent (channel-identifier lobby))
-                                      :now    2001)
-          (let ((helper (world-participant-create configuration
-                                                  :kind      ':agent
-                                                  :name      "helper"
-                                                  :parent    (participant-identifier lead)
-                                                  :residence (channel-identifier task)
-                                                  :now       2002)))
-            (world-participant-subscribe configuration (participant-identifier human)
-                                         (channel-identifier task))
-            (test-assert (handler-case
-                             (progn (world-channel-delete configuration "b-task") nil)
-                           (world-error (condition)
-                             (eq (world-error-operation condition) ':delete-channel)))
-                         "a channel with residents is not deleted implicitly")
-            (test-assert (handler-case
-                             (progn (world-channel-delete configuration "b-lobby") nil)
-                           (world-error () t))
-                         "a channel with nested channels is refused")
-            (test-assert (handler-case
-                             (progn (world-participant-delete configuration
-                                                              (participant-identifier lead))
-                                    nil)
-                           (world-error () t))
-                         "a participant with children needs a recursive deletion")
-            (test-assert (handler-case
-                             (progn (world-participant-delete configuration
-                                                              (participant-identifier human)
-                                                              :recursive-p t)
-                                    nil)
-                           (world-error () t))
-                         "deleting the only human would leave channels without a human owner")
-            (world-channel-create configuration
-                                  :id        "b-other"
-                                  :owner     (participant-identifier human)
-                                  :workspace workspace
-                                  :now       2002)
-            (let ((remote (world-participant-create configuration
-                                                    :kind      ':agent
-                                                    :name      "remote"
-                                                    :parent    (participant-identifier lead)
-                                                    :residence "b-other"
-                                                    :now       2002)))
-              (test-assert (handler-case
-                               (progn (world-channel-delete configuration "b-task"
-                                                            :participants (list (participant-identifier lead)
-                                                                                (participant-identifier helper)))
-                                      nil)
-                             (world-error (condition)
-                               (and (eq (world-error-operation condition) ':delete-channel)
-                                    (world-channel-find (world-load configuration) "b-task")
-                                    (world-participant-find (world-load configuration)
-                                                            (participant-identifier remote)))))
-                           "a descendant living elsewhere is never deleted implicitly, and nothing is written")
-              (let ((deleted (world-channel-delete configuration "b-task"
-                                                   :participants (list (participant-identifier lead)
-                                                                       (participant-identifier helper)
-                                                                       (participant-identifier remote))
-                                                   :now          2003)))
-                (test-assert (null (set-exclusive-or deleted
-                                                     (list (participant-identifier lead)
-                                                           (participant-identifier helper)
-                                                           (participant-identifier remote))
-                                                     :test #'string=))
-                             "deleting a channel with its listed residents reports every deleted participant"))
-              (let* ((world (world-load configuration))
-                     (human (world-participant-find world (participant-identifier human))))
-                (test-assert (and (null (world-channel-find world "b-task"))
-                                  (null (world-participant-find world (participant-identifier lead)))
-                                  (null (world-participant-find world (participant-identifier helper)))
-                                  (null (world-participant-find world (participant-identifier remote)))
-                                  (world-channel-find world "b-other")
-                                  (world-channel-find world "b-lobby"))
-                             "the channel and its residents are gone, the parent and the other channel stay")
-                (test-assert (null (participant-subscriptions human))
-                             "subscriptions to a deleted channel are dropped")))
-            (let ((agent (world-participant-create configuration
-                                                  :kind      ':agent
-                                                  :name      "owner"
-                                                  :parent    (participant-identifier human)
-                                                  :residence "b-lobby"
-                                                  :now       2004)))
-              (world-channel-create configuration
-                                    :id        "b-owned"
-                                    :owner     (participant-identifier agent)
-                                    :workspace workspace
-                                    :now       2005)
-              (world-participant-delete configuration (participant-identifier agent) :now 2006)
-              (test-assert (string= (channel-owner (world-channel-find (world-load configuration)
-                                                                       "b-owned"))
-                                    (participant-identifier human))
-                           "channels of a deleted participant pass to its parent")))))))
+    (let* ((workspace (world-tests--workspace root "project"))
+           (inbox     (world-ensure-inbox configuration :now 2000))
+           (human     (world-human-participant (world-load configuration))))
+      (world-channel-register configuration "b-task" :workspace workspace :name "lead" :now 2001)
+      (world-participant-subscribe configuration (participant-identifier human) "b-task")
+      (test-assert (handler-case
+                       (progn (world-channels-delete configuration '("b-task")) nil)
+                     (world-error (condition)
+                       (eq (world-error-operation condition) ':delete-channel)))
+                   "Residents must be listed explicitly for channel deletion.")
+      (world-channel-register configuration "b-nested" :workspace workspace :parent "b-task"
+                                                       :name "helper" :now 2002)
+      (world-channel-register configuration "b-other" :workspace workspace :now 2002)
+      (test-assert (handler-case
+                       (progn (world-channels-delete configuration '("b-task") :participants '("b-task")) nil)
+                     (world-error () t))
+                   "Nested channels must be deleted before their parent.")
+      (let ((deleted (world-channels-delete configuration '("b-nested" "b-task")
+                                                         :participants '("b-task" "b-nested")
+                                                         :now          2003)))
+        (test-assert (null (set-exclusive-or deleted '("b-task" "b-nested") :test #'string=))
+                     "The deleted resident identifiers are returned for the complete batch."))
+      (let* ((world (world-load configuration))
+             (human (world-participant-find world (participant-identifier human))))
+        (test-assert (and (null (world-channel-find world "b-task"))
+                          (null (world-channel-find world "b-nested"))
+                          (null (world-participant-find world "b-task"))
+                          (null (world-participant-find world "b-nested"))
+                          (world-channel-find world "b-other")
+                          (world-channel-find world (channel-identifier inbox)))
+                     "The selected channels and residents are deleted together. Other channels are preserved.")
+        (test-assert (null (participant-subscriptions human))
+                     "Subscriptions to deleted channels are removed."))))
   nil)
 
 (-> test-world-malformed-state () null)
@@ -1176,27 +1074,6 @@
                              (file-namestring pathname))))))
   nil)
 
-(-> test-world-generated-identifier-released () null)
-(defun test-world-generated-identifier-released ()
-  "Test a participant created without an identifier keeps no reservation once written."
-  (with-test-configuration (configuration)
-    (world-tests--persisted-conversation configuration "bfirst1" 1000)
-    (world-tests--persisted-conversation configuration "bsecnd2" 2000)
-    (multiple-value-bind (human) (world-tests--agents configuration)
-      (let ((participant (world-participant-create
-                          configuration
-                          :kind   ':agent
-                          :name   "extra"
-                          :parent (participant-identifier human)
-                          :home   (list :id        "bextra1"
-                                        :workspace (namestring (config :working-directory configuration))))))
-        (test-assert (and (world-participant-find (world-load configuration)
-                                                  (participant-identifier participant))
-                          (not (identifier-reserved-p (participant-identifier participant)
-                                                      :namespace "world-participant")))
-                     "the written participant's identifier is no longer reserved"))))
-  nil)
-
 (-> test-world-compaction () null)
 (defun test-world-compaction ()
   "Test a grown world log is compacted to the records it needs, and a lean one is left alone."
@@ -1501,16 +1378,15 @@
     (world-tests--persisted-conversation configuration "bfirst1" 1000)
     (world-tests--persisted-conversation configuration "bsecnd2" 2000)
     (multiple-value-bind (human agent) (world-tests--agents configuration)
+      (declare (ignore human))
       (let* ((world        (world-load configuration))
              (inbox        (channel-identifier (world-inbox-channel world)))
-             (owner        (participant-identifier human))
              (workspace    (channel-workspace (world-channel-find world "bfirst1")))
              (agent-parent (participant-parent agent)))
-        (world-channel-create configuration :id "bsecond" :owner owner :workspace workspace)
-        (world-channel-create configuration :id "bnested" :owner owner :workspace workspace
-                                            :parent "bfirst1")
+        (world-channel-register configuration "bsecond" :workspace workspace)
+        (world-channel-register configuration "bnested" :workspace workspace :parent "bfirst1")
         (test-assert (equal (channel-parent (world-channel-find (world-load configuration) "bsecond")) inbox)
-                     "standalone channel creation defaults to home")
+                     "Top-level channel registration defaults to the inbox.")
         (test-assert (equal (participant-parent (world-participant-find (world-load configuration)
                                                                         (participant-identifier agent)))
                             agent-parent)
@@ -1831,18 +1707,15 @@
   (with-test-configuration (configuration)
     (world-tests--persisted-conversation configuration "broot11" 1000)
     (let* ((world (world-load configuration))
-           (human (world-human-participant world))
            (inbox (world-inbox-channel world))
            (root  (world-channel-find world "broot11")))
-      (world-channel-create configuration :id "bstand1"
-                            :owner            (participant-identifier human)
-                            :workspace (channel-workspace root) :now 2001)
-      (let ((standalone (world-participant-create configuration :kind ':agent :name "standalone"
-                                                 :residence "bstand1" :now 2002)))
+      (let ((standalone (nth-value 1 (world-channel-register configuration "bstand1" :name "standalone"
+                                                                                     :workspace (channel-workspace root)
+                                                                                     :now 2001))))
         (test-assert (string= ":/standalone"
                               (world-channel-path (world-load configuration)
                                                   (world-channel-find (world-load configuration) "bstand1")))
-                     "an independent root channel shares the address root with inbox children")
+                     "Top-level channels have addresses directly below the inbox.")
         (world--transact
          configuration
          (lambda (world)
@@ -1858,27 +1731,10 @@
                                      (gethash "broot11" paths))
                             (string= (format nil ":/~A" (conversation-identifier-display "bstand1"))
                                      (gethash "bstand1" paths)))
-                       "legacy inbox handles cannot shadow the inbox across structural and independent roots")
+                       "Legacy inbox handles cannot shadow the inbox or other top-level channels.")
           (dolist (channel (world-channels world))
             (test-assert (eq channel (world-channel-at-path world (gethash (channel-identifier channel) paths)))
-                         "every root address resolves exactly after fallback collisions")))
-        (world--transact
-         configuration
-         (lambda (world)
-           (values (list (world--participant-record
-                          (world--copy-participant
-                           (world-participant-find world (participant-identifier standalone))
-                           :residence "broot11")))
-                   nil)))
-        (let ((world (world-load configuration)))
-          (dolist (identifier '("broot11" "bstand1"))
-            (test-assert
-             (handler-case
-                 (progn (world-participant-designated world
-                                                      (world-channel-path world (world-channel-find world identifier)))
-                        nil)
-               (world-error () t))
-             "agent operations refuse shared and agentless channel paths"))))))
+                         "Every root address resolves exactly after fallback collisions."))))))
   nil)
 
 (-> test-world-agent-children () null)
@@ -2066,9 +1922,8 @@
        (list (list 'channel--quiesce
                    (lambda (&rest arguments)
                      (apply quiesce arguments)
-                     (world-channel-create configuration :id "bracenew" :parent "braceaa"
-                                           :owner     (channel-owner channel)
-                                           :workspace (channel-workspace channel))))
+                     (world-channel-register configuration "bracenew" :parent "braceaa"
+                                                                      :workspace (channel-workspace channel))))
              (list 'task-worktree-discard
                    (lambda (&rest arguments)
                      (incf destructive-calls)
@@ -2432,13 +2287,13 @@ A parent that writes @parent to its own child reaches nobody but the child."
            (conversation (world-tests--persisted-conversation configuration "bpkrepo1" 1000 :register-p nil))
            (application  (make-instance 'application :configuration configuration :conversation conversation)))
       (world-repository-tests--git main (list "worktree" "add" "-qb" "picker" (namestring linked)))
-      (let ((person (channel-owner (world-ensure-inbox configuration))))
+      (let ((inbox (world-ensure-inbox configuration)))
         (test-call-with-function-replacements
          (list (list 'world-repository-resolve-directory
                      (lambda (directory) (declare (ignore directory)) nil)))
          (lambda ()
-            (world-channel-create configuration :id "bpkrepo1" :owner person
-                                 :workspace (namestring linked))))
+            (world-channel-register configuration "bpkrepo1" :parent (channel-identifier inbox)
+                                                             :workspace (namestring linked))))
         (let* ((catalogue (world-channel-catalogue configuration))
                (observed  (world-channel-find catalogue "bpkrepo1")))
           (test-call-with-function-replacements

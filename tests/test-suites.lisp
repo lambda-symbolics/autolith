@@ -688,8 +688,7 @@
   test-world-mention-boundaries
   test-world-presentation-cache
   test-world-compaction
-  test-world-portable-files
-  test-world-generated-identifier-released)
+  test-world-portable-files)
 
 (define-test-suite world-server test-world-server-endpoint-recovery
  test-world-server-cold-channels test-world-server-child-maintenance
