@@ -343,8 +343,6 @@ Document Autolith commands in canonical Common Lisp form, such as `(status)` or
   sequence of independently reviewable changes.
 - Keep unrelated cleanup, refactoring, and formatting out of behavior changes.
 - Rebase instead of merging.
-- Commit each completed change and push it immediately to the configured
-  upstream. Verify the remote ref.
 
 ## Prose
 
