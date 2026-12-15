@@ -14,7 +14,7 @@
     '(:context-gray :context-1 :context-2 :context-3 :context-4 :context-5
       :context-6 :context-7 :context-8 :context-9 :context-10 :context-11
       :context-12 :context-13 :context-14 :context-red)
-    "The context count styles run from gray to red.")
+    "The context count styles run from gray through yellow and orange to red.")
 
   (defparameter *terminal-style-names*
     `(:plain :brand :brand-gradient-1 :brand-gradient-2 :brand-gradient-3
@@ -117,8 +117,10 @@ Each specification is (NAME MAKE-STYLE-ARGUMENTS)."
 (-> terminal--status-gradients (color string) list)
 (defun terminal--status-gradients (background background-hex)
   "Return the context and annealing styles for the status BACKGROUND and its sRGB value BACKGROUND-HEX."
-  (append (terminal--status-gradient *terminal-context-gradient-names* background
-                                     :from "#bcbcbc" :to "#ff5050")
+  (append (terminal--status-gradient (subseq *terminal-context-gradient-names* 0 6) background
+                                     :from "#bcbcbc" :to "#ffdf40")
+          (rest (terminal--status-gradient (nthcdr 5 *terminal-context-gradient-names*) background
+                                           :from "#ffdf40" :to "#ff5050"))
           (terminal--status-gradient *terminal-annealing-fade-names* background
                                      :from background-hex :to *terminal-annealing-color* :bold t)))
 

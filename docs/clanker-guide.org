@@ -1504,10 +1504,9 @@ policy. Inspect delivery with =context-status=; remove a registered rule with
 =unregister-context-rule= and its original ID.
 
 The status bar shows the used token count and the full context window, even
-when idle. The used count is gray up to 75% of the automatic compaction
-threshold. It then changes gradually to red at the threshold. For example,
-with a 272K window and the default 80% threshold, the color starts to change
-at about 163K tokens and reaches red at about 218K:
+when idle. The used count first changes from gray at 25% of the automatic
+compaction threshold. With a 272K window and the default 80% threshold,
+the count turns yellow at about 98K tokens, orange at 152K and red at 207K:
 
 #+BEGIN_EXAMPLE
 218K / 272K used

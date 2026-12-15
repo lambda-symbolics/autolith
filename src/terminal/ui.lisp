@@ -1877,12 +1877,10 @@ selects the phase origin."
 
 (-> terminal-ui--context-used-style ((integer 0) (integer 1)) terminal-style)
 (defun terminal-ui--context-used-style (used limit)
-  "Return gray through 75% of LIMIT, then blend toward red as USED approaches LIMIT."
-  (let* ((start    3/4)
-         (position (max 0 (min 1 (/ (- (/ used limit) start) (- 1 start)))))
-         (blend    (* position position (- 3 (* 2 position))))
-         (steps    (1- (length *terminal-context-gradient-names*))))
-    (nth (round (* blend steps)) *terminal-context-gradient-names*)))
+  "Return the color of USED in five percentage point steps from 20% to 95% of LIMIT."
+  (let* ((step (floor (- (* 20 used) (* 4 limit)) limit))
+         (last-step (1- (length *terminal-context-gradient-names*))))
+    (nth (max 0 (min step last-step)) *terminal-context-gradient-names*)))
 
 (-> terminal-ui--context-meter-spans (terminal-ui integer) list)
 (defun terminal-ui--context-meter-spans (ui maximum-width)
