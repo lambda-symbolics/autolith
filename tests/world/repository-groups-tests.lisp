@@ -60,17 +60,14 @@
              (outside-next  (world-repository-tests--channel "outside-next" other))
              (channels      (list child outside primary third outside-next))
              (outside-group (list outside outside-next)))
-        (loop for (grouping expected) in
-              (list (list #'world-repository-groups
-                          (list (list child primary) outside-group (list third)))
-                    (list #'world-repository-workspace-groups
-                          (list (list child) outside-group (list primary) (list third))))
-              do (test-assert (equal expected
-                                     (mapcar #'world-repository-group-channels (funcall grouping channels "absent")))
-                              "Without a current channel, groups and members follow their first appearance.")
-                 (test-assert (equal (cons outside-group (remove outside-group expected))
-                                     (mapcar #'world-repository-group-channels (funcall grouping channels "outside-next")))
-                              "A later member promotes its group without reordering other groups or members.")))
+        (let ((expected (list (list child primary) outside-group (list third))))
+          (test-assert (equal expected
+                              (mapcar #'world-repository-group-channels (world-repository-groups channels "absent")))
+                       "Without a current channel, groups and members follow their first appearance.")
+          (test-assert (equal (cons outside-group (remove outside-group expected))
+                              (mapcar #'world-repository-group-channels
+                                      (world-repository-groups channels "outside-next")))
+                       "A later member promotes its group without reordering other groups or members.")))
       (let ((describe-function (symbol-function 'world-repository--describe))
             (git-output        (symbol-function 'world-repository--git-output))
             (descriptions      (make-hash-table :test #'equal))

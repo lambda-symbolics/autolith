@@ -941,30 +941,6 @@ unknown @names still signal an error."
               (world-channel-at-path world designator :error-p error-p)
               (world-channel-resolve world designator :error-p error-p)))))
 
-(-> world-channel-groups (list (option string)) list)
-(defun world-channel-groups (channels current)
-  "Return (WORKSPACE . CHANNELS) groups of CHANNELS, the group of CURRENT first.
-
-CHANNELS arrive newest first, which orders the groups and their members."
-  (let ((by-workspace (make-hash-table :test #'equal))
-        (groups       nil))
-    (dolist (channel channels)
-      (let* ((workspace (channel-workspace channel))
-             (group     (gethash workspace by-workspace)))
-        (unless group
-          (setf group (list workspace)
-                (gethash workspace by-workspace) group)
-          (push group groups))
-        (push channel (rest group))))
-    (setf groups (nreverse groups))
-    (dolist (group groups)
-      (setf (rest group) (nreverse (rest group))))
-    (if-let ((home (find-if (lambda (group)
-                              (find current (rest group) :key #'channel-identifier :test #'equal))
-                            groups)))
-        (cons home (remove home groups))
-        groups)))
-
 (-> world-channel-forest (list) list)
 (defun world-channel-forest (members)
   "Return MEMBERS as (CHANNEL . CHILDREN) trees, each channel under its parent.

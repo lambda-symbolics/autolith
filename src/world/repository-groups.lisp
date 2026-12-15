@@ -73,14 +73,6 @@ process-global environment change participates in presentation discovery."
       (cons home (remove home groups))
       groups))
 
-(-> world-repository-workspace-groups (list (option string)) list)
-(defun world-repository-workspace-groups (channels current)
-  "Build exact-workspace presentation groups without filesystem discovery."
-  (loop for (directory . members) in (world-channel-groups channels current)
-        collect (make-instance 'world-repository-group :key       directory
-                                                       :directory directory
-                                                       :channels  members)))
-
 (-> world-repository-make-memo () list)
 (defun world-repository-make-memo ()
   "Return an empty memo of Git metadata by workspace and of origins by repository."

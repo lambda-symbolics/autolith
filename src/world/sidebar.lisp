@@ -708,19 +708,6 @@
     (setf (world-sidebar-selected sidebar) 0))
   nil)
 
-(-> world-sidebar-tree (world-sidebar) list)
-(defun world-sidebar-tree (sidebar)
-  "Materialize SIDEBAR's complete gathered tree, including descendants of closed nodes."
-  (with-lock-held ((world-sidebar-lock sidebar))
-    (when-let ((index (world-sidebar-index sidebar)))
-      (let ((result (world-sidebar--result (world-sidebar--view sidebar) index :include-closed-p t)))
-        (map 'list #'sidebar-item-entry result)))))
-
-(-> world-sidebar-entries (world-sidebar) list)
-(defun world-sidebar-entries (sidebar)
-  "Materialize all entries in the current filter or fold result for inspection."
-  (map 'list #'sidebar-item-entry (world-sidebar-result sidebar)))
-
 (-> world-sidebar-agent-name (world-sidebar string) (option string))
 (defun world-sidebar-agent-name (sidebar identifier)
   "Look up the display name for the resident agent of IDENTIFIER in the catalogue."
@@ -850,12 +837,11 @@
                   roots (list (nest node roots)))))
         (make-sidebar-index :topology topology :current current :channels ranked :roots roots)))))
 
-(-> world-sidebar--result (sidebar-projection sidebar-index &key (:include-closed-p boolean))
-    (values vector (integer 0)))
-(defun world-sidebar--result (view index &key include-closed-p)
+(-> world-sidebar--result (sidebar-projection sidebar-index) (values vector (integer 0)))
+(defun world-sidebar--result (view index)
   "Project INDEX into lightweight entries for navigation; return them and their total line count."
   (let* ((filter     (sidebar-projection-filter view))
-         (filtered-p (and (not include-closed-p) (plusp (length filter))))
+         (filtered-p (plusp (length filter)))
          (line       0)
          (items      (make-array 0 :adjustable t :fill-pointer 0)))
     (labels ((emit (node open-p)
@@ -889,7 +875,7 @@
                                           (sidebar-channel
                                            (sidebar-node-contains-current-p node))))))))
                  (emit node open-p)
-                 (when (or open-p include-closed-p)
+                 (when open-p
                    (loop for child in children
                          for first-p = t then nil
                          do (visit child first-p))))))

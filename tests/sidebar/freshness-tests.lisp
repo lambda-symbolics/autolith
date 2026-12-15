@@ -92,7 +92,7 @@ Test that the sidebar recovers when shown again."
          (progn
            (world-sidebar-invalidate sidebar nil)
            (test-assert (and (world-sidebar-tests--await sidebar (lambda () (world-sidebar-failure sidebar)))
-                             (null (world-sidebar-entries sidebar))
+                             (zerop (length (world-sidebar-result sidebar)))
                              (null (world-sidebar-last-success-at sidebar)))
                         "The first failure appears without successful rows or timestamp."))
       (world-sidebar-stop sidebar)))
@@ -126,7 +126,8 @@ Test that the sidebar recovers when shown again."
            (test-assert (sb-thread:wait-on-semaphore arrived :timeout 5)
                         "The worker starts a continuation before publishing any rows.")
            (screen-panel-refresh sidebar)
-           (test-assert (null (world-sidebar-entries sidebar)) "A pending RPC does not block or expose an incomplete snapshot.")
+           (test-assert (zerop (length (world-sidebar-result sidebar)))
+                        "A pending RPC does not block or expose an incomplete snapshot.")
            (sb-thread:signal-semaphore resume)
            (test-assert (world-sidebar-tests--await sidebar (lambda () (world-sidebar-tests--entry sidebar "current")))
                         "The fresh complete catalogue replaces the expired partial pages.")
