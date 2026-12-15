@@ -5611,7 +5611,7 @@ For each interaction, call SELECT with the offered choices and answer by label."
          (entered-p       nil)
          (released-p      nil)
          (publisher       nil)
-         (original-setter (symbol-function 'terminal-ui-set-pending-inputs))
+         (original-note   (symbol-function 'application-client-note-pending-input))
          (original-publisher
            (symbol-function 'application-input-controller--publish-pending-publication)))
     (unwind-protect
@@ -5627,15 +5627,15 @@ For each interaction, call SELECT with the offered choices and answer by label."
              (deque-append
               (application-input-controller-work-items controller)
               '((:message "blocked publication"))))
-           (setf (symbol-function 'terminal-ui-set-pending-inputs)
-                 (lambda (target-ui steering queued)
-                   (when (eq target-ui ui)
+           (setf (symbol-function 'application-client-note-pending-input)
+                 (lambda (target-controller generation pending)
+                   (when (eq target-controller controller)
                      (with-lock-held (gate)
                        (setf entered-p t)
                        (condition-notify condition)
                        (loop until released-p
                              do (condition-wait condition gate))))
-                   (funcall original-setter target-ui steering queued))
+                   (funcall original-note target-controller generation pending))
                  publisher
                  (make-thread
                   (lambda ()
@@ -5659,7 +5659,7 @@ For each interaction, call SELECT with the offered choices and answer by label."
              (condition-notify condition))
            (join-thread publisher)
            (setf publisher nil
-                 (symbol-function 'terminal-ui-set-pending-inputs) original-setter)
+                 (symbol-function 'application-client-note-pending-input) original-note)
            (let ((old-publication
                    (with-lock-held ((application-input-controller-lock controller))
                      (application-input-controller--capture-pending-publication-locked
@@ -5710,7 +5710,7 @@ For each interaction, call SELECT with the offered choices and answer by label."
                      (equal (getf (rest form) :work)
                             '((:message "final shutdown"))))
                 "an older delayed publication cannot replace the shutdown snapshot"))))
-      (setf (symbol-function 'terminal-ui-set-pending-inputs) original-setter
+      (setf (symbol-function 'application-client-note-pending-input) original-note
             (symbol-function 'application-input-controller--publish-pending-publication)
             original-publisher)
       (when publisher
