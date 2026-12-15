@@ -565,8 +565,10 @@ Use / to search, Tab to change scope, or n to create a fact."))) width))
                                                                   (uiop:split-string tags :separator '(#\,))) :test #'equal))))
                 (saved (apply request ':fact-save arguments)))
            (with-terminal-ui-locked (ui)
-             (setf (fact-manager-mode manager) ':browse (fact-manager-focus manager) ':list)
-             (fact-manager--notice manager ':success (format nil "✓ saved  ~A" (getf saved :title))))
+             (setf (fact-manager-mode manager)  ':browse
+                   (fact-manager-focus manager) ':list
+                   (fact-manager-scope manager) (getf saved :scope))
+             (fact-manager--notice manager ':success "Fact saved."))
            (fact-manager--reload manager (getf saved :uri)))))
       (:confirm
        (let* ((item (fact-manager-edit-item manager))
