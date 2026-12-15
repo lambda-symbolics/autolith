@@ -168,9 +168,7 @@ again."
 
 (-> application-world-show-person-unread (application) null)
 (defun application-world-show-person-unread (application)
-  "Show the current unread count on the modeline and publish it to attached clients."
-  (when-let ((ui (and (slot-boundp application 'ui) (application-ui application))))
-    (terminal-ui-set-idle-status-details ui (application--status-details application)))
+  "Publish the current unread count to the attached clients of APPLICATION."
   (when (application-clients-attached-p application)
     (application-clients-publish-state application))
   nil)

@@ -2887,23 +2887,6 @@ Return true when the entry was appended and NIL when IDENTIFIER was already show
     (prog1 (call-next-method rows ui)
       (setf (terminal-ui-preview-function ui) nil))))
 
-(defgeneric terminal-ui-set-preview-rows (ui rows)
-  (:documentation
-   "Replace UI's transient styled ROWS shown above the composer."))
-
-(defmethod terminal-ui-set-preview-rows ((ui terminal-ui) rows)
-  "Replace UI's transient styled ROWS and repaint only the live region."
-  (unless (every #'terminal-styled-text-p rows)
-    (error 'terminal-error
-           :message   "Every terminal preview row must contain styled spans."
-           :operation ':set-preview
-           :cause     nil))
-  (with-terminal-ui-locked (ui)
-    (when (or (terminal-ui-preview-function ui) (not (equal rows (terminal-ui-preview-rows ui))))
-      (setf (terminal-ui-preview-rows ui) rows)
-      (terminal-ui--paint-live ui)))
-  ui)
-
 (defgeneric terminal-ui-set-notice (ui notice &key duration-seconds)
   (:documentation
    "Show NOTICE transiently on UI for DURATION-SECONDS, or clear it with NIL."))

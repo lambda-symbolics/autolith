@@ -2827,12 +2827,6 @@ A channel message shows its sender and channel instead of an operation."
   "Return the model, effort, Fast mode and repository spans for CONFIGURATION."
   (terminal-status-details (configuration-status-state configuration inbox-p)))
 
-(-> application--status-details (application) terminal-styled-text)
-(defun application--status-details (application)
-  "Return the idle modeline spans of APPLICATION."
-  (when (slot-boundp application 'configuration)
-    (terminal-status-details (application-status-state application))))
-
 (-> application--worked-seconds (application) (option (integer 0)))
 (defun application--worked-seconds (application)
   "Return the active conversation's accumulated working seconds, when bound."

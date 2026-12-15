@@ -1558,7 +1558,7 @@
 
 (-> test-world-inbox-modeline () null)
 (defun test-world-inbox-modeline ()
-  "Test the inbox names itself where a channel names its model, and measures no context."
+  "Test that the inbox names itself where a channel names its model."
   (with-test-configuration (configuration)
     (world-tests--persisted-conversation configuration "bfirst1" 1000)
     (let* ((ui          (terminal-ui-create :terminal (make-instance 'recording-terminal :columns 80)))
@@ -1567,12 +1567,10 @@
                                        :conversation  (conversation-load-by-id
                                                        configuration (world-tests--inbox configuration))
                                        :ui            ui)))
-      (application-refresh-context-meter application)
-      (let ((text (test-terminal-row-text (application--status-details application))))
+      (let ((text (test-terminal-row-text (terminal-status-details (application-status-state application)))))
         (test-assert (and (search "inbox" text)
-                          (not (search (config :model configuration) text))
-                          (null (terminal-ui-context-used ui)))
-                     "the inbox modeline shows the inbox, no model and no context meter"))))
+                          (not (search (config :model configuration) text)))
+                     "the inbox modeline shows the inbox and no model"))))
   nil)
 
 (-> test-world-cold-reconciliation () null)

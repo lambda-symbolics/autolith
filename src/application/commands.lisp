@@ -637,8 +637,6 @@ combination."
   (setf (application-reasoning-traces-p application) enabled-p)
   (when-let ((provider (application-provider application)))
     (provider-set-reasoning-summaries provider enabled-p))
-  (unless enabled-p
-    (terminal-ui-set-preview-rows (application-ui application) nil))
   nil)
 
 (-> application-set-turn-timestamps (application boolean) null)

@@ -306,7 +306,7 @@
                       :current-tool "resource.read" :current-tool-duration-ms 1000
                       :recent-tools nil :request-count 1 :duration-ms 1000
                       :assignment "Review the patch." :detached t)))
-      (terminal-ui-set-preview-rows ui (list (list (terminal-span ':plain "preview-live"))))
+      (setf (terminal-ui-preview-rows ui) (list (list (terminal-span ':plain "preview-live"))))
       (terminal-ui-set-notice ui "notice-live" :duration-seconds 100)
       (terminal-ui-set-pending-inputs ui '("steer-live") '("queued-live"))
       (labels ((frame ()
