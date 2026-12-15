@@ -970,88 +970,81 @@
   (test-application-typed-settings)
   (let* ((configuration (test-configuration))
          (root          (test-configuration-root configuration))
-         (terminal      (make-instance 'recording-terminal :columns 200
-                                                          :interactive-p nil :styled-p nil))
-         (ui            (terminal-ui-create :terminal terminal))
-         (finalize      (symbol-function 'terminal-ui-append-finalized))
          (conversation  (conversation-create configuration))
          (application   (make-instance 'application
                                        :configuration configuration
                                        :conversation  conversation
-                                       :ui            ui))
-         (presented     nil))
+                                       :ui            nil)))
     (unwind-protect
-         (test-call-with-function-replacements
-          (list
-           (list 'terminal-ui-append-finalized
-                 (lambda (candidate identifier entry &key group)
-                   (push entry presented)
-                   (funcall finalize candidate identifier entry :group group))))
-          (lambda ()
-            (test-assert
-             (eq (application--builtin-settings-command application) ':continue)
-             "(settings) completes through the canonical command")
-            (test-assert
-             (let ((listing (test-entry-text (first presented))))
-               (and (search "cache-miss-notices-p = off (default)" listing)
-                    (search "transcript" listing)
-                    (not (search "provider-endpoint" listing))))
-             "the listing shows visible settings with values and sources")
-            (setf (conversation-title conversation) "Status test")
-            (let ((id (conversation-identifier-display (conversation-identifier conversation))))
-              (flet ((label ()
-                       "Return the channel label of the modeline state that clients receive."
-                       (terminal-span-text
-                        (first (last (terminal-status-details (application-status-state application)))))))
-                (test-assert (equal (label) id) "A channel without a resident shows its ID.")
-                (conversation-append-user-message conversation "Start a channel.")
-                (application--builtin-rename-command application "feature-devel")
-                (test-assert (equal (label) "@feature-devel") "The agent name appears after a rename.")
-                (application--builtin-settings-command application "modeline-title-p" t)
-                (test-assert (equal (label) "Status test") "The title appears after the setting changes.")
-                (setf (conversation-title conversation) nil)
-                (test-assert (equal (label) "@feature-devel") "An untitled channel shows the agent name.")
-                (setf (conversation-title conversation) "Updated title")
-                (application--builtin-settings-command application "modeline-title-p" nil)
-                (test-assert (equal (label) "@feature-devel") "The agent name appears when title display is off.")))
-            (application--builtin-settings-command application "cache-miss-notices-p" t)
-            (test-assert
-             (application-cache-miss-notices-p application)
-             "a named setting changes through the command")
-            (test-application--setting-value-entry
-             configuration (first presented) ':cache-miss-notices-p)
-            (dolist (name '(:model :channel-idle-minutes :terminal-theme))
-              (test-application--setting-value-entry
-               configuration (application--setting-value-entry application name) name))
-            (test-assert
-             (eq (configuration-setting-source configuration :cache-miss-notices-p) ':session)
-             "an interactive change records the session source")
-            (application--builtin-settings-command application "cache-miss-notices-p")
-            (test-assert
-             (search "cache miss notices is on (this session)" (test-entry-text (first presented)))
-             "a named setting without a value is described")
-            (test-assert
-             (handler-case
-                 (progn
-                   (application--builtin-settings-command application "immutable-p" t)
-                   nil)
-               (configuration-error (condition)
-                 (not (null (search "cannot change" (format nil "~A" condition))))))
-             "process settings are refused in a running session")
-            (test-assert
-             (handler-case
-                 (progn
-                   (application--builtin-settings-command application "no-such-setting" t)
-                   nil)
-               (setting-unknown () t))
-             "unknown settings are refused")
-            (test-assert
-             (handler-case
-                 (progn
-                   (application--builtin-settings-command application "compaction-threshold-percent" "abc")
-                   nil)
-               (setting-invalid () t))
-             "values are validated by the setting")))
+         (flet ((presented ()
+                  "Return the last entry in the client transcript."
+                  (let* ((history (getf (application-client-history-snapshot application) :history))
+                         (record  (first (last (getf history :records)))))
+                    (application-spans-decode (getf (getf record :data) :spans)))))
+           (test-assert
+            (eq (application--builtin-settings-command application) ':continue)
+            "(settings) completes through the canonical command")
+           (test-assert
+            (let ((listing (test-entry-text (presented))))
+              (and (search "cache-miss-notices-p = off (default)" listing)
+                   (search "transcript" listing)
+                   (not (search "provider-endpoint" listing))))
+            "the listing shows visible settings with values and sources")
+           (setf (conversation-title conversation) "Status test")
+           (let ((id (conversation-identifier-display (conversation-identifier conversation))))
+             (flet ((label ()
+                      "Return the channel label of the modeline state that clients receive."
+                      (terminal-span-text
+                       (first (last (terminal-status-details (application-status-state application)))))))
+               (test-assert (equal (label) id) "A channel without a resident shows its ID.")
+               (conversation-append-user-message conversation "Start a channel.")
+               (application--builtin-rename-command application "feature-devel")
+               (test-assert (equal (label) "@feature-devel") "The agent name appears after a rename.")
+               (application--builtin-settings-command application "modeline-title-p" t)
+               (test-assert (equal (label) "Status test") "The title appears after the setting changes.")
+               (setf (conversation-title conversation) nil)
+               (test-assert (equal (label) "@feature-devel") "An untitled channel shows the agent name.")
+               (setf (conversation-title conversation) "Updated title")
+               (application--builtin-settings-command application "modeline-title-p" nil)
+               (test-assert (equal (label) "@feature-devel") "The agent name appears when title display is off.")))
+           (application--builtin-settings-command application "cache-miss-notices-p" t)
+           (test-assert
+            (application-cache-miss-notices-p application)
+            "a named setting changes through the command")
+           (test-application--setting-value-entry
+             configuration (presented) ':cache-miss-notices-p)
+           (dolist (name '(:model :channel-idle-minutes :terminal-theme))
+             (test-application--setting-value-entry
+              configuration (application--setting-value-entry application name) name))
+           (test-assert
+            (eq (configuration-setting-source configuration :cache-miss-notices-p) ':session)
+            "an interactive change records the session source")
+           (application--builtin-settings-command application "cache-miss-notices-p")
+           (test-assert
+            (search "cache miss notices is on (this session)" (test-entry-text (presented)))
+            "a named setting without a value is described")
+           (test-assert
+            (handler-case
+                (progn
+                  (application--builtin-settings-command application "immutable-p" t)
+                  nil)
+              (configuration-error (condition)
+                (not (null (search "cannot change" (format nil "~A" condition))))))
+            "process settings are refused in a running session")
+           (test-assert
+            (handler-case
+                (progn
+                  (application--builtin-settings-command application "no-such-setting" t)
+                  nil)
+              (setting-unknown () t))
+            "unknown settings are refused")
+           (test-assert
+            (handler-case
+                (progn
+                  (application--builtin-settings-command application "compaction-threshold-percent" "abc")
+                  nil)
+              (setting-invalid () t))
+            "values are validated by the setting"))
       (platform-delete-directory-tree *platform* root :validate t :if-does-not-exist ':ignore)))
   nil)
 

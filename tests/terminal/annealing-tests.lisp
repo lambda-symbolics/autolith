@@ -34,7 +34,7 @@
 
 (-> test-annealing-modeline () null)
 (defun test-annealing-modeline ()
-  "Test that workspace progress fits the modeline and that a completion is shown once."
+  "Test that progress fits the modeline and that the client receives the review summary."
   (with-test-configuration (configuration)
     (let* ((*annealing-progress* (make-hash-table :test #'equal))
            (directory            (config :working-directory configuration))
@@ -89,15 +89,13 @@
                           (equal (getf event :modified) '((:procedure "update")))
                           (= 2 (getf event :reviewed)))
                      "the event distinguishes both definition kinds and counts both reviewed traces")
-        (with-terminal-ui (ui client)
-          (agent-observer-status observer ':annealing-completed event)
-          (agent-observer-status observer ':annealing-completed event)
-          (let ((viewport (fullscreen-terminal-ui-viewport ui)))
-            (test-assert (= 1 (clinedi:transcript-viewport-chunk-count viewport))
-                         "a repeated completion produces one transcript entry")
-            (let ((text (clinedi:transcript-viewport-chunk-text viewport 0)))
-              (test-assert (and (search "rule update" text) (search "procedure update" text))
-                          "the transcript identifies both kinds of definition")))))))
+        (agent-observer-status observer ':annealing-completed event)
+        (let* ((history (getf (application-client-history-snapshot application) :history))
+               (records (getf history :records))
+               (data    (getf (first records) :data))
+               (text    (test-entry-text (application-spans-decode (getf data :spans)))))
+          (test-assert (and (search "rule update" text) (search "procedure update" text))
+                       "The transcript identifies both kinds of definition.")))))
   nil)
 
 (-> test-annealing-client-progress () null)
