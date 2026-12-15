@@ -7,44 +7,26 @@
 
 (-> application-retention (application) list)
 (defun application-retention (application)
-  "Return the resident counts and character weights of the bounded working sets of APPLICATION.
+  "Return the knowledge counts and the heap use of APPLICATION.
 
 The plist contains these entries:
-- :TRANSCRIPT-CHUNKS
-- :TRANSCRIPT-CHARACTERS
-- :TRANSCRIPT-EVICTED
-- :FINALIZED-IDENTIFIERS
-- :INPUT-RECALL-ENTRIES
-- :INPUT-RECALL-CHARACTERS
 - :KNOWLEDGE-CLAIMS
 - :KNOWLEDGE-SUPPORTS
 - :KNOWLEDGE-EVIDENCE
 - :KNOWLEDGE-ARCHIVED
 - :HEAP-BYTES
 
-The transcript entries are NIL without a fullscreen transcript.
 The knowledge entries are NIL if the knowledge log cannot be read.
 :KNOWLEDGE-ARCHIVED is the count of retracted supports only kept in the log.
 :HEAP-BYTES is the dynamic space in use."
-  (let* ((ui       (application-ui application))
-         (viewport (and (typep ui 'fullscreen-terminal-ui)
-                        (fullscreen-terminal-ui-viewport ui)))
-         (history  (and ui (line-editor-history (terminal-ui-editor ui))))
-         (base     (handler-case (knowledge-base-read (application-configuration application))
-                     (knowledge-error ()
-                       nil))))
-    (list :transcript-chunks       (and viewport (clinedi:transcript-viewport-chunk-count viewport))
-          :transcript-characters   (and viewport
-                                        (clinedi:transcript-viewport-resident-characters viewport))
-          :transcript-evicted      (and viewport (clinedi:transcript-viewport-evicted-count viewport))
-          :finalized-identifiers   (if ui (hash-table-count (terminal-ui-finalized-identifiers ui)) 0)
-          :input-recall-entries    (length history)
-          :input-recall-characters (reduce #'+ history :key #'length)
-          :knowledge-claims        (and base (hash-table-count (knowledge-base-claims base)))
-          :knowledge-supports      (and base (hash-table-count (knowledge-base-supports base)))
-          :knowledge-evidence      (and base (hash-table-count (knowledge-base-evidence base)))
-          :knowledge-archived      (and base (knowledge-base-archived-supports base))
-          :heap-bytes              (sb-kernel:dynamic-usage))))
+  (let ((base (handler-case (knowledge-base-read (application-configuration application))
+                (knowledge-error ()
+                  nil))))
+    (list :knowledge-claims   (and base (hash-table-count (knowledge-base-claims base)))
+          :knowledge-supports (and base (hash-table-count (knowledge-base-supports base)))
+          :knowledge-evidence (and base (hash-table-count (knowledge-base-evidence base)))
+          :knowledge-archived (and base (knowledge-base-archived-supports base))
+          :heap-bytes         (sb-kernel:dynamic-usage))))
 
 (-> application--retention-description (application) string)
 (defun application--retention-description (application)
@@ -53,16 +35,10 @@ The knowledge entries are NIL if the knowledge log cannot be read.
     (flet ((quantity (key)
              (application--token-count-description (getf retention key))))
       (format nil "~{~A~^; ~}"
-              (remove nil
-                      (list (format nil "heap ~D MB"
-                                    (round (getf retention :heap-bytes) (* 1024 1024)))
-                            (and (getf retention :transcript-characters)
-                                 (format nil "transcript ~A chars~[~:;, ~:*~D chunks evicted~]"
-                                         (quantity :transcript-characters)
-                                         (getf retention :transcript-evicted)))
-                            (format nil "input recall ~A entries" (quantity :input-recall-entries))
-                            (if (getf retention :knowledge-claims)
-                                (format nil "knowledge ~A claims, ~A supports archived"
-                                        (quantity :knowledge-claims)
-                                        (quantity :knowledge-archived))
-                                "knowledge unreadable")))))))
+              (list (format nil "heap ~D MB"
+                            (round (getf retention :heap-bytes) (* 1024 1024)))
+                    (if (getf retention :knowledge-claims)
+                        (format nil "knowledge ~A claims, ~A supports archived"
+                                (quantity :knowledge-claims)
+                                (quantity :knowledge-archived))
+                        "knowledge unreadable"))))))
