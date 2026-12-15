@@ -404,7 +404,7 @@
     (unwind-protect
          (progn
            (terminal-ui-set-input ui "draft")
-           (terminal-ui-edit-input ui ':left)
+           (line-editor-handle-event (terminal-ui-editor ui) ':left)
            (terminal-set-dimensions left-terminal 91 :rows 15)
            (world-terminal-screen-resized left-screen)
            (let ((*terminal-resize-pending-p* nil))

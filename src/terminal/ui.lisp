@@ -3046,24 +3046,6 @@ Keep the observation time of unchanged rows."
         (terminal-ui--paint-live ui))))
   ui)
 
-(defgeneric terminal-ui-recall-follow-up (ui input &key steering-inputs queued-inputs)
-  (:documentation
-   "Recall INPUT into UI's composer while refreshing its pending input previews."))
-
-(defmethod terminal-ui-recall-follow-up
-    ((ui terminal-ui) input &key steering-inputs queued-inputs)
-  "Recall INPUT into UI while atomically refreshing pending input previews."
-  (let ((safe-steering (terminal-ui--pending-previews steering-inputs))
-        (safe-queued   (terminal-ui--pending-previews queued-inputs)))
-    (with-terminal-ui-locked (ui)
-      (setf (terminal-ui-steering-input-previews ui) safe-steering
-            (terminal-ui-queued-input-previews ui) safe-queued
-            (terminal-ui-steering-input-count ui) (length steering-inputs)
-            (terminal-ui-queued-input-count ui) (length queued-inputs))
-      (terminal-ui--set-draft-input ui input)
-      (terminal-ui--paint-live ui)))
-  ui)
-
 (defgeneric terminal-ui-set-input (ui input)
   (:documentation
    "Replace UI's editable input with INPUT."))
@@ -3073,17 +3055,6 @@ Keep the observation time of unchanged rows."
   (with-terminal-ui-locked (ui)
     (terminal-ui--set-draft-input ui input)
     (setf (terminal-ui-completion-dismissed-p ui) nil)
-    (terminal-ui--paint-live ui))
-  ui)
-
-(defgeneric terminal-ui-edit-input (ui event)
-  (:documentation
-   "Apply editor EVENT, such as :LEFT, to UI's editable input."))
-
-(defmethod terminal-ui-edit-input ((ui terminal-ui) event)
-  "Apply editor EVENT, such as :LEFT, to UI's editable input and repaint."
-  (with-terminal-ui-locked (ui)
-    (line-editor-handle-event (terminal-ui-editor ui) event)
     (terminal-ui--paint-live ui))
   ui)
 
@@ -3110,14 +3081,6 @@ Keep the observation time of unchanged rows."
     (terminal-ui--paint-live ui))
   ui)
 
-(-> terminal-ui-set-cursor-visible (terminal-ui boolean) terminal-ui)
-(defun terminal-ui-set-cursor-visible (ui visible-p)
-  "Set whether UI leaves its input cursor visible between terminal updates."
-  (with-terminal-ui-locked (ui)
-    (setf (fullscreen-terminal-ui-cursor-visible-p ui) visible-p)
-    (terminal-ui--paint-live ui))
-  ui)
-
 (-> terminal-ui-resize
     (terminal-ui integer &key (:rows (option integer)))
     terminal-ui)
@@ -3127,11 +3090,6 @@ Keep the observation time of unchanged rows."
     (terminal-set-dimensions (terminal-ui-terminal ui) (max 1 columns) :rows rows)
     (terminal-ui--paint-live ui))
   ui)
-
-(-> terminal-ui-read-event (terminal-ui) t)
-(defun terminal-ui-read-event (ui)
-  "Read one semantic input event for UI without emitting fallback prompt controls."
-  (terminal-read-event (terminal-ui-terminal ui)))
 
 (-> terminal-ui-activate (terminal-ui list) boolean)
 (defun terminal-ui-activate (ui action)

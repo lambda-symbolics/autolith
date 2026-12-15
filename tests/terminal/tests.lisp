@@ -1321,7 +1321,7 @@
          (ui       (terminal-ui-create :terminal terminal)))
     (with-terminal-ui (active-ui ui)
       (multiple-value-bind (action submitted)
-          (terminal-ui-process-event active-ui (terminal-ui-read-event active-ui))
+          (terminal-ui-process-event active-ui (terminal-read-event (terminal-ui-terminal active-ui)))
         (test-assert (and (eq action ':submit) (string= submitted "fallback input"))
                      "fallback lines reach application submission unchanged"))
       (terminal-ui-set-status active-ui "not printed")
