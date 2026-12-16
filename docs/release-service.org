@@ -49,6 +49,11 @@ release tag. The workflow checks out that tag, upgrades preinstalled package
 dependencies, validates the archive checksum and packaged launcher, then uploads
 the archive and checksum to the existing GitHub release.
 
+For a macOS rebuild, dispatch =Release= with =tag= set to an existing release
+and =platform= set to =macos-arm64= or =macos-x86_64=. The Intel job uses the
+checksum-pinned SBCL runtime from 0.76.0 as its bootstrap compiler. It builds a
+new runtime and Autolith images from the selected tag.
+
 The installer, service entrypoints, and initial bootstrap remain shell because
 they must run before a Lisp image is available or replace the current Unix
 process.

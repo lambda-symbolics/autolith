@@ -16,6 +16,7 @@ on:
         options:
           - linux-musl
           - macos-arm64
+          - macos-x86_64
         default: linux-musl
 
 permissions:
@@ -164,7 +165,7 @@ jobs:
   package-linux-x86_64-musl:
     name: Package Linux x86-64 (musl)
     needs: publish-metadata
-    if: ${{ !cancelled() && ((github.event_name == 'workflow_dispatch' && inputs.platform != 'macos-arm64') || needs.publish-metadata.result == 'success') }}
+    if: ${{ !cancelled() && ((github.event_name == 'workflow_dispatch' && inputs.platform == 'linux-musl') || needs.publish-metadata.result == 'success') }}
     runs-on: ubuntu-22.04
     timeout-minutes: 75
     steps:
@@ -208,7 +209,7 @@ jobs:
   package-linux-aarch64-musl:
     name: Package Linux aarch64 (musl)
     needs: publish-metadata
-    if: ${{ !cancelled() && ((github.event_name == 'workflow_dispatch' && inputs.platform != 'macos-arm64') || needs.publish-metadata.result == 'success') }}
+    if: ${{ !cancelled() && ((github.event_name == 'workflow_dispatch' && inputs.platform == 'linux-musl') || needs.publish-metadata.result == 'success') }}
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 90
     steps:
@@ -281,26 +282,58 @@ jobs:
   package-macos-x86_64:
     name: Package macOS x86-64
     needs: publish-metadata
+    if: ${{ !cancelled() && ((github.event_name == 'workflow_dispatch' && inputs.platform == 'macos-x86_64') || needs.publish-metadata.result == 'success') }}
     runs-on: macos-15-intel
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v5
+        with:
+          ref: ${{ inputs.tag && format('refs/tags/{0}', inputs.tag) || github.ref }}
 
-      - name: Install dependencies
+      - name: Prepare build dependencies
         run: |
-          brew install rust gnu-tar sbcl coreutils
-          echo "$(brew --prefix coreutils)/libexec/gnubin" >> "$GITHUB_PATH"
+          # Homebrew upgrades require source builds on the Intel runner.
+          # Use the installed tools and a pinned release runtime as the host compiler.
+          for tool in cargo rustc cc make cmake gtar shasum; do
+            command -v "$tool"
+          done
+          test -r /usr/local/opt/openssl@3/lib/libssl.dylib
+          test -r /usr/local/opt/openssl@3/lib/libcrypto.dylib
+
+          host="$RUNNER_TEMP/autolith-host-sbcl"
+          archive="$RUNNER_TEMP/autolith-host-sbcl.tar.gz"
+          curl --fail --location --show-error --retry 3 --proto '=https' --tlsv1.2 \
+            --output "$archive" \
+            https://github.com/lambda-symbolics/autolith/releases/download/v0.76.0/autolith-v0.76.0-x86_64-darwin.tar.gz
+          printf '%s  %s\n' \
+            7c47ffd30b2f404de04960e1416cef60f138194a65f8dcc69c72217abf526402 \
+            "$archive" | shasum -a 256 --check --status
+          mkdir -p "$host"
+          gtar -xzf "$archive" -C "$host" --strip-components=1 \
+            autolith-v0.76.0-x86_64-darwin/runtime
+          {
+            printf '#!/usr/bin/env bash\nset -euo pipefail\n'
+            printf 'export SBCL_HOME=%q\n' "$host/runtime/lib/sbcl"
+            # These variables are expanded when the compiler runs.
+            # shellcheck disable=SC2016
+            printf 'exec %q --core "$SBCL_HOME/sbcl.core" "$@"\n' "$host/runtime/bin/sbcl"
+          } > "$host/sbcl"
+          chmod +x "$host/sbcl"
+          "$host/sbcl" --version
+          echo "AUTOLITH_SBCL=$host/sbcl" >> "$GITHUB_ENV"
 
       - name: Package macOS release
-        run: ./script/ci-package-release dist/
+        run: |
+          test "v$(cat VERSION)" = "$AUTOLITH_RELEASE_TAG"
+          GITHUB_REF_NAME="$AUTOLITH_RELEASE_TAG" ./script/ci-package-release dist/
 
       - name: Upload macOS release artifacts
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release upload "$GITHUB_REF_NAME" \
-            dist/autolith-"$GITHUB_REF_NAME"-x86_64-darwin.tar.gz \
-            dist/autolith-"$GITHUB_REF_NAME"-x86_64-darwin.tar.gz.sha256 \
+          gh release upload "$AUTOLITH_RELEASE_TAG" \
+            dist/autolith-"$AUTOLITH_RELEASE_TAG"-x86_64-darwin.tar.gz \
+            dist/autolith-"$AUTOLITH_RELEASE_TAG"-x86_64-darwin.tar.gz.sha256 \
             --clobber
 
   update-homebrew-formula:
