@@ -1054,8 +1054,7 @@ autolith pause researcher
 autolith detach researcher
 #+END_SRC
 
-- Use =autolith start= to run the server without a terminal. The supervisor
-  starts =autolithd= in the background.
+- Run =autolith start= to start the server in the background.
 - Use =tell= to submit input to a running server. If the channel is not
   loaded, the server starts the agent without a terminal.
 - Use =pause= to cancel active work and hold queued work.

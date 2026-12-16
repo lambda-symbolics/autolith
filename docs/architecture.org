@@ -177,8 +177,8 @@ Neither client is a dependency of the server.
 The supervisor starts =bin/autolithd= on POSIX. On Windows it runs
 =bin/autolithd.lisp= with the selected Lisp runtime. The server claims the
 startup ticket before it publishes its endpoint. The launcher and the daemon
-use separate entry points in one saved image. When started from source,
-the daemon loads only the =autolith= system.
+use separate entry points in one saved image. If the daemon starts from
+source, it loads only the system =autolith= and its dependencies.
 
 ** Transport
 
