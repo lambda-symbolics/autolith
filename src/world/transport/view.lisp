@@ -901,7 +901,7 @@ REQUESTS replaces the initial requests for mentions and paths."
        (let ((ui (channel-view-ui view)))
          (terminal-ui--markdown-render
           (list :source (application-help--keybinds-document *configuration*) :finished-p t)
-          (clinedi:transcript-viewport-width (fullscreen-terminal-ui-viewport ui))
+          80
           :base-directory (terminal-ui--completion-root ui)))))
     ((equal form '(onboard))
      (lambda () (channel-view-onboard view)))
@@ -954,7 +954,7 @@ REQUESTS replaces the initial requests for mentions and paths."
           (when (and (rest form) (member (first form) '(help settings)))
             (show result))
           (show (cons (terminal-span ':success "⇒ ")
-                      (case (first form)
+                       (case (if (and (eq (first form) 'settings) (rest form)) nil (first form))
                         ((model effort settings)
                          (list (terminal-span ':dim "no values")))
                         (setkey
@@ -994,7 +994,7 @@ REQUESTS replaces the initial requests for mentions and paths."
           for name = (getf row :name)
           for item = (case (getf row :kind)
                        (:workspace
-                        (setf group (format nil "~A · ~A" name (getf row :path)))
+                        (setf group (format nil "~A · ~A" name (uiop:ensure-directory-pathname (getf row :path))))
                         nil)
                        (:home
                         (unless (equal id current)
