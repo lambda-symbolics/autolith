@@ -410,7 +410,7 @@
                                           (:file "world/transport/changes")
                                           (:file "state/usage")
                                           (:file "terminal/usage")
-                                          (:file "startup/usage")
+                                          (:file "terminal/usage-command")
                                           (:file "world/transport/subscription")
                                           (:file "world/transport/approvals")
                                           (:file "terminal/channel-records")

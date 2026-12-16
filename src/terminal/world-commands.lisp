@@ -173,8 +173,9 @@
 
 (-> main--world-commands () list)
 (defun main--world-commands ()
-  "Return the world management commands in help order."
-  (list (main--world-status-command)
+  "Return the usage and world management commands in help order."
+  (list (main--usage-command)
+        (main--world-status-command)
         (main--world-tell-command)
         (main--world-channel-command "detach" "detach a hosted channel from its terminal" ':detach)
         (main--world-channel-command "pause" "pause a hosted channel" ':pause)

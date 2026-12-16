@@ -700,8 +700,7 @@ release and exits without starting a session.
                                (main--models-command)
                                (main--update-command)
                                (main--uninstall-command)
-                               (main--data-command)
-                               (main--usage-command))
+                               (main--data-command))
                          (when *main-world-commands-function*
                            (funcall *main-world-commands-function*)))
    :handler
