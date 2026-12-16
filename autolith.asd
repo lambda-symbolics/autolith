@@ -317,6 +317,7 @@
                                           (:file "application/syntax-highlighting")
                                           (:file "application/command-labels")
                                           (:file "application/tool-outcome")
+                                          (:file "application/markdown")
                                           (:file "terminal/style")
                                           (:file "application/marked-lines")
                                           (:file "terminal/prompt")
