@@ -109,7 +109,7 @@
   "Return true for an open terminal view that accepts input and displays the transcript."
   (let ((connection (world-mux-route-connection route))
         (topics     (world-mux-route-topics route)))
-    (and (member ':detach topics) (member ':transcript topics)
+    (and (member ':evaluation topics) (member ':transcript topics)
          (not (world-mux-route-watches-p route))
          (with-lock-held ((world-mux-connection-lock connection))
            (and (world-mux-route-ready-p route)
