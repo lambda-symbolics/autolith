@@ -137,12 +137,13 @@ Do not call this from a presentation callback for SUBSCRIPTION."
                                      (with-lock-held ((channel-subscription-lock subscription))
                                        (setf (channel-subscription-connection-id subscription) nil))
                                      (channel-subscription--prepare subscription cut replay-p))))
-              :ready-function   (lambda (cut connection-id)
+              :ready-function   (lambda (route cut connection-id)
                                   (channel-subscription--deliver
                                    subscription attachment
                                    (lambda ()
                                      (with-lock-held ((channel-subscription-lock subscription))
-                                       (setf (channel-subscription-connection-id subscription) connection-id))
+                                     (setf (channel-subscription-route subscription) route
+                                           (channel-subscription-connection-id subscription) connection-id))
                                      (channel-subscription-attachment-ready subscription cut connection-id))))
               :event-function   (lambda (event)
                                   (channel-subscription--deliver
@@ -162,7 +163,9 @@ Do not call this from a presentation callback for SUBSCRIPTION."
       (unless installed-p
         (with-lock-held ((channel-subscription-lock subscription))
           (when (eq attachment (channel-subscription-attachment subscription))
-            (setf (channel-subscription-attachment subscription) nil)))))))
+            (setf (channel-subscription-attachment subscription) nil
+                  (channel-subscription-route subscription) nil
+                  (channel-subscription-connection-id subscription) nil)))))))
 
 (-> channel-subscription--deliver (channel-subscription list function) null)
 (defun channel-subscription--deliver (subscription attachment function)

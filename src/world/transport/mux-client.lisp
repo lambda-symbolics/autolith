@@ -73,7 +73,9 @@ The connection mutex must be held."
     (let ((arguments (append (when channel-id (list :channel-id channel-id)) fields)))
       (when (and route (not (assoc method *world-mux-world-methods*)))
         (unless (and (eq (world-mux-route-connection route) connection)
-                     (world-mux-route-ready-p route)
+                     (or (world-mux-route-ready-p route)
+                         (and (world-mux-route-received-ready-p route)
+                              (eq (world-mux-route-worker route) sb-thread:*current-thread*)))
                      (not (world-mux-route-close-reason route)))
           (world-mux-reject ':unavailable "The channel subscription is unavailable."))
         (unless (get-properties arguments '(:subscription-id))
@@ -297,7 +299,7 @@ The connection mutex must be held."
          (case topic
            (:subscription-ready
             (when-let ((ready (world-mux-route-ready-function route)))
-              (funcall ready (world-mux-route-cut route)
+              (funcall ready route (world-mux-route-cut route)
                              (getf (world-mux-connection-hello connection) :connection-id))))
            (:subscription-closed
             nil)
@@ -384,7 +386,7 @@ The connection mutex must be held."
 (defun world-mux-subscribe (connection &key channel-id topics epoch cursor fields
                                             prepare-function event-function ready-function close-function)
   "Subscribe and return the route and cut after replay and the ready callback.
-Call READY-FUNCTION with the cut and physical connection ID before later live events."
+Call READY-FUNCTION with the route, cut and physical connection ID before later live events."
   (let ((route nil) (ready-p nil))
     (unwind-protect
          (let* ((ticket (with-lock-held ((world-mux-connection-lock connection))
