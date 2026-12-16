@@ -15,6 +15,7 @@ on:
     branches: [master]
     paths:
       - "src/**"
+      - "client/**"
       - "script/**"
       - "bin/**"
       - "native/**"

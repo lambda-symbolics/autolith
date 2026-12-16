@@ -49,6 +49,8 @@
                                   "recovery/runtime.lisp"
                                   "recovery/launcher.lisp"
                                   "bin/autolith"
+                                  "bin/autolithd"
+                                  "bin/autolithd.lisp"
                                   "bin/autolith-active"
                                   "bin/autolith-runtime"
                                   "script/check"
@@ -76,6 +78,8 @@
                        :windows-stat-blob           (file-identity "script/windows-stat.lisp")
                        :source-launcher-blob        (file-identity "recovery/launcher.lisp")
                        :stable-launcher-blob        (file-identity "bin/autolith")
+                       :daemon-launcher-blob        (file-identity "bin/autolithd")
+                       :daemon-entry-blob           (file-identity "bin/autolithd.lisp")
                        :active-source-launcher-blob (file-identity "bin/autolith-active")
                        :runtime-adapter-blob        (file-identity "bin/autolith-runtime")
                        :check-blob                  (file-identity "script/check")

@@ -87,6 +87,7 @@ jobs:
           mkdir -p "$HOME"
           trap '"$launcher" stop || true' EXIT
           /usr/bin/arch -arm64 /bin/bash "$launcher" --autolith-release-probe
+          "$release_root/bin/autolithd" --version
           /usr/bin/arch -arm64 /bin/bash "$launcher" start
           "$launcher" status
           "$launcher" stop

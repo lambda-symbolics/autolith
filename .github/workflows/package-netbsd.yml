@@ -110,6 +110,7 @@ jobs:
             mkdir -p "$HOME"
             trap '"$launcher" stop >"$smoke_root/stop" 2>&1 || true; rm -rf "$smoke_root"' EXIT HUP INT TERM
             "$launcher" --version > "$smoke_root/version"
+            "$smoke_root/$release_name/bin/autolithd" --version
             cat "$smoke_root/version"
             grep -F "${RELEASE_TAG#v}" "$smoke_root/version"
             printf '(shell.run :command "printf netbsd-shell-ok > %s/marker")\n' "$smoke_root" > "$smoke_root/input"
