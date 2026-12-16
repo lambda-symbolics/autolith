@@ -15,11 +15,6 @@
     :lambda-logo-4 :lambda-logo-5 :lambda-logo-6)
   "The Lambda Symbolics logo's green row styles, top to bottom.")
 
-(defparameter *terminal-parenthesis-style-names*
-  '(:syntax-parenthesis-1 :syntax-parenthesis-2 :syntax-parenthesis-3
-    :syntax-parenthesis-4 :syntax-parenthesis-5 :syntax-parenthesis-6)
-  "The repeating nesting-depth palette for Lisp parentheses.")
-
 (-> terminal--parenthesis-styles () list)
 (defun terminal--parenthesis-styles ()
   "Return six distinct ANSI colors for the Lisp parenthesis depth palette."

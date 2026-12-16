@@ -10,6 +10,11 @@
   (language-find "bash" :errorp nil)
   "The ColorLisp language used for shell command previews.")
 
+(defparameter *terminal-parenthesis-style-names*
+  '(:syntax-parenthesis-1 :syntax-parenthesis-2 :syntax-parenthesis-3
+    :syntax-parenthesis-4 :syntax-parenthesis-5 :syntax-parenthesis-6)
+  "The repeating nesting-depth palette for Lisp parentheses.")
+
 (-> syntax--terminal-span (keyword string) cons)
 (defun syntax--terminal-span (role text)
   "Return one Autolith terminal span for Colordiff ROLE and TEXT."
