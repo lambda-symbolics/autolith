@@ -75,7 +75,7 @@
                    (world--new-channel
                     configuration world
                     :home      (list :id        identifier
-                                     :workspace (conversation-origin-directory conversation)
+                                     :workspace (namestring (config :working-directory configuration))
                                      :title     (conversation-title conversation)
                                      :parent    (conversation-parent-identifier conversation))
                     :owner     (participant-identifier sender)

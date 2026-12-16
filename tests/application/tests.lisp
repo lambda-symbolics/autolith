@@ -4179,7 +4179,7 @@ For each interaction, call SELECT with the offered choices and answer by label."
 
 (-> test-working-directory-command () null)
 (defun test-working-directory-command ()
-  "Test /cwd completion, status, and full-path parsing."
+  "Test that workspace commands work before and after the first conversation message."
   (let* ((configuration              (test-configuration))
          (root                       (test-configuration-root configuration))
          (workspace                  (merge-pathnames "command workspace/" root))
@@ -4208,8 +4208,21 @@ For each interaction, call SELECT with the offered choices and answer by label."
                                  :tool-registry registry
                                  :worker        nil
                                  :agent         agent)))
-           (conversation-append-user-message conversation "Change this channel to the selected workspace.")
-           (world-register-conversation configuration conversation)
+           (application-operation-call application "cwd" workspace)
+           (test-assert
+            (and (not (conversation-persisted-p conversation))
+                 (null (world-channel-find (world-load configuration)
+                                           (conversation-identifier conversation))))
+            "moving an empty conversation does not create durable history or a channel")
+           (application-world-send application
+                                   :text "Change this channel to the selected workspace."
+                                   :deliver-p nil)
+           (let ((channel (world-channel-find (world-load configuration)
+                                             (conversation-identifier conversation))))
+             (test-assert
+              (and channel
+                   (string= (world-workspace-name workspace) (channel-workspace channel)))
+              "the first message registers the workspace selected before the conversation persisted"))
            (let ((received nil))
              (test-call-with-function-replacements
               (list (list 'application-set-working-directory
