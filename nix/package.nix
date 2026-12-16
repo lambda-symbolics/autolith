@@ -249,9 +249,11 @@ let
     nativeBuildInputs = [ gitMinimal ];
 
     postInstall = ''
-      # Detached sessions execute the source launcher directly, without the wrapper.
-      substituteInPlace "$out/bin/autolith" \
-        --replace-fail '#!/usr/bin/env bash' '#!${bash}/bin/bash'
+      # Clients can start the daemon directly from the source tree.
+      for launcher in autolith autolithd; do
+        substituteInPlace "$out/bin/$launcher" \
+          --replace-fail '#!/usr/bin/env bash' '#!${bash}/bin/bash'
+      done
 
       rm -f "$out/.gitignore"
       cp ${src}/.gitignore "$out/.gitignore"
