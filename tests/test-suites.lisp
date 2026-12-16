@@ -1430,6 +1430,8 @@
     test-windows-shell-sandbox-missing-helper-fails-closed))
 
 (define-test-suite terminal
+  test-terminal-external-editor
+  test-terminal-external-editor-command
   test-terminal-nonblocking-lock-interrupt
   test-terminal-window-title
   test-terminal-finalized-scrollback

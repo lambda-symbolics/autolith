@@ -61,6 +61,13 @@ side panel takes."))
   (setf (terminal-started-p terminal) nil)
   terminal)
 
+(defmethod terminal-call-with-editor ((terminal pane-terminal) function)
+  "Give the physical screen and input to FUNCTION while the channel pane is suspended."
+  (let ((screen (pane-terminal-screen terminal)))
+    (with-lock-held ((world-terminal-screen-lock screen))
+      (world-terminal-screen--leave screen)
+      (terminal-call-with-editor (world-terminal-screen-terminal screen) function))))
+
 (defmethod terminal--write ((terminal pane-terminal) text)
   "Write control TEXT, such as a title or a clipboard sequence, to the screen's terminal between frames."
   (let ((screen (pane-terminal-screen terminal)))

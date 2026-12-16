@@ -32,6 +32,7 @@
     (loop for (action keys description) in
           '((:submit ("Enter" "Ctrl-J" "Ctrl-M") "Submit the draft or accept the selection.")
             (:insert-newline ("Shift-Enter" "Alt-Enter" "Ctrl-Enter") "Insert a newline.")
+            (:edit-external "Ctrl-X" "Edit the draft with VISUAL or EDITOR without submitting it.")
             (:complete ("Tab" "Ctrl-I") "Complete or cycle forward. If there are no candidates, submit or queue a complete draft.")
             (:complete-previous "Shift-Tab" "Cycle backward through candidates.")
             (:escape "Escape" "Close the menu or cancel the current turn.")

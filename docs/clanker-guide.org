@@ -335,6 +335,14 @@ For example, you can inspect the workspace directly:
 - If there is nothing to complete, Tab submits the prompt or queues it during
   a turn. Finish an open Lisp form before submitting it.
 
+Press Ctrl-X to edit the draft in an external editor. Set =VISUAL= or =EDITOR=
+in the environment of the TUI process. Autolith uses the first nonempty value,
+with =VISUAL= first. Commands can include arguments, such as =emacsclient -t=
+or =code --wait=. Use an editor command that waits until you finish editing.
+After a successful exit, review and submit the edited draft in the composer.
+If the editor fails, the original draft is restored. The temporary draft file
+is private and is deleted after editing.
+
 Run =(help :keybinds)= to see the current terminal shortcuts. Customize them
 with =setkey= in your =tui.lisp= (usually =~/.config/autolith/tui.lisp= on
 Linux). For example:
@@ -343,6 +351,7 @@ Linux). For example:
 (setkey :escape "Ctrl-G"
         :toggle-sidebar '("Ctrl-X" . "Show or hide channels.")
         :clear-screen nil)
+(setkey :edit-external "Ctrl-O")
 #+END_SRC
 
 A string replaces the action's keys without changing its description. Give a
