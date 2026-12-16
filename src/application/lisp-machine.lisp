@@ -547,6 +547,30 @@ caller."
                                        application condition restarts)))))))
     (application-lisp--finish-input application source evaluation)))
 
+(-> application-record-lisp-input
+    (application string &key (:status (option application-lisp-evaluation-status)) (:text (option string)))
+    null)
+(defun application-record-lisp-input (application source &key status text)
+  "Present Lisp SOURCE that a client evaluated, or the outcome of that evaluation.
+
+Without STATUS, present SOURCE as one input record. With STATUS, present the
+outcome and retain SOURCE with the outcome as a user operation. TEXT is the
+printed value if STATUS is :OK. An :OK outcome without TEXT has no values.
+For any other STATUS, TEXT is the message of the condition."
+  (cond
+    ((null status)
+     (application-lisp--present-source application source))
+    ((eq status ':ok)
+     (application-lisp--finish-input
+      application source
+      (application-lisp-evaluation-create :status      ':ok
+                                          :values      (when text (list text))
+                                          :value-kinds (when text (list ':lisp)))))
+    (t
+     (application-lisp--finish-input
+      application source (application-lisp-evaluation-create :status status :condition text))))
+  nil)
+
 (-> application-lisp--value-spans (string) list)
 (defun application-lisp--value-spans (value)
   "Highlight a rendered VALUE, including canonical Common Lisp booleans."

@@ -214,6 +214,7 @@ route-private data and for mutations.
 | =:evaluated= | =:evaluation=, =:succeeded-p=, =:text= | =:sections= | no |
 | =:onboarding-state= | none | none | no |
 | =:onboarding-record= | =:lessons=, =:status= | none | yes |
+| =:user-operation= | =:source= | =:status=, =:text= | yes |
 | =:answer-interaction= | =:interaction-id=, =:revision=, =:action= | =:value= | yes |
 
 Identifiers are nonempty strings unless a different type is specified.
@@ -518,6 +519,20 @@ To accept requests to evaluate Lisp in the client process, negotiate
    identifier in =:evaluation=. Include =:succeeded-p= and =:text=.
 3. On =:evaluation-cancelled=, discard the result for the specified =:id=.
    Evaluation requests are private to the subscription and are not replayed.
+
+** Commands that run in the client
+
+Report commands that you run in the client instead of on the server. The
+server shows a reported command to all clients of the channel and stores
+it for the agent.
+
+1. Before the command runs, send =:user-operation= with the typed text in
+   =:source=. The server adds an =:input= record with that text.
+2. After the command ends, send =:user-operation= again with the same
+   =:source= and with =:status=. Use =:ok=, =:aborted= or =:error=. For
+   =:ok=, put the printed value in =:text=. Omit =:text= if the command
+   returns no values. For =:aborted= and =:error=, put the message in
+   =:text=. The server adds the =:output= record and stores the operation.
 
 ** Upload images
 

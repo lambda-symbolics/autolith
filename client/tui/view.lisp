@@ -915,30 +915,31 @@ REQUESTS replaces the initial requests for mentions and paths."
 
 (-> channel-view--local-command (channel-view string) boolean)
 (defun channel-view--local-command (view source)
-  "Echo SOURCE and its result around a local action. Return true if handled."
+  "Run SOURCE if it is a local command and report it to the server. Return true if handled.
+
+The server shows SOURCE and the outcome in the transcript and stores them as a user operation."
   (let* ((form   (application-client--read-invocation source))
          (action (channel-view--local-action view form)))
     (when action
-      (flet ((show (spans)
-               (terminal-ui-append-finalized (channel-view-ui view) (list ':local (make-identifier)) spans)))
-        (show (application-lisp--source-entry source))
-        (let ((result (handler-case (funcall action)
-                        ((or configuration-error terminal-theme-error) (condition)
-                          (show (list (terminal-span ':notice (format nil "! aborted: ~A" condition))))
-                          nil)
-                        ((or autolith-error world-protocol-error) (condition)
-                          (channel-view--failure view condition)
-                          nil))))
-          (when (and result (rest form) (member (first form) '(help settings)))
-            (show result))
-          (show (cons (terminal-span ':success "⇒ ")
-                      (case (if (and (eq (first form) 'settings) (rest form)) nil (first form))
-                       ((model effort settings)
-                        (list (terminal-span ':dim "no values")))
-                       (setkey
-                        (application-lisp--value-spans (application-lisp-render-value result)))
-                       (otherwise
-                        (application-lisp--value-spans "NIL")))))))
+      (channel-subscription-call view ':user-operation :source source)
+      (multiple-value-bind (status text)
+          (handler-case
+              (let ((result (funcall action)))
+                (when (and result (rest form) (member (first form) '(help settings)))
+                  (terminal-ui-append-finalized (channel-view-ui view) (list ':local (make-identifier)) result))
+                (values ':ok
+                        (case (if (and (eq (first form) 'settings) (rest form)) nil (first form))
+                          ((model effort settings)
+                           nil)
+                          (setkey
+                           (application-lisp-render-value result))
+                          (otherwise
+                           "NIL"))))
+            ((or configuration-error terminal-theme-error) (condition)
+              (values ':aborted (princ-to-string condition)))
+            ((or autolith-error world-protocol-error) (condition)
+              (values ':error (autolith-error-message condition))))
+        (channel-subscription-call view ':user-operation :source source :status status :text text))
       t)))
 
 (-> channel-view--catalogue (channel-view) list)

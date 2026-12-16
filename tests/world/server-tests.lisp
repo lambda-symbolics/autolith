@@ -2655,6 +2655,47 @@ the version the client says it is, when it says one."
                  "No world answers after shutdown."))
   nil)
 
+(-> test-world-user-operation () null)
+(defun test-world-user-operation ()
+  "Test that the server shows and stores a command that a client reports as run locally."
+  (world-server-tests--call
+   (lambda (server configuration root)
+     (declare (ignore configuration))
+     (let* ((id      (getf (world-server-open server (list :directory (namestring (world-tests--workspace root "a"))))
+                           :channel-id))
+            (lock    (make-lock "User operation events"))
+            (records nil))
+       (world-server-tests--call-with-mux
+        server
+        (lambda (connection)
+          (let ((route (world-mux-subscribe
+                        connection :channel-id id :topics '(:state :transcript)
+                        :event-function
+                        (lambda (event)
+                          (when (eq (getf (rest event) :topic) ':transcript)
+                            (with-lock-held (lock)
+                              (dolist (record (getf (getf (rest event) :data) :records))
+                                (when (member (getf record :kind) '(:input :output))
+                                  (push (list (getf record :kind) (getf (getf record :data) :text))
+                                        records)))))))))
+            (world-mux-call connection ':user-operation :channel-id id :route route :fields '(:source "(model)"))
+            (world-mux-call connection ':user-operation
+                            :channel-id id :route route
+                            :fields     '(:source "(model)" :status :aborted :text "no model"))
+            (test-assert (task-tests--wait-until
+                          (lambda ()
+                            (with-lock-held (lock)
+                              (equal (reverse records) '((:input "(model)") (:output "no model")))))
+                          10)
+                         "The subscriber receives the source and the outcome as transcript records.")
+            (let ((operation (first (conversation-user-operation-snapshot
+                                     (application-conversation
+                                      (world-host-application (world-server--find-host server id)))))))
+              (test-assert (and (equal (getf (rest operation) :source) "(model)")
+                                (eq (getf (rest operation) :status) ':aborted))
+                           "The conversation retains the reported command as a user operation."))))))))
+  nil)
+
 (-> test-world-channel-command-admission () null)
 (defun test-world-channel-command-admission ()
   "Inspect status, navigate and send messages from a native route during an active turn."

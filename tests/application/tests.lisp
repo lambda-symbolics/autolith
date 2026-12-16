@@ -3176,7 +3176,7 @@ For each interaction, call SELECT with the offered choices and answer by label."
                    (let ((choices (getf (getf descriptor :content) :choices)))
                      (values ':result (getf (second choices) :id))))))
      (lambda ()
-       (channel-view--local-command view "(open)")
+       (funcall (channel-view--local-action view '(open)))
        (test-assert (equal (channel-view-exit view) '(:switch :session-id "other"))
                     "The picker switches to the selected channel."))))
   nil)

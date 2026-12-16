@@ -703,7 +703,7 @@
  test-world-server-new-channel test-world-server-tell test-world-server-tell-lisp
  test-world-server-hosting
  test-world-server-stop test-world-server-switch
- test-world-channel-command-admission
+ test-world-channel-command-admission test-world-user-operation
  test-world-channel-interrupt-turn
  test-world-server-resume-order test-world-server-open-latest-touched
  test-world-server-startup-inbox

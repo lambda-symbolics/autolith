@@ -111,6 +111,16 @@ only when ROUTE is exactly SUBMIT-ORIGIN."
                             (list :reason (world-frame-error-reason condition))))))
       ((:onboarding-state :onboarding-record)
        (application-client-onboarding *configuration* method fields))
+      (:user-operation
+       (let ((source (getf fields :source))
+             (status (getf fields :status))
+             (text   (getf fields :text)))
+         (unless (and (non-empty-string-p source)
+                      (typep status '(option application-lisp-evaluation-status))
+                      (typep text '(option string)))
+           (world-mux-reject ':invalid-arguments "Supply the source and, for an outcome, a status and optional text."))
+         (application-record-lisp-input application source :status status :text text)
+         (list :accepted-p t)))
       (:state
        (when fields
          (world-mux-reject ':invalid-arguments "The state request takes no fields."))
