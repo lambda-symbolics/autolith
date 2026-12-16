@@ -211,7 +211,9 @@ Reread only overlapping blocks. Stop at the first span rejected by COLLECTOR."
       (:side-status
        (funcall emit ':notice
                 (lambda ()
-                  (list :text (format nil "~{~A~}" (mapcar #'terminal-span-text (getf fields :spans)))))))
+                  (if (getf fields :document)
+                      (copy-tree (getf fields :document))
+                      (list :text (format nil "~{~A~}" (mapcar #'terminal-span-text (getf fields :spans))))))))
       (:provider-item
        (let* ((item (json-decode (getf fields :wire-json)))
               (type (json-get item "type")))

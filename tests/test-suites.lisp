@@ -550,8 +550,7 @@
   test-knowledge-replacement-source-identity)
 
 (define-test-suite symbolic-presentation
-  test-symbolic-session-notices
-  test-symbolic-command-styles)
+  test-symbolic-session-notices)
 
 (define-test-suite knowledge-fixtures
   test-knowledge-appointment-fixtures

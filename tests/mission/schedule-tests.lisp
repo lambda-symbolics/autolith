@@ -903,8 +903,8 @@
          (let ((ticket (mission-schedule-tests--ticket (first (application-mission-schedules-wake application)))))
            (test-call-with-function-replacements
             (list (list 'mission-schedule--append-notice
-                        (lambda (owner source spans)
-                          (when append-first-p (funcall present owner source spans))
+                        (lambda (owner source document)
+                          (when append-first-p (funcall present owner source document))
                           (error publication-failure))))
             (lambda ()
               (handler-case (application-mission-schedule-execute application ticket)

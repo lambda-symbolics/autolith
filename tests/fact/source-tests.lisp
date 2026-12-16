@@ -531,13 +531,6 @@
                  "each recalled fact has an executable click-to-insert lookup"))))))))
   nil)
 
-(-> fact-source-tests--text ((or string list)) string)
-(defun fact-source-tests--text (entry)
-  "Return the plain text of a transcript ENTRY."
-  (if (stringp entry)
-      entry
-      (terminal--spans-text entry)))
-
 (-> test-fact-commands () null)
 (defun test-fact-commands ()
   "Test (facts), (fact), and (forget) as a person uses them."
@@ -549,7 +542,7 @@
                                           :configuration configuration
                                           :conversation  conversation)))
         (test-assert (search "no facts are recorded"
-                             (fact-source-tests--text (application-facts-entry application)))
+                             (document-text (application-facts-document application)))
                      "the terminal lists an empty inventory")
         (let* ((notes       (test-write-text (merge-pathnames "NOTES.md" workspace)
                                              (format nil "Deploy with make release-prod after tagging.~%")))
@@ -574,15 +567,15 @@
                  (deploy-uri  (resource-item-uri "fact" (node-identifier deploy)))
                  (style-uri   (resource-item-uri "fact" (node-identifier style)))
                  (release-uri (resource-item-uri "fact" (node-identifier release)))
-                 (ambiguity   (fact-source-tests--text (application-fact-entry application "abcd"))))
+                 (ambiguity   (document-text (application-fact-document application "abcd"))))
             (test-assert (and (search "ambiguous" ambiguity)
                               (search deploy-uri ambiguity) (search style-uri ambiguity))
                          "an ambiguous prefix offers canonical exact links")
             (test-write-text notes (format nil "Deploy with make ship.~%"))
-            (let ((listing   (fact-source-tests--text (application-facts-entry application)))
-                  (filtered  (fact-source-tests--text (application-facts-entry application :query "tabs?")))
-                  (explained (fact-source-tests--text (application-fact-entry application deploy-uri)))
-                  (derived   (fact-source-tests--text (application-fact-entry application release-uri))))
+            (let ((listing   (document-text (application-facts-document application)))
+                  (filtered  (document-text (application-facts-document application :query "tabs?")))
+                  (explained (document-text (application-fact-document application deploy-uri)))
+                  (derived   (document-text (application-fact-document application release-uri))))
               (test-assert (and (search "Deploy command" listing) (search "Release day" listing)
                                 (search "Indentation" filtered) (not (search "Deploy command" filtered)))
                            "terminal inventory can be narrowed by query")
@@ -592,7 +585,7 @@
                                 (search release-uri explained)
                                 (search deploy-uri derived))
                            "exact terminal inspection shows evidence in both directions"))
-            (let ((forgotten (fact-source-tests--text (application-fact-forget-entry application deploy-uri))))
+            (let ((forgotten (document-text (application-fact-forget-document application deploy-uri))))
               (test-assert (and (search "forgot" forgotten) (search release-uri forgotten)
                                 (null (fact-find configuration (node-identifier deploy))))
                            "forgetting an exact fact identifies its dependent")))))))

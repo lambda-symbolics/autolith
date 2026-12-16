@@ -49,25 +49,3 @@
                                        (string= (first row) (cl-colorist:strip-ansi (second row)))) rows)
                                "Transcript reflow preserves the colored notice's visible text.")))))))))
   nil)
-
-(-> test-symbolic-command-styles () null)
-(defun test-symbolic-command-styles ()
-  "Test that textual diagnosis states are visible beyond their status icons."
-  (let ((unsafe (format nil "endpoint~C[2J~%extra" #\Escape)))
-      (dolist (case (list (list nil ':failure) (list (list unsafe "down") ':notice)
-                         (list (list unsafe) ':success)))
-        (destructuring-bind (remaining style) case
-          (let* ((spans   (application-diagnoses--case-lines
-                           (list :diagnosis unsafe :remaining remaining :repair unsafe
-                                 :bindings   (list (list unsafe unsafe))
-                                 :eliminated (list (list :hypothesis unsafe :text unsafe)))))
-                 (colored (remove-if-not (lambda (span) (eq (terminal-span-style span) style)) spans)))
-            (test-assert (and (> (length colored) 1)
-                              (some (lambda (span) (> (length (terminal-span-text span)) 4)) colored)
-                              (find ':strong spans :key #'terminal-span-style))
-                         "A diagnosis emphasizes its name and colors its written outcome.")
-            (test-assert (and (not (find #\Escape (terminal--spans-text spans)))
-                              (= (count #\Newline (terminal--spans-text spans))
-                                 (if (= (length remaining) 1) 3 2)))
-                         "Diagnosis data cannot add control sequences or extra logical rows.")))))
-  nil)

@@ -457,7 +457,7 @@
              (test-assert
               (search "skill-catalog" status)
               "/context makes the skill catalog contribution observable"))
-           (let ((status (terminal--spans-text (skill-status-entry configuration))))
+           (let ((status (document-text (skill-status-document configuration))))
              (test-assert
               (and (search "alpha" status)
                    (search "beta" status)

@@ -214,13 +214,10 @@ completion dispatch. Both tool executions and child tasks use this job registry.
                             :key                  (lambda (entry) (getf (rest entry) :pending-input-identifier))))
              (reason  (application-job-completions--no-resume-reason application notice)))
         (when record
-          (application-present
-           application
-           (append
-            (application--job-completion-entry
-             application (getf (rest record) :job-completion) (getf (rest record) :time))
-            (list (terminal-span ':plain (string #\Newline))
-                  (terminal-span ':notice (format nil "  ~A" reason)))))))))
+          (application-transcript-local
+           application :kind ':notice
+                       :data (append (application-transcript--completion (rest record))
+                                     (list :reason reason)))))))
   nil)
 
 (-> application-job-completions--deliver-terminal (application-input-controller list) null)
@@ -306,9 +303,9 @@ completion dispatch. Both tool executions and child tasks use this job registry.
                (task-cancellation-present-pending
                 (application-agent application)
                 (lambda (notice)
-                  (application-present
-                   application
-                   (application--job-completion-entry application notice (get-universal-time)))
+                  (application-transcript-local
+                   application :kind ':notice
+                               :data (application-transcript--completion (list :job-completion notice)))
                   ;; Durable replay may already have emitted this identity.
                   t)))))
       (with-lock-held ((application-input-controller-lock controller))

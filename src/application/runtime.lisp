@@ -1980,7 +1980,9 @@ A channel message shows its sender and channel instead of an operation."
 
 (-> application--job-completion-entry (transcript-presenter list (option timestamp)) list)
 (defun application--job-completion-entry (application completion timestamp)
-  "Show a bounded job notice without the model-facing completion envelope."
+  "Show a bounded job notice without the model-facing completion envelope.
+
+The optional :REASON string of COMPLETION is shown below the notice."
   (let* ((outcome    (getf completion :outcome))
          (identifier (getf completion :job-id))
          (summary    (getf completion :summary))
@@ -2008,7 +2010,10 @@ A channel message shows its sender and channel instead of an operation."
                    (text--bounded-ellipsis summary 500 :ellipsis "…" :prefix-limit 500)))
      (when (shell-output-captured-p (getf shell :details))
        (application--tool-outcome-body application
-                                      (application--shell-result-rows (getf shell :details)))))))
+                                      (application--shell-result-rows (getf shell :details))))
+     (when-let ((reason (getf completion :reason)))
+       (list (terminal-span ':plain (string #\Newline))
+             (terminal-span ':notice (format nil "  ~A" reason)))))))
 
 (-> application--transcript-source-value (list function) t)
 (defun application--transcript-source-value (key build)
@@ -2707,7 +2712,7 @@ The sequence is NIL before the first message and :CLOSED after the turn.")
                (application-present-document
                 application (application--knowledge-changes-notice (getf details :count) :ids (getf details :ids))))
               (:annealing-completed
-               (application-present application (application--annealing-completion-entry details)))
+               (application-present-document application (application--annealing-completion-document details)))
               (:plan-changes
                (application-present-document
                 application

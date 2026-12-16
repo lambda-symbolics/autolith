@@ -26,12 +26,19 @@
           :added (nreverse added) :modified (nreverse modified)
           :retired (nreverse retired) :retained retained)))
 
-(-> application--annealing-completion-entry (list) list)
-(defun application--annealing-completion-entry (event)
-  "Return the result and the changes in EVENT as a colored transcript entry."
+(-> application--annealing-completion-document (list) list)
+(defun application--annealing-completion-document (event)
+  "Return a notice document with the result and the changes of the annealing EVENT."
   (let* ((result  (getf event :result))
          (changes (loop for key in '(:added :modified :retired)
                         sum (length (getf event key))))
+         (fields  (loop for key in '(:added :modified :retired)
+                        for objects = (getf event key)
+                        when objects
+                          collect (list (string-downcase key)
+                                        (format nil "~{~A~^, ~}"
+                                                (loop for (kind id) in objects
+                                                      collect (format nil "~(~A~) ~A" kind id))))))
          (heading
            (case result
              (:published
@@ -45,16 +52,11 @@
               "review failed")
              (otherwise
               (string-downcase (symbol-name result))))))
-    (append
-     (list (terminal-span ':annealing-notice "◈ annealing ")
-           (terminal-span (if (eq result ':failed) ':failure ':dim) heading))
-     (loop for (key marker style) in '((:added "+" :success)
-                                       (:modified "~" :annealing-notice)
-                                       (:retired "-" :failure))
-          for objects = (getf event key)
-          when objects
-            append (list (terminal-span ':plain (string #\Newline))
-                         (terminal-span style
-                                        (format nil "  ~A ~{~A~^, ~}" marker
-                                                (loop for (kind id) in objects
-                                                      collect (format nil "~(~A~) ~A" kind (sanitize-text id))))))))))
+    (document
+     (list (document-paragraph
+            (list (document-span ':title "annealing") " "
+                  (document-span (if (eq result ':failed) ':failure ':detail) heading)))
+           (when fields
+             (document-fields fields)))
+     :level   (if (eq result ':failed) ':error ':info)
+     :subject ':annealing)))

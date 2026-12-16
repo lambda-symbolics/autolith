@@ -783,7 +783,7 @@
                           "a printed backtick fence is inside the literal output"))
            (application-side-status-present
             (acp-session-test--application (acp-service--session service identifier))
-            "literal output" (list (terminal-span ':plain status)))
+            "literal output" (document-line status))
            (test-assert (task-tests--wait-until
                          (lambda () (some (lambda (text) (search status text)) (agent-texts client))) 5)
                         "the live side status reaches the editor")

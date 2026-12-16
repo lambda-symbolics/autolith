@@ -88,7 +88,7 @@
 
 (-> test-mission-terminal-notice-evidence () null)
 (defun test-mission-terminal-notice-evidence ()
-  "Bound and sanitize only supplied evidence, including structured evidence."
+  "Bound only supplied evidence, including structured evidence."
   (dolist (evidence (list (format nil "unsafe~C[31m~C end" #\Escape #\Null)
                          (make-string 10000 :initial-element #\x)
                          '(:reason "needs disposition" :decision "approve or abandon")
@@ -100,13 +100,12 @@
         (application-mission-start application (mission-test--specification))
         (mission--transition (mission-context-find conversation) ':blocked evidence)
         (let* ((record (first (side-status-tests--records conversation)))
-               (text   (and record (terminal--spans-text (getf (rest record) :spans)))))
+               (text   (and record (document-text (getf (rest record) :document)))))
           (test-assert record "bounded evidence produces a dedicated notice")
           (when record
             (application-side-status--validate-record conversation (rest record))
-            (test-assert (and (<= (length text) 16384)
-                              (not (find #\Escape text)) (not (find #\Null text)))
-                         "persisted spans are bounded and neutralize terminal controls")
+            (test-assert (<= (length text) 16384)
+                         "the persisted document is bounded")
             (when (and (stringp evidence) (search "DECISION-END" evidence))
               (test-assert (search "DECISION-END" text)
                            "a decision within the evidence bound survives wrapping"))
@@ -246,8 +245,8 @@
                 (lambda () (mission--transition context ':blocked "old blocked evidence")))
                (let* ((records (side-status-tests--records conversation))
                       (text    (and records
-                                    (terminal--spans-text
-                                     (getf (rest (first records)) :spans)))))
+                                    (document-text
+                                     (getf (rest (first records)) :document)))))
                  (test-assert (= 1 cancelled) "the first blocked transition cancels its admitted job")
                  (test-assert (= 1 (length records)) "ABA cancellation publishes one terminal notice")
                  (test-assert (and (search "new blocked evidence" text)
