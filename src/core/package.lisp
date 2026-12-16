@@ -3,7 +3,6 @@
   (:use #:cl)
   (:import-from #:autolith-protocol
    #:*application-client-methods*
-   #:*application-interaction-kinds*
    #:*application-interaction-topics*
    #:*world-frame-depth-limit*
    #:*world-frame-octet-limit*
@@ -179,12 +178,9 @@
                 #:node-add-basis-set
                 #:format-utc-timestamp
                 #:rfc3339->universal-time
-                #:term-type
                 #:parse-instant
-                #:parse-date
                 #:term-type-of
                 #:make-instant
-                #:term=
                 #:term-display
                 #:predicate-name-p
                 #:schema-predicate
@@ -193,12 +189,10 @@
                 #:schema-p
                 #:variable-p
                 #:negation-p
-                #:proposition-atom
                 #:proposition-predicate
                 #:proposition-arguments
                 #:proposition-valid-p
                 #:proposition-key
-                #:propositions-equal-p
                 #:proposition-display
                 #:expression-call-p
                 #:rule-name-p
@@ -258,16 +252,11 @@
                 #:resource-uri-malformed
                 #:resource-uri-malformed-reason
                 #:resource-scheme-unknown
-                #:resource-scheme-unknown-scheme
                 #:resource-access-denied
                 #:resource-operation-unsupported
-                #:resource-operation-unsupported-operation
-                #:resource-revision-stale
-                #:resource-revision-stale-expected-revision
-                #:resource-revision-stale-actual-revision)
+                #:resource-revision-stale)
   (:import-from #:lambda-debugger
                 #:call-with-debugger
-                #:call-with-debugger-hook
                 #:condition-metadata
                 #:debug-session-condition
                 #:debug-session-restarts
@@ -286,8 +275,6 @@
                 #:validate-recovery)
   (:import-from #:cl-base64
                 #:base64-string-to-usb8-array
-                #:base64-string-to-string
-                #:usb8-array-to-base64-stream
                 #:usb8-array-to-base64-string)
   (:import-from #:cl+ssl
                 #:cl+ssl-error
@@ -315,7 +302,6 @@
   (:import-from #:cl-jobpond
                 #:job
                 #:job-aborted
-                #:job-aborted-identifier
                 #:job-aborted-message
                 #:job-aborted-reason
                 #:job-await
@@ -325,49 +311,30 @@
                 #:job-cancellation-requested-p
                 #:job-check-cancellation
                 #:job-condition-report
-                #:job-created-at
-                #:job-deadline
-                #:job-ended-at
                 #:job-identifier
                 #:job-index
-                #:job-maximum-runtime-milliseconds
                 #:job-interrupt-on-cancellation-p
                 #:job-name
-                #:job-not-found
                 #:job-owner-identifiers
                 #:job-pool
                 #:job-pool-active-count
                 #:job-pool-add-listener
                 #:job-pool-capacity-exceeded
-                #:job-pool-capacity-exceeded-limit-kind
                 #:job-pool-close
                 #:job-pool-closed
-                #:job-pool-descendant-jobs
-                #:job-pool-detach
-                #:job-pool-detach-refused
-                #:job-pool-detach-refused-reason
-                #:job-pool-emit
                 #:job-pool-error
-                #:job-pool-error-message
-                #:job-pool-find-job
                 #:job-pool-lifecycle-state
                 #:job-pool-list-jobs
                 #:job-pool-live-count
-                #:job-pool-maximum-batch-size
-                #:job-pool-maximum-concurrency
-                #:job-pool-maximum-live-jobs
                 #:job-pool-maximum-runtime-milliseconds
-                #:job-pool-terminal-retention-limit
                 #:job-pool-queued-count
                 #:job-pool-refresh
-                #:job-pool-remove-listener
                 #:job-pool-submit
                 #:job-pool-submit-batch
                 #:job-pool-update-limits
                 #:job-result
                 #:job-root-identifier
                 #:job-run-inline
-                #:job-run-token
                 #:job-snapshot
                 #:job-started-at
                 #:job-state
@@ -377,58 +344,34 @@
                 #:lsp-error
                 #:lsp-server-configuration
                 #:lsp-server-configuration-name
-                #:lsp-server-configuration-arguments
                 #:lsp-server-configuration-extensions
-                #:lsp-server-configuration-root-markers
-                #:lsp-server-configuration-initialization-options
-                #:lsp-server-configuration-timeout-seconds
                 #:lsp-server-configuration-disabled-p
                 #:lsp-manager
-                #:lsp-manager-clients
-                #:lsp-manager-configurations
-                #:lsp-manager-loaded-p
                 #:lsp-manager-lock
-                #:lsp-manager-client
                 #:lsp-manager-close
                 #:lsp-client
-                #:lsp-client-configuration
-                #:lsp-client-root
                 #:lsp-client-transport
                 #:lsp-client-capabilities
                 #:lsp-client-diagnostics
                 #:lsp-document
-                #:lsp-document-path
                 #:lsp-document-text
                 #:lsp-read-configurations
                 #:lsp-text-position
                 #:lsp-client-query
                 #:*lsp-query-operations*
-                #:lsp-configurations-for-path
                 #:lsp-manager-map-file
-                #:lsp-transport
-                #:lsp-transport-live-p
-                #:lsp-transport-next-id
-                #:lsp-transport-pending
-                #:lsp-transport-open
-                #:lsp-transport-request
-                #:lsp-transport-close
-                #:lsp-write-message)
+                #:lsp-transport-request)
   (:import-from #:cl-skills
                 #:*skill-catalog-character-budget*
-                #:*skill-file-character-limit*
                 #:*skill-instruction-character-limit*
                 #:skill-catalog
-                #:skill-catalog-diagnostics
                 #:skill-catalog-discover
                 #:skill-catalog-find
-                #:skill-catalog-render-error
-                #:skill-catalog-render-error-minimum-required
                 #:skill-catalog-skills
                 #:skill-diagnostic
                 #:skill-diagnostic-kind
                 #:skill-diagnostic-message
                 #:skill-diagnostic-pathname
-                #:skill-diagnostic-root-index
                 #:skill-metadata
                 #:skill-metadata-cache-root
                 #:skill-metadata-description
@@ -441,10 +384,8 @@
                 #:unix-time->universal-time
                 #:*device-authentication-redaction-marker*
                 #:*device-authentication-timeout*
-                #:*rfc8628-device-slow-down-increment*
                 #:credential-manager-accept-account
                 #:credential-manager-primary-source
-                #:credential-manager-account-id
                 #:credential-manager-bootstrap-source
                 #:credential-manager-provider-label
                 #:credential-manager-login-hint
@@ -464,7 +405,6 @@
                 #:credential-manager-validate-refresh-response
                 #:credential-manager-refresh-response-credentials
                 #:*refresh-json-content-type*
-                #:credential-manager-import-bootstrap
                 #:credential-manager-load
                 #:credential-manager-refresh
                 #:credential-manager-credentials
@@ -472,22 +412,16 @@
                 #:credential-source-load
                 #:credential-source-pathname
                 #:credential-source-save
-                #:credentials-needs-refresh-p
                 #:device-authentication-await-poll
                 #:device-authentication-client
-                #:device-authentication-client-browser-function
                 #:device-authentication-client-clock-function
                 #:device-authentication-client-id
-                #:device-authentication-client-issuer
                 #:device-authentication-client-poll-function
                 #:device-authentication-client-poll-timeout
-                #:device-authentication-client-request-function
-                #:device-authentication-client-sleep-function
                 #:device-authentication-complete
                 #:device-authentication-display-code
                 #:device-authentication-error-code
                 #:device-authentication-error-code-of-body
-                #:device-authentication-error-message
                 #:device-authentication-error-stage
                 #:device-authentication-error-status
                 #:device-authentication-fail
@@ -518,46 +452,28 @@
                 #:oauth-credentials-secret-values
                 #:oauth-credentials-source-path
                 #:oauth-error-code
-                #:padded-base64url
-                #:redact-exact-string-value
                 #:redact-exact-string-values
                 #:safe-redaction-marker
                 #:rfc8628-device-authentication-account-id
                 #:rfc8628-device-authentication-authorization-class
                 #:rfc8628-device-authentication-client
-                #:rfc8628-device-authentication-client-device-code-path
-                #:rfc8628-device-authentication-client-request-code-parameters
-                #:rfc8628-device-authentication-client-scope
-                #:rfc8628-device-authentication-client-token-path
-                #:rfc8628-device-authentication-poll-for-tokens
                 #:rfc8628-device-authentication-publish-credentials
                 #:rfc8628-device-authentication-validate-token-response
                 #:rfc8628-device-authorization
-                #:rfc8628-device-authorization-expires-in
-                #:rfc8628-device-authorization-issued-at)
+                #:rfc8628-device-authorization-expires-in)
   (:import-from #:cl-rfc8252
-                #:browser-authentication-authorization-url
-                #:browser-authentication-await-loopback
                 #:browser-authentication-client
                 #:browser-authentication-code-parameters
-                #:browser-authentication-create-pkce
                 #:browser-authentication-error
                 #:browser-authentication-error-code
                 #:browser-authentication-error-stage
-                #:browser-authentication-error-status
-                #:browser-authentication-exchange-code
-                #:browser-authentication-login
-                #:browser-authentication-loopback-close
-                #:browser-authentication-loopback-open
-                #:browser-authentication-request
-                #:browser-authentication-token-document)
+                #:browser-authentication-error-status)
   (:import-from #:cl-llm-provider-api
                 #:copilot-auto-session-model
                 #:copilot-auto-session-request
                 #:copilot-base-url
                 #:copilot-http-headers
                 #:copilot-model-catalog
-                #:copilot-model-protocol
                 #:copilot-protocol-endpoint
                 #:copilot-stream-headers
                 #:copilot-vision-request-p
@@ -581,7 +497,6 @@
                 #:model-spec-rename
                 #:provider-model
                 #:provider-model-context-window
-                #:provider-model-context-window-specified-p
                 #:provider-model-description
                 #:provider-model-list-error
                 #:provider-model-name
@@ -589,7 +504,6 @@
                 #:provider-name-family
                 #:provider-registration
                 #:provider-registration-authenticator
-                #:provider-registration-declared-models
                 #:provider-registration-description
                 #:provider-registration-discovered-models
                 #:provider-registration-endpoint
@@ -601,7 +515,6 @@
                 #:provider-registration-models
                 #:provider-registration-name
                 #:provider-registration-protocol
-                #:provider-registration-sequence
                 #:provider-registration-source
                 #:provider-registry-create
                 #:provider-registry-error
@@ -616,33 +529,25 @@
                 #:provider-registry-restore
                 #:provider-registry-snapshot
                 #:provider-registry-unregister
-                #:*bounded-retry-delays*
                 #:*bounded-retry-sleep-function*
-                #:*character-read-sequence-window*
                 #:*rlm-default-call-budget*
                 #:*rlm-default-depth-budget*
                 #:*rlm-default-token-budget*
-                #:*sse-maximum-event-characters*
-                #:*sse-maximum-line-characters*
                 #:*sse-read-line-function*
                 #:*stream-limit-error-class*
                 #:assistant-delta-event
                 #:assistant-delta-event-text
-                #:call-with-bounded-retries
                 #:chat-completions-provider
                 #:model-provider
                 #:model-provider-registration
-                #:provider-completed-event
                 #:provider-configuration
                 #:provider-consume-stream
                 #:provider-credential-manager
                 #:provider-event
                 #:provider-family
                 #:provider-item-event
-                #:provider-item-event-item
                 #:provider-normalize-output-item
                 #:provider-output-ceiling-p
-                #:provider-progress-event
                 #:provider-request-object
                 #:provider-request-body
                 #:provider-request-history
@@ -650,9 +555,7 @@
                 #:provider-request-output-limits
                 #:provider-request-with-output-ceiling
                 #:provider-request-context-body
-                #:provider-request-cache-breakpoints
                 #:provider-request-characters
-                #:provider-request-image-p
                 #:provider-resample-requested-attempt
                 #:provider-resample-requested-maximum-attempts
                 #:provider-resample-requested-triggers
@@ -674,9 +577,7 @@
                 #:provider-cache-write-tokens
                 #:provider-result-output-items
                 #:provider-result-tool-search-calls
-                #:provider-deferred-wire-tools
                 #:provider-tool-search-output
-                #:provider-tool-search-output-replay
                 #:provider-result-response-id
                 #:provider-result-tool-calls
                 #:provider-result-turn-completion
@@ -695,8 +596,6 @@
                 #:provider-wire-tool-name
                 #:provider-wire-tools
                 #:provider-with-configuration
-                #:read-character-sequence
-                #:read-sse-data
                 #:reasoning-delta-event
                 #:reasoning-delta-event-text
                 #:responses-api-provider
@@ -726,7 +625,6 @@
                 #:rlm-context-object-digest
                 #:rlm-context-object-label
                 #:rlm-context-object-pathname
-                #:rlm-view
                 #:rlm-view-error
                 #:rlm-views-materialize
                 #:rlm-views-render
@@ -734,14 +632,12 @@
                 #:subscription-provider
                 #:gemini-generate-content-provider
                 #:provider-post-event-stream
-                #:provider-gemini-stream-response
                 #:turn-completion
                 #:provider--call-with-transport-normalization
                 #:provider-signal-http-failure
                 #:response-item-reasoning-summary
                 #:provider-result-assistant-text
                 #:response-item-assistant-text
-                #:responses-standard-instructions
                 #:responses-developer-message
                 #:provider-unauthorized
                 #:response-stream-limit-error
@@ -750,59 +646,13 @@
                 #:provider-incomplete-response
                 #:provider-protocol-error
                 #:provider-error
-                #:openai-compatible--fallback-tool-name
-                #:openai-compatible--function-call-item
-                #:openai-compatible--stream-tool-states
-                #:openai-compatible--choice-tool-deltas
-                #:openai-compatible--tool-delta-index
-                #:openai-compatible--append-tool-delta
-                #:openai-compatible-tool-state
-                #:openai-compatible--delta-text
-                #:openai-compatible--chat-context-message
-                #:openai-compatible--chat-system-message
-                #:openai-compatible--chat-input-messages
-                #:openai-compatible--chat-input-item
-                #:openai-compatible--chat-tool-output
-                #:openai-compatible--chat-function-calls
-                #:openai-compatible--chat-function-call-entry
-                #:openai-compatible--chat-message
-                #:openai-compatible--wire-call-name
-                #:openai-compatible--chat-content
-                #:openai-compatible--chat-content-part
                 #:openai-compatible--wire-tools
-                #:openai-compatible--standalone-wire-tool
-                #:openai-compatible--wire-tool
-                #:openai-compatible--wire-function
                 #:openai-compatible--decode-wire-tool-name
                 #:openai-compatible--wire-tool-name
-                #:provider--signal-event-failure
-                #:provider--signal-incomplete-response
-                #:provider--event-incomplete-reason
-                #:provider--signal-invalid-terminal-reason
-                #:provider--signal-terminal-protocol-error
-                #:*provider-incomplete-terminal-reasons*
-                #:provider--signal-incomplete-terminal
-                #:provider--condition-string
-                #:provider-rate-limit-error-p
-                #:provider--retryable-event-error-code-p
-                #:provider--event-request-id
-                #:provider--event-response-id
-                #:provider--event-error-code
-                #:provider--event-error-object
-                #:provider--event-response
-                #:provider--decode-sse-data
-                #:provider--read-sse-data
-                #:provider--signal-transport-failure
-                #:provider--transport-failure-message
-                #:provider--signal-stream-protocol-failure
-                #:provider--signal-stream-interruption
-                #:provider--reasoning-summary-key
                 #:provider-note-doom-loop-event
-                #:normalize-response-item
                 #:provider--signal-http-status-failure
                 #:provider-retryable-status-p
                 #:provider--http-error-message
-                #:provider--error-body-detail
                 #:provider--response-request-id
                 #:response-header
                 #:provider--sanitize-wire-value
@@ -810,22 +660,11 @@
                 #:*provider-active-credential-redaction-marker*
                 #:*provider-active-credential-values*
                 #:*provider-credential-redaction-marker*
-                #:*provider-retryable-http-statuses*
                 #:*provider-error-detail-limit*
                 #:*provider-retryable-event-error-codes*
-                #:*provider-rate-limit-event-error-codes*
-                #:*provider-wire-function-name-maximum-length*
-                #:provider-wire-function-name--literal-character-p
                 #:provider-wire-function-name--valid-p
-                #:provider-wire-function-name--escape-sequence-p
-                #:provider-wire-function-name--encode-component
-                #:provider-wire-function-name--decode-component
                 #:provider-wire-function-name--encode
-                #:provider-wire-function-name--decode-readable
-                #:provider-wire-function-name--decode-legacy
                 #:provider-wire-function-name--decode
-                #:provider-usage--field
-                #:provider-usage--nested-field
                 #:provider-usage-normalize
                 #:provider-retryable-error
                 #:provider-resample-requested
@@ -837,7 +676,6 @@
                 #:provider-incomplete-response-reason
                 #:*provider-error-body-deadline-seconds*
                 #:provider-call-with-response-deadline
-                #:provider--close-response-stream
                 #:provider--drain-error-body
                 #:provider--error-body-text
                 #:*openai-compatible-wire-tool-name-maximum-length*
@@ -856,16 +694,8 @@
                 #:context-contribution-contributor
                 #:context-contribution-source
                 #:*context-contribution-identifier-limit*
-                #:*context-contribution-instruction-limit*
-                #:*context-mandatory-instruction-limit*
                 #:*context-contribution-evidence-limit*
-                #:*context-contribution-reference-limit*
-                #:anthropic-messages-provider
-                #:wire-request)
-  (:import-from #:flexi-streams
-                #:get-output-stream-sequence
-                #:make-flexi-stream
-                #:make-in-memory-output-stream)
+                #:anthropic-messages-provider)
   (:import-from #:clifff
                 #:clifff-error
                 #:clifff-error-cause
@@ -877,7 +707,6 @@
                 #:make-worker
                 #:worker
                 #:worker-close
-                #:worker-detach
                 #:worker-process
                 #:worker-request)
   (:import-from #:clinedi
@@ -893,12 +722,7 @@
                 #:terminal-read-event
                 #:terminal-input-ready-p
                 #:terminal-flush
-                #:stream-terminal-input-stream
                 #:stream-terminal-output-stream
-                #:stream-terminal-input-file-descriptor
-                #:stream-terminal-pending-input-stream
-                #:stream-terminal-saved-terminal-mode
-                #:terminal-read-editing-event
                 #:terminal-bracketed-paste-enable-sequence
                 #:terminal-bracketed-paste-disable-sequence
                 #:terminal-keyboard-enhancement-enable-sequence
@@ -907,11 +731,9 @@
                 #:*terminal-default-columns*
                 #:*terminal-escape-character*
                 #:*terminal-escape-delay-seconds*
-                #:*terminal-unbracketed-paste-coalesce-seconds*
                 #:*terminal-unbracketed-paste-maximum-characters*
 
                 #:line-editor
-                #:grapheme-previous-boundary
                 #:line-editor-text
                 #:line-editor-cursor
                 #:line-editor-history
@@ -925,20 +747,12 @@
                 #:selector-items
                 #:selector-selection
                 #:selector-visible-count
-                #:selector-window
                 #:selector-move
                 #:selector-set-items
-                #:selector-arrange
                 #:selector-handle-event
-                #:enable-keyboard-enhancement
-                #:disable-keyboard-enhancement
-                #:enable-bracketed-paste
-                #:disable-bracketed-paste
                 #:window-title-sequence
                 #:alternate-screen-enter-sequence
                 #:alternate-screen-leave-sequence
-                #:mouse-reporting-enable-sequence
-                #:mouse-reporting-disable-sequence
                 #:default-color-sequence
                 #:default-color-reset-sequence
                 #:read-event
@@ -950,9 +764,7 @@
                 #:wrap-styled-text
                 #:wrap-styled-editor-text
                 #:url-at
-                #:web-url-p
-                #:ansi-link-urls
-                #:screen-position)
+                #:ansi-link-urls)
   (:import-from #:clingon
                 #:command-arguments
                 #:command-handler
@@ -982,7 +794,6 @@
                 #:backend-search-call-item-p
                 #:chat-reasoning-item-p
                 #:encrypted-reasoning-item-p
-                #:family-private-item-p
                 #:function-call-item-p
                 #:function-call-output-item
                 #:function-call-output-item-p
@@ -992,27 +803,17 @@
                 #:message-item-p
                 #:native-compaction-item-canonicalize
                 #:native-compaction-item-p
-                #:reasoning-item-p
-                #:tool-search-item-p)
+                #:reasoning-item-p)
   (:import-from #:closer-mop
                 #:class-slots
                 #:slot-definition-name)
   (:import-from #:image-daemon
-                #:*daemon-frame-header-character-limit*
-                #:*daemon-packet-character-limit*
-                #:*daemon-protocol-version*
-                #:daemon-call
                 #:daemon-connect
-                #:daemon-packet-string
                 #:daemon-error-message
                 #:daemon-error-operation
-                #:daemon-error-session-id
                 #:daemon-random-nonce
                 #:daemon-random-token
-                #:daemon-read-decodable-packet
                 #:daemon-read-packet
-                #:daemon-read-response
-                #:daemon-socket-stream
                 #:daemon-write-packet
                 #:eval-call
                 #:eval-connect
@@ -1020,14 +821,8 @@
                 #:eval-endpoint-create
                 #:eval-endpoint-error
                 #:eval-endpoint-error-reason
-                #:eval-endpoint-evaluator-thread
                 #:eval-endpoint-start
-                #:eval-endpoint-stop
-                #:eval-print-bounded
-                #:legacy-session-identifier-p
-                #:session-identifier-display
-                #:session-identifier-normalize
-                #:session-identifier-timestamp)
+                #:eval-endpoint-stop)
   (:import-from #:idsmall
                 #:*random-index-function*
                 #:identifier-base
@@ -1040,15 +835,11 @@
                 #:identifier-match
                 #:identifier-normalize
                 #:identifier-p
-                #:identifier-release
-                #:identifier-reserved-p
                 #:identifier-space-exhausted)
   (:import-from #:sbcl-generations
                 #:make-sbcl-core-probe-runner
                 #:make-source-provenance
                 #:source-revision
-                #:source-clean-p
-                #:source-file-identities
                 #:image-build-record
                 #:image-build-record-compatible-p
                 #:image-install
@@ -1060,8 +851,6 @@
                 #:read-source
                 #:read-source-file
                 #:sexp-config-error
-                #:sexp-config-error-kind
-                #:sexp-config-error-line
                 #:sexp-config-error-message
                 #:source-grammar
                 #:validate-tree)
@@ -1103,17 +892,14 @@
                 #:mcp-client
                 #:mcp-client-call-tool
                 #:mcp-client-clear-retained-state
-                #:mcp-client-close
                 #:mcp-client-connect
                 #:mcp-client-connection-generation
                 #:mcp-client-connected-p
-                #:mcp-client-detach
                 #:mcp-client-get-prompt
                 #:mcp-client-instructions
                 #:mcp-client-list-prompts
                 #:mcp-client-list-resource-templates
                 #:mcp-client-list-resources
-                #:mcp-client-list-tools
                 #:mcp-client-project-retained-state
                 #:mcp-client-read-resource
                 #:mcp-client-server-capabilities
@@ -1121,17 +907,13 @@
                 #:mcp-client-transport
                 #:mcp-discovery-snapshot
                 #:mcp-discovery-snapshot-generation
-                #:mcp-http-transport-exchange-scope-function
                 #:mcp-http-transport-listener-failure
-                #:mcp-http-transport-pending-session-identifier
-                #:mcp-http-transport-session-identifier
                 #:mcp-session-expired
                 #:mcp-stale-tool-discovery
                 #:mcp-stale-tool-discovery-reason
                 #:mcp-stdio-transport
                 #:mcp-stdio-transport-ingress-projector
                 #:mcp-stdio-transport-stderr-text
-                #:mcp-streamable-http-transport
                 #:mcp-tool
                 #:mcp-tool-annotations
                 #:mcp-tool-description
@@ -1141,7 +923,6 @@
                 #:mcp-tool-name
                 #:mcp-tool-output-schema
                 #:mcp-tool-read-only-p
-                #:mcp-tool-raw
                 #:mcp-tool-task-required-p
                 #:mcp-tool-task-support
                 #:mcp-tool-title
@@ -1155,7 +936,6 @@
                 #:mcp-server-runtime-tools-stale-p
                 #:mcp-server-runtime-request-tool-refresh
                 #:mcp-server-runtime-close
-                #:mcp-server-runtime-detach
                 #:mcp-manager-close
                 #:mcp-manager-runtime
                 #:mcp-manager--connect-runtimes
@@ -1163,7 +943,6 @@
                 #:mcp-manager-tool-revisions
                 #:mcp-server-runtime-name
                 #:*mcp-maximum-retained-input-schema-bytes*
-                #:*mcp-tool-discovery-restart-limit*
                 #:mcp-server-runtime-client
                 #:mcp-server-runtime-lock
                 #:mcp-server-runtime-state
@@ -1174,8 +953,6 @@
                 #:mcp-server-runtime-launch-environment-fingerprint
                 #:mcp-server-runtime-observed-connection-generation
                 #:mcp-server-runtime-tools-change-version
-                #:mcp-server-runtime-tools-change-lock
-                #:mcp-server-runtime-tools-discovered-version
                 #:mcp-server-runtime-tools-revision
                 #:mcp-manager-runtimes
                 #:mcp-manager-lock
@@ -1203,12 +980,7 @@
                 #:response-status)
   (:import-from #:quri
                 #:uri
-                #:uri-error
-                #:uri-host
                 #:uri-path
-                #:uri-port
-                #:uri-scheme
-                #:uri-userinfo
                 #:url-decode
                 #:url-encode-params)
   (:import-from #:serapeum
@@ -1216,11 +988,7 @@
                 #:dict
                 #:partial
                 #:plist-keys
-                #:string-prefix-p
                 #:take)
-  (:import-from #:usocket
-                #:ns-error
-                #:socket-error)
   (:import-from #:surgeon
                 #:*definition-kinds*
                 #:call-with-definition-unlocked
@@ -1231,11 +999,9 @@
                 #:definition-irreversible
                 #:definition-key
                 #:definition-name-symbol
-                #:definition-not-found
                 #:definition-operator-p
                 #:definition-signature
                 #:definition-undo-capture
-                #:definition-unsupported
                 #:function-binding-restore
                 #:function-binding-snapshot
                 #:package-apropos
@@ -1265,7 +1031,6 @@
                 #:sbcl-worker-manager-worker
                 #:+pristine-sbcl-worker-image-identifier+
                 #:sbcl-worker
-                #:sbcl-worker-change-working-directory
                 #:sbcl-worker-create
                 #:sbcl-worker-environment
                 #:sbcl-worker-environment-create
@@ -1281,27 +1046,17 @@
                 #:sbcl-worker-image-core-pathname
                 #:sbcl-worker-image-error
                 #:sbcl-worker-image-identifier
-                #:sbcl-worker-image-load
-                #:sbcl-worker-image-manifest-pathname
                 #:sbcl-worker-image-note
                 #:sbcl-worker-image-parent-identifier
-                #:sbcl-worker-image-plausible-core-p
                 #:sbcl-worker-image-scan
-                #:sbcl-worker-image-staging-directory
                 #:sbcl-worker-main
-                #:sbcl-worker-manager-detach-inherited-processes
                 #:sbcl-worker-name
                 #:sbcl-worker-name-p
                 #:sbcl-worker-pool
-                #:sbcl-worker-pool-change-working-directory
                 #:sbcl-worker-pool-create
-                #:sbcl-worker-pool-reset
-                #:sbcl-worker-pool-start
                 #:sbcl-worker-pool-stop-all
-                #:sbcl-worker-pool-worker
                 #:sbcl-worker-request
                 #:sbcl-worker-render-value
-                #:sbcl-worker-reset
                 #:sbcl-worker-running-p
                 #:sbcl-worker-runtime-configure
                 #:sbcl-worker-save-image
@@ -1319,7 +1074,6 @@
                 #:config
                 #:configuration
                 #:configuration-add-listener
-                #:configuration-group-values
                 #:configuration-missing
                 #:configuration-persist
                 #:configuration-remove-listener
@@ -1328,7 +1082,6 @@
                 #:configuration-setting-list
                 #:configuration-setting-source
                 #:configuration-setting-value
-                #:configuration-source
                 #:configuration-unset
                 #:configuration-validate-deferred
                 #:configuration-validation-deferred-p
@@ -1342,22 +1095,15 @@
                 #:real-setting
                 #:setting
                 #:setting-coerce
-                #:setting-default
                 #:setting-default-value
                 #:setting-documentation
-                #:setting-environment
                 #:setting-error
-                #:setting-function
                 #:setting-group
                 #:setting-invalid
                 #:setting-label
-                #:setting-maximum
-                #:setting-minimum
                 #:setting-name
                 #:setting-options
-                #:setting-options-designator
                 #:setting-parse
-                #:setting-read-only
                 #:setting-reject
                 #:setting-render-value
                 #:setting-scope
@@ -1366,12 +1112,10 @@
                 #:setting-unknown
                 #:setting-validate
                 #:setting-visible-p
-                #:settings-list
                 #:store-read-values
                 #:store-write-value
                 #:string-setting
-                #:number-setting
-                #:with-configuration)
+                #:number-setting)
   (:import-from #:argo
                 #:json-array
                 #:json-boolean
@@ -1403,7 +1147,6 @@
                 #:utf8-conversion-failed
                 #:utf8-octets-to-string
                 #:utf8-string-length
-                #:utf8-string-prefix-end
                 #:utf8-string-to-octets)
   (:import-from #:ls-compat.files
                 #:file-changed
@@ -1439,8 +1182,7 @@
                 #:process-group-alive-p
                 #:resolve-pathname
                 #:signal-process
-                #:signal-process-group
-                #:stream-file-information)
+                #:signal-process-group)
   (:import-from #:ls-flock
                 #:call-with-file-lock
                 #:file-lock-busy
@@ -1454,7 +1196,6 @@
                 #:log-read
                 #:log-write
                 #:log-write-streaming
-                #:make-record
                 #:plist-schema-problem
                 #:plist-schema-p
                 #:record-check
@@ -1498,12 +1239,10 @@
                 #:deque-count
                 #:deque-delete
                 #:deque-empty-p
-                #:deque-front
                 #:deque-insert
                 #:deque-maximum-count
                 #:deque-maximum-weight
                 #:deque-move-all
-                #:deque-position-if
                 #:deque-prepend
                 #:deque-pop-front
                 #:deque-push-front
@@ -1523,14 +1262,6 @@
                 #:fifo-cache-put
                 #:fifo-cache-total-weight
                 #:make-fifo-cache
-                #:make-priority-queue
-                #:priority-queue
-                #:priority-queue->list
-                #:priority-queue-change-priority
-                #:priority-queue-cancel
-                #:priority-queue-peek
-                #:priority-queue-pop
-                #:priority-queue-push
                 #:make-ordered-map
                 #:ordered-map
                 #:ordered-map-delete
