@@ -2838,8 +2838,10 @@ Recovery checks out the committed revision of the source tree into a private
 directory. Uncommitted changes of the source tree are not loaded.
 
 A pristine server uses the same world endpoints as a normal server, and one
-server runs at a time. Clients connect to the server that is running. To change
-the image, stop the running server with =autolith stop= first.
+server runs at a time. Clients connect to the server that is running. If a
+server is already running, =--recovery= and =--pristine= print a warning and
+use that server. To change the image, stop the running server with
+=autolith stop= first.
 
 After a fatal failure, Autolith restores the terminal, prints the path to the
 private crash capsule if one was written, and exits. If Autolith will not

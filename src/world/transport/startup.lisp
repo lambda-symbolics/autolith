@@ -120,13 +120,21 @@
 (-> world-startup-ensure-locator
     (configuration &key (:permission-mode keyword) (:immutable-p boolean)) list)
 (defun world-startup-ensure-locator (configuration &key (permission-mode ':ask) immutable-p)
-  "Under the bootstrap lock, return the locator for the running server, starting a server if needed."
+  "Under the bootstrap lock, return the locator for the running server, starting a server if needed.
+
+Print a warning on standard error if the pristine image is requested and a server is already running."
   (configuration-ensure-directories configuration)
   (let ((pathname (merge-pathnames "bootstrap.lock" (world-endpoint-directory configuration))))
     (ensure-directories-exist pathname)
     (ls-flock:with-file-lock (pathname)
       (if (world-server-running-p configuration)
-          (world-startup--running-locator configuration)
+          (progn
+            (when *world-pristine-p*
+              (format *error-output*
+                      "~&~A: A world server is already running. The pristine image was not started. Run ~A stop first if you need the pristine image.~%"
+                      (product-name) (product-command-name))
+              (finish-output *error-output*))
+            (world-startup--running-locator configuration))
           (world-startup-spawn-fresh configuration :permission-mode permission-mode
                                                    :pristine-p      *world-pristine-p*
                                                    :immutable-p     immutable-p)))))
