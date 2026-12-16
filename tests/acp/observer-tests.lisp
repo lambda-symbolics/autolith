@@ -96,7 +96,7 @@
                                                          :streams '((:id "stream" :records ("r2" "r3")))
                                                          :records (list (acp-observer-test-message "par" :sequence 2)
                                                                         (acp-observer-test-message "tial reply" :sequence 3))))))
-                           (funcall ready-function cut "wire")
+                           (funcall ready-function nil cut "wire")
                            (values nil cut)))))
              (list 'world-mux-unsubscribe (lambda (route) (declare (ignore route)) (setf withdrawn t) nil))
              (list 'world-mux-call

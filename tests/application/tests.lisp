@@ -1434,7 +1434,6 @@ For each interaction, call SELECT with the offered choices and answer by label."
            (gate       (make-condition-variable))
            (released-p nil)
            (compact    (application-tests--presenter :columns 100)))
-       (setf (application-conversation compact) (agent-conversation parent))
        (unwind-protect
             (loop for async-p in '(t nil)
                   for reason in '(:requested :grace-expired)

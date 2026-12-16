@@ -260,8 +260,8 @@
         (list 'application-present
               (lambda (&rest arguments) (declare (ignore arguments)) nil))
         (list 'application-select-approval
-              (lambda (application &key kind title items entry)
-                (declare (ignore application title))
+              (lambda (application &key kind title items entry tool-name description fields)
+                (declare (ignore application title tool-name description fields))
                 (incf pick-count)
                 (test-assert
                  (and (eq kind ':external-tool)
