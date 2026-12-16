@@ -398,11 +398,6 @@ emergency terminal input responsive while another thread owns presentation."
    (sanitize-text (user-message-input-text input)))
   nil)
 
-(-> terminal--spans-text (list) string)
-(defun terminal--spans-text (spans)
-  "Return sanitized visible text for semantic SPANS and widgets."
-  (termdown:spans-text spans))
-
 (-> terminal--render-spans
     (terminal list &key (:background (option terminal-style)))
     string)
