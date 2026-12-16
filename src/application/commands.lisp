@@ -1519,7 +1519,6 @@ searches every task directory."
 (-> application-set-terminal-theme (application keyword) null)
 (defun application-set-terminal-theme (application name)
   "Save the terminal theme NAME in the configuration of APPLICATION and publish the state."
-  (terminal-theme-find name)
   (setf (config :terminal-theme (application-configuration application)) name)
   (application-clients-publish-state application)
   nil)

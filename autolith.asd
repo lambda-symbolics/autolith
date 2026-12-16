@@ -441,6 +441,7 @@
                                           (:file "terminal/sidebar-subscription")
                                           (:file "terminal/script")
                                           (:file "terminal/cli")
+                                          (:file "terminal/client-init")
                                           (:file "terminal/world-commands")
                                           (:file "terminal/session")
                                           (:file "startup/active-image"))))
