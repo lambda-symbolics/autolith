@@ -120,14 +120,10 @@ Return values, status, condition report, restart names, and selected restart nam
            (when application
              (lambda (event payload)
                (when (eq event ':recovery-failed)
-                 (application-present
+                 (application-present-document
                   application
-                  (terminal-failure-line
-                   (format nil "recovery failed: ~A"
-                           (text-cell-prefix
-                            (sanitize-text (getf payload :recovery-condition-report)
-                                           :single-line-p t)
-                            512)))))))
+                  (document-line (format nil "recovery failed: ~A" (getf payload :recovery-condition-report))
+                                 :level ':error)))))
            :source             (or source "")
            :operation-kind     operation-kind
            :retry-p            retry-p

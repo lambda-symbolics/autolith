@@ -274,5 +274,6 @@ The live queue, active work and already consumed steering are not edited."
     (unless (typep controller 'application-input-controller)
       (error 'configuration-error :message "Vault storage needs the interactive application."))
     (let ((count (application-input-controller-vault-store controller)))
-      (application-present application (format nil "Stored ~D queued input~:P in the vault." count))))
+      (application-present-document
+       application (document-line (format nil "Stored ~D queued input~:P in the vault." count)))))
   ':continue)

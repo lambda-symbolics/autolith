@@ -977,10 +977,11 @@ WORK is excluded from pending input storage, input history, and recovery."
   "Return whether a primary prompt can be durably accepted by CONTROLLER."
   (or (application-input-controller-pending-persistence-enabled-p controller)
       (progn
-        (application-present
+        (application-present-document
          (application-input-controller-application controller)
-         (terminal-failure-line
-          "recovered input storage is unavailable; (vault) inspects it and (vault-discard) discards the preserved input"))
+         (document-line
+          "recovered input storage is unavailable; (vault) inspects it and (vault-discard) discards the preserved input"
+          :level ':error))
         nil)))
 
 (-> application-input-controller--admit-primary-prompt-locked
@@ -1022,16 +1023,16 @@ WORK is excluded from pending input storage, input history, and recovery."
 
 (-> application-input-controller--agentless-refusal (application) list)
 (defun application-input-controller--agentless-refusal (application)
-  "Return the failure line refusing a prompt in APPLICATION's channel, where no agent resides."
-  (flet ((failure (text)
-           (terminal-span ':failure text)))
-    (if (application-world-inbox-p application)
-        (append (list (failure "! no agent responds to your inbox; try "))
-                (application-lisp-code-spans "(tell \"OTHER-CHANNEL\" \"TEXT\")")
-                (list (failure " or "))
-                (application-lisp-code-spans "(open \"ID\")"))
-        (append (list (failure "! this channel has no agent; try "))
-                (application-lisp-code-spans "(open \"ID\")")))))
+  "Return the notice that refuses a prompt in the channel of APPLICATION, where no agent resides."
+  (document-line
+   (if (application-world-inbox-p application)
+       (list "no agent responds to your inbox; try "
+             (document-span ':command "(tell \"OTHER-CHANNEL\" \"TEXT\")")
+             " or "
+             (document-span ':command "(open \"ID\")"))
+       (list "this channel has no agent; try "
+             (document-span ':command "(open \"ID\")")))
+   :level ':error))
 
 (-> application-input-controller--has-message-receipt-p
     (application-input-controller non-empty-string) boolean)
@@ -1118,7 +1119,7 @@ cannot be restored from a stale inbox delivery. PENDING-P rejects settled delive
     (return-from application-input-controller-submit-primary-prompt (values nil ':rejected)))
   (let ((application (application-input-controller-application controller)))
     (unless (application-world-agent-present-p application)
-      (application-present application (application-input-controller--agentless-refusal application))
+      (application-present-document application (application-input-controller--agentless-refusal application))
       (return-from application-input-controller-submit-primary-prompt (values nil ':no-agent)))
     (application-world-send application :input input :prefer-steering-p prefer-steering-p)
     (with-lock-held ((application-input-controller-lock controller))
@@ -1348,17 +1349,11 @@ is already cancelling. Return :ACCEPTED if a new cancellation was requested."
     null)
 (defun application-input-controller--present-scheduled-lisp (controller source)
   "Present the active-turn scheduling result for explicit local Lisp SOURCE."
-  (application-present
+  (application-present-document
    (application-input-controller-application controller)
-   (list
-    (terminal-span ':hint
-                   "· local evaluation scheduled until the current response finishes")
-    (terminal-span ':plain (string #\Newline))
-    (terminal-span ':dim
-                   (format nil "  ~A"
-                           (text-cell-prefix
-                            (sanitize-text source :single-line-p t)
-                            72)))))
+   (document (list (document-paragraph
+                    (document-span ':hint "local evaluation scheduled until the current response finishes"))
+                   (document-code source :language ':lisp))))
   nil)
 
 (-> application-input-controller--schedule-lisp (application-input-controller (or string user-message-input)) boolean)
@@ -1397,17 +1392,12 @@ If REQUIRE-ACTIVE-P is true, require an active turn."
       (return-from application-input-controller--enqueue-apply nil))
     (deque-push-back (application-input-controller-pending-apply-items controller) work)
     (sb-thread:condition-broadcast (application-input-controller-condition-variable controller)))
-  (application-present
+  (application-present-document
    (application-input-controller-application controller)
-   (list
-    (terminal-span ':hint
-                   "· command applies at the next safe point in the active response")
-    (terminal-span ':plain (string #\Newline))
-    (terminal-span ':dim
-                   (format nil "  ~A"
-                           (text-cell-prefix
-                            (sanitize-text (user-message-input-text (application-input-controller--work-input work)) :single-line-p t)
-                            72)))))
+   (document (list (document-paragraph
+                    (document-span ':hint "command applies at the next safe point in the active response"))
+                   (document-code (user-message-input-text (application-input-controller--work-input work))
+                                  :language ':lisp))))
   (application-input-controller--publish-counts controller)
   t)
 
@@ -1686,8 +1676,8 @@ Publish the outcome if INPUT has a submission and the work was not deferred."
 
 (-> application--present-permission-decision
     (application list &key (:denied-p boolean)) boolean)
-(defun application--present-permission-decision (application entry &key denied-p)
-  "Present permission ENTRY and attach it to the exact invoking tool call."
+(defun application--present-permission-decision (application document &key denied-p)
+  "Present the permission DOCUMENT and attach it to the exact invoking tool call."
   (let* ((context      *tool-authorization-context*)
          (conversation (and context (tool-context-conversation context)))
          (identifier   (when context (tool-context-call-id context)))
@@ -1696,11 +1686,11 @@ Publish the outcome if INPUT has a submission and the work was not deferred."
     (when call-key
       (application-transcript-local
        application :kind ':notice
-       :data             (append (application-transcript--notice entry)
+       :data             (append document
                                  (list :call-id             (application-transcript--call-id
                                                              (application-client-history--scope conversation) identifier)
                                        :permission-denial-p denied-p))))
-    (application-present application entry :transcript-p (null call-key))))
+    (application-present-document application document :transcript-p (null call-key))))
 
 (-> application--apply-classified-command-permission
     (application &key (:decision keyword) (:reason string))
@@ -1712,16 +1702,15 @@ Publish the outcome if INPUT has a submission and the work was not deferred."
           reason "the workspace sandbox became unavailable"))
   (application--present-permission-decision
    application
-   (list (terminal-span
-          ':annotation
-          (format nil "  auto-permission ~A"
-                  (ecase decision
-                    (:sandboxed
-                     "sandbox")
-                    (:full-access
-                     "full access")
-                    (:deny
-                     (format nil "deny: ~A" (sanitize-text reason :single-line-p t)))))))
+   (document-line (format nil "auto-permission ~A"
+                          (ecase decision
+                            (:sandboxed
+                             "sandbox")
+                            (:full-access
+                             "full access")
+                            (:deny
+                             (format nil "deny: ~A" reason))))
+                  :subject ':permission-decision)
    :denied-p (eq decision ':deny))
   decision)
 
