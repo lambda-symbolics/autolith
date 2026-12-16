@@ -125,7 +125,7 @@
                                           (:file "world/transport/mux")
                                           (:file "core/text-buffer")
                                           (:file "configuration/settings")
-                                          (:file "terminal/keybinds")
+                                          (:file "configuration/keybinds")
                                           (:file "configuration/configuration")
                                           (:file "telemetry/configuration")
                                           (:file "provider/registry")
