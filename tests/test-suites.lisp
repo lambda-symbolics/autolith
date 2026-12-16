@@ -632,6 +632,7 @@
 
 (define-test-suite client-site-init
   test-client-site-init-load
+  test-client-terminal-init-load
   test-client-site-init-failure
   test-client-site-init-policy
   test-client-site-init-start-session

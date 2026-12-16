@@ -51,8 +51,9 @@ An optional absolute site configuration root supplies =init.lisp=, =mcp.sexp=
 and =skills/=. Site definitions have lower precedence than the
 corresponding user definitions. Trusted directory configuration follows user
 native MCP configuration, while the user XDG =init.lisp= loads last among
-filesystem Lisp configuration. Live registrations remain independent runtime
-state. The user-owned =directory-scopes.sexp= is never read from the site root.
+filesystem Lisp configuration. The terminal client loads the user file
+=tui.lisp=, and the server does not load that file. Live registrations remain
+independent runtime state. The user-owned =directory-scopes.sexp= is never read from the site root.
 
 The site layer is a deployment and composition mechanism, not a security
 boundary. Privileged operations must remain behind the supervisor boundary even

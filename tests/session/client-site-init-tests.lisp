@@ -161,6 +161,31 @@
                       "a site reload still does not load personal initialization")))))
   nil)
 
+(-> test-client-terminal-init-load () null)
+(defun test-client-terminal-init-load ()
+  "Test that the terminal layer loads tui.lisp and not init.lisp, and that a failing file is reported."
+  (with-test-configuration (configuration)
+    (client-site-init-tests--call-with-preserved-state
+     (lambda ()
+       (setf *client-site-init-tests-user-loaded-p* nil)
+       (let ((pathname (configuration-terminal-init-path configuration))
+             (output   (make-string-output-stream)))
+         (client-site-init-tests--write (configuration-user-init-path configuration)
+                                        "(setf *client-site-init-tests-user-loaded-p* t)")
+         (client-site-init-tests--write pathname "(setkey :escape \"Ctrl-G\")")
+         (test-assert (equal (user-init-load-client-layer configuration ':terminal) pathname)
+                      "The terminal layer returns the pathname of tui.lisp.")
+         (test-assert (equal (terminal-keybinds-labels (config :keybinds configuration) ':escape) '("Ctrl-G"))
+                      "A binding of tui.lisp is in the configuration of the client.")
+         (test-assert (null *client-site-init-tests-user-loaded-p*)
+                      "The terminal layer does not load the personal init.lisp.")
+         (client-site-init-tests--write pathname "(error \"broken terminal initialization\")")
+         (test-assert (null (user-init-load-client-layer configuration ':terminal :stream output))
+                      "A failing tui.lisp does not stop the client.")
+         (test-assert (search (namestring pathname) (get-output-stream-string output))
+                      "The report contains the pathname of the failing file.")))))
+  nil)
+
 (-> test-client-site-init-failure () null)
 (defun test-client-site-init-failure ()
   "Test a failing site file reports once and leaves the stock presentation."

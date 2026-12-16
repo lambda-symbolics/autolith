@@ -338,7 +338,7 @@ For example, you can inspect the workspace directly:
   a turn. Finish an open Lisp form before submitting it.
 
 Run =(help :keybinds)= to see the current terminal shortcuts. Customize them
-with =setkey= in your =init.lisp= (usually =~/.config/autolith/init.lisp= on
+with =setkey= in your =tui.lisp= (usually =~/.config/autolith/tui.lisp= on
 Linux). For example:
 
 #+BEGIN_SRC lisp
@@ -1171,6 +1171,13 @@ loads trusted directory and personal initialization, the client loads only the
 site layer; those layers stay with the server process. A site file that fails
 in the client is reported once on standard error and the client keeps the
 stock interface.
+
+Put the configuration of the terminal client, such as =setkey= forms, in
+=${XDG_CONFIG_HOME:-~/.config}/autolith/tui.lisp=. This file also runs as
+Common Lisp in the =AUTOLITH= package with your privileges. The interactive
+terminal client loads it at startup. The server process does not load it. If
+the file fails, the client reports the failure once on standard error and
+starts anyway.
 
 Packagers that ship Autolith under another name can set three environment
 variables before the launcher starts:

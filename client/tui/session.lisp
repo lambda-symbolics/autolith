@@ -35,7 +35,7 @@
                          authentication-selection
                          authentication-method))
     (when (and (main--interactive-input-p) (not pristine-p) (not authenticate-p))
-      (user-init-load-client-layer configuration ':user))
+      (user-init-load-client-layer configuration ':terminal))
     (when read-only-p
       (unless (main--interactive-input-p)
         (error 'configuration-error :message "Read-only opening requires an interactive terminal."))
