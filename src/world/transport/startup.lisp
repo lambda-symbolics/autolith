@@ -75,29 +75,6 @@
                     (non-empty-string-p (getf record :launch-id))
                     (non-empty-string-p (getf record :server-id))))))
 
-;; Remove the 0.76 registry reader and stop request in 0.78.0.
-(define-condition world-previous-server (configuration-error)
-  ((endpoint :initarg       :endpoint
-             :reader        world-previous-server-endpoint
-             :documentation "The private endpoint of the older server."))
-  (:documentation "An older Autolith server holds the world lease."))
-
-(-> world-startup--running-locator (configuration) list)
-(defun world-startup--running-locator (configuration)
-  "Return the locator of a running world or report why the client cannot connect."
-  (let ((path (image-daemon:daemon-registry-pathname (world-endpoint-directory configuration) "world")))
-    (with-open-file (stream path :element-type '(unsigned-byte 8) :if-does-not-exist nil)
-      (when stream
-        (let* ((endpoint (rest (image-daemon:daemon-registry-read-stream stream)))
-               (pid      (getf endpoint :pid)))
-          (when (and (equal (getf endpoint :session-id) "world")
-                     (platform-process-alive-p *platform* pid))
-            (error 'world-previous-server
-                   :endpoint endpoint
-                   :message  (format nil "An older Autolith server is running (PID ~D). Run autolith stop and try again." pid)))))))
-  (or (world-startup-locator configuration)
-      (error 'configuration-error :message "The running world has no compatible locator.")))
-
 (-> world-startup-connect
     (configuration &key (:start-p boolean) (:permission-mode keyword) (:immutable-p boolean)
                         (:capabilities list)) t)
@@ -107,7 +84,7 @@
                      (world-startup-ensure-locator configuration :permission-mode permission-mode
                                                                   :immutable-p    immutable-p)
                      (and (world-server-running-p configuration)
-                          (world-startup--running-locator configuration)))))
+                          (world-startup-locator configuration)))))
     (when locator (world-mux-connect locator :capabilities capabilities))))
 
 (-> world-startup-call (configuration keyword &key (:fields list)) t)
@@ -139,7 +116,8 @@ Print a warning on standard error if the pristine image is requested and a serve
             (when-let ((warning (world-startup-pristine-warning configuration)))
               (format *error-output* "~&~A: ~A~%" (product-name) warning)
               (finish-output *error-output*))
-            (world-startup--running-locator configuration))
+            (or (world-startup-locator configuration)
+                (error 'configuration-error :message "The running world has no compatible locator.")))
           (world-startup-spawn-fresh configuration :permission-mode permission-mode
                                                    :pristine-p      *world-pristine-p*
                                                    :immutable-p     immutable-p)))))
