@@ -350,9 +350,7 @@
              (make-instance 'application :configuration configuration :conversation
                             (agent-conversation parent) :provider (agent-provider parent)
                             :tool-registry (agent-tool-registry parent) :worker nil
-                            :agent parent :ui
-                            (terminal-ui-create :terminal
-                                                (make-instance 'recording-terminal))))
+                            :agent parent))
             (controller
              (make-instance 'application-input-controller :application application
                             :main-thread                               (current-thread)))

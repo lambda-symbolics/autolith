@@ -1061,13 +1061,7 @@
                                  :provider      provider
                                  :tool-registry old-registry
                                  :worker        worker
-                                 :agent         agent
-                                 :ui
-                                 (terminal-ui-create
-                                  :terminal
-                                  (make-instance
-                                   'recording-terminal
-                                   :columns 72))))))
+                                 :agent         agent))))
                       (application-connect-task-presentation application)
                       (let ((mcp-registrations
                               (mcp--registry-snapshot))
