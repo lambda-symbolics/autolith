@@ -389,11 +389,12 @@ Walk containers iteratively and only traverse shared contents once."
 
 (-> terminal-channel-records--metadata-characters (list) (integer 0))
 (defun terminal-channel-records--metadata-characters (record)
-  "Return the charge for native tool and notice data other than the text."
+  "Return the charge for the native data of tool calls, tool results and notices.
+The text, the ranges and the links are not charged."
   (if (member (getf record :kind) '(:tool-call :tool-result :notice))
       (terminal-channel-records--value-characters
        (loop for (key value) on (getf record :data) by #'cddr
-             unless (eq key ':text) append (list key value)))
+             unless (member key '(:text :ranges :links)) append (list key value)))
       0))
 
 (-> terminal-channel-records--source-characters (terminal-channel-block &key (:cache list)) (integer 0))
