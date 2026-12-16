@@ -17,8 +17,4 @@ export AUTOLITH_RELEASE_STATE_ROOT=/var/lib/autolith-release-server/builder
 export AUTOLITH_RELEASE_UPDATE_POLL_SECONDS=60
 export AUTOLITH_RELEASE_SERVICE_HOME=/var/lib/autolith-release-server/home
 
-if [ -f /srv/autolith-release-server/current/server/release-updater.lisp ]; then
-  exec /srv/autolith-release-server/current/server/run update
-fi
-
-exec /srv/autolith-release-server/source/server/run update
+exec /srv/autolith-release-server/current/server/run update

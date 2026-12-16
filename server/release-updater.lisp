@@ -750,23 +750,21 @@ checked-out commit are rejected."
   nil)
 
 (-> release-updater--server-healthy-p
-    (release-updater-configuration (option release-source-tag))
+    (release-updater-configuration release-source-tag)
     boolean)
 (defun release-updater--server-healthy-p (configuration source-tag)
-  "Return true when the server reports SOURCE-TAG, or generic legacy health."
+  "Return true if the server reports SOURCE-TAG."
   (handler-case
       (string=
        (string-trim
         *line-whitespace*
         (dexador:get
-         (if source-tag
-             (format nil "~A/~A/~A"
-                     (string-right-trim
-                      "/"
-                      (release-updater-configuration-health-url configuration))
-                     (release-source-tag-name source-tag)
-                     (release-source-tag-commit source-tag))
-             (release-updater-configuration-health-url configuration))
+         (format nil "~A/~A/~A"
+                 (string-right-trim
+                  "/"
+                  (release-updater-configuration-health-url configuration))
+                 (release-source-tag-name source-tag)
+                 (release-source-tag-commit source-tag))
          :connect-timeout 2
          :read-timeout    2
          :force-string    t))
@@ -775,7 +773,7 @@ checked-out commit are rejected."
       nil)))
 
 (-> release-updater--wait-for-server
-    (release-updater-configuration (option release-source-tag))
+    (release-updater-configuration release-source-tag)
     null)
 (defun release-updater--wait-for-server (configuration source-tag)
   "Wait until the server reports SOURCE-TAG or its activation deadline expires."
@@ -818,13 +816,7 @@ checked-out commit are rejected."
     null)
 (defun release-updater--restart-host-services (configuration)
   "Cycle and verify the selected server and private release builder."
-  (let* ((deployment
-           (release-updater--selected-deployment configuration))
-         (selected
-           (and
-            (uiop:file-exists-p
-             (merge-pathnames "server/release-updater.lisp" deployment))
-            (release-updater--source-tag-at deployment))))
+  (let ((selected (release-updater--selected-source-tag configuration)))
     (release-updater--service-cycle
      configuration
      (release-updater-configuration-server-service configuration))
@@ -1222,7 +1214,6 @@ checked-out commit are rejected."
              :cause "Loaded source does not match the requested candidate."))
     (dolist (pathname
              (list (merge-pathnames "server/run" source-root)
-                   (merge-pathnames "server/Containerfile" source-root)
                    (merge-pathnames "script/install" source-root)
                    (merge-pathnames ".qlot/setup.lisp" source-root)))
       (unless (uiop:file-exists-p pathname)

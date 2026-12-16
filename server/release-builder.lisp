@@ -17,7 +17,7 @@
     :initarg       :source-root
     :reader        release-builder-configuration-source-root
     :type          pathname
-    :documentation "The deployed checkout containing the builder container files.")
+    :documentation "The deployed checkout of the release service.")
    (state-root
     :initarg       :state-root
     :reader        release-builder-configuration-state-root
@@ -369,10 +369,10 @@ its definition outside this image preserves the running server's system registry
    tag))
 
 (-> release-builder--fetch-github-assets
-    (release-builder-configuration release-source-tag &key (:assets (option hash-table)))
+    (release-builder-configuration release-source-tag &key (:assets hash-table))
     pathname)
 (defun release-builder--fetch-github-assets (configuration source-tag &key assets)
-  "Stage missing TAG pairs listed in ASSETS, or try all platforms if ASSETS is NIL."
+  "Stage the pairs of SOURCE-TAG that ASSETS lists and that the public root lacks."
   (let* ((tag     (release-source-tag-name source-tag))
          (staging (release-builder--staging-path configuration source-tag))
          (target
@@ -394,7 +394,8 @@ its definition outside this image preserves the running server's system registry
                (checksum-name (format nil "~A.sha256" archive-name))
                (archive       (merge-pathnames archive-name staging))
                (checksum      (merge-pathnames checksum-name staging)))
-          (when (and (or (null assets) (and (gethash archive-name assets) (gethash checksum-name assets)))
+          (when (and (gethash archive-name assets)
+                     (gethash checksum-name assets)
                      (or (not (uiop:file-exists-p (merge-pathnames archive-name target)))
                          (not (uiop:file-exists-p (merge-pathnames checksum-name target)))))
             (when (and (release-builder--try-download
@@ -577,7 +578,7 @@ its definition outside this image preserves the running server's system registry
 ;;;; -- Builder Loop --
 
 (-> release-builder-build
-    (release-builder-configuration release-source-tag &key (:assets (option hash-table)))
+    (release-builder-configuration release-source-tag &key (:assets hash-table))
     (option pathname))
 (defun release-builder-build (configuration source-tag &key assets)
   "Fetch and publish assets for SOURCE-TAG, then discard private staging."
@@ -602,20 +603,6 @@ its definition outside this image preserves the running server's system registry
               (finish-output)
               nil)))
       (platform-delete-directory-tree *platform* staging :validate t :if-does-not-exist ':ignore))))
-
-(-> release-builder--floor-filtered-tags (list) list)
-(defun release-builder--floor-filtered-tags (remote-tags)
-  "Drop REMOTE-TAGS below AUTOLITH_RELEASE_FLOOR_TAG, when configured.
-
-The floor keeps the builder from mirroring or rebuilding retired
-releases that were pruned from the public archive."
-  (let ((floor-tag (uiop:getenv "AUTOLITH_RELEASE_FLOOR_TAG")))
-    (if (and floor-tag (plusp (length floor-tag)))
-        (remove-if (lambda (source-tag)
-                     (release-tag< (release-source-tag-name source-tag)
-                                   floor-tag))
-                   remote-tags)
-        remote-tags)))
 
 (-> release-builder--prune-old-publications (release-builder-configuration string) null)
 (defun release-builder--prune-old-publications (configuration tag)
@@ -651,8 +638,7 @@ releases that were pruned from the public archive."
             (assets   (and metadata (release-proxy-metadata-assets metadata))))
        (when (and assets (gethash archive assets)
                   (gethash (concatenate 'string archive ".sha256") assets))
-         (let* ((remote-tags (release-builder--floor-filtered-tags
-                              (release-builder-remote-tags configuration)))
+         (let* ((remote-tags (release-builder-remote-tags configuration))
                 (latest      (find tag remote-tags :key #'release-source-tag-name :test #'string=))
                 (candidate   (first (release-builder-pending-tags configuration (and latest (list latest)))))
                 (published   (and candidate (release-builder-build configuration candidate :assets assets))))

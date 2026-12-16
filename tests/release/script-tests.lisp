@@ -405,8 +405,7 @@ exec ~A \"$@\"
                       "script/build-release-runtime"
                       "script/build-static-release-runtime"
                       "script/ci-package-release"
-                      "script/validate-linux-release-artifact"
-                      "server/build-in-container"))
+                      "script/validate-linux-release-artifact"))
     (release-script-tests--run
      (list "bash" "-n" (namestring (merge-pathnames relative source-root)))
      :output nil))
@@ -417,8 +416,7 @@ exec ~A \"$@\"
   (dolist (relative '("script/build-release-runtime.lisp"
                       "script/build-static-release-runtime.lisp"
                       "script/runtime-requirement.lisp"
-                      "script/validate-static-release.lisp"
-                      "server/build-in-container.lisp"))
+                      "script/validate-static-release.lisp"))
     (with-open-file (stream (merge-pathnames relative source-root)
                             :direction       ':input
                             :external-format ':utf-8)

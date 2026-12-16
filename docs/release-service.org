@@ -82,7 +82,6 @@ the list could not be fetched.
 /srv/autolith-release-server/current                 atomic deployment symlink
 /srv/autolith-release-server/previous                last known-good symlink
 /srv/autolith-release-server/deployments/TAG/        root-owned exact tag
-/srv/autolith-release-server/source/                 first-update bootstrap only
 /srv/autolith-release-server/public/                 latest local archives
 /var/lib/autolith-release-server/home/               service runtime and cache
 /var/lib/autolith-release-server/builder/            temporary staging and shared lock
@@ -160,58 +159,6 @@ database. Replace the public Caddy site with
 =server/deployment/caddy.caddyfile=, validate the complete Caddy configuration,
 then reload Caddy.
 
-* One-time migration from the fixed checkout
-
-Release 0.16.1 is the first release that can update the host itself. An existing
-0.16.0 host needs one final attended migration. Do this before creating the
-0.16.1 tag so the updater is already polling when the tag appears.
-
-First, quiesce the old builder and wait for its supervised process to stop. Do
-not proceed while an Autolith release container remains active:
-
-#+BEGIN_SRC sh
-s6-svc -wd -T 600000 -d /run/service/autolith-release-builder
-docker ps --filter ancestor=autolith-release-builder:ubuntu-22.04
-#+END_SRC
-
-Require the existing fixed checkout to be clean. Never reset or discard it.
-Fetch the final pushed 0.16.1 commit into that checkout, detach at the explicit
-commit, then bootstrap it as =autolith-release=. This checkout is only the
-first-update runner.
-
-#+BEGIN_SRC sh
-source=/srv/autolith-release-server/source
-test -z "$(git -C "$source" status --porcelain)"
-git -C "$source" fetch origin
-commit=REPLACE_WITH_FINAL_PUSHED_0_16_1_COMMIT
-git -C "$source" checkout --detach "$commit"
-chown -R autolith-release:autolith-release \
-  /var/lib/autolith-release-server/home
-chown -R autolith-release:autolith-release "$source"
-(cd "$source" && s6-setuidgid autolith-release "$source/script/bootstrap")
-(cd "$source" && s6-setuidgid autolith-release "$source/script/check")
-chown -R root:root "$source"
-chmod -R go-w "$source"
-#+END_SRC
-
-Clone and bootstrap the exact current 0.16.0 tag under =deployments/= using the
-same commands from the initial setup, then point =current= at that baseline.
-Install the three new s6 definitions, but keep the builder supervised down
-through the s6 database reload. Immediately before pushing the 0.16.1 tag,
-request down again, wait for it, and verify that no release container exists.
-The 0.16.1 updater will start the builder only after successful promotion.
-
-#+BEGIN_SRC sh
-s6-svc -wd -T 600000 -d /run/service/autolith-release-builder
-docker ps --filter ancestor=autolith-release-builder:ubuntu-22.04
-#+END_SRC
-
-The updater run script detects that the selected 0.16.0 deployment has no
-updater and temporarily executes
-=/srv/autolith-release-server/source/server/run update=. Once 0.16.1 is tagged,
-it prepares and selects 0.16.1, cycles the server and builder, and exits. s6
-then restarts it from =current=, so every later update is autonomous.
-
 * Operation
 
 Run one foreground scan and build with:
@@ -275,8 +222,6 @@ and verified up. Only then does the transaction become =:active=. After a crash
 in any intermediate phase, the transaction is completed when the updater next
 starts. If activation fails, =previous= is restored and both services are
 cycled against that source.
-Generic =/health= is accepted only when rolling back to the legacy 0.16.0
-deployment, which predates source-specific health.
 
 Release artifacts remain immutable across host implementation updates.
 

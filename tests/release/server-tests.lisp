@@ -29,6 +29,15 @@
     (release-archive--checksum-file archive checksum)
     (values archive checksum)))
 
+(-> release-server-tests--assets (string list) hash-table)
+(defun release-server-tests--assets (tag platforms)
+  "Return the GitHub asset table that lists the archive and checksum of TAG for PLATFORMS."
+  (let ((assets (make-hash-table :test #'equal)))
+    (dolist (platform platforms assets)
+      (let ((archive (release-server--archive-name tag platform)))
+        (setf (gethash archive assets) 1
+              (gethash (concatenate 'string archive ".sha256") assets) 1)))))
+
 (-> release-server-tests--source-tag (string string) release-source-tag)
 (defun release-server-tests--source-tag (name commit)
   "Create one release source-tag fixture with NAME and COMMIT."
@@ -51,10 +60,10 @@
     :error-output ':output)))
 
 (-> release-server-tests--git-deployment
-    (pathname string &key (:annotated-p boolean) (:updater-p boolean))
+    (pathname string &key (:annotated-p boolean))
     (values pathname release-source-tag))
 (defun release-server-tests--git-deployment
-    (root version &key annotated-p (updater-p t))
+    (root version &key annotated-p)
   "Create one exact semantic Git deployment fixture below ROOT."
   (let* ((tag        (format nil "v~A" version))
          (deployment (merge-pathnames (format nil "~A/" tag) root)))
@@ -66,10 +75,6 @@
              "VERSION"))
     (test-write-text
      (merge-pathnames "VERSION" deployment) (format nil "~A~%" version))
-    (when updater-p
-      (test-write-text
-       (merge-pathnames "server/release-updater.lisp" deployment)
-       "(in-package #:autolith)"))
     (release-server-tests--git deployment '("init" "--quiet"))
     (release-server-tests--git
      deployment '("config" "user.name" "Autolith Release Test"))
@@ -863,7 +868,9 @@
                          fetch-tag platform
                          :content (format nil "fetched-~A" platform))))))
              (let ((directory
-                     (release-builder--fetch-github-assets builder fetch-source)))
+                     (release-builder--fetch-github-assets
+                      builder fetch-source
+                      :assets (release-server-tests--assets fetch-tag *release-server-platform-ids*))))
                (test-assert
                 (and
                  (every
@@ -885,7 +892,9 @@
                       (declare (ignore command arguments))
                       (error "missing"))))
              (test-assert
-              (null (release-builder-build builder waiting-tag))
+              (null (release-builder-build
+                     builder waiting-tag
+                     :assets (release-server-tests--assets "v0.32.3" '("x86_64-linux"))))
               "the builder waits when GitHub has not published the Linux archive")))
         (release-server-tests--delete-tree root)))
   (let* ((root
@@ -906,7 +915,7 @@
          (progn
            (multiple-value-setq (old-path old-tag)
              (release-server-tests--git-deployment
-              deployments-root "0.16.0" :updater-p nil))
+              deployments-root "0.16.0"))
            (multiple-value-setq (next-path next-tag)
              (release-server-tests--git-deployment
               deployments-root "0.16.1"))
