@@ -368,7 +368,6 @@
                 #:skill-catalog-discover
                 #:skill-catalog-find
                 #:skill-catalog-skills
-                #:skill-diagnostic
                 #:skill-diagnostic-kind
                 #:skill-diagnostic-message
                 #:skill-diagnostic-pathname
@@ -849,7 +848,6 @@
   (:import-from #:sexp-config
                 #:make-source-grammar
                 #:read-source
-                #:read-source-file
                 #:sexp-config-error
                 #:sexp-config-error-message
                 #:source-grammar
@@ -1144,7 +1142,6 @@
                 #:make-json-limits)
   (:import-from #:ls-compat
                 #:internal-real-time-seconds
-                #:utf8-conversion-failed
                 #:utf8-octets-to-string
                 #:utf8-string-length
                 #:utf8-string-to-octets)
@@ -1206,13 +1203,8 @@
                 #:snapshot-read-record
                 #:snapshot-write
                 #:snapshot-write-text
-                #:snapshot-write-octets
                 #:store-error
-                #:store-error-pathname
-                #:files-publish
-                #:publication-conflict
-                #:publication-rollback-failed
-                #:publication-rollback-failed-failures)
+                #:store-error-pathname)
   (:import-from #:structlisp
                 #:layered-registry-replace
                 #:layered-registry-remove
