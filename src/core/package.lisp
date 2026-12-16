@@ -1023,6 +1023,7 @@
                 #:eval-endpoint-evaluator-thread
                 #:eval-endpoint-start
                 #:eval-endpoint-stop
+                #:eval-endpoint-tcp-port
                 #:eval-print-bounded
                 #:legacy-session-identifier-p
                 #:session-identifier-display

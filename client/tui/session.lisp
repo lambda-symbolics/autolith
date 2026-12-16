@@ -5,7 +5,6 @@
                                     authentication-selection authentication-method)
   "Start an Autolith session from COMMAND and create a new channel for NEW-DIRECTORY when supplied."
   (main--register-local-source-trees)
-  (setf *world-image-selection* (and (getopt* command ':pristine) "pristine"))
   (let* ((pristine-p               (not (null (getopt* command ':pristine))))
          (read-only-p              (and open-requested-p (getopt command ':read-only)))
          (attachment-mode          (if read-only-p ':read-only ':control))

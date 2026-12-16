@@ -24,7 +24,7 @@
 ;;; owned by one application or one world server at a time.
 
 (defgeneric management-repl-owner-configuration (owner)
-  (:documentation "Return the configuration OWNER's management endpoint is configured from."))
+  (:documentation "Return the configuration and whether to request a dynamic TCP port."))
 
 (defgeneric management-repl-owner-endpoint (owner)
   (:documentation "Return OWNER's running management endpoint, or NIL."))
@@ -34,7 +34,7 @@
 
 (defmethod management-repl-owner-configuration ((owner application))
   "An application configures the endpoint from its own configuration."
-  (application-configuration owner))
+  (values (application-configuration owner) nil))
 
 (defmethod management-repl-owner-endpoint ((owner application))
   "An application keeps its endpoint in its own slot."
@@ -48,11 +48,17 @@
 (defun management-repl-start (owner)
   "Start OWNER's configured management endpoint and return it."
   (or (management-repl-owner-endpoint owner)
-      (let* ((configuration (management-repl-owner-configuration owner))
-             (endpoint      (management-repl--call
-                             (lambda ()
-                               (eval-endpoint-start (management-repl--endpoint configuration))))))
-        (setf (management-repl-owner-endpoint owner) endpoint))))
+      (multiple-value-bind (configuration dynamic-port-p)
+          (management-repl-owner-configuration owner)
+        (let ((endpoint (management-repl--call
+                         (lambda ()
+                           (eval-endpoint-start
+                            (management-repl--endpoint configuration dynamic-port-p))))))
+          (setf (management-repl-owner-endpoint owner) endpoint)
+          (when (and dynamic-port-p (eq (config :management-repl-transport configuration) ':tcp))
+            (format *error-output* "~&Pristine management TCP port: ~D~%" (eval-endpoint-tcp-port endpoint))
+            (finish-output *error-output*))
+          endpoint))))
 
 (-> management-repl-stop (t) null)
 (defun management-repl-stop (owner)
@@ -62,14 +68,16 @@
     (setf (management-repl-owner-endpoint owner) nil))
   nil)
 
-(-> management-repl--endpoint (configuration) eval-endpoint)
-(defun management-repl--endpoint (configuration)
-  "Return an unstarted evaluation endpoint configured by CONFIGURATION."
+(-> management-repl--endpoint (configuration boolean) eval-endpoint)
+(defun management-repl--endpoint (configuration dynamic-port-p)
+  "Create an endpoint from CONFIGURATION. Request a free TCP port if DYNAMIC-PORT-P is true."
   (eval-endpoint-create
    :transport              (config :management-repl-transport configuration)
    :unix-pathname          (config :management-repl-unix-socket-path configuration)
    :tcp-address            (config :management-repl-tcp-address configuration)
-   :tcp-port               (config :management-repl-tcp-port configuration)
+   :tcp-port               (if dynamic-port-p
+                               0
+                               (config :management-repl-tcp-port configuration))
    :token-pathname         (config :management-repl-token-file-path configuration)
    :package                '#:autolith
    :evaluation-timeout     10

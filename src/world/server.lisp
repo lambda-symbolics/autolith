@@ -272,8 +272,18 @@
   (:documentation "The listener and connection mux for one world."))
 
 (defmethod management-repl-owner-configuration ((owner world-server))
-  "The server configures the endpoint from its base configuration."
-  (world-server-configuration owner))
+  "Return the management settings and whether to request a dynamic port."
+  (let ((configuration (world-server-configuration owner)))
+    (if (equal *world-image-selection* "pristine")
+        (values
+         (configuration-copy
+          configuration
+          :management-repl-unix-socket-path
+          (merge-pathnames "pristine/" (config :management-repl-unix-socket-path configuration))
+          :management-repl-token-file-path
+          (merge-pathnames "pristine/" (config :management-repl-token-file-path configuration)))
+         t)
+        (values configuration nil))))
 
 (defmethod management-repl-owner-endpoint ((owner world-server))
   "The server keeps the process's endpoint in its own slot."

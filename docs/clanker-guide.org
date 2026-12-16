@@ -1393,6 +1393,13 @@ The following environment variables configure newly created applications:
 | =AUTOLITH_MANAGEMENT_REPL_TCP_PORT= | =4141= | TCP listener port. |
 | =AUTOLITH_MANAGEMENT_REPL_TOKEN_FILE= | =${XDG_CONFIG_HOME:-~/.config}/autolith/management-repl.token= | Mode-0600 token file. |
 
+For pristine servers, put the token file in the =pristine/= subdirectory
+of the configured token directory. Look for the Unix socket in =pristine/=
+under the configured socket directory. For TCP, the operating system assigns
+a free port even if you configured a fixed port for the normal server.
+Read the port in the pristine server log. Run =autolith --pristine stop=
+to stop the pristine server.
+
 Evaluation and authentication deadlines are 10 seconds. Frames are bounded to
 1 MiB, source and output to 256 KiB, and queued evaluations and clients to 64.
 
