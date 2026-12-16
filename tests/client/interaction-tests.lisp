@@ -206,7 +206,7 @@ Test that channel deletion is owned by the submitting route if an owner is prese
        (test-assert
         (equal '(:allow)
                (interaction-tests--produce
-                application #'approve
+                application (lambda () (approve ':external-tool))
                 (lambda ()
                   (let* ((descriptor (funcall event ':interaction-opened))
                          (hub        (application-client-hub application)))
@@ -225,6 +225,13 @@ Test that channel deletion is owned by the submitting route if an owner is prese
                                       (world-frame-encode
                                       (application-client-dispatch application method fields))))))
                        (lambda ()
+                        (let* ((request (channel-view--complete-request subscription descriptor))
+                               (spans   (channel-view-interaction--approval-spans (getf request :content))))
+                          (test-assert (and (search "argument 19" (terminal--spans-text spans))
+                                            (loop for span in spans
+                                                  thereis (and (eq (terminal-span-style span) ':code)
+                                                               (= 8192 (length (terminal--spans-text (list span)))))))
+                                       "External approvals show omitted labels and complete styled values."))
                         (let ((text (channel-subscription-interaction-detail subscription descriptor)))
                           (test-assert (and (search (make-string 8192 :initial-element #\x) text)
                                             (search "argument 19: value 19" text))

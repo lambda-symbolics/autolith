@@ -276,8 +276,7 @@ The caller must hold the presentation lock of UI."
                    (world-mux-reject ':unavailable "The channel is not ready to accept the answer."))
                  (channel-view--physical-call view ':answer-interaction
                                               :connection-id *channel-view-answer-connection-id*
-                                               :fields        (list :interaction-id id :revision revision :action action :value value)))
-           :detail-function (lambda (descriptor) (channel-subscription-interaction-detail view descriptor)))
+                                              :fields        (list :interaction-id id :revision revision :action action :value value))))
           (terminal-ui-action-function ui) (lambda (action) (channel-view--transcript-action view action))
           (fullscreen-terminal-ui-history-function ui)
           (lambda (navigation) (channel-view--navigate-history view navigation)))
@@ -512,20 +511,41 @@ Clear the notice if the cancelling turn ended. Hold the UI lock."
           (channel-view--set-state view state)))))
   nil)
 
+(-> channel-view--complete-request (channel-subscription list) list)
+(defun channel-view--complete-request (view descriptor)
+  "Read complete external arguments before taking the UI lock. Skip obsolete revisions."
+  (let ((content (getf descriptor :content)))
+    (if (and (eq (getf descriptor :kind) ':approval)
+             (eq (getf content :kind) ':external-tool) (getf content :fields-cut-p))
+        (handler-case
+            (let ((copy (copy-list descriptor))
+                  (full (copy-list content)))
+              (setf (getf full :fields)
+                    (loop for index below (getf content :field-count)
+                          collect (channel-subscription-interaction-detail view descriptor :field-index index))
+                    (getf full :fields-cut-p) nil
+                    (getf copy :content) full)
+              copy)
+          (world-mux-request-error () nil))
+        descriptor)))
+
 (defmethod channel-subscription-attachment-ready ((view channel-view) cut connection-id)
   "Apply CUT after replay and record CONNECTION-ID before presenting private state."
-  (with-terminal-ui-locked ((channel-view-ui view))
-    (unless (channel-view-exit view)
-      (let* ((resumed-p (eq (getf cut :status) ':resumed))
-             (state     (getf (getf cut :snapshot) :state)))
+  (let* ((resumed-p (eq (getf cut :status) ':resumed))
+         (state     (getf (getf cut :snapshot) :state))
+         (dialogs   (unless (channel-view-read-only-p view)
+                      (loop for item in (getf (if resumed-p cut state) :interactions)
+                            for full = (channel-view--complete-request view item)
+                            when full collect full))))
+    (with-terminal-ui-locked ((channel-view-ui view))
+      (unless (channel-view-exit view)
         (when (and resumed-p (get-properties cut '(:state)))
           (channel-view--set-state view (getf cut :state)))
         (unless (channel-view-read-only-p view)
           ;; The current dialog cut supersedes retained dialog events on resume.
           (setf (channel-view-interaction-connection-id view) connection-id)
           (channel-view--set-judgments view (getf cut :judgments))
-          (channel-view-interactions-reset (channel-view-interactions view)
-                                           (getf (if resumed-p cut state) :interactions))))))
+          (channel-view-interactions-reset (channel-view-interactions view) dialogs)))))
   nil)
 
 (defmethod channel-subscription-present-event ((view channel-view) event)
@@ -534,6 +554,10 @@ Clear the notice if the cancelling turn ended. Hold the UI lock."
          (topic  (getf fields :topic))
          (data   (getf fields :data))
          (ui     (channel-view-ui view)))
+    (when (and (member topic '(:interaction-opened :interaction-updated))
+               (channel-view-interaction-connection-id view)
+               (not (setf data (channel-view--complete-request view data))))
+      (return-from channel-subscription-present-event nil))
     (if (eq topic ':evaluation)
         (channel-view--evaluate view event)
         (with-terminal-ui-locked (ui)

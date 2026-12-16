@@ -34,8 +34,11 @@
                                   (setf (getf row field) (application-interaction--preview (getf row field)))))
                               row)))
         (when (getf content :fields)
-          (setf (getf content :field-count) (length (getf content :fields))
-                (getf content :fields) (application-interaction--public-fields (getf content :fields))))
+          (let* ((fields (getf content :fields))
+                 (public (application-interaction--public-fields fields)))
+            (setf (getf content :field-count) (length fields)
+                  (getf content :fields-cut-p) (not (equal fields public))
+                  (getf content :fields) public)))
         (when condition
           (dolist (field '(:type :report))
             (when (stringp (getf condition field))
@@ -81,10 +84,11 @@
 
 (-> application-client-interaction-detail
     (application &key (:interaction-id string) (:revision (integer 1)) (:offset integer) (:limit (option integer))
+     (:field-index (option (integer 0)))
      &allow-other-keys) list)
 (defun application-client-interaction-detail
-    (application &key interaction-id revision (offset 0) limit &allow-other-keys)
-  "Read a bounded plain detail window at the exact live interaction revision."
+    (application &key interaction-id revision (offset 0) limit field-index &allow-other-keys)
+  "Read a window of the live report or one field with its name boundary."
   (unless (and (typep offset '(integer 0)) (or (null limit) (typep limit '(integer 1))))
     (world-mux-reject ':invalid-arguments "Use a nonnegative offset and a positive detail limit."))
   (let* ((hub        (application-client-hub application))
@@ -100,7 +104,12 @@
                              interaction route (world-mux-route-principal route)))
                  (world-mux-reject ':conflict "The interaction revision is unavailable."))
                descriptor)))
-         (text       (application-interaction--detail-text descriptor))
+         (field      (when field-index
+                       (or (nth field-index (getf (getf descriptor :content) :fields))
+                           (world-mux-reject ':invalid-arguments "The request has no such field."))))
+         (text       (if field
+                         (concatenate 'string (getf field :name) (getf field :value))
+                         (application-interaction--detail-text descriptor)))
          (length     (length text))
          (limit      (min (or limit (application-transcript-source-window-limit))
                           (application-transcript-source-window-limit))))
@@ -108,4 +117,5 @@
       (world-mux-reject ':invalid-arguments "The detail offset is past the end of the report."))
     (let ((end (min length (+ offset limit))))
       (list :interaction-id interaction-id :revision revision :length length
+            :name-end (when field (length (getf field :name)))
             :start offset :end end :text (subseq text offset end) :next (when (< end length) end)))))

@@ -317,16 +317,18 @@ If supplied, AWAIT-FUNCTION processes dialogs until admission and settlement."
   (:documentation "A channel subscription cannot admit or complete a request."))
 
 
-(-> channel-subscription-interaction-detail (channel-subscription list) string)
-(defun channel-subscription-interaction-detail (subscription descriptor)
-  "Read the complete plain detail at the exact revision in DESCRIPTOR."
-  (let ((id (getf descriptor :id))
+(-> channel-subscription-interaction-detail
+    (channel-subscription list &key (:field-index (option (integer 0)))) (or string list))
+(defun channel-subscription-interaction-detail (subscription descriptor &key field-index)
+  "Return the complete report or a named field at the exact revision in DESCRIPTOR."
+  (let ((id       (getf descriptor :id))
         (revision (getf descriptor :revision))
-        (offset 0))
-    (with-output-to-string (stream)
+        (offset   0)
+        (stream   (make-string-output-stream)))
       (loop
-        (let* ((window (channel-subscription-call subscription ':interaction-detail
-                                                  :interaction-id id :revision revision :offset offset))
+        (let* ((window (apply #'channel-subscription-call subscription ':interaction-detail
+                              :interaction-id id :revision revision :offset offset
+                              (when field-index (list :field-index field-index))))
                (text (getf window :text))
                (end (getf window :end))
                (next (getf window :next)))
@@ -338,5 +340,12 @@ If supplied, AWAIT-FUNCTION processes dialogs until admission and settlement."
                        (if next (and (eql next end) (> next offset)) (= end (getf window :length))))
             (error 'channel-subscription-unavailable :message "The interaction detail window is invalid."))
           (write-string text stream)
-          (unless next (return))
-          (setf offset next))))))
+          (unless next
+            (let ((full (get-output-stream-string stream))
+                  (end  (getf window :name-end)))
+              (unless field-index
+                (return full))
+              (unless (and (integerp end) (<= 0 end (length full)))
+                (error 'channel-subscription-unavailable :message "The request field is incomplete."))
+              (return (list :name (subseq full 0 end) :value (subseq full end)))))
+          (setf offset next)))))

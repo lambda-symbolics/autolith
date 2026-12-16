@@ -4,7 +4,7 @@
   '((:state () () nil (:lane :query :input-required-p nil))
     (:settings () () nil (:lane :query :input-required-p nil))
     (:models () () nil (:lane :query :input-required-p nil))
-    (:interaction-detail (:interaction-id :revision) (:offset :limit) nil (:lane :query :input-required-p nil))
+    (:interaction-detail (:interaction-id :revision) (:offset :limit :field-index) nil (:lane :query :input-required-p nil))
     (:facts () (:scope :query :offset :limit) nil (:lane :query :input-required-p nil))
     (:fact-get (:fact-id) () nil (:lane :query :input-required-p nil))
     (:fact-save () (:fact-id :revision :scope :title :tags :content) t)
@@ -120,6 +120,8 @@
                         (if (eq method ':interaction-detail) '(integer 1) '(option string)))
                        (:mime
                         '(option non-empty-string))
+                       (:field-index
+                        '(integer 0))
                        ((:cursor :limit :offset :start-line :line-count :byte-offset :byte-count)
                         (if (eq method ':facts) 'integer '(option integer)))
                        ((:arguments :before)
