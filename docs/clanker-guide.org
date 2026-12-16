@@ -2656,8 +2656,8 @@ and results, then follow the channel. You can view the same channel in a
 terminal. ACP accepts text prompts, resource links, and embedded text resources.
 File and process operations use the native Autolith tools.
 
-The world server does not run in pristine mode. For a pristine rescue session,
-use =autolith resume --pristine= in a terminal.
+=autolith acp --pristine= starts the world server from the pristine image if no
+server is running.
 
 - *Approvals.* In =ask= mode, the editor receives the channel's choices. The
   first answer from the editor or terminal counts. Select =auto=, =sandboxed=,

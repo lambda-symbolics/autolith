@@ -296,14 +296,6 @@
       :reuse-cache-p t)))
   nil)
 
-(-> test-acp-pristine-refused () null)
-(defun test-acp-pristine-refused ()
-  "Test that pristine ACP starts are rejected."
-  (test-assert (handler-case (progn (main-dispatch '("--pristine" "acp")) nil)
-                 (configuration-error () t))
-               "Pristine ACP starts signal CONFIGURATION-ERROR.")
-  nil)
-
 (-> test-acp-launcher-failure-keeps-stdout-clean () null)
 (defun test-acp-launcher-failure-keeps-stdout-clean ()
   "A failed ACP invocation exits with stderr diagnostics rather than recovery UI."

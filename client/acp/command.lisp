@@ -52,10 +52,6 @@ secure: traffic is unencrypted, so put a TLS proxy in front."
                       :description "the bearer token remote clients must present"))
    :handler
    (lambda (command)
-     (when (getopt* command ':pristine)
-       (error 'configuration-error
-              :message (format nil "ACP opens channels in the world server. The world server does not run pristine. Start a pristine rescue session with ~A resume --pristine."
-                               (product-command-name))))
      (let* ((remote-endpoint (main--acp-endpoint command))
             (configuration   (main--world-configuration))
             (permission-mode (or (getopt* command ':permissions) ':ask)))

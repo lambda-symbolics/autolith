@@ -1760,7 +1760,6 @@
   test-acp-launcher-detects-command-not-option-values
   test-acp-launcher-source-stdio-roundtrip
   test-acp-launcher-failure-keeps-stdout-clean
-  test-acp-pristine-refused
   test-protocol-launcher-exit-status
   test-acp-launcher-interrupt-exits-quietly)
 
