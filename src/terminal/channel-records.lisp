@@ -1,5 +1,19 @@
 (in-package #:autolith)
 
+(defclass terminal-transcript-presenter (transcript-presenter)
+  ((ui :initarg :ui :reader application-ui :type terminal-ui
+       :documentation "The terminal that displays the transcript."))
+  (:documentation "The client context for terminal transcript layout."))
+
+(defmethod transcript-presenter-directory ((presenter terminal-transcript-presenter))
+  "Resolve links relative to the completion root of the terminal."
+  (terminal-ui--completion-root (application-ui presenter)))
+
+(defmethod application--transcript-columns ((presenter terminal-transcript-presenter))
+  "Use the requested layout width or the width of the terminal."
+  (or *application-transcript-layout-columns*
+      (max 1 (terminal-columns (terminal-ui-terminal (application-ui presenter))))))
+
 (-> terminal-notice--action (list) (option cons))
 (defun terminal-notice--action (link)
   "Return the terminal action for a supported notice LINK."

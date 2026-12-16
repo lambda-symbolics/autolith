@@ -3,13 +3,12 @@
 ;;;; -- Tool Transcript Presentation --
 
 
-(-> application--transcript-columns (transcript-presenter) (integer 1))
-(defun application--transcript-columns (application)
-  "Return the effective columns for one source-backed transcript layout."
-  (or *application-transcript-layout-columns*
-      (if (typep application 'terminal-transcript-presenter)
-          (max 1 (terminal-columns (terminal-ui-terminal (application-ui application))))
-          80)))
+(defgeneric application--transcript-columns (presenter)
+  (:documentation "Return the effective width of the transcript in columns."))
+
+(defmethod application--transcript-columns ((presenter transcript-presenter))
+  "Use the requested layout width or the default transcript width."
+  (or *application-transcript-layout-columns* 80))
 
 (defparameter *application-tool-output-lines* 12
   "The maximum tool output lines shown in the terminal transcript.")

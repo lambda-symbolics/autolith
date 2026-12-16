@@ -40,11 +40,6 @@ Clicking the rendered call's header inserts it into the composer.")
     :documentation "An optional live registry for customized tool presentation."))
   (:documentation "The tool registry used to describe transcript entries."))
 
-(defclass terminal-transcript-presenter (transcript-presenter)
-  ((ui :initarg :ui :reader application-ui :type terminal-ui
-       :documentation "The terminal that displays the transcript."))
-  (:documentation "The client context for terminal transcript layout."))
-
 (defclass application (transcript-presenter)
   ((configuration
     :initarg       :configuration
@@ -1534,15 +1529,20 @@ to the recent window. Signal WORLD-FRAME-ERROR if one adjacent entry cannot fit.
                       (sanitize-text text))
                      (application--transcript-width application))))
 
+(defgeneric transcript-presenter-directory (presenter)
+  (:documentation "Return the base directory for relative links in the transcript."))
+
+(defmethod transcript-presenter-directory ((presenter application))
+  "Resolve links relative to the working directory of the application."
+  (config :working-directory (application-configuration presenter)))
+
 (-> application--markdown-body (transcript-presenter string) list)
 (defun application--markdown-body (application text)
   "Return sanitized TEXT rendered as Markdown at the current effective pane width."
   (terminal-ui--markdown-render
    (list :source text :finished-p t)
    (application--transcript-columns application)
-   :base-directory (if (typep application 'application)
-                       (config :working-directory (application-configuration application))
-                       (terminal-ui--completion-root (application-ui application)))))
+   :base-directory (transcript-presenter-directory application)))
 
 (-> application--render-message (transcript-presenter string list &key (:footer list) (:mentions list)) list)
 (defun application--render-message (application text header &key footer mentions)
@@ -1552,9 +1552,7 @@ MENTIONS are the bindings of the mentions in TEXT."
   (terminal-ui--markdown-render
    (list :source text :header header :footer footer :mentions mentions :finished-p t)
    (application--transcript-columns application)
-   :base-directory (if (typep application 'application)
-                       (config :working-directory (application-configuration application))
-                       (terminal-ui--completion-root (application-ui application)))))
+   :base-directory (transcript-presenter-directory application)))
 
 (-> application--timestamp-text
     ((option timestamp))
