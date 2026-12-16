@@ -214,7 +214,6 @@ reason of the controller."
 
              (finish-shutdown ()
                "Preserve accepted input and retire the controller while closing runtimes."
-               (application-stop-keybinds-publication application)
                (if input-controller
                    (progn
                      (application-input-controller--prepare-shutdown input-controller ':shutdown)
@@ -255,7 +254,6 @@ reason of the controller."
              (application-recovery-input-vault-present-startup-warning
               application)
              (world-terminal-start application)
-             (application-start-keybinds-publication application)
              (when ready-function
                (funcall ready-function application))
              (let* ((configuration    (application-configuration application))

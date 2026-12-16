@@ -155,3 +155,28 @@ from their previous actions, leaving those actions' descriptions intact."
   (sort (loop for action being the hash-keys of bindings using (hash-value entry)
               collect (list action (first entry) (rest entry)))
         #'string< :key #'first))
+
+(-> application-help--keybinds-document (configuration) string)
+(defun application-help--keybinds-document (configuration)
+  "Describe the terminal bindings in CONFIGURATION."
+  (let ((bindings (config :keybinds configuration)))
+    (with-output-to-string (stream)
+      (format stream "## Terminal keybindings~%~%")
+      (loop for (action keys description) in (terminal-keybinds-snapshot bindings)
+            for labels = (terminal-keybinds--labels keys)
+            do (format stream "- ~A: ~A~@[. ~A~]~%"
+                       (application-help--inline-code (format nil ":~(~A~)" action))
+                       (if labels
+                           (format nil "~{~A~^, ~}" (mapcar #'application-help--inline-code labels))
+                           "Unbound")
+                       description))
+      (format stream "
+In your `tui.lisp`, use `setkey` to replace an action's keys. Give it `nil` to
+unbind the action, or a `(keys . description)` pair to edit its help text.
+
+```lisp
+(setkey :escape \"Ctrl-G\" :toggle-sidebar '(\"Ctrl-X\" . \"Show or hide channels.\"))
+```
+
+Keys that decode to the same event share a binding. The last assignment wins.
+Modified keys require terminal support."))))

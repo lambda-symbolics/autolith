@@ -1451,13 +1451,6 @@ The heading of the :FULL-ACCESS mode is a warning. Other modes are successes."
         (t
          "default"))))
 
-(-> application-set-terminal-theme (application keyword) null)
-(defun application-set-terminal-theme (application name)
-  "Save the terminal theme NAME in the configuration of APPLICATION and publish the state."
-  (setf (config :terminal-theme (application-configuration application)) name)
-  (application-clients-publish-state application)
-  nil)
-
 (-> application-apply-setting (application keyword t) null)
 (defun application-apply-setting (application name value)
   "Set NAME to VALUE for APPLICATION and apply the runtime side effects.
@@ -1499,8 +1492,6 @@ use the same setters in the settings page and commands."
       (:modeline-title-p
        (setf (config name configuration) value)
        (application-clients-publish-state application))
-      (:terminal-theme
-       (application-set-terminal-theme application value))
       (:permission-mode
        (setf (config :permission-mode configuration) value)
        (unless (and (slot-boundp application 'conversation)

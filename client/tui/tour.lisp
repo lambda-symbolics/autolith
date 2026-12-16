@@ -90,7 +90,7 @@
   "Return the local choice for SETTING from RECORDS or the terminal configuration."
   (let* ((name    (setting-name setting))
          (id      (string-downcase name))
-         (local-p (member name '(:terminal-theme :keybinds :boot-screen-linger-p)))
+         (local-p (typep setting 'client-setting))
          (record  (unless local-p
                     (find id records :key (lambda (item) (getf item :name)) :test #'equal))))
     (when (or local-p record)

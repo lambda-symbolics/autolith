@@ -5,6 +5,10 @@
 
 ;;;; -- Setting Kinds Specific to Autolith --
 
+(defclass client-setting (setting)
+  ()
+  (:documentation "A setting that only client programs read. The server does not offer it to clients."))
+
 (defclass working-directory-setting (pathname-setting)
   ()
   (:documentation "The workspace directory, resolved to an existing directory on change."))
@@ -515,35 +519,6 @@ exist yet, and is only put in directory form."
   :documentation                  "Whether to show the channel title instead of the resident agent name in the status bar."
   :scope                          :durable
   :default                        nil)
-
-(define-setting :terminal-theme (choice-setting)
-  :label                        "Theme"
-  :group                        :terminal
-  :documentation                "The presentation theme: autolith, or almighty for yellow on blue."
-  :scope                        :durable
-  :type                         '(member :autolith :almighty)
-  :options                      '(:autolith :almighty)
-  :default                      ':autolith)
-
-(define-setting :keybinds (setting)
-  :label                  "Terminal keybindings"
-  :group                  :terminal
-  :documentation          "Terminal actions mapped to (keys . description) entries."
-  :scope                  :session
-  :visible-p              nil
-  :type                   'hash-table
-  :default                (lambda (configuration)
-                            (declare (ignore configuration))
-                            (alexandria:copy-hash-table *terminal-keybinds-default*))
-  :validator              'terminal-keybinds--configuration-problem)
-
-(define-setting :boot-screen-linger-p (boolean-setting)
-  :label                              "Boot screen waits for Space"
-  :group                              :terminal
-  :documentation                      "Whether startup waits for Space or Enter once ready."
-  :scope                              :durable
-  :environment                        "AUTOLITH_BOOT_LINGER"
-  :default                            t)
 
 (define-setting :permission-mode (choice-setting)
   :label                         "Saved permission mode"

@@ -56,7 +56,7 @@ commands before sections. Tool namespaces and command aliases are also accepted.
              (operation  (and name (application-help--find-operation name operations)))
              (section    (and name
                               (or section-p (null operation))
-                              (application-help--topic-document application name operations))))
+                              (application-help--topic-document name operations))))
         (cond
           ((and section-p section)
            section)
@@ -141,8 +141,8 @@ Terminal keys: `(help :keybinds)`
 
 All commands: `(help :commands)` · Full reference: `(help :all)`")))
 
-(-> application-help--topic-document (application string list) (option string))
-(defun application-help--topic-document (application name operations)
+(-> application-help--topic-document (string list) (option string))
+(defun application-help--topic-document (name operations)
   "Return a named section or tool namespace document, or NIL when unknown."
   (let ((section (find name *application-help-sections*
                            :test #'string-equal
@@ -158,16 +158,13 @@ All commands: `(help :commands)` · Full reference: `(help :all)`")))
       ((string= name "local")
        (application-help--operation-list
         "Local Lisp" (application-help--operations-of-kind operations ':local)))
-      ((string= name "keybinds")
-       (application-help--keybinds-document (application-configuration application)))
       ((string= name "all")
-       (format nil "~A~%~%~A~%~%~A~%~%~A"
+       (format nil "~A~%~%~A~%~%~A"
                (application-help--command-document operations)
                (application-help--operation-list
                 "Local Lisp" (application-help--operations-of-kind operations ':local))
                (application-help--operation-list
-                "Tools" (application-help--operations-of-kind operations ':tool))
-               (application-help--keybinds-document (application-configuration application))))
+                "Tools" (application-help--operations-of-kind operations ':tool))))
       ((find name (application-help--tool-namespaces operations) :test #'string-equal)
        (application-help--operation-list
         (format nil "~A tools" name)
@@ -177,31 +174,6 @@ All commands: `(help :commands)` · Full reference: `(help :all)`")))
          (application-help--operations-of-kind operations ':tool))))
       (t
        nil))))
-
-(-> application-help--keybinds-document (configuration) string)
-(defun application-help--keybinds-document (configuration)
-  "Describe the terminal bindings in CONFIGURATION."
-  (let ((bindings (config :keybinds configuration)))
-    (with-output-to-string (stream)
-      (format stream "## Terminal keybindings~%~%")
-      (loop for (action keys description) in (terminal-keybinds-snapshot bindings)
-            for labels = (terminal-keybinds--labels keys)
-            do (format stream "- ~A: ~A~@[. ~A~]~%"
-                       (application-help--inline-code (format nil ":~(~A~)" action))
-                       (if labels
-                           (format nil "~{~A~^, ~}" (mapcar #'application-help--inline-code labels))
-                           "Unbound")
-                       description))
-      (format stream "
-In your `init.lisp`, use `setkey` to replace an action's keys. Give it `nil` to
-unbind the action, or a `(keys . description)` pair to edit its help text.
-
-```lisp
-(setkey :escape \"Ctrl-G\" :toggle-sidebar '(\"Ctrl-X\" . \"Show or hide channels.\"))
-```
-
-Keys that decode to the same event share a binding. The last assignment wins.
-Modified keys require terminal support."))))
 
 (-> application-help--operations-of-kind (list keyword) list)
 (defun application-help--operations-of-kind (operations kind)

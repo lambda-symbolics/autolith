@@ -23,11 +23,6 @@
     :accessor      application-configuration
     :type          configuration
     :documentation "The current paths, model, and provider choices.")
-   (keybinds-listener
-    :initform      nil
-    :accessor      application-keybinds-listener
-    :type          (option function)
-    :documentation "The configuration listener for keybindings while the channel is serving.")
    (client-hub
     :initform      (make-instance 'client-hub)
     :reader        application-client-hub
@@ -327,44 +322,6 @@
 
 
 ;;;; -- Setting-Backed Application State --
-
-(defmethod (setf application-configuration) :around (configuration (application application))
-  "Move the active keybinding listener when APPLICATION replaces its configuration."
-  (let ((listener (application-keybinds-listener application)))
-    (if (or (null listener) (eq configuration (application-configuration application)))
-        (call-next-method)
-        (let ((previous (application-configuration application)))
-          (configuration-add-listener configuration listener)
-          (unwind-protect (call-next-method)
-            (configuration-remove-listener
-             (if (eq configuration (application-configuration application))
-                 previous
-                 configuration)
-             listener))))))
-
-(-> application-start-keybinds-publication (application) null)
-(defun application-start-keybinds-publication (application)
-  "Publish keybinding changes from APPLICATION's current configuration."
-  (unless (application-keybinds-listener application)
-    (let ((listener nil))
-      (setf listener
-            (lambda (configuration setting old new)
-              (declare (ignore old new))
-              (when (and (eq (setting-name setting) ':keybinds)
-                         (eq configuration (application-configuration application))
-                         (eq listener (application-keybinds-listener application)))
-                (application-clients-publish-state application)))
-            (application-keybinds-listener application) listener)
-      (configuration-add-listener (application-configuration application) listener)))
-  nil)
-
-(-> application-stop-keybinds-publication (application) null)
-(defun application-stop-keybinds-publication (application)
-  "Remove APPLICATION's keybinding listener when the serving interval ends."
-  (when-let ((listener (application-keybinds-listener application)))
-    (setf (application-keybinds-listener application) nil)
-    (configuration-remove-listener (application-configuration application) listener))
-  nil)
 
 (defmacro define-application-setting-accessor (name setting documentation)
   "Define NAME as a reader and writer of SETTING on the application's configuration."
