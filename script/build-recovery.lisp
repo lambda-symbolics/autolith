@@ -1,11 +1,6 @@
 (require :asdf)
 (pushnew ".qlot" asdf::*default-source-registry-exclusions* :test #'string=)
-(let* ((script-directory (uiop:pathname-directory-pathname *load-truename*))
-       (project-setup    (merge-pathnames "../.qlot/setup.lisp" script-directory)))
-  (when (and (probe-file project-setup)
-             (not (equal (uiop:getenv "AUTOLITH_DEPENDENCY_SOURCE") "asdf")))
-    (asdf:initialize-source-registry '(:source-registry :ignore-inherited-configuration)))
-  (load (merge-pathnames "roots.lisp" script-directory)))
+(load (merge-pathnames "roots.lisp" (uiop:pathname-directory-pathname *load-truename*)))
 
 (let* ((script-path      (truename *load-truename*))
        (script-directory (uiop:pathname-directory-pathname script-path))

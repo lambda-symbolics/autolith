@@ -61,6 +61,7 @@
          (lock          (lock-nix-sources--read-lock lock-pathname))
          (dists-root    (merge-pathnames ".qlot/dists/" source-root)))
     (lock-nix-sources--check-dists lock dists-root)
+    (asdf:initialize-source-registry '(:source-registry :ignore-inherited-configuration))
     (asdf:load-asd (merge-pathnames "autolith.asd" source-root))
     (multiple-value-bind (systems releases)
         (lock-nix-sources--read-dists dists-root)

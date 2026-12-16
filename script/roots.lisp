@@ -45,6 +45,7 @@ dependencies."
      (autolith-script--configure-inherited-asdf)
      ':inherited)
     ((and setup (probe-file setup))
+     (asdf:initialize-source-registry '(:source-registry :ignore-inherited-configuration))
      (load setup)
      ':locked)
     (t

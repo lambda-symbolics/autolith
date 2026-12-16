@@ -22,10 +22,6 @@
                       (user-setup
                        (merge-pathnames "quicklisp/setup.lisp" (user-homedir-pathname))))
                  (load (merge-pathnames "script/roots.lisp" source-root))
-                 ;; Resolve both client systems against the same locked dependencies.
-                 (when (and (probe-file project-setup)
-                            (not (uiop:symbol-call '#:cl-user '#:autolith-script-inherited-dependencies-p)))
-                   (asdf:initialize-source-registry '(:source-registry :ignore-inherited-configuration)))
                  (let ((mode (uiop:symbol-call '#:cl-user '#:autolith-script-load-dependencies
                                                project-setup)))
                    (unless mode
@@ -40,9 +36,7 @@
                  (let ((daemon-p (equal (first arguments) "--autolith-daemon")))
                    (if daemon-p
                        (asdf:load-system :autolith)
-                       (progn
-                         (asdf:load-system :autolith/tui)
-                         (asdf:load-system :autolith/acp)))
+                       (asdf:load-system :autolith/clients))
                    (setf main (list (symbol-function
                                      (find-symbol (if daemon-p "DAEMON-MAIN" "MAIN") "AUTOLITH"))
                                     (if daemon-p (rest arguments) arguments))))))))

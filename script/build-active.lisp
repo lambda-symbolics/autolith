@@ -6,8 +6,6 @@
 #+netbsd
 (setf asdf:*compile-file-failure-behaviour* :warn)
 (pushnew ".qlot" asdf::*default-source-registry-exclusions* :test #'string=)
-(unless (equal (uiop:getenv "AUTOLITH_DEPENDENCY_SOURCE") "asdf")
-  (asdf:initialize-source-registry '(:source-registry :ignore-inherited-configuration)))
 (load (merge-pathnames "roots.lisp" (uiop:pathname-directory-pathname *load-truename*)))
 
 (let* ((script-path      (truename *load-truename*))
@@ -46,8 +44,7 @@
   (load (merge-pathnames "script/build-sandbox.lisp" source-root))
   (autolith-script-configure-locked-cffi)
   (asdf:load-asd (merge-pathnames "autolith.asd" source-root))
-  (asdf:load-system :autolith/tui)
-  (asdf:load-system :autolith/acp)
+  (asdf:load-system :autolith/clients)
   (cond
     (child-p
      (format t "~&Saving the preloaded active image.~%")

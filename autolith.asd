@@ -486,11 +486,13 @@
                                           (:file "release-archive")
                                           (:file "release-main")))))
 
+;; Load the shared dependencies of both clients in one ASDF plan.
+(asdf:defsystem #:autolith/clients
+  :depends-on (#:autolith/tui #:autolith/acp))
+
 (asdf:defsystem #:autolith/tests
   :description             "Tests for Autolith."
-  :depends-on              (#:autolith
-                            #:autolith/tui
-                            #:autolith/acp
+  :depends-on              (#:autolith/clients
                             (:feature (:not :win32) #:autolith/release-server)
                             #:fiveam)
   :default-component-class autolith-source-file

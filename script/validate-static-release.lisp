@@ -18,10 +18,10 @@
              (let ((setup (merge-pathnames ".qlot/setup.lisp" source-root)))
                (unless (probe-file setup)
                  (fail "locked dependencies are absent."))
+               (asdf:initialize-source-registry '(:source-registry :ignore-inherited-configuration))
                (load setup)
                (asdf:load-asd (merge-pathnames "autolith.asd" source-root))
-               (asdf:load-system :autolith/tui)
-               (asdf:load-system :autolith/acp))))
+               (asdf:load-system :autolith/clients))))
     (handler-case
         (progn
           (unless (and (= (length arguments) 1) source-root)

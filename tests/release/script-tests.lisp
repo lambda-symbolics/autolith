@@ -4191,7 +4191,8 @@ esac
     (test-write-text (merge-pathnames "autolith.asd" fixture)
                      "(asdf:defsystem #:autolith :components ((:file \"application\")))
 (asdf:defsystem #:autolith/tui :depends-on (#:autolith))
-(asdf:defsystem #:autolith/acp :depends-on (#:autolith))")
+(asdf:defsystem #:autolith/acp :depends-on (#:autolith))
+(asdf:defsystem #:autolith/clients :depends-on (#:autolith/tui #:autolith/acp))")
     (test-write-text
      (merge-pathnames "application.lisp" fixture)
      "(defpackage #:autolith (:use #:cl) (:export #:active-image-save #:main))
