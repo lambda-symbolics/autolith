@@ -18,6 +18,7 @@ try {
   Set-Content -Encoding ascii -LiteralPath (Join-Path $source 'RELEASE') -Value 'platform=x86_64-windows'
   Set-Content -Encoding ascii -LiteralPath (Join-Path $sourceBin 'autolith.cmd') -Value '@echo fixture launched'
   Set-Content -Encoding ascii -LiteralPath (Join-Path $sourceBin 'autolith.ps1') -Value @("'fixture launched'", 'exit 0')
+  Set-Content -Encoding ascii -LiteralPath (Join-Path $sourceBin 'autolithd.ps1') -Value @("'server launched'", 'exit 0')
   $archive = Join-Path $root "$name.zip"
   Compress-Archive -LiteralPath $source -DestinationPath $archive
   $checksum = "$archive.sha256"
@@ -34,7 +35,7 @@ try {
     if ((Get-Content -Raw -LiteralPath $pointer) -cne $target) {
       throw 'The installed release pointer does not name the extracted release.'
     }
-    foreach ($launcher in 'autolith.ps1', 'autolith.cmd') {
+    foreach ($launcher in 'autolith.ps1', 'autolith.cmd', 'autolithd.ps1') {
       if (-not (Test-Path -LiteralPath (Join-Path $bin $launcher) -PathType Leaf)) {
         throw "The installer did not create $launcher."
       }
@@ -47,6 +48,10 @@ try {
   $output = & (Join-Path $bin 'autolith.ps1')
   if ($LASTEXITCODE -ne 0 -or $output -ne 'fixture launched') {
     throw 'The installed PowerShell launcher did not run the selected release.'
+  }
+  $output = & (Join-Path $bin 'autolithd.ps1')
+  if ($LASTEXITCODE -ne 0 -or $output -ne 'server launched') {
+    throw 'The installed server launcher did not run the selected release.'
   }
 
   Set-Content -Encoding ascii -LiteralPath $checksum -Value (('0' * 64) + " *$name.zip")

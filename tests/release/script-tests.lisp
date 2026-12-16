@@ -363,11 +363,11 @@ exec ~A \"$@\"
     (test-write-text
      (merge-pathnames relative release-root)
      ""))
-  (let ((launcher (merge-pathnames "bin/autolith" release-root)))
-    (ensure-directories-exist launcher)
-    (uiop:copy-file (merge-pathnames "bin/autolith-release" source-root)
-                    launcher)
-    (release-script-tests--chmod "755" launcher))
+  (dolist (program '("bin/autolith" "bin/autolithd"))
+    (let ((launcher (merge-pathnames program release-root)))
+      (ensure-directories-exist launcher)
+      (uiop:copy-file (merge-pathnames "bin/autolith-release" source-root) launcher)
+      (release-script-tests--chmod "755" launcher)))
   (uiop:copy-file
    (merge-pathnames "script/install" source-root)
    (merge-pathnames "libexec/autolith/script/install" release-root))
@@ -392,6 +392,7 @@ exec ~A \"$@\"
 (defun release-script-tests--syntax (source-root)
   "Check the remaining bootstrap shell boundaries and tracked Lisp programs."
   (dolist (relative '("bin/autolith"
+                      "bin/autolithd"
                       "bin/autolith-release"
                       "bin/autolith-runtime"
                       "script/bootstrap"
@@ -3730,6 +3731,12 @@ esac
             (format nil "PATH=~A:~A"
                     (string-right-trim "/" (namestring fixture-bin))
                     (or (uiop:getenv "PATH") "")))))
+    (loop for source in '("bin/autolith-release" "bin/autolithd")
+          for relative in '("bin/autolithd" "libexec/autolith/bin/autolithd")
+          for launcher = (merge-pathnames relative release-root)
+          do (ensure-directories-exist launcher)
+             (uiop:copy-file (merge-pathnames source source-root) launcher)
+             (release-script-tests--chmod "755" launcher))
     (test-write-text
      runtime
      "#!/bin/sh
@@ -4182,7 +4189,9 @@ esac
   `(setq *ssl* ,path))
 ")
     (test-write-text (merge-pathnames "autolith.asd" fixture)
-                     "(asdf:defsystem #:autolith :components ((:file \"application\")))")
+                     "(asdf:defsystem #:autolith :components ((:file \"application\")))
+(asdf:defsystem #:autolith/tui :depends-on (#:autolith))
+(asdf:defsystem #:autolith/acp :depends-on (#:autolith))")
     (test-write-text
      (merge-pathnames "application.lisp" fixture)
      "(defpackage #:autolith (:use #:cl) (:export #:active-image-save #:main))

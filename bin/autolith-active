@@ -1,6 +1,7 @@
 #!/usr/bin/env -S sbcl --script
 
 (let ((*standard-output* *error-output*) (*trace-output* *error-output*))
+  (require :sb-posix)
   (require :asdf))
 
 ;; ACP uses raw UTF-8 descriptors for its protocol. Keep bootstrap and command
@@ -11,7 +12,6 @@
   (labels ((load-autolith ()
              (let ((*standard-output* *error-output*)
                    (*trace-output* *error-output*))
-               (require :asdf)
                (let* ((launcher-path  (truename *load-truename*))
                       (bin-directory  (uiop:pathname-directory-pathname launcher-path))
                       (source-root    (uiop:pathname-parent-directory-pathname bin-directory))
@@ -22,6 +22,10 @@
                       (user-setup
                        (merge-pathnames "quicklisp/setup.lisp" (user-homedir-pathname))))
                  (load (merge-pathnames "script/roots.lisp" source-root))
+                 ;; Resolve both client systems against the same locked dependencies.
+                 (when (and (probe-file project-setup)
+                            (not (uiop:symbol-call '#:cl-user '#:autolith-script-inherited-dependencies-p)))
+                   (asdf:initialize-source-registry '(:source-registry :ignore-inherited-configuration)))
                  (let ((mode (uiop:symbol-call '#:cl-user '#:autolith-script-load-dependencies
                                                project-setup)))
                    (unless mode
@@ -33,10 +37,15 @@
                                          '#:autolith-script-configure-locked-cffi
                                          '#:autolith-script-configure-cffi)))
                  (asdf:load-asd (merge-pathnames "autolith.asd" source-root))
-                 (asdf:load-system :autolith/tui)
-                 (asdf:load-system :autolith/acp)
-                 (setf main (list (symbol-function (find-symbol "MAIN" "AUTOLITH"))
-                                  (uiop:command-line-arguments)))))))
+                 (let ((daemon-p (equal (first arguments) "--autolith-daemon")))
+                   (if daemon-p
+                       (asdf:load-system :autolith)
+                       (progn
+                         (asdf:load-system :autolith/tui)
+                         (asdf:load-system :autolith/acp)))
+                   (setf main (list (symbol-function
+                                     (find-symbol (if daemon-p "DAEMON-MAIN" "MAIN") "AUTOLITH"))
+                                    (if daemon-p (rest arguments) arguments))))))))
     ;; Ctrl-C while the system loads ends the launch like an interrupted command.
     (handler-case
         (if acp-p

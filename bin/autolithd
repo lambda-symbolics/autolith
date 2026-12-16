@@ -1,0 +1,14 @@
+#!/usr/bin/env bash
+set -eu
+
+launcher=${BASH_SOURCE[0]}
+while [[ -L $launcher ]]; do
+  target=$(readlink "$launcher")
+  case $target in
+    /*) launcher=$target ;;
+    *) launcher=$(dirname "$launcher")/$target ;;
+  esac
+done
+root=$(CDPATH= cd -P "$(dirname "$launcher")/.." && pwd)
+exec "${AUTOLITH_SBCL:-sbcl}" --noinform --no-userinit --no-sysinit \
+  --script "$root/script/launcher.lisp" --autolith-daemon "$@"

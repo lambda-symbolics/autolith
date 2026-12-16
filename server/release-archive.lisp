@@ -746,9 +746,10 @@ the managed runtime, matching SBCL source, native libraries, and sandbox helper.
                  (release-archive--stage-executable
                   process-group-helper release-root
                   "libexec/cl-exec-sandbox-process-group")
-                 (release-archive--stage-executable
-                  (merge-pathnames "bin/autolith-release" source-root)
-                  release-root "bin/autolith")
+                 (dolist (program '("bin/autolith" "bin/autolithd"))
+                   (release-archive--stage-executable
+                    (merge-pathnames "bin/autolith-release" source-root)
+                    release-root program))
                  (unless static-musl-p
                    (release-archive--run
                     (list "chmod" "644"

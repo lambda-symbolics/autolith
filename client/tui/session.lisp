@@ -17,25 +17,16 @@
               (terminal-theme-install (config :terminal-theme base))
               base))
          (permission-mode          (or (config :permission-mode configuration) ':ask))
-         (handoff-record
-           (world-startup-selection
-            configuration
-            (getopt* command ':world-startup)))
-         (effective-open-requested-p
-           (and (null handoff-record) open-requested-p))
-         (conversation-id          (and (null handoff-record) open-id))
-         (latest-p                 (and effective-open-requested-p (null conversation-id)))
-         (inbox-p                  (not (or effective-open-requested-p conversation-id handoff-record new-directory)))
+         (conversation-id          open-id)
+         (latest-p                 (and open-requested-p (null conversation-id)))
+         (inbox-p                  (not (or open-requested-p conversation-id new-directory)))
          (image-state-loaded-p
            (and authenticate-p
-                (or pristine-p handoff-record
+                (or pristine-p
                     (not (typep *active-application* 'application))))))
     (when image-state-loaded-p
       (image-state-load configuration :pristine-p pristine-p))
-    (when (main--client-site-init-p
-           configuration
-           :pristine-p pristine-p
-           :server-p   (not (null handoff-record)))
+    (when (main--client-site-init-p configuration :pristine-p pristine-p)
       (user-init-load-site configuration))
     (when authenticate-p
       (unless pristine-p
@@ -43,9 +34,6 @@
       (main-authenticate (provider-bootstrap-configuration configuration)
                          authentication-selection
                          authentication-method))
-    (when handoff-record
-      (return-from main--start-session
-        (main--run-server configuration handoff-record (or explicit-permission-mode permission-mode))))
     (when (and (main--interactive-input-p) (not pristine-p) (not authenticate-p))
       (user-init-load-client-layer configuration ':user))
     (when read-only-p

@@ -123,7 +123,9 @@ takes a fraction of a second, and otherwise loads the system from source."
                  :pathname nil))
         (platform-setenv "AUTOLITH_SOURCE_ROOT" (namestring source-root))
         (restart-case
-            (main (rest arguments))
+            (if (equal (second arguments) "--autolith-daemon")
+                (daemon-main (cddr arguments))
+                (main (rest arguments)))
           (abort ()
             :report "Exit the preloaded Autolith image."
             nil)))

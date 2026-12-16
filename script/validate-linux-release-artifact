@@ -92,6 +92,9 @@ case $expected_architecture in
     ;;
 esac
 
+for program in bin/autolithd libexec/autolith/bin/autolithd; do
+  [[ -x $release_root/$program ]] || fail "The release lacks an executable $program."
+done
 machine=$(readelf -h "$runtime" | sed -n 's/^[[:space:]]*Machine:[[:space:]]*//p')
 [[ $machine == "$expected_machine" ]] ||
   fail "the bundled SBCL ELF machine is $machine, expected $expected_machine."

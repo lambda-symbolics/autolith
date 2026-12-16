@@ -453,6 +453,9 @@ if ! release_images_usable_p; then
   release_images_build
 fi
 
+if [[ ${launcher_path##*/} == autolithd ]]; then
+  exec "$source_root/bin/autolithd" "$@"
+fi
 if "$source_root/bin/autolith" "$@"; then
   status=0
 else

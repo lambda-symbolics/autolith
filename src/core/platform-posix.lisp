@@ -392,11 +392,11 @@
         (error condition)))))
 
 (defmethod platform-session-launch-command ((platform posix-platform) source-root)
-  "Return the executable stable POSIX launcher."
-  (let ((pathname (merge-pathnames "bin/autolith" source-root)))
+  "Return the command for the server in SOURCE-ROOT."
+  (let ((pathname (merge-pathnames "bin/autolithd" source-root)))
     (unless (platform-executable-file-p platform pathname)
       (error 'platform-error :operation ':launch :pathname pathname
-             :message "The stable Autolith launcher is unavailable."))
+             :message "The Autolith server launcher is unavailable."))
     (list (namestring pathname))))
 
 

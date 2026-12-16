@@ -103,6 +103,7 @@
           (or (world-startup-locator configuration)
               (error 'configuration-error :message "The running world has no compatible locator."))
           (world-startup-spawn-fresh configuration :permission-mode permission-mode
+                                                   :pristine-p      (equal *world-image-selection* "pristine")
                                                    :immutable-p     immutable-p)))))
 
 (-> world-startup--locator-status (list) (option list))

@@ -58,5 +58,10 @@ if (-not $usable) {
 }
 $env:AUTOLITH_ACTIVE_CORE = $activeCore
 $env:AUTOLITH_RECOVERY_CORE = $recoveryCore
-& $runtime --script (Join-Path $sourceRoot 'script\runtime.lisp') --script (Join-Path $sourceRoot 'script\launcher.lisp') @args
+$entry = if ((Split-Path -Leaf $PSCommandPath) -eq 'autolithd.ps1') {
+  'bin\autolithd.lisp'
+} else {
+  'script\launcher.lisp'
+}
+& $runtime --script (Join-Path $sourceRoot 'script\runtime.lisp') --script (Join-Path $sourceRoot $entry) @args
 exit $LASTEXITCODE

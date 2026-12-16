@@ -73,7 +73,6 @@ autolith_launcher_parse()
   data_requested=false
   acp_requested=false
   client_requested=false
-  world_startup_requested=false
   remaining_arguments=()
   for argument in "$@"; do
     if [[ $take_value == true ]]; then
@@ -94,11 +93,6 @@ autolith_launcher_parse()
       --from-source) from_source_requested=true ;;
       --pristine)
         from_source_requested=true
-        remaining_arguments+=("$argument")
-        ;;
-      --world-startup)
-        world_startup_requested=true
-        take_value=true
         remaining_arguments+=("$argument")
         ;;
       --permissions|--site-config-root|--model|--provider|--id|--input|--output|\
@@ -297,7 +291,9 @@ autolith_uninstall()
     targets+=("$cache_root")
   fi
   # Command links that point into a removed installation.
-  for link in "$bin_directory/autolith" "$(command -v autolith 2>/dev/null || true)"; do
+  for link in "$bin_directory/autolith" "$bin_directory/autolithd" \
+              "$(command -v autolith 2>/dev/null || true)" \
+              "$(command -v autolithd 2>/dev/null || true)"; do
     [[ -n $link && -L $link ]] || continue
     target=$(autolith_resolve_path "$link" 2>/dev/null) || continue
     case $target in

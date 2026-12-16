@@ -294,8 +294,10 @@
                                         (terminal-theme-name *terminal-theme*)))
                             nil)))
                    (lambda ()
-                     (main--start-session
-                      (parse-command-line (main--top-level-command) arguments))))))
+                     (if handoff-p
+                         (daemon-dispatch arguments)
+                         (main--start-session
+                          (parse-command-line (main--top-level-command) arguments)))))))
            (run nil)
            (test-assert (eq (first (first observed)) ':site)
                         "bare startup loads the site layer before the UI")

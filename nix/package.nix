@@ -429,7 +429,7 @@ assert lib.assertMsg (directoryName == null || portableName directoryName)
   "directoryName ${toString directoryName} must match the ASCII pattern ^[A-Za-z0-9][A-Za-z0-9._-]*$.";
 assert lib.assertMsg (commandName == null || portableName commandName)
   "commandName ${toString commandName} must match the ASCII pattern ^[A-Za-z0-9][A-Za-z0-9._-]*$.";
-pkgs.writeShellApplication {
+(pkgs.writeShellApplication {
   name = launcherName;
   runtimeInputs = [
     bash
@@ -499,6 +499,9 @@ pkgs.writeShellApplication {
     export AUTOLITH_ACTIVE_CORE="${activeImage}/autolith-active.core"
     export AUTOLITH_RECOVERY_CORE="${recoveryImage}/autolith-recovery.core"
 
+    if [[ ''${0##*/} == ${launcherName}d ]]; then
+      exec ${bash}/bin/bash "${autolithSystem}/bin/autolithd" "$@"
+    fi
     exec ${bash}/bin/bash "${autolithSystem}/bin/autolith" "$@"
   '';
 
@@ -519,4 +522,8 @@ pkgs.writeShellApplication {
       activeImage developmentRuntime recoveryImage runtime sandboxHelper sbcl
       sbclSource testRuntime;
   };
-}
+}).overrideAttrs (previous: {
+  buildCommand = previous.buildCommand + ''
+    cp "$out/bin/${launcherName}" "$out/bin/${launcherName}d"
+  '';
+})

@@ -14,6 +14,8 @@ try {
   $root = Join-Path $tmp $name
   & (Join-Path $root 'bin\autolith.ps1') --autolith-release-probe
   if ($LASTEXITCODE) { throw 'Release probe failed.' }
+  & (Join-Path $root 'bin\autolithd.ps1') --version
+  if ($LASTEXITCODE) { throw 'Server startup failed.' }
   $probe = Join-Path $root 'libexec\autolith\script\windows-colorlisp.lisp'
   & (Join-Path $root 'runtime\sbcl.exe') --script $probe validate (Join-Path $root 'native\colorlisp.dll')
   if ($LASTEXITCODE) { throw 'Packaged ColorLisp highlighting failed.' }

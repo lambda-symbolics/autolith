@@ -59,7 +59,7 @@ Pristine recovery keeps the default.")
 (defstruct launcher-request
   "The launcher options separated from the application arguments."
   recovery-p from-source-p update-p uninstall-p data-p acp-p client-p
-  world-startup-p arguments)
+  daemon-p arguments)
 
 (defun launcher-bootstrap-command-name (source-root)
   "Return the bootstrap command to show the user for SOURCE-ROOT."
@@ -92,7 +92,7 @@ before deleting the listed directories."
 
 (defun launcher-parse (arguments)
   "Return the LAUNCHER-REQUEST for ARGUMENTS, exiting on a malformed update or uninstall."
-  (let ((request         (make-launcher-request))
+  (let ((request         (make-launcher-request :daemon-p (equal (first arguments) "--autolith-daemon")))
         (command-seen-p  nil)
         (take-value-p    nil)
         (options-ended-p nil)
@@ -115,8 +115,6 @@ before deleting the listed directories."
          (setf (launcher-request-from-source-p request) t)
          (push argument remaining))
         ((member argument *launcher-value-options* :test #'string=)
-         (when (string= argument "--world-startup")
-           (setf (launcher-request-world-startup-p request) t))
          (setf take-value-p t)
          (push argument remaining))
         ((and (plusp (length argument)) (char= (char argument 0) #\-))
@@ -509,7 +507,7 @@ before deleting the listed directories."
          (run-source))
         ((launcher-active-image-valid-p context)
          (run-core))
-        ((launcher-request-client-p request)
+        ((or (launcher-request-daemon-p request) (launcher-request-client-p request))
          (run-source))
         ((and (interactive-stream-p *standard-input*)
               (interactive-stream-p *error-output*))
@@ -534,8 +532,11 @@ before deleting the listed directories."
          (request     (launcher-parse arguments))
          (context     (launcher-context source-root))
          (client-p    (launcher-request-client-p request))
-         (console     (unless client-p
+         (daemon-p    (launcher-request-daemon-p request))
+         (console     (unless (or daemon-p client-p)
                         (launcher-enable-console-styling (launcher-capture-console)))))
+    (when daemon-p
+      (return-from launcher-main (launcher-run-active context request)))
     (when client-p
       (return-from launcher-main
         (cond
@@ -561,8 +562,7 @@ before deleting the listed directories."
                 ((zerop status)
                  0)
                 ((or (launcher-request-acp-p request)
-                     (launcher-request-data-p request)
-                     (launcher-request-world-startup-p request))
+                     (launcher-request-data-p request))
                  status)
                 (t
                  (unless (member status *launcher-terminal-statuses*)

@@ -23,6 +23,7 @@ try {
   & (Join-Path $PSScriptRoot 'prepare-windows-runtime.ps1') -Runtime (Join-Path $release 'runtime\sbcl.exe')
   Copy-Item -Recurse -Force -LiteralPath (Join-Path $runtimeRoot 'source') -Destination (Join-Path $release 'libexec\sbcl-source')
   Copy-Item -Force (Join-Path $root 'bin\autolith.cmd') (Join-Path $release 'bin\autolith.cmd'); Copy-Item -Force (Join-Path $root 'bin\autolith-release.ps1') (Join-Path $release 'bin\autolith.ps1')
+  Copy-Item -Force (Join-Path $root 'bin\autolith-release.ps1') (Join-Path $release 'bin\autolithd.ps1')
   $fff = Get-ChildItem -Recurse -File -LiteralPath (Join-Path $data 'native\fff') -Filter '*.dll' | Select-Object -First 1
   if (-not $fff) { throw 'Built FFF DLL is missing.' }
   Copy-Item -Force -LiteralPath $fff.FullName -Destination (Join-Path $release 'native\fff_c.dll')

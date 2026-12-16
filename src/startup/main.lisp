@@ -519,14 +519,7 @@ server loads every layer itself when it creates an application."
                                ("auto" . :auto)
                                ("sandbox" . :sandboxed)
                                ("full" . :full-access))
-                :description "initial command authorization mode")
-   (make-option ':string
-                :long-name   "world-startup"
-                :key         ':world-startup
-                :parameter   "FILE"
-                :persistent  t
-                :hidden      t
-                :description "claim an internal world-terminal handoff record")))
+                :description "initial command authorization mode")))
 
 (-> main--single-selection (clingon:command string) (option string))
 (defun main--single-selection (command description)
@@ -732,6 +725,45 @@ release and exits without starting a session.
                                (first (command-arguments command)))))
      (main--start-session command))))
 
+(-> main--parse-command (clingon:command list) clingon:command)
+(defun main--parse-command (command arguments)
+  "Parse ARGUMENTS for COMMAND and exit on help, version or syntax errors."
+  (handler-case
+      (parse-command-line command arguments)
+    (exit-error (condition)
+      (uiop:quit (exit-error-code condition)))
+    (error (condition)
+      (format *error-output* "~&~A~%" condition)
+      (uiop:quit 64))))
+
+(-> daemon-dispatch (list) null)
+(defun daemon-dispatch (arguments)
+  "Start the server for the supervisor ticket in ARGUMENTS."
+  (let* ((command (main--parse-command
+                   (make-command :name        "autolithd"
+                                 :description "Run the supervised Autolith server."
+                                 :version     *autolith-version*
+                                 :options
+                                 (cons (make-option ':string
+                                                    :long-name   "world-startup"
+                                                    :key         ':world-startup
+                                                    :parameter   "FILE"
+                                                    :description "claim the supervisor startup ticket"
+                                                    :hidden      t)
+                                       (main--session-options)))
+                   arguments))
+         (ticket  (getopt* command ':world-startup)))
+    (unless ticket
+      (error 'configuration-error :message "autolithd requires a startup ticket."))
+    (main--register-local-source-trees)
+    (setf *world-image-selection* (and (getopt* command ':pristine) "pristine"))
+    (let* ((immutable-p   (not (null (or *world-image-selection* (getopt* command ':immutable)))))
+           (configuration (main--session-configuration command immutable-p nil))
+           (record        (world-startup-selection configuration ticket)))
+      (main--run-server configuration record (or (getopt* command ':permissions)
+                                                 (config :permission-mode configuration)
+                                                 ':ask)))))
+
 (-> main-dispatch (list) null)
 (defun main-dispatch (arguments)
   "Dispatch validated Autolith ARGUMENTS inside the active process."
@@ -757,15 +789,7 @@ release and exits without starting a session.
     ((equal arguments '("--worker"))
      (worker-main))
     (t
-     (let ((command
-             (handler-case
-                 (parse-command-line (main--top-level-command) arguments)
-               (exit-error (condition)
-                 ;; Help and version output was already printed.
-                 (uiop:quit (exit-error-code condition)))
-               (error (condition)
-                 (format *error-output* "~&~A~%" condition)
-                 (uiop:quit 64)))))
+     (let ((command (main--parse-command (main--top-level-command) arguments)))
        (funcall (command-handler command) command))))
   nil)
 
@@ -810,26 +834,40 @@ variables for later user and child consumers are restored here."
   (declare (ignore stream))
   (format nil "! ~A could not start: ~A" (product-name) message))
 
-(-> main (list) null)
-(defun main (arguments)
-  "Run the Autolith command described by ARGUMENTS with stable exit classification."
+(-> main--run (list boolean) null)
+(defun main--run (arguments daemon-p)
+  "Run ARGUMENTS as a server if DAEMON-P or as a client otherwise and return NIL."
   ;; Save the loader environment before restoring the ASDF variables of the caller.
   (supervised-process-record-loader-environment)
   (main--restore-caller-asdf-environment)
   (shell-log-accounting-reset)
   (handler-case
-      (main-dispatch arguments)
+      (if daemon-p
+          (daemon-dispatch arguments)
+          (main-dispatch arguments))
     (fatal-control-path-error (condition)
       (multiple-value-bind (status message) (main--launcher-exit condition)
         (format *error-output* "~&~A~%" message)
         (uiop:quit status)))
     ((or autolith-error cl-llm-provider-api:provider-api-error) (condition)
       (format *error-output* "~A~%"
-              (main--startup-failure-line (main--startup-error-text condition)
-                                          *error-output*))
+              (if daemon-p
+                  (main--startup-error-text condition)
+                  (main--startup-failure-line (main--startup-error-text condition)
+                                              *error-output*)))
       (uiop:quit 64))
     ;; Ctrl-C outside the raw-mode terminal interface ends the command, after
     ;; unwinding its cleanup, with the shell's interrupt status.
     (sb-sys:interactive-interrupt ()
       (uiop:quit 130)))
   nil)
+
+(-> main (list) null)
+(defun main (arguments)
+  "Run the client command in ARGUMENTS and return NIL."
+  (main--run arguments nil))
+
+(-> daemon-main (list) null)
+(defun daemon-main (arguments)
+  "Run the detached server with ARGUMENTS and return NIL on normal shutdown."
+  (main--run arguments t))

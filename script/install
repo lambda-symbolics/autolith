@@ -166,10 +166,15 @@ release_installed_p()
 
   [ -d "$release_installed_target" ] && [ ! -L "$release_installed_target" ] || return 1
   [ -d "$release_installed_target/bin" ] && [ ! -L "$release_installed_target/bin" ] || return 1
-  [ -f "$release_installed_target/bin/autolith" ] &&
-    [ ! -L "$release_installed_target/bin/autolith" ] || return 1
+  for program in autolith autolithd; do
+    executable=$release_installed_target/bin/$program
+    # Earlier releases only shipped the client command.
+    if [ "$program" = autolithd ] && [ ! -e "$executable" ] && [ ! -L "$executable" ]; then
+      continue
+    fi
+    [ -f "$executable" ] && [ ! -L "$executable" ] && [ -x "$executable" ] || return 1
+  done
   [ -f "$release_installed_record" ] && [ ! -L "$release_installed_record" ] || return 1
-  [ -x "$release_installed_target/bin/autolith" ] || return 1
   [ -r "$release_installed_record" ] || return 1
   [ "$(sed -n 's/^tag=//p' "$release_installed_record")" = "$release_installed_expected_tag" ] || return 1
   if grep -q '^platform=' "$release_installed_record"; then
@@ -280,7 +285,6 @@ publish_links()
   publish_target=$1
   publish_directory=${publish_target##*/}
   current_temporary=$install_root/.current.$$
-  command_temporary=$bin_directory/.autolith.$$
 
   if [ -d "$install_root/current" ] && [ ! -L "$install_root/current" ]; then
     fail "$install_root/current is a directory, not an installation link."
@@ -288,11 +292,15 @@ publish_links()
   ln -s "releases/$publish_directory" "$current_temporary"
   if [ "$publish_command_p" = true ]; then
     mkdir -p -- "$bin_directory"
-    [ ! -d "$bin_directory/autolith" ] ||
-      fail "$bin_directory/autolith is a directory, not a command link."
-    ln -s "$install_root/current/bin/autolith" "$command_temporary"
-    mv -f -- "$command_temporary" "$bin_directory/autolith"
-    command_temporary=
+    for program in autolith autolithd; do
+      [ -x "$publish_target/bin/$program" ] || continue
+      [ ! -d "$bin_directory/$program" ] ||
+        fail "$bin_directory/$program is a directory, not a command link."
+      command_temporary=$bin_directory/.$program.$$
+      ln -s "$install_root/current/bin/$program" "$command_temporary"
+      mv -f -- "$command_temporary" "$bin_directory/$program"
+      command_temporary=
+    done
   fi
   if ! mv -Tf -- "$current_temporary" "$install_root/current" 2>/dev/null &&
      ! mv -fh -- "$current_temporary" "$install_root/current" 2>/dev/null; then

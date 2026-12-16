@@ -22,6 +22,7 @@ class Autolith < Formula
     payload = Pathname(Dir["autolith-*"].first || ".")
     (libexec/"payload").install Dir["#{payload}/*"]
     bin.install_symlink libexec/"payload/bin/autolith"
+    bin.install_symlink libexec/"payload/bin/autolithd"
   end
 
   def caveats

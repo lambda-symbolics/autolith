@@ -188,12 +188,12 @@ Keep the separator on drive roots."
   (eq capability ':detached-sessions))
 
 (defmethod platform-session-launch-command ((platform win32-platform) source-root)
-  "Run the stable Lisp launcher directly, without cmd.exe argument parsing."
+  "Run the server in SOURCE-ROOT without cmd.exe argument parsing."
   (declare (ignore platform))
-  (let ((launcher (merge-pathnames "script/launcher.lisp" source-root)))
+  (let ((launcher (merge-pathnames "bin/autolithd.lisp" source-root)))
     (unless (probe-file launcher)
       (error 'platform-error :operation ':launch :pathname launcher
-             :message "The stable Autolith launcher is unavailable."))
+             :message "The Autolith server launcher is unavailable."))
     (list (namestring sb-ext:*runtime-pathname*) "--noinform"
           "--no-userinit" "--no-sysinit" "--script" (namestring launcher))))
 
