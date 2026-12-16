@@ -156,9 +156,9 @@
       (application-input-controller--publish-counts controller)
       (funcall function application controller))))
 
-(-> client-operation-tests--with-queue (function &key (:count (integer 1)) (:characters (integer 1))) t)
-(defun client-operation-tests--with-queue (function &key (count 12) (characters 8192))
-  "Call FUNCTION with COUNT owned queued inputs and one foreign input."
+(-> client-operation-tests--with-queue (function) t)
+(defun client-operation-tests--with-queue (function)
+  "Call FUNCTION with twelve owned queued inputs of 8,192 characters and one foreign input."
   (with-test-configuration (configuration)
     (let* ((conversation (conversation-create configuration))
            (application  (make-instance 'application :configuration configuration :conversation conversation))
@@ -173,16 +173,16 @@
             (gethash "pending-route" (world-mux-connection-routes connection)) route)
       (dotimes (index 4)
         (conversation-append-user-message conversation (format nil "History ~D" index)))
-      (loop for index from 0 to count
+      (loop for index from 0 to 12
             for identifier = (format nil "pending-~D" index)
             do (deque-push-back
                 (application-input-controller-work-items controller)
-                (list ':message (user-message-input-create :text      (make-string characters :initial-element #\λ)
+                (list ':message (user-message-input-create :text      (make-string 8192 :initial-element #\λ)
                                                           :submission (list :id     identifier
-                                                                            :client (if (= index count) "foreign-owner" "pending-owner")
+                                                                            :client (if (= index 12) "foreign-owner" "pending-owner")
                                                                             :source ':prompt))))
                (setf (gethash identifier (client-hub-submissions hub))
-                     (list :scope (if (= index count) "foreign-scope" "pending-scope") :visible-p t)))
+                     (list :scope (if (= index 12) "foreign-scope" "pending-scope") :visible-p t)))
       (application-client-note-pending-input controller 1 (application-client--pending-locked controller))
       (funcall function application controller route))))
 
@@ -203,59 +203,6 @@
                     "The owner receives the complete draft."))))
   nil)
 
-(-> test-client-pending-pressure () null)
-(defun test-client-pending-pressure ()
-  "Test that compact pending data fits after byte or metadata pressure."
-  (dolist (metadata-p '(nil t))
-    (dolist (status '(:fresh :reset-required :resumed))
-      (client-operation-tests--with-queue
-       (lambda (application controller route)
-         (let* ((*world-frame-octet-limit*  (if metadata-p 1048576 32768))
-                (*world-frame-value-limit*  (if metadata-p 2048 262144))
-                (hub                        (application-client-hub application))
-                (connection                 (world-mux-route-connection route))
-                (target                     (make-instance 'world-channel-target :application application
-                                                                                :incarnation  "pending-test"
-                                                                                :lock         (make-lock "pending admission")
-                                                                                :admit-p      (constantly t)))
-                (*application-client-route* route)
-                (count                      (if metadata-p 800 12)))
-           (test-assert (application-client-subscribe
-                         application :route route :epoch (case status
-                                                          (:reset-required
-                                                           "old-epoch")
-                                                          (:resumed
-                                                           (client-hub-epoch hub)))
-                                     :cursor (when (eq status ':resumed) 0))
-                        "Compact pending data fits in the subscription reply.")
-           (let* ((packet  (world-frame-decode (world-mux-item-payload
-                                                (first (world-mux-queue-head (world-mux-connection-output connection))))))
-                  (cut     (getf (rest packet) :result))
-                  (pending (getf (if (eq status ':resumed) (getf cut :state) (getf (getf cut :snapshot) :state)) :queue)))
-             (test-assert (and (eq status (getf cut :status)) (= (1+ count) (getf pending :queued))
-                               (= count (getf (getf pending :entry-counts) :queued))
-                               (= 3 (length (getf pending :entries)))
-                               (every (lambda (entry) (and (<= (length (getf entry :preview)) 128)
-                                                          (eq metadata-p (getf entry :preview-complete-p))))
-                                      (getf pending :entries)))
-                          "Compact cuts keep public counts, owned totals and the first three short previews.")
-             (unless (eq status ':resumed)
-               (test-assert (getf (getf (getf cut :snapshot) :history) :records)
-                            "History is selected again after compact pending state fits.")))
-           (let ((state (world-mux-dispatch-channel target route ':state :request-id 9)))
-             (test-assert (= count (getf (getf (getf state :queue) :entry-counts) :queued))
-                          "The state includes the owned count."))
-           (setf (world-mux-route-ready-p route) t)
-           (application-client-note-pending-input controller 2 (application-client--pending-locked controller))
-           (let* ((item  (first (last (world-mux-queue-head (world-mux-connection-output connection)))))
-                  (event (rest (world-frame-decode (world-mux-item-payload item)))))
-             (test-assert (and (eq ':state (getf event :topic))
-                               (= 3 (length (getf (getf (getf event :data) :queue) :entries)))
-                               (null (world-mux-route-close-reason route)))
-                          "The live pending replacement is compacted before route retirement."))))
-       :count (if metadata-p 800 12) :characters (if metadata-p 1 8192))))
-  nil)
-
 (-> test-client-queue-removal-publication () null)
 (defun test-client-queue-removal-publication ()
   "Test that recall and cancellation persist once and publish the committed generation.
@@ -274,9 +221,9 @@ Test that active submission identities are private to their writable scope."
                         "The active submission identity is available to the writable owner scope.")
            (test-assert (equal (loop for key in '(:queued :steering :applying) collect (getf pending key)) '(2 0 0))
                         "The queue counts are identical for all scopes.")
-           (test-assert (equal (mapcar (lambda (entry) (getf entry :preview)) (getf pending :entries))
+           (test-assert (equal (mapcar (lambda (entry) (getf entry :text)) (getf pending :entries))
                                (when expected '("competitor" "survivor")))
-                        "Owned editable previews are in FIFO order."))))
+                        "Owned editable entries are in FIFO order."))))
      (remhash "target" (client-hub-submissions (application-client-hub application)))
      (test-assert (null (getf (application-client-pending-input application :recall-route *application-client-route*)
                               :active-submission-id))

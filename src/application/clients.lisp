@@ -319,7 +319,7 @@
 
 (-> application-client-note-pending-input (application-input-controller (integer 0) list) null)
 (defun application-client-note-pending-input (controller generation pending)
-  "Publish private previews to writable subscribers. Include current entries in each new cut."
+  "Publish private entries to writable subscribers. Include current entries in each new cut."
   (let* ((application (application-input-controller-application controller))
          (hub         (application-client-hub application)))
     (with-lock-held ((client-hub-lock hub))

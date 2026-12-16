@@ -527,8 +527,8 @@
                             (incf state-reads)
                             '(:queue (:queued 2 :steering 1
                                               :active-submission-id "active"
-                                              :entries              ((:submission-id "steer" :status :steering)
-                                                                     (:submission-id "next" :status :queued)))))
+                                              :entries              ((:submission-id "steer" :status :steering :text "change course")
+                                                                     (:submission-id "next" :status :queued :text "second")))))
                            (:cancel-input
                             (test-assert (and (equal (getf fields :submission-id) "next") (getf fields :return-draft-p))
                                          "Recall requests the queued draft from the fresh route state.")
@@ -544,27 +544,28 @@
           (lambda ()
             (channel-subscription-present-event
              view '(:event :topic :state :data (:queue
-                                                (:queued 2 :steering 1 :entries ((:submission-id "steer" :status :steering :preview "change course"))))))
+                                                (:queued 2 :steering 1 :entries ((:submission-id "steer" :status :steering :text "change course"))))))
             (channel-subscription-present-event view '(:event :topic :state :data (:turn-state :running)))
             (test-assert (and (equal (terminal-ui-steering-input-previews ui) '("change course"))
                               (null (terminal-ui-queued-input-previews ui)))
                          "Only the owned steering input appears, even with other work queued.")
             (channel-subscription-present-event
              view '(:event :topic :state :data (:queue
-                                                (:queued 120 :steering 0 :entry-counts (:queued 20 :steering 0)
-                                                 :entries ((:submission-id "one" :status :queued :preview "one")
-                                                           (:submission-id "two" :status :queued :preview "two")
-                                                           (:submission-id "three" :status :queued :preview "three"))))))
-            (test-assert (and (= 20 (terminal-ui-queued-input-count ui))
+                                                (:queued 120 :steering 0
+                                                 :entries ((:submission-id "one" :status :queued :text "one")
+                                                           (:submission-id "two" :status :queued :text "two")
+                                                           (:submission-id "three" :status :queued :text "three")
+                                                           (:submission-id "four" :status :queued :text "four"))))))
+            (test-assert (and (= 4 (terminal-ui-queued-input-count ui))
                               (equal (terminal-ui-queued-input-previews ui) '("one" "two" "three")))
-                         "Compact previews use the owned total rather than the public queue count.")
+                         "The count is the number of owned entries and not the public queue count.")
             (channel-subscription-present-event view '(:event :topic :state :data (:queue (:queued 2 :steering 0))))
             (test-assert (and (null (terminal-ui-steering-input-previews ui))
                               (null (getf (getf (channel-view-state view) :queue) :entries)))
-                         "A replacement without previews clears the consumed input.")
+                         "A replacement without entries clears the consumed input.")
             (channel-subscription-present-event
              view '(:event :topic :state :data (:queue
-                                                (:queued 2 :steering 0 :entries ((:submission-id "old" :status :queued :preview "follow up"))))))
+                                                (:queued 2 :steering 0 :entries ((:submission-id "old" :status :queued :text "follow up"))))))
             (test-assert (equal (terminal-ui-queued-input-previews ui) '("follow up")) "Show the queued draft.")
             (channel-view--show-recalled view '(:text "first" :uploads ("image-a")))
             (terminal-ui-set-input ui "edited first")

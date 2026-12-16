@@ -332,20 +332,13 @@ The caller must hold the presentation lock of UI."
 
 (-> channel-view--show-pending-input (channel-view list) null)
 (defun channel-view--show-pending-input (view pending)
-  "Show bounded owned previews and lane totals without fetching omitted entries."
-  (flet ((previews (status)
-           "Return at most three previews and the number of owned entries for STATUS."
-           (let ((previews nil)
-                 (count    0))
-             (dolist (entry (getf pending :entries))
-               (when (and (eq (getf entry :status) status) (stringp (getf entry :preview)))
-                 (incf count)
-                 (when (<= count 3) (push (getf entry :preview) previews))))
-             (values (nreverse previews) (getf (getf pending :entry-counts) status count)))))
-    (multiple-value-bind (steering steering-count) (previews ':steering)
-      (multiple-value-bind (queued queued-count) (previews ':queued)
-        (terminal-ui-set-pending-inputs (channel-view-ui view) steering queued
-                                        :steering-count steering-count :queued-count queued-count))))
+  "Show the owned steering and queued entries of PENDING in the terminal of VIEW."
+  (flet ((texts (status)
+           "Return the texts of the owned entries that have STATUS."
+           (loop for entry in (getf pending :entries)
+                 when (eq (getf entry :status) status)
+                   collect (getf entry :text))))
+    (terminal-ui-set-pending-inputs (channel-view-ui view) (texts ':steering) (texts ':queued)))
   nil)
 
 (-> channel-view--set-activities (channel-view list) null)

@@ -714,13 +714,13 @@ true if the lock of CONTROLLER is also held."
           (loop for entry in (getf counts :entries)
                 collect (list :submission-id (copy-seq (getf entry :submission-id))
                               :status        (getf entry :status)
-                              :preview       (copy-seq (getf entry :preview)))))
+                              :text          (copy-seq (getf entry :text)))))
     (list :counts counts)))
 
 (-> application-input-controller--publish-counts
     (application-input-controller &key (:generation (option (integer 1))) (:notification list)) null)
 (defun application-input-controller--publish-counts (controller &key generation notification)
-  "Publish pending previews in generation order.
+  "Publish pending entries in generation order.
 If GENERATION is supplied, publish the committed NOTIFICATION without persisting again."
   (let ((counts-ready-p      nil)
         (pending-publication nil))

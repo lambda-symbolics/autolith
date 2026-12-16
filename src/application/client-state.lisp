@@ -73,7 +73,7 @@
                            for id = (getf (application-input-controller--work-submission work) :id)
                            when (and id (input-work-editable-p work))
                              collect (list :submission-id id :status status
-                                           :preview (user-message-input-text (second work)))))
+                                           :text (user-message-input-text (second work)))))
          (application-input-controller--pending-input-counts-locked controller)))
 
 (-> application-client--route-pending (client-hub t list) list)
@@ -92,7 +92,7 @@
                   for owner = (gethash (getf entry :submission-id) (client-hub-submissions hub))
                   when (equal scope (getf owner :scope))
                     collect entry)))
-    (application-client--compact-pending copy)))
+    copy))
 
 (-> application-client-pending-input (application &key (:recall-route t)) list)
 (defun application-client-pending-input (application &key recall-route)
@@ -105,32 +105,6 @@
                          (list :queued 0 :steering 0 :applying 0 :active-submission-id nil))))
     (with-lock-held ((client-hub-lock hub))
       (application-client--route-pending hub recall-route pending))))
-
-(-> application-client--compact-pending (list) list)
-(defun application-client--compact-pending (pending)
-  "Return counts, owned lane totals and the first three short previews in each lane."
-  (let ((copy           (copy-list pending))
-        (entries        nil)
-        (queued-count   0)
-        (steering-count 0))
-    (dolist (entry (getf pending :entries))
-      (let* ((status (getf entry :status))
-             (index  (ecase status
-                       (:queued
-                        (incf queued-count))
-                       (:steering
-                        (incf steering-count)))))
-        (when (<= index 3)
-          (let* ((text (getf entry :preview))
-                 (end  (min 128 (length text))))
-            (push (list :submission-id      (getf entry :submission-id)
-                        :status             status
-                        :preview            (subseq text 0 end)
-                        :preview-complete-p (= end (length text)))
-                  entries)))))
-    (setf (getf copy :entries)        (nreverse entries)
-          (getf copy :entry-counts) (list :queued queued-count :steering steering-count))
-    copy))
 
 (-> application-client--activity-label ((option string) &optional string) (option string))
 (defun application-client--activity-label (text &optional fallback)

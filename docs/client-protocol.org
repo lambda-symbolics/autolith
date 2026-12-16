@@ -338,7 +338,7 @@ Request =:state= for a snapshot of the channel. The result includes:
   the time since it started and the accumulated work time.
 - =:compacting-p= to indicate whether context compaction is in progress.
 - =:live-job-count= and =:activities= for jobs and child agents.
-- =:queue= for queue counts and short previews of owned submissions. Read
+- =:queue= for queue counts and the owned submissions. Read
   =:active-submission-id= inside that record for the current owned submission.
 - =:interactions= for the approval and restart requests that you can answer.
 - =:completion-revision= for changes to the operation catalogue.
@@ -450,10 +450,9 @@ in =:state=. Read =:queue= in the reply. The counts in =:queued=, =:steering= an
 include input from other clients. The =:active-submission-id= and =:entries=
 are restricted to your operation scope.
 
-Entries contain =:submission-id=, =:status=, =:preview= and
-=:preview-complete-p=. You receive at most three queued entries and three
-steering entries. Previews contain at most 128 characters. Read the owned
-lane totals from =:entry-counts=.
+Entries contain =:submission-id=, =:status= and =:text=. You receive every
+queued entry and every steering entry of your operation scope. The =:text=
+field contains the complete text.
 
 To withdraw a queued or steering entry, send =:cancel-input= with
 =:submission-id=. Include =:return-draft-p t= to retrieve the exact =:text=
@@ -479,7 +478,7 @@ the zero-based index of the first entry.
 Pages can be shorter than requested. If a single entry is too large for
 the reply, expect =:frame-limit=.
 
-Subscribe to =:state= for live queue counts and owned previews in =:queue=.
+Subscribe to =:state= for live queue counts and owned entries in =:queue=.
 Apply the fields in state events as updates. If an event contains only
 queue data, replace =:queue=. On resume, read the current
 entries from =:queue= in the channel state.

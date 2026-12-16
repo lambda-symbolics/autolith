@@ -2803,15 +2803,15 @@ Keep the observation time of unchanged rows."
         repeat *terminal-ui-pending-preview-limit*
         collect (sanitize-text (subseq input 0 (min 256 (length input))) :single-line-p t)))
 
-(defgeneric terminal-ui-set-pending-inputs (ui steering-inputs queued-inputs &key steering-count queued-count)
-  (:documentation "Set bounded pending previews and the owned lane totals, including omitted entries."))
+(defgeneric terminal-ui-set-pending-inputs (ui steering-inputs queued-inputs)
+  (:documentation "Set the pending steering and queued inputs that UI previews."))
 
-(defmethod terminal-ui-set-pending-inputs
-    ((ui terminal-ui) steering-inputs queued-inputs
-     &key (steering-count (length steering-inputs)) (queued-count (length queued-inputs)))
+(defmethod terminal-ui-set-pending-inputs ((ui terminal-ui) steering-inputs queued-inputs)
   "Set the pending input previews of UI and repaint them at most once."
-  (let ((safe-steering (terminal-ui--pending-previews steering-inputs))
-        (safe-queued   (terminal-ui--pending-previews queued-inputs)))
+  (let ((safe-steering  (terminal-ui--pending-previews steering-inputs))
+        (safe-queued    (terminal-ui--pending-previews queued-inputs))
+        (steering-count (length steering-inputs))
+        (queued-count   (length queued-inputs)))
     (with-terminal-ui-locked (ui)
       (unless (and (equal safe-steering (terminal-ui-steering-input-previews ui))
                    (equal safe-queued (terminal-ui-queued-input-previews ui))

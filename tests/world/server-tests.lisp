@@ -2805,7 +2805,7 @@ the version the client says it is, when it says one."
                           (test-assert (and (eq (getf reply :status) ':steering)
                                             (sb-thread:wait-on-semaphore delivered :timeout 10)
                                             (equal (getf pending :entries)
-                                                   (list (list :submission-id id :status ':steering :preview "change course" :preview-complete-p t)))
+                                                   (list (list :submission-id id :status ':steering :text "change course")))
                                             (null (getf (getf (state watch) :queue) :entries))
                                             (null (getf (getf (state foreign) :queue) :entries)))
                                        "Only the submitting scope sees the steering preview.")
@@ -2841,7 +2841,7 @@ the version the client says it is, when it says one."
                                                      "Every route sees the full queue count.")
                                         (test-assert (equal (getf pending :entries)
                                                             (loop for id in ids for text in texts
-                                                                  collect (list :submission-id id :status ':queued :preview text :preview-complete-p t)))
+                                                                  collect (list :submission-id id :status ':queued :text text)))
                                                      "Only owned recall candidates appear, in FIFO order after the local prefix."))
                                (loop for route in (list foreign input input)
                                      for id in (list other-id first-id second-id)
