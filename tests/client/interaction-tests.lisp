@@ -182,6 +182,10 @@ Test that channel deletion is owned by the submitting route if an owner is prese
                                                   thereis (and (eq (terminal-span-style span) ':code)
                                                                (= 8192 (length (terminal--spans-text (list span)))))))
                                        "External approvals show omitted labels and complete styled values."))
+                        (test-assert (string= (make-string 8192 :initial-element #\x)
+                                              (channel-subscription-interaction-detail
+                                               subscription descriptor :entry-only-p t))
+                                     "The editor receives the full original request without the choice list.")
                         (let ((text (channel-subscription-interaction-detail subscription descriptor)))
                           (test-assert (and (search (make-string 8192 :initial-element #\x) text)
                                             (search "argument 19: value 19" text))

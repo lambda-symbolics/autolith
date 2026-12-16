@@ -321,9 +321,9 @@ If supplied, AWAIT-FUNCTION processes dialogs until admission and settlement."
 
 
 (-> channel-subscription-interaction-detail
-    (channel-subscription list &key (:field-index (option (integer 0)))) (or string list))
-(defun channel-subscription-interaction-detail (subscription descriptor &key field-index)
-  "Return the complete report or a named field at the exact revision in DESCRIPTOR."
+    (channel-subscription list &key (:field-index (option (integer 0))) (:entry-only-p boolean)) (or string list))
+(defun channel-subscription-interaction-detail (subscription descriptor &key field-index entry-only-p)
+  "Return the report, request text or a named field at the exact revision in DESCRIPTOR."
   (let ((id       (getf descriptor :id))
         (revision (getf descriptor :revision))
         (offset   0)
@@ -331,7 +331,11 @@ If supplied, AWAIT-FUNCTION processes dialogs until admission and settlement."
       (loop
         (let* ((window (apply #'channel-subscription-call subscription ':interaction-detail
                               :interaction-id id :revision revision :offset offset
-                              (when field-index (list :field-index field-index))))
+                              (cond
+                                (field-index
+                                 (list :field-index field-index))
+                                (entry-only-p
+                                 '(:entry-only-p t)))))
                (text (getf window :text))
                (end (getf window :end))
                (next (getf window :next)))

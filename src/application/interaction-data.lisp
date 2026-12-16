@@ -84,11 +84,11 @@
 
 (-> application-client-interaction-detail
     (application &key (:interaction-id string) (:revision (integer 1)) (:offset integer) (:limit (option integer))
-     (:field-index (option (integer 0)))
+     (:field-index (option (integer 0))) (:entry-only-p boolean)
      &allow-other-keys) list)
 (defun application-client-interaction-detail
-    (application &key interaction-id revision (offset 0) limit field-index &allow-other-keys)
-  "Read a window of the live report or one field with its name boundary."
+    (application &key interaction-id revision (offset 0) limit field-index entry-only-p &allow-other-keys)
+  "Read a window of the live report, the original request or one named field."
   (unless (and (typep offset '(integer 0)) (or (null limit) (typep limit '(integer 1))))
     (world-mux-reject ':invalid-arguments "Use a nonnegative offset and a positive detail limit."))
   (let* ((hub        (application-client-hub application))
@@ -107,9 +107,14 @@
          (field      (when field-index
                        (or (nth field-index (getf (getf descriptor :content) :fields))
                            (world-mux-reject ':invalid-arguments "The request has no such field."))))
-         (text       (if field
-                         (concatenate 'string (getf field :name) (getf field :value))
-                         (application-interaction--detail-text descriptor)))
+         (text       (cond
+                       (field
+                        (concatenate 'string (getf field :name) (getf field :value)))
+                       (entry-only-p
+                        (or (getf (getf descriptor :content) :entry)
+                            (world-mux-reject ':invalid-arguments "The interaction has no request text.")))
+                       (t
+                        (application-interaction--detail-text descriptor))))
          (length     (length text))
          (limit      (min (or limit (application-transcript-source-window-limit))
                           (application-transcript-source-window-limit))))

@@ -572,13 +572,25 @@
                        (not (world-mux-route-close-reason route))
                        (equal connection-id (getf (world-mux-connection-hello connection) :connection-id))))))
       (return-from acp-session--approve nil))
-    (when (getf approval :detail-available-p)
-      (let ((text (handler-case (channel-subscription-interaction-detail session approval)
-                    (world-mux-request-error () nil)
-                    (channel-subscription-unavailable () nil)
-                    (world-mux-interrupted () nil))))
-        (unless text (return-from acp-session--approve nil))
-        (setf (gethash "rawInput" report) (agentcomms:json-object "request" text))))
+    (handler-case
+        (progn
+          (when (getf approval :detail-available-p)
+            (setf (gethash "rawInput" report)
+                  (agentcomms:json-object
+                   "request" (channel-subscription-interaction-detail session approval :entry-only-p t))))
+          (when (eq (getf content :kind) ':external-tool)
+            (let ((request (channel-view--complete-request session approval)))
+              (unless request
+                (return-from acp-session--approve nil))
+              (acp-session--send
+               session
+               (agentcomms:acp-update-agent-message
+                (agentcomms:acp-text-content
+                 (acp-plain-text->markdown
+                  (terminal--spans-text (channel-view-interaction--approval-spans (getf request :content)))))))
+              (acp-session-flush session))))
+      ((or world-mux-request-error channel-subscription-unavailable world-mux-interrupted) ()
+        (return-from acp-session--approve nil)))
     (multiple-value-bind (action choice)
         (acp-session--request-approval session :id id :offer offer :report report :choices choices)
       (when action
