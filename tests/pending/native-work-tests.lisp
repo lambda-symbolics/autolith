@@ -86,7 +86,7 @@
   (with-test-configuration (configuration)
     (let* ((conversation (conversation-create configuration :identifier "c"))
            (application  (make-instance 'application :configuration configuration
-                                       :conversation conversation))
+                                       :conversation                conversation))
            (path         (configuration-pending-inputs-path configuration (conversation-pathname conversation)))
            (legacy       (configuration-legacy-pending-inputs-path configuration))
            (state        (if empty-p

@@ -1689,9 +1689,9 @@
     (let* ((world (world-load configuration))
            (inbox (world-inbox-channel world))
            (root  (world-channel-find world "broot11")))
-      (let ((standalone (nth-value 1 (world-channel-register configuration "bstand1" :name "standalone"
+      (let ((standalone (nth-value 1 (world-channel-register configuration "bstand1" :name      "standalone"
                                                                                      :workspace (channel-workspace root)
-                                                                                     :now 2001))))
+                                                                                     :now       2001))))
         (test-assert (string= ":/standalone"
                               (world-channel-path (world-load configuration)
                                                   (world-channel-find (world-load configuration) "bstand1")))
@@ -1902,7 +1902,7 @@
        (list (list 'channel--quiesce
                    (lambda (&rest arguments)
                      (apply quiesce arguments)
-                     (world-channel-register configuration "bracenew" :parent "braceaa"
+                     (world-channel-register configuration "bracenew" :parent    "braceaa"
                                                                       :workspace (channel-workspace channel))))
              (list 'task-worktree-discard
                    (lambda (&rest arguments)
@@ -2271,7 +2271,7 @@ A parent that writes @parent to its own child reaches nobody but the child."
          (list (list 'world-repository-resolve-directory
                      (lambda (directory) (declare (ignore directory)) nil)))
          (lambda ()
-            (world-channel-register configuration "bpkrepo1" :parent (channel-identifier inbox)
+            (world-channel-register configuration "bpkrepo1" :parent    (channel-identifier inbox)
                                                              :workspace (namestring linked))))
         (let* ((catalogue (world-channel-catalogue configuration))
                (observed  (world-channel-find catalogue "bpkrepo1")))

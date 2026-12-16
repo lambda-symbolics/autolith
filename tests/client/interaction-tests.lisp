@@ -133,7 +133,7 @@ Test that disconnect preserves an accepted durable answer."
        (test-assert (equal '(:submit "yes" :accepted) (multiple-value-list (application-interaction-await dialog)))
                     "an admitted durable acknowledgement survives disconnect")
        (test-assert (not (application-interaction-revise dialog :title "Later"))
-                     "an acknowledged interaction cannot reopen after disconnect"))))
+                    "an acknowledged interaction cannot reopen after disconnect"))))
   nil)
 
 (-> test-semantic-approval-admission () null)
@@ -146,13 +146,13 @@ Test that channel deletion is owned by the submitting route if an owner is prese
      (flet ((approve (&optional (kind ':command))
               "Ask for an approval of KIND."
               (application-select-approval application :kind kind :title "Approve"
-                                           :entry (make-string 8192 :initial-element #\x)
+                                           :entry  (make-string 8192 :initial-element #\x)
                                            :fields (loop for index below 20
-                                                         collect (list :name (format nil "argument ~D" index)
+                                                         collect (list :name  (format nil "argument ~D" index)
                                                                        :value (if (zerop index)
                                                                                   (make-string 8192 :initial-element #\x)
                                                                                   (format nil "value ~D" index))))
-                                           :items '((:name "Allow" :value :allow)))))
+                                           :items  '((:name "Allow" :value :allow)))))
        (test-assert
         (equal '(:allow)
                (interaction-tests--produce
@@ -173,7 +173,7 @@ Test that channel deletion is owned by the submitting route if an owner is prese
                                      (declare (ignore target))
                                      (world-frame-decode
                                       (world-frame-encode
-                                      (application-client-dispatch application method fields))))))
+                                       (application-client-dispatch application method fields))))))
                        (lambda ()
                         (let* ((request (channel-view--complete-request subscription descriptor))
                                (spans   (channel-view-interaction--approval-spans (getf request :content))))
@@ -182,7 +182,7 @@ Test that channel deletion is owned by the submitting route if an owner is prese
                                                   thereis (and (eq (terminal-span-style span) ':code)
                                                                (= 8192 (length (terminal--spans-text (list span)))))))
                                        "External approvals show omitted labels and complete styled values."))
-                        (let ((stale (copy-list descriptor))
+                        (let ((stale   (copy-list descriptor))
                               (invalid (copy-tree descriptor)))
                           (incf (getf stale :revision))
                           (incf (getf (getf invalid :content) :field-count))
@@ -201,8 +201,8 @@ Test that channel deletion is owned by the submitting route if an owner is prese
                                             (search "argument 19: value 19" text))
                                        "The exact-revision reader retrieves the complete request and omitted fields.")))))
                     (test-assert (= 64 (length (getf (application-client-dispatch
-                                                     application ':interaction-detail
-                                                     (list :interaction-id (getf descriptor :id) :revision 1 :limit 64)) :text)))
+                                                      application ':interaction-detail
+                                                      (list :interaction-id (getf descriptor :id) :revision 1 :limit 64)) :text)))
                                  "A detail read obeys the requested text window.")
                     (with-lock-held ((client-hub-lock hub))
                       (test-assert (equal (list descriptor) (application-interactions-snapshot-locked

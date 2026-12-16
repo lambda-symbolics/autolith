@@ -70,15 +70,15 @@
   (with-test-configuration (configuration root)
     (let* ((registry (make-default-tool-registry))
            (inbox    (world-ensure-inbox configuration))
-           (top      (nth-value 1 (world-channel-register configuration "bprimary" :name "primary"
+           (top      (nth-value 1 (world-channel-register configuration "bprimary" :name      "primary"
                                                                                    :workspace (namestring root)
-                                                                                   :parent (channel-identifier inbox))))
-           (child    (nth-value 1 (world-channel-register configuration "bhelper" :name "helper"
+                                                                                   :parent    (channel-identifier inbox))))
+           (child    (nth-value 1 (world-channel-register configuration "bhelper" :name      "helper"
                                                                                   :workspace (namestring root)
-                                                                                  :parent (participant-residence top))))
-           (sibling  (nth-value 1 (world-channel-register configuration "bsibling" :name "sibling"
+                                                                                  :parent    (participant-residence top))))
+           (sibling  (nth-value 1 (world-channel-register configuration "bsibling" :name      "sibling"
                                                                                    :workspace (namestring root)
-                                                                                   :parent (participant-residence top)))))
+                                                                                   :parent    (participant-residence top)))))
       (labels ((context (participant &key (configuration configuration))
                  "Reconstruct an ordinary runtime for a durable participant."
                  (make-instance 'tool-context :configuration configuration :worker nil

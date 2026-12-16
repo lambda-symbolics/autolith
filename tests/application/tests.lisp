@@ -7,13 +7,13 @@
   "Return a presenter with a recording terminal of the specified width."
   (make-instance 'terminal-transcript-presenter
                  :tool-registry (make-default-tool-registry)
-                 :ui (terminal-ui-create :terminal (make-instance 'recording-terminal :columns columns))))
+                 :ui            (terminal-ui-create :terminal (make-instance 'recording-terminal :columns columns))))
 
 (-> application-tests--client-entry (transcript-presenter list) (option list))
 (defun application-tests--client-entry (application record)
   "Return the transcript entry that a client of APPLICATION shows for journal RECORD, if there is one."
   (when-let ((wire (application-transcript--durable
-                   "scope" record (make-instance 'application :tool-registry (application-tool-registry application)))))
+                    "scope" record (make-instance 'application :tool-registry (application-tool-registry application)))))
     (conversation-record-entry application (if (eq (getf wire :kind) ':notice)
                                                (terminal-channel-records--notice wire)
                                                (terminal-channel-records--tool wire)))))
@@ -1540,7 +1540,7 @@ For each interaction, call SELECT with the offered choices and answer by label."
              (application--reasoning-summary-entry
               narrow-application
               "A deliberately long reasoning summary for a narrow terminal."))
-           (text (test-terminal-row-text entry)))
+           (text               (test-terminal-row-text entry)))
       (test-assert
        (and (> (count (terminal-span :dim "  │ ") entry :test #'equal) 1)
             (every (lambda (line)
@@ -2636,7 +2636,7 @@ For each interaction, call SELECT with the offered choices and answer by label."
          (terminal      (make-instance 'waiting-recording-terminal :columns 60))
          (ui            (terminal-ui-create :terminal terminal))
          (application   (make-instance 'application :configuration configuration
-                                       :conversation (conversation-create configuration)))
+                                       :conversation               (conversation-create configuration)))
          (controller    nil))
     (with-terminal-ui (active-ui ui)
       (setf controller
@@ -2670,7 +2670,7 @@ For each interaction, call SELECT with the offered choices and answer by label."
          (terminal      (make-instance 'waiting-recording-terminal :columns 60))
          (ui            (terminal-ui-create :terminal terminal))
          (application   (make-instance 'application :configuration configuration
-                                       :conversation (conversation-create configuration)))
+                                       :conversation               (conversation-create configuration)))
          (controller    nil))
     (with-terminal-ui (active-ui ui)
       (setf controller
@@ -2804,7 +2804,7 @@ For each interaction, call SELECT with the offered choices and answer by label."
                (let* ((terminal    (make-instance 'waiting-recording-terminal :columns 60))
                       (ui          (terminal-ui-create :terminal terminal))
                       (application (make-instance 'application :configuration configuration
-                                                  :conversation (conversation-create configuration))))
+                                                  :conversation               (conversation-create configuration))))
                  (with-terminal-ui (active-ui ui)
                    (let ((controller (application-input-controller-create
                                       application :load-pending-p nil)))
@@ -2958,7 +2958,7 @@ For each interaction, call SELECT with the offered choices and answer by label."
     (let* ((terminal    (make-instance 'waiting-recording-terminal :columns 60))
            (ui          (terminal-ui-create :terminal terminal))
            (application (make-instance 'application :configuration configuration
-                                       :conversation (conversation-create configuration))))
+                                       :conversation               (conversation-create configuration))))
       (with-terminal-ui (active-ui ui)
         (let ((controller (application-input-controller-create application)))
           (unwind-protect
@@ -4112,7 +4112,7 @@ For each interaction, call SELECT with the offered choices and answer by label."
          (registry      (task-augment-tool-registry (make-default-tool-registry)))
          (run-tool      (tool-registry-find registry "child" "spawn"))
          (orchestrator  (task-orchestrator-tool-orchestrator run-tool))
-         (presenter (make-instance 'transcript-presenter :tool-registry registry))
+         (presenter     (make-instance 'transcript-presenter :tool-registry registry))
          (application
           (make-instance 'application :configuration configuration :conversation
                           conversation :tool-registry registry)))
@@ -4904,23 +4904,23 @@ For each interaction, call SELECT with the offered choices and answer by label."
 (-> test-pending-publication-lock-boundaries () null)
 (defun test-pending-publication-lock-boundaries ()
   "Test external publication releases the controller lock and rejects stale state."
-  (let* ((configuration   (test-configuration))
-         (root            (test-configuration-root configuration))
-         (terminal        (make-instance 'waiting-recording-terminal :columns 80))
-         (ui              (terminal-ui-create :terminal terminal))
+  (let* ((configuration (test-configuration))
+         (root          (test-configuration-root configuration))
+         (terminal      (make-instance 'waiting-recording-terminal :columns 80))
+         (ui            (terminal-ui-create :terminal terminal))
          (conversation
            (conversation-create configuration :identifier "pending-publication-locks"))
          (application
            (make-instance 'application
                           :configuration configuration
                           :conversation  conversation))
-         (controller      nil)
-         (gate            (make-lock "Pending publication test gate"))
-         (condition       (make-condition-variable :name "Pending publication test gate"))
-         (entered-p       nil)
-         (released-p      nil)
-         (publisher       nil)
-         (original-note   (symbol-function 'application-client-note-pending-input))
+         (controller    nil)
+         (gate          (make-lock "Pending publication test gate"))
+         (condition     (make-condition-variable :name "Pending publication test gate"))
+         (entered-p     nil)
+         (released-p    nil)
+         (publisher     nil)
+         (original-note (symbol-function 'application-client-note-pending-input))
          (original-publisher
            (symbol-function 'application-input-controller--publish-pending-publication)))
     (unwind-protect
@@ -5095,9 +5095,9 @@ For each interaction, call SELECT with the offered choices and answer by label."
 (-> test-application-transcript-actions () null)
 (defun test-application-transcript-actions ()
   "Test clicked copy and link actions reach the clipboard, the terminal, and the browser."
-  (let* ((terminal    (make-instance 'recording-terminal :columns 60 :rows 12 :styled-p t))
-         (ui          (terminal-ui-create :terminal terminal))
-         (text        (format nil "alpha~%beta")))
+  (let* ((terminal (make-instance 'recording-terminal :columns 60 :rows 12 :styled-p t))
+         (ui       (terminal-ui-create :terminal terminal))
+         (text     (format nil "alpha~%beta")))
     (with-terminal-ui (active ui)
       (terminal-ui-connect-transcript-actions active)
       (let ((sophisticated-clipboard:*clipboard-backend*

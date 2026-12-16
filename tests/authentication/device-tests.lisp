@@ -195,6 +195,7 @@
              (token       "synthetic-access-token"))
         (labels ((call (method fields)
                    (application-client-dispatch application method fields))
+
                  (request (&key method url headers content)
                    "Return synthetic code issuance and token exchange results."
                    (declare (ignore method headers content))

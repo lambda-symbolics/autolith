@@ -132,9 +132,9 @@
                                       :parent "delete-root" :name "delete-helper"
                                       :created-at                        1001)
      (world-server-open server (list :channel "delete-child"))
-     (let* ((source    (world-host-application (world-server--find-host server "delete-child")))
-            (inbox     (channel-identifier (world-inbox-channel (world-load configuration))))
-            (route (make-world-mux-route :channel-id "delete-child"))
+     (let* ((source                          (world-host-application (world-server--find-host server "delete-child")))
+            (inbox                           (channel-identifier (world-inbox-channel (world-load configuration))))
+            (route                           (make-world-mux-route :channel-id "delete-child"))
             (*application-client-submission* (list :deletion nil)))
        (channel-deletion-tests--set-routes source (list route))
        (unwind-protect

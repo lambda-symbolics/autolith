@@ -372,8 +372,8 @@
                      (push route (client-hub-routes hub)))
                    (unwind-protect
                         (let* ((*application-client-route* route)
-                               (reply (application-client-auth-start application "copilot" ':device-code))
-                               (id    (getf reply :auth-id)))
+                               (reply                      (application-client-auth-start application "copilot" ':device-code))
+                               (id                         (getf reply :auth-id)))
                           (loop while (eq (getf reply :status) ':pending)
                                 do (sleep 0.01)
                                    (setf reply (application-client-auth-status application id)))

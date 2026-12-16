@@ -649,8 +649,8 @@ the version the client says it is, when it says one."
                                                   :update-notice     update-notice
                                                   :attached-function (lambda ()
                                                                        (sb-thread:signal-semaphore attached))))
-                        (error (condition)
-                          (setf failure condition)))
+                         (error (condition)
+                           (setf failure condition)))
                      (setf ended-p t)
                      (sb-thread:signal-semaphore attached))))
               :name "Autolith test terminal client"))
@@ -1167,10 +1167,10 @@ the version the client says it is, when it says one."
   (world-server-tests--call
    (lambda (server configuration root)
      (let* ((*configuration* configuration)
-            (id-a (getf (world-server-open server (list :directory (world-tests--workspace root "a"))) :channel-id))
-            (id-b (getf (world-server-open server (list :directory (world-tests--workspace root "b"))) :channel-id))
-            (view nil)
-            (query nil)
+            (id-a            (getf (world-server-open server (list :directory (world-tests--workspace root "a"))) :channel-id))
+            (id-b            (getf (world-server-open server (list :directory (world-tests--workspace root "b"))) :channel-id))
+            (view            nil)
+            (query           nil)
             (terminal
               (make-instance 'scripted-terminal :rows 31 :columns 91
                              :events (list '(:insert "(settings)") ':submit '(:insert "anne") '(:insert "aling")
@@ -1181,8 +1181,8 @@ the version the client says it is, when it says one."
                                (when-let ((entry (channel-view-interactions-local-picker (channel-view-interactions view))))
                                  (when-let ((picker (channel-view-interaction-picker entry)))
                                    (setf query (copy-seq (clinedi:selection-session-query picker))))))))
-            (screen (world-terminal-screen-create :terminal terminal))
-            (connection (world-startup-connect configuration
+            (screen          (world-terminal-screen-create :terminal terminal))
+            (connection      (world-startup-connect configuration
                                                :capabilities '(:approvals :debugger :evaluation))))
        (unwind-protect
             (test-call-with-function-replacements
@@ -2391,7 +2391,7 @@ the version the client says it is, when it says one."
       (destructuring-bind (persisted-p input-pending-p image-pending-p expected-job-p) case
         (let* ((conversation (conversation-create configuration))
                (application  (make-instance 'application :configuration configuration :conversation conversation))
-               (runs 0))
+               (runs         0))
           (when persisted-p (conversation-append-user-message conversation "persisted admission fixture"))
           (setf (conversation-input-history-repair-pending-p conversation) input-pending-p
                 (conversation-image-artifact-repair-pending-p conversation) image-pending-p)

@@ -477,7 +477,7 @@
   (with-test-configuration (configuration)
     (let* ((conversation (conversation-create configuration))
            (application  (make-instance 'application :configuration configuration
-                                                    :conversation conversation)))
+                                                    :conversation   conversation)))
       (conversation-append-user-message conversation "old")
       (conversation-append-summary conversation (make-continuation :intent "checkpoint"))
       (conversation-append-user-message conversation "recent")

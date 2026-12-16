@@ -24,9 +24,9 @@
 (defun onboarding-tests--drive (application pages drive)
   "Start a local tour of PAGES. Call DRIVE with the view and route requests to APPLICATION."
   (let* ((*configuration* (application-configuration application))
-         (terminal (make-instance 'recording-terminal :columns 80 :rows 24))
-         (ui (terminal-ui-create :terminal terminal :editor (line-editor-create)))
-         (view (make-instance 'channel-view :connection (make-world-mux-connection)
+         (terminal        (make-instance 'recording-terminal :columns 80 :rows 24))
+         (ui              (terminal-ui-create :terminal terminal :editor (line-editor-create)))
+         (view            (make-instance 'channel-view :connection (make-world-mux-connection)
                                             :identifier "tour" :topics nil :read-only-p nil)))
     (setf (channel-view-ui view) ui
           (channel-view-interactions view) (channel-view-interactions-create ui #'error))

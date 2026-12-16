@@ -822,7 +822,7 @@
             (string= (json-encode (coerce (conversation-input-items conversation) 'vector))
                      (json-encode (coerce (conversation-input-items reloaded) 'vector)))
             "the compacted projection is reproducible from durable history")
-            (test-assert (not (application-compacting-p application)) "Manual compaction ends."))))))
+           (test-assert (not (application-compacting-p application)) "Manual compaction ends."))))))
   nil)
 
 (-> test-fix-skipped-definitions-operation () null)
@@ -970,7 +970,7 @@
                                (test-conversation-records (conversation-pathname conversation))
                                :key #'first)))
                "a failed request preserves its projection and publishes no checkpoint")
-               (test-assert (not (application-compacting-p application)) "Failed compaction ends.")))))))
+              (test-assert (not (application-compacting-p application)) "Failed compaction ends.")))))))
   nil)
 
 
@@ -1019,23 +1019,23 @@
                                  result)))
                    (lambda ()
                      (dolist (columns '(60 80 120))
-                   (let* ((*print-right-margin* columns)
-                          (evaluation
-                                (application-lisp-evaluate
-                                 "(progn (format t \"captured~%\") (values (test-operation.echo :text \"native\") \"(:looks :like :lisp)\"))"
-                                 :application application))
-                              (values (application-lisp-evaluation-values evaluation))
-                              (text   (terminal--spans-text (application-lisp--result-entry evaluation))))
-                         (test-assert (eq ':ok (application-lisp-evaluation-status evaluation))
-                                      "Native rendering preserves successful execution.")
-                         (test-assert (equal native (read-from-string (first values)))
-                                      "Readback retains the tagged root, field order, and value types at every width.")
-                         (test-assert (string= (read-from-string (second values)) "(:looks :like :lisp)")
-                                      "A Lisp-looking string keeps its string type.")
-                         (test-assert (and (search "⇒ " text)
-                                           (string= (application-lisp-evaluation-output evaluation)
-                                                    (format nil "captured~%")))
-                                      "Captured output stays separate from prefixed return values.")))
+                      (let* ((*print-right-margin* columns)
+                             (evaluation
+                                   (application-lisp-evaluate
+                                    "(progn (format t \"captured~%\") (values (test-operation.echo :text \"native\") \"(:looks :like :lisp)\"))"
+                                    :application application))
+                             (values               (application-lisp-evaluation-values evaluation))
+                             (text                 (terminal--spans-text (application-lisp--result-entry evaluation))))
+                            (test-assert (eq ':ok (application-lisp-evaluation-status evaluation))
+                                         "Native rendering preserves successful execution.")
+                            (test-assert (equal native (read-from-string (first values)))
+                                         "Readback retains the tagged root, field order, and value types at every width.")
+                            (test-assert (string= (read-from-string (second values)) "(:looks :like :lisp)")
+                                         "A Lisp-looking string keeps its string type.")
+                            (test-assert (and (search "⇒ " text)
+                                              (string= (application-lisp-evaluation-output evaluation)
+                                                       (format nil "captured~%")))
+                                         "Captured output stays separate from prefixed return values.")))
                      (test-assert (= calls 3) "Rendering does not execute the form twice.")
                      (dolist (source '("(copy-seq (test-operation.echo :text \"copy\"))"
                                        "(concatenate 'string (test-operation.echo :text \"copy\") \"\")"))

@@ -665,11 +665,11 @@
          (state-root  (merge-pathnames "state/" root))
          (builder
            (release-builder-configuration-create
-            :source-root       source-root
-            :state-root        state-root
-            :public-root       public-root
-            :repository        "https://example.invalid/autolith.git"
-            :poll-seconds      30))
+            :source-root  source-root
+            :state-root   state-root
+            :public-root  public-root
+            :repository   "https://example.invalid/autolith.git"
+            :poll-seconds 30))
          (commit      "0123456789abcdef0123456789abcdef01234567")
          (tags        (list (release-server-tests--source-tag "v0.11.0" commit)
                             (release-server-tests--source-tag "v0.11.1" commit)

@@ -286,10 +286,10 @@ Test that local notices are ordered by cursor if they have the same sequence."
                                    (list 6 "hijkl" 0 11 long-text 0))
                             "Large Unicode deltas retain absolute character offsets and the complete prefix."))
              (let* ((*world-frame-octet-limit* 8192)
-                    (route (make-world-mux-route :connection (make-world-mux-connection)))
-                    (cut (application-client-history-snapshot application :stream-route route))
-                    (data (getf (first (getf cut :streams)) :data))
-                    (reads 0))
+                    (route                     (make-world-mux-route :connection (make-world-mux-connection)))
+                    (cut                       (application-client-history-snapshot application :stream-route route))
+                    (data                      (getf (first (getf cut :streams)) :data))
+                    (reads                     0))
                (test-call-with-function-replacements
                 (list (list 'world-mux-call
                             (lambda (connection method &key channel-id fields &allow-other-keys)

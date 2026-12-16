@@ -1670,7 +1670,7 @@
                                :reserved (getf goal :tokens-reserved 0) :unknown (getf goal :unknown-usage 0)
                                :mission-status          (getf goal :status)
                                :compacting-p            (application-compacting-p application)
-                   :controller-active-p     (application-input-controller-active-p controller)
+                          :controller-active-p          (application-input-controller-active-p controller)
                                :paused-p                (application-input-controller-queued-work-paused-p controller)
                                :episode-p               (not (null (application-idle-compaction-episode application)))
                                :finished-count          (count :work-finished (first published-events) :key #'first)

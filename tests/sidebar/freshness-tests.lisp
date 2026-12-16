@@ -233,11 +233,11 @@ Test that the sidebar recovers when shown again."
   "Test that direct working peers produce an idle wait indicator and subscription changes refresh it."
   (with-test-configuration (configuration root)
     (let* ((workspace (workspace-directory-name root))
-           (waiter    (nth-value 1 (world-channel-register configuration "bwaiter" :name "waiter"
+           (waiter    (nth-value 1 (world-channel-register configuration "bwaiter" :name      "waiter"
                                                                                    :workspace workspace)))
-           (peer      (nth-value 1 (world-channel-register configuration "bpeer" :name "peer"
+           (peer      (nth-value 1 (world-channel-register configuration "bpeer" :name      "peer"
                                                                                  :workspace workspace)))
-           (indirect  (nth-value 1 (world-channel-register configuration "bindirect" :name "indirect"
+           (indirect  (nth-value 1 (world-channel-register configuration "bindirect" :name      "indirect"
                                                                                      :workspace workspace)))
            (home      (world-ensure-inbox configuration))
            (channel   (participant-residence waiter))

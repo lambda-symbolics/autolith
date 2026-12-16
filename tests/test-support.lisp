@@ -748,7 +748,7 @@ Return the result of the edit, or the result of the read if the read fails."
                                   :worker        nil
                                   :conversation  (conversation-create configuration)))
          (uri      (resource-item-uri "papercut" identifier))
-         (read     (test-resource-call registry context :namespace "resource"
+         (read     (test-resource-call registry context :namespace  "resource"
                                                          :name      "read"
                                                          :arguments (list "uri" uri))))
     (if (tool-result-success-p read)

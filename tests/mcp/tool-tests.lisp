@@ -3526,7 +3526,7 @@
                          "界" (json-object "nested" #(1 2))
                          long-key "complete value"))
                       (entry    (channel-view-interaction--approval-spans
-                                 (list :kind ':external-tool
+                                 (list :kind   ':external-tool
                                        :fields (application--tool-authorization-fields mutating-tool arguments))))
                       (text     (apply #'concatenate 'string
                                        (mapcar #'terminal-span-text entry))))
@@ -4045,11 +4045,11 @@
                       (application-tests--client-entry
                        application
                        (list :provider-item :seq 1
-                             :wire-json (json-encode
-                                         (json-object
-                                          "type" "tool_search_output"
-                                          "tools" (vector (json-object "type" "namespace"
-                                                                       "name" (tool-namespace tool))))))))))
+                             :wire-json     (json-encode
+                                             (json-object
+                                              "type" "tool_search_output"
+                                              "tools" (vector (json-object "type" "namespace"
+                                                                           "name" (tool-namespace tool))))))))))
                (test-assert (search "Test Server" text)
                             "schema discovery displays the configured MCP server")
                (test-assert (not (search (tool-namespace tool) text))

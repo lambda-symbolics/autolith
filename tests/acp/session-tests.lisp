@@ -373,14 +373,14 @@
                        for interaction = (application-interaction-open
                                           (acp-session-test--application session) :owner ':channel
                                           :kind ':approval :title "Allow?"
-                                          :content (list :entry (make-string 8192 :initial-element #\x)
-                                                         :choices '((:id "once" :label "Allow once")))
-                                          :actions '((:id :choose :label "Choose"))
-                                          :answer-schema '((:action :choose :schema (:type :string :enum ("once")))))
+                                          :content                                       (list :entry (make-string 8192 :initial-element #\x)
+                                                                                          :choices    '((:id "once" :label "Allow once")))
+                                          :actions                                       '((:id :choose :label "Choose"))
+                                          :answer-schema                                 '((:action :choose :schema (:type :string :enum ("once")))))
                        do (test-assert (sb-thread:wait-on-semaphore entered :timeout 5)
                                        "The editor receives the approval request.")
                           (let* ((permission (rest (find ':permission (acp-session-test-wire-events client) :key #'first)))
-                                 (request (agentcomms:json-get (agentcomms:json-get permission "rawInput") "request")))
+                                 (request    (agentcomms:json-get (agentcomms:json-get permission "rawInput") "request")))
                             (test-assert (and (stringp request) (search (make-string 8192 :initial-element #\x) request))
                                          "The editor receives the full request through the native detail read."))
                           (case attempt

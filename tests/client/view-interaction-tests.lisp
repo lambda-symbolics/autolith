@@ -5,15 +5,15 @@
   "Test that remote approvals preempt local fact drafts and that local overlays are cleaned up."
   (with-test-configuration (configuration)
     (let* ((application (fact-manager-model-tests--application configuration))
-           (ui (terminal-ui-create :terminal (make-instance 'recording-terminal :columns 80 :rows 24)))
-           (answers nil)
-           (controller (channel-view-interactions-create ui (lambda (&rest answer) (push answer answers))))
-           (manager (fact-manager-create ui (fact-manager-tests--request application ui)))
-           (approval '(:id "approval" :revision 1 :kind :approval :title "Confirm"
-                       :content (:kind :external-tool :fields ((:name "server" :value "rig"))
-                                 :choices ((:id "allow" :label "Allow")))
-                       :actions ((:id :choose :label "Choose"))
-                       :answer-schema ((:action :choose :schema (:type :string :enum ("allow")))))))
+           (ui          (terminal-ui-create :terminal (make-instance 'recording-terminal :columns 80 :rows 24)))
+           (answers     nil)
+           (controller  (channel-view-interactions-create ui (lambda (&rest answer) (push answer answers))))
+           (manager     (fact-manager-create ui (fact-manager-tests--request application ui)))
+           (approval    '(:id "approval" :revision 1 :kind :approval :title "Confirm"
+                          :content (:kind :external-tool :fields ((:name "server" :value "rig"))
+                                    :choices ((:id "allow" :label "Allow")))
+                          :actions ((:id :choose :label "Choose"))
+                          :answer-schema ((:action :choose :schema (:type :string :enum ("allow")))))))
       (setf (channel-view-interactions-local-fact-manager controller) manager)
       (channel-view-interactions-dispatch controller '(:insert "n"))
       (channel-view-interactions-dispatch controller '(:insert "Draft"))
@@ -28,7 +28,7 @@
       (channel-view-interactions-dispatch controller '(:insert " continued"))
       (test-assert (equal "Draft continued" (first (fact-manager--form-values manager)))
                    "input resumes in the local draft after a remote snapshot")
-      (let ((view (allocate-instance (find-class 'channel-view)))
+      (let ((view     (allocate-instance (find-class 'channel-view)))
             (failed-p nil))
         (setf (slot-value view 'ui) ui (slot-value view 'interactions) controller (slot-value view 'exit) nil
               (channel-view-interactions-local-fact-manager controller) nil)

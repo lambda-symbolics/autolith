@@ -113,13 +113,13 @@
                  (test-assert (string= (concatenate 'string "hello from source-windows" text)
                                        (apply #'concatenate 'string (reverse output)))
                               "ACP emits the missing source suffix once after recovery.")))
-               (test-assert
-                (eq ':permission-denied
-                    (client-recovery-tests--request-error
-                     (lambda ()
-                       (world-server-request server ':history (list :channel-id channel :sources-p t)
-                                             :connection (make-world-mux-connection)))))
-                "Source references require explicit negotiation.")
+              (test-assert
+               (eq ':permission-denied
+                   (client-recovery-tests--request-error
+                    (lambda ()
+                      (world-server-request server ':history (list :channel-id channel :sources-p t)
+                                            :connection (make-world-mux-connection)))))
+               "Source references require explicit negotiation.")
               (let ((changed (make-string (length text) :initial-element #\x)))
                 (acp-source-tests--replace-body conversation changed)
                 (test-assert
