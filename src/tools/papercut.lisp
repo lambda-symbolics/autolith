@@ -34,10 +34,6 @@
   (declare (ignore tool))
   ':durable)
 
-(defmethod tool-compact-result-visible-p ((tool papercut-report-presentation))
-  "Keep every successful papercut report visible in compact presentation."
-  t)
-
 (defmethod tool-execute ((tool papercut-report-tool)
                          (context tool-context)
                          (arguments hash-table))

@@ -399,6 +399,14 @@ local-user override."
                                          (format nil "(~A)" canonical))))))
     entry))
 
+(-> terminal-completion-label (list) string)
+(defun terminal-completion-label (entry)
+  "Return completion ENTRY's display name including its argument hint."
+  (let ((argument (getf entry :argument)))
+    (if argument
+        (format nil "~A ~A" (getf entry :name) argument)
+        (getf entry :name))))
+
 (-> application-operation--command-option-completion-entries () list)
 (defun application-operation--command-option-completion-entries ()
   "Return readable native Lisp completions for finite command options."

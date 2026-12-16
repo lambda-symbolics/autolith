@@ -9,9 +9,8 @@
 
 (-> application-interaction--public-fields (list) list)
 (defun application-interaction--public-fields (fields)
-  "Return named field previews using the existing tool field count."
+  "Return previews of the names and values of FIELDS."
   (loop for field in fields
-        repeat *application-tool-structure-items*
         collect (list :name  (application-interaction--preview (getf field :name))
                       :value (application-interaction--preview (getf field :value)))))
 
