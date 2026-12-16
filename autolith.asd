@@ -317,6 +317,7 @@
                                           (:file "agent/annealing-events")
                                           (:file "terminal/syntax-highlighting")
                                           (:file "terminal/stream")
+                                          (:file "terminal/api-key")
                                           (:file "world/transport/screen")
                                           (:file "terminal/path-completion")
                                           (:file "application/input-work")
