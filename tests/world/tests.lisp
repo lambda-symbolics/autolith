@@ -1048,6 +1048,21 @@
                      "an explicit mention in an agent reply reaches the other channel"))))
   nil)
 
+(-> test-world-send-without-model () null)
+(defun test-world-send-without-model ()
+  "Test that a channel loads again after the first send without a selected model."
+  (with-test-configuration (configuration root)
+    (declare (ignore root))
+    (let* ((unselected   (configuration-copy configuration :model nil :model-provider ""))
+           (conversation (conversation-create unselected :identifier "bnomod5" :created-at 5000))
+           (application  (make-instance 'application
+                                        :configuration unselected
+                                        :conversation  conversation)))
+      (application-world-send application :text "hello" :prefer-steering-p nil)
+      (test-assert (null (conversation-model (conversation-load-by-id unselected "bnomod5")))
+                   "The channel loads again and has no model.")))
+  nil)
+
 (-> test-world-portable-files () null)
 (defun test-world-portable-files ()
   "Test the world and its inboxes are written as plain text any Lisp reads."

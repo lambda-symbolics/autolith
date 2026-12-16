@@ -2697,9 +2697,12 @@ output for one identifier, so it fails instead of poisoning replay."
 
 (-> conversation--persisted-model-selection-p (t t) boolean)
 (defun conversation--persisted-model-selection-p (model reasoning-effort)
-  "Return true when MODEL and REASONING-EFFORT are a possible stored selection."
-  (and (non-empty-string-p model)
-       (non-empty-string-p reasoning-effort)))
+  "Return true if MODEL and REASONING-EFFORT are a possible stored selection.
+
+A stored selection can have no model. Such a selection can also have no reasoning effort."
+  (if (null model)
+      (or (null reasoning-effort) (non-empty-string-p reasoning-effort))
+      (and (non-empty-string-p model) (non-empty-string-p reasoning-effort))))
 
 (-> conversation-set-model-selection
     (conversation string string &key (:provider (option string))) null)
@@ -3752,9 +3755,7 @@ malformed current evidence returns NIL. Legacy format-one samples are unchanged.
          "The conversation header identifier disagrees with its storage identity."))
       (unless
           (and (or (null model-provider) (non-empty-string-p model-provider))
-               (or (and (null model)
-                        (or (null reasoning-effort) (non-empty-string-p reasoning-effort)))
-                   (conversation--persisted-model-selection-p model reasoning-effort)))
+               (conversation--persisted-model-selection-p model reasoning-effort))
         (invalid "The conversation header has an invalid model selection."))
       (when (and prompt-cache-key (not (non-empty-string-p prompt-cache-key)))
         (invalid "The conversation header has an invalid prompt cache key."))

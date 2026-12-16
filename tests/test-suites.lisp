@@ -685,6 +685,7 @@
   test-world-handles
   test-world-agent-names
   test-world-composer-mentions
+  test-world-send-without-model
   test-world-mention-highlighting
   test-world-mention-boundaries
   test-world-presentation-cache
