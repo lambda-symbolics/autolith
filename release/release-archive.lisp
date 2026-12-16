@@ -41,6 +41,48 @@
                     :output       output
                     :error-output error-output))
 
+(-> release-archive--git-output (pathname list) string)
+(defun release-archive--git-output (directory arguments)
+  "Return the trimmed output of Git ARGUMENTS in DIRECTORY. Git only trusts that canonical directory."
+  (let ((canonical (namestring (platform-truename *platform* (uiop:ensure-directory-pathname directory)))))
+    (string-trim *line-whitespace*
+                 (uiop:run-program
+                  (append (list "git" "-c" (format nil "safe.directory=~A" canonical) "-C" canonical)
+                          arguments)
+                  :output       ':string
+                  :error-output ':output))))
+
+(-> release-archive--source-version (pathname) string)
+(defun release-archive--source-version (checkout)
+  "Read the version of CHECKOUT through ASDF in an isolated Lisp process."
+  (handler-case
+      (let ((version
+              (string-trim
+               '(#\Newline #\Return)
+               (uiop:run-program
+                (list (sbcl-command)
+                      "--noinform" "--no-sysinit" "--no-userinit"
+                      "--non-interactive"
+                      "--eval" "(require :asdf)"
+                      "--eval"
+                      "(asdf:initialize-source-registry '(:source-registry :ignore-inherited-configuration))"
+                      "--eval"
+                      (format nil
+                              "(progn (asdf:load-asd ~S) (write-line (asdf:component-version (asdf:find-system ~S))))"
+                              (namestring (merge-pathnames "autolith.asd" checkout))
+                              "autolith"))
+                :output       ':string
+                :error-output ':string))))
+        (unless (release-tag-valid-p (format nil "v~A" version))
+          (error 'release-archive-error
+                 :stage ':source-validation
+                 :cause "ASDF did not report one semantic release version."))
+        version)
+    (error (condition)
+      (error 'release-archive-error
+             :stage ':source-validation
+             :cause condition))))
+
 (defparameter *release-archive-extra-command-directories*
   '("/usr/local/bin" "/usr/pkg/bin" "/opt/local/bin" "/bin" "/usr/bin")
   "Additional directories searched for GNU tar when PATH is incomplete.")
@@ -602,11 +644,11 @@ the managed runtime, matching SBCL source, native libraries, and sandbox helper.
              (sandbox-helper   (release-archive--sandbox-helper source-root))
              (process-group-helper
                (release-archive--process-group-helper source-root))
-             (version          (release-builder--source-version source-root))
+             (version          (release-archive--source-version source-root))
              (tag              (format nil "v~A" version))
-             (commit           (release-server--git-output source-root '("rev-parse" "HEAD")))
+             (commit           (release-archive--git-output source-root '("rev-parse" "HEAD")))
              (commit-time
-               (release-server--git-output
+               (release-archive--git-output
                 source-root '("show" "-s" "--format=%ct" "HEAD"))))
         (release-archive--require-commands
          '("chmod" "cp" "find" "git" "gzip" "tar"))

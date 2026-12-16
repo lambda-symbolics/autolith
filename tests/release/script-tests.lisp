@@ -405,8 +405,7 @@ exec ~A \"$@\"
                       "script/build-release-runtime"
                       "script/build-static-release-runtime"
                       "script/ci-package-release"
-                      "script/validate-linux-release-artifact"
-                      "server/build-in-container"))
+                      "script/validate-linux-release-artifact"))
     (release-script-tests--run
      (list "bash" "-n" (namestring (merge-pathnames relative source-root)))
      :output nil))
@@ -417,8 +416,7 @@ exec ~A \"$@\"
   (dolist (relative '("script/build-release-runtime.lisp"
                       "script/build-static-release-runtime.lisp"
                       "script/runtime-requirement.lisp"
-                      "script/validate-static-release.lisp"
-                      "server/build-in-container.lisp"))
+                      "script/validate-static-release.lisp"))
     (with-open-file (stream (merge-pathnames relative source-root)
                             :direction       ':input
                             :external-format ':utf-8)
@@ -4295,9 +4293,9 @@ esac
       (release-script-tests--cleanup root)))
   nil)
 
-(-> test-release-server-system-registration () null)
-(defun test-release-server-system-registration ()
-  "Check release-service registration in fresh ASDF images for each host family."
+(-> test-release-archive-system-registration () null)
+(defun test-release-archive-system-registration ()
+  "Test that fresh ASDF images register the release archive system only on POSIX hosts."
   (with-test-configuration (configuration root)
     (declare (ignore configuration))
     (let ((source (namestring (asdf:system-source-file "autolith")))
@@ -4315,7 +4313,7 @@ esac
                          (:directory ,(namestring (uiop:pathname-directory-pathname source)))
                          :ignore-inherited-configuration))
                       (asdf:load-asd ,source)
-                      (assert (eq (not (null (asdf:find-system "autolith/release-server" nil)))
+                      (assert (eq (not (null (asdf:find-system "autolith/release-archive" nil)))
                                   ,(not windows-p))))
                    stream)))
         (multiple-value-bind (output error-output status)
@@ -4326,6 +4324,6 @@ esac
                               :ignore-error-status t)
           (declare (ignore error-output))
           (test-assert (eql status 0)
-                       (format nil "~A release-service system registration: ~A"
+                       (format nil "~A release archive system registration: ~A"
                                (if windows-p "Windows" "POSIX") output))))))
   nil)
