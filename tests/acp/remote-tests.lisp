@@ -64,7 +64,7 @@
 (defun acp-remote-tests--call-with-server (root arguments function)
   "Run bin/autolith acp with ARGUMENTS under ROOT, call FUNCTION with its URL, then interrupt it.
 
-Return what FUNCTION returns."
+Stop the world server that the process started. Return what FUNCTION returns."
   (let* ((process (uiop:launch-program
                    (append (list (namestring (asdf:system-relative-pathname :autolith "bin/autolith")) "acp")
                            arguments)
@@ -86,7 +86,8 @@ Return what FUNCTION returns."
       (uiop:run-program (list "kill" "-INT" "--" (format nil "-~D" (uiop:process-info-pid process)))
                         :ignore-error-status t)
       (let ((status (uiop:wait-process process)))
-        (test-assert (eql 130 status) "an interrupted remote ACP server exits with status 130")))
+        (test-assert (eql 130 status) "an interrupted remote ACP server exits with status 130"))
+      (world-startup-call (main--world-configuration) ':stop))
     result))
 
 (-> acp-remote-tests--initialize (agentcomms:acp-channel) hash-table)

@@ -393,7 +393,9 @@ exit \"$AUTOLITH_TEST_STATUS\"
                     (test-assert
                      (task-tests--wait-until (lambda () (not (uiop:process-alive-p process))) 10)
                      "the interrupt ends the launcher before channel cleanup"))
-               (agentcomms:channel-close channel))
+               (agentcomms:channel-close channel)
+               ;; The interrupted client does not stop the world server that it started.
+               (world-startup-call (main--world-configuration) ':stop))
              (let ((diagnostics (agentcomms:acp-process-channel-stderr-text channel)))
                (test-assert (eql 130 (agentcomms:acp-process-channel-exit-code channel))
                             "the interrupted launcher exits with status 130")
