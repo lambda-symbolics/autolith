@@ -338,7 +338,7 @@ let
   # Resolve helpers from the Nix store, not the Lisp system's build directory.
   sandboxEnvironment = ''
     export CL_EXEC_SANDBOX_PROCESS_GROUP_HELPER="${sandboxHelper}/libexec/cl-exec-sandbox-process-group"
-  '' + lib.optionalString pkgs.stdenv.isLinux ''
+  '' + lib.optionalString pkgs.stdenv.hostPlatform.isLinux ''
     export CL_EXEC_SANDBOX_BWRAP="${pkgs.bubblewrap}/bin/bwrap"
     export CL_EXEC_SANDBOX_HELPER="${sandboxHelper}/libexec/cl-exec-sandbox-helper"
   '';
@@ -490,7 +490,7 @@ assert lib.assertMsg (commandName == null || portableName commandName)
     # Keep regenerable ASDF output under cache, separately for each package.
     # Every store file has the same timestamp, so ASDF cannot tell the FASLs
     # of one package version from those of another.
-    asdf_cache="$cache_home/$directory_name/nix/asdf-cache/${builtins.baseNameOf (toString autolithSystem)}"
+    asdf_cache="$cache_home/$directory_name/nix/asdf-cache/${baseNameOf (toString autolithSystem)}"
     (umask 077; mkdir -p "$data_home/$directory_name" "$cache_home/$directory_name" \
       "$asdf_cache")
     export AUTOLITH_ASDF_CACHE="$asdf_cache"
