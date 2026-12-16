@@ -856,11 +856,18 @@ variables for later user and child consumers are restored here."
         (format *error-output* "~&~A~%" message)
         (uiop:quit status)))
     ((or autolith-error world-protocol-error cl-llm-provider-api:provider-api-error) (condition)
-      (format *error-output* "~A~%"
-              (if daemon-p
-                  (main--startup-error-text condition)
-                  (main--startup-failure-line (main--startup-error-text condition)
-                                              *error-output*)))
+      (let ((message (main--startup-error-text condition)))
+        (format *error-output* "~A~%"
+                (cond
+                  (daemon-p
+                   message)
+                  ;; Remove this v1 diagnostic with the 0.76 upgrade bridge in 0.78.0.
+                  ((and (typep condition 'world-mux-request-error)
+                        (eq (world-mux-request-error-code condition) ':version-mismatch)
+                        (equal message "The client must offer world protocol version 1."))
+                   "An older Autolith server is running. Run autolith stop with the version that started it and try again.")
+                  (t
+                   (main--startup-failure-line message *error-output*)))))
       (uiop:quit 64))
     ;; Ctrl-C outside the raw-mode terminal interface ends the command, after
     ;; unwinding its cleanup, with the shell's interrupt status.
