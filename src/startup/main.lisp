@@ -739,22 +739,25 @@ release and exits without starting a session.
       (format *error-output* "~&~A~%" condition)
       (uiop:quit 64))))
 
+(-> daemon--command () clingon:command)
+(defun daemon--command ()
+  "Return the command for the supervised server."
+  (make-command :name        "autolithd"
+                :description "Run the supervised Autolith server."
+                :version     *autolith-version*
+                :options
+                (cons (make-option ':string
+                                   :long-name   "world-startup"
+                                   :key         ':world-startup
+                                   :parameter   "FILE"
+                                   :description "claim the supervisor startup ticket"
+                                   :hidden      t)
+                      (main--session-options))))
+
 (-> daemon-dispatch (list) null)
 (defun daemon-dispatch (arguments)
   "Start the server for the supervisor ticket in ARGUMENTS."
-  (let* ((command (main--parse-command
-                   (make-command :name        "autolithd"
-                                 :description "Run the supervised Autolith server."
-                                 :version     *autolith-version*
-                                 :options
-                                 (cons (make-option ':string
-                                                    :long-name   "world-startup"
-                                                    :key         ':world-startup
-                                                    :parameter   "FILE"
-                                                    :description "claim the supervisor startup ticket"
-                                                    :hidden      t)
-                                       (main--session-options)))
-                   arguments))
+  (let* ((command (main--parse-command (daemon--command) arguments))
          (ticket  (getopt* command ':world-startup)))
     (unless ticket
       (error 'configuration-error :message "autolithd requires a startup ticket."))

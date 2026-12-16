@@ -868,6 +868,7 @@
                                                    (config :state-root fixture))))
                     ("XDG_CACHE_HOME" (namestring (uiop:pathname-parent-directory-pathname
                                                    (config :cache-root fixture))))
+                    ("AUTOLITH_SOURCE_ROOT" (namestring (config :source-root fixture)))
                     ("AUTOLITH_SITE_CONFIG_ROOT" nil)
                     ("AUTOLITH_MODEL" *default-model*)
                     ("AUTOLITH_MODEL_PROVIDER" "chatgpt"))
@@ -911,7 +912,7 @@
                                        "configuration copies retain the launch override"))
                         (let* ((handoff   (merge-pathnames "handoff.sexp" root))
                                (arguments (world-startup--arguments observed handoff))
-                               (parsed    (parse-command-line (main--top-level-command)
+                               (parsed    (parse-command-line (daemon--command)
                                                               (member "--permissions" arguments :test #'equal))))
                           (test-assert
                            (equal (getopt* parsed ':model) "hf:custom/model")
