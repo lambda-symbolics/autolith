@@ -144,15 +144,6 @@
               "management endpoint retains no raw token")
              (test-assert (eq endpoint (management-repl-start application))
                           "starting a running management endpoint keeps it")
-             (let* ((*world-image-selection* "pristine")
-                    (server                  (make-instance 'world-server :configuration configuration))
-                    (pristine                (management-repl-owner-configuration server)))
-               (unwind-protect
-                    (progn
-                      (management-repl-test-write-token pristine "pristine-test-token")
-                      (management-repl-start server)
-                      (close (management-repl-test-connect pristine "pristine-test-token")))
-                 (management-repl-stop server)))
              (setf stream (management-repl-test-connect configuration token))
              (let ((response
                      (eval-call stream
@@ -194,17 +185,6 @@
          (progn
            (management-repl-test-write-token configuration "tcp-test-token")
            (management-repl-start application)
-           (let* ((*world-image-selection* "pristine")
-                  (server                  (make-instance 'world-server :configuration configuration))
-                  (pristine                (management-repl-owner-configuration server)))
-             (unwind-protect
-                  (progn
-                    (management-repl-test-write-token pristine "pristine-test-token")
-                    (let* ((endpoint (management-repl-start server))
-                           (port     (eval-endpoint-tcp-port endpoint))
-                           (settings (configuration-copy pristine :management-repl-tcp-port port)))
-                      (close (management-repl-test-connect settings "pristine-test-token"))))
-               (management-repl-stop server)))
            (close (management-repl-test-connect configuration "tcp-test-token"))
            (management-repl-stop application)
            (test-assert (null (application-management-repl-endpoint application))

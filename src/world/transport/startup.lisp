@@ -128,7 +128,7 @@
       (if (world-server-running-p configuration)
           (world-startup--running-locator configuration)
           (world-startup-spawn-fresh configuration :permission-mode permission-mode
-                                                   :pristine-p      (equal *world-image-selection* "pristine")
+                                                   :pristine-p      *world-pristine-p*
                                                    :immutable-p     immutable-p)))))
 
 (-> world-startup--locator-status (list) (option list))

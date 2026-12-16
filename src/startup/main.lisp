@@ -762,8 +762,8 @@ release and exits without starting a session.
     (unless ticket
       (error 'configuration-error :message "autolithd requires a startup ticket."))
     (main--register-local-source-trees)
-    (setf *world-image-selection* (and (getopt* command ':pristine) "pristine"))
-    (let* ((immutable-p   (not (null (or *world-image-selection* (getopt* command ':immutable)))))
+    (setf *world-pristine-p* (not (null (getopt* command ':pristine))))
+    (let* ((immutable-p   (or *world-pristine-p* (not (null (getopt* command ':immutable)))))
            (configuration (main--session-configuration command immutable-p nil))
            (record        (world-startup-selection configuration ticket)))
       (main--run-server configuration record (or (getopt* command ':permissions)
@@ -796,7 +796,7 @@ release and exits without starting a session.
      (worker-main))
     (t
      (let ((command (main--parse-command (main--top-level-command) arguments)))
-       (setf *world-image-selection* (and (getopt* command ':pristine) "pristine"))
+       (setf *world-pristine-p* (not (null (getopt* command ':pristine))))
        (funcall (command-handler command) command))))
   nil)
 

@@ -272,18 +272,8 @@
   (:documentation "The listener and connection mux for one world."))
 
 (defmethod management-repl-owner-configuration ((owner world-server))
-  "Return the management settings and whether to request a dynamic port."
-  (let ((configuration (world-server-configuration owner)))
-    (if (equal *world-image-selection* "pristine")
-        (values
-         (configuration-copy
-          configuration
-          :management-repl-unix-socket-path
-          (merge-pathnames "pristine/" (config :management-repl-unix-socket-path configuration))
-          :management-repl-token-file-path
-          (merge-pathnames "pristine/" (config :management-repl-token-file-path configuration)))
-         t)
-        (values configuration nil))))
+  "The server configures the endpoint from its base configuration."
+  (world-server-configuration owner))
 
 (defmethod management-repl-owner-endpoint ((owner world-server))
   "The server keeps the process's endpoint in its own slot."
@@ -342,14 +332,12 @@
 
 LAUNCH-ID identifies this startup in the locator. CREATED-AT is the startup time.
 Fresh values are generated if these arguments are omitted. The management REPL
-and Slynk start with the server. A pristine image uses a separate endpoint
-namespace."
-  (let* ((pristine-p   (equal *world-image-selection* "pristine"))
-         (failures     (application--prepare-process configuration
-                                                     :pristine-p pristine-p))
+and Slynk start with the server."
+  (let* ((failures     (application--prepare-process configuration
+                                                     :pristine-p *world-pristine-p*))
          (bootstrapped (with-extension-registry-transaction
                          (application--load-extension-configuration
-                          configuration :pristine-p pristine-p)
+                          configuration :pristine-p *world-pristine-p*)
                          (provider-bootstrap-configuration configuration)))
          (server       (make-instance 'world-server
                                       :configuration            bootstrapped
@@ -1894,7 +1882,7 @@ forgotten again when no thread could start."
          (application
           (application--build configuration :conversation-id conversation-id
                               :mcp-pool                      (world-server-mcp-pool server)
-                              :pristine-p                    (equal *world-image-selection* "pristine")
+                              :pristine-p                    *world-pristine-p*
                               :permission-mode
                               (world-server--permission-mode server (getf arguments :permission-mode))
                               :explicit-permission-mode

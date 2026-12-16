@@ -24,25 +24,13 @@
                  :documentation "The thread serving the application."))
   (:documentation "The in-process lifecycle state of a hosted channel."))
 
-(defvar *world-image-selection* nil
-  "The endpoint namespace of the booted image, or NIL for the normal active image.")
+(defvar *world-pristine-p* nil
+  "True if this process is, or asks to start, a world server on the pristine image.")
 
 (-> world-endpoint-directory (configuration) pathname)
 (defun world-endpoint-directory (configuration)
-  "Return the ephemeral endpoint directory for this image selection.
-
-Durable catalogues and channel writer leases are shared across selections."
-  (world--endpoint-directory (config :state-root configuration)))
-
-(-> world--endpoint-directory (pathname) pathname)
-(defun world--endpoint-directory (state-root)
-  "Return this image selection's ephemeral endpoint directory below STATE-ROOT."
-  (let ((root (merge-pathnames "world/endpoints/" state-root)))
-    (if *world-image-selection*
-        (progn
-          (conversation-identifier-validate-path-component *world-image-selection*)
-          (merge-pathnames (format nil "~A/" *world-image-selection*) root))
-        root)))
+  "Return the ephemeral endpoint directory of the world of CONFIGURATION."
+  (merge-pathnames "world/endpoints/" (config :state-root configuration)))
 
 (-> application-world-terminal-paused-p (application) boolean)
 (defun application-world-terminal-paused-p (application)
