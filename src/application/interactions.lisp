@@ -2,9 +2,6 @@
 
 ;;;; -- Semantic Interactions --
 
-(defparameter *application-interaction-kinds* '(:approval :restart)
-  "The supported semantic interaction kinds for client negotiation.")
-
 (defparameter *application-interaction-owner* nil
   "The principal for the current operation, :CHANNEL for a shared approval, or NIL if unowned.")
 

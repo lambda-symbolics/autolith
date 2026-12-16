@@ -1,5 +1,8 @@
 (in-package #:autolith)
 
+(defvar *world-startup-record* nil
+  "The validated detached-process handoff record active during startup.")
+
 ;;;; -- Detached Process Handoff --
 
 (defparameter *world-startup-version* 1

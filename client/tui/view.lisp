@@ -217,7 +217,7 @@ The caller must hold the presentation lock of UI."
       (setf (channel-view-exit view) exit)))
   nil)
 
-(-> channel-view--failure (channel-view autolith-error) null)
+(-> channel-view--failure (channel-view (or autolith-error world-protocol-error)) null)
 (defun channel-view--failure (view condition)
   "Display the public message of CONDITION in VIEW."
   (terminal-ui-append-finalized
@@ -239,7 +239,7 @@ The caller must hold the presentation lock of UI."
                  (identifier (getf result :channel-id)))
             (when (non-empty-string-p identifier)
               (channel-view--finish view (list ':switch :session-id identifier))))
-        (autolith-error (condition)
+        ((or autolith-error world-protocol-error) (condition)
           (channel-view--failure view condition)))
       (terminal-ui-transcript-action (channel-view-ui view) action))
   nil)
@@ -611,7 +611,7 @@ Clear the notice if the cancelling turn ended. Hold the UI lock."
                          (channel-view-history-generation view)))))
     (when generation
       (let* ((catalogue (handler-case (channel-subscription-call view ':operations)
-                          (autolith-error ()
+                          ((or autolith-error world-protocol-error) ()
                             nil)))
              (entries   (getf catalogue :completions))
              (revision  (getf catalogue :revision)))
@@ -706,7 +706,7 @@ REQUESTS replaces the initial requests for mentions and paths."
       (when (and text (terminal-path-token text cursor))
         (multiple-value-bind (items requests)
             (handler-case (channel-view--complete-token view text cursor)
-              (autolith-error ()
+              ((or autolith-error world-protocol-error) ()
                 (values nil nil)))
           (with-terminal-ui-locked (ui)
             (let ((editor (terminal-ui-editor ui)))
@@ -781,7 +781,7 @@ REQUESTS replaces the initial requests for mentions and paths."
                                         requests)))
                     (terminal-ui--set-completion-items ui combined)
                     (terminal-ui--paint-live ui)))))
-          (autolith-error ()
+          ((or autolith-error world-protocol-error) ()
             nil)))))
   nil)
 
@@ -1256,7 +1256,7 @@ REQUESTS replaces the initial requests for mentions and paths."
             (:cleared
              (channel-view--finish-draft view)
              t))
-         (autolith-error (condition)
+         ((or autolith-error world-protocol-error) (condition)
            (channel-view--failure view condition)
            nil))))))
 
@@ -1305,7 +1305,7 @@ from a subscription presentation callback."
                (progn
                  (channel-subscription-refresh view :replay-p t)
                  (channel-view--refresh-completions view))
-             (autolith-error (condition)
+             ((or autolith-error world-protocol-error) (condition)
                (channel-view--finish view (list ':attachment-lost :kind ':transport-failure
                                                 :message                (autolith-error-message condition)))))
         (with-terminal-ui-locked (ui)
@@ -1599,7 +1599,7 @@ Return :RESULT, :CANCELLED or :DISCONNECTED. Cancelling effort keeps the selecte
            (world-mux-request-error (condition)
              (unless (eq (world-mux-request-error-code condition) ':unavailable)
                (channel-view--failure view condition)))
-           (autolith-error (condition)
+           ((or autolith-error world-protocol-error) (condition)
              (channel-view--failure view condition)))))))
   nil)
 

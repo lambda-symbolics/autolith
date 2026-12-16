@@ -149,7 +149,7 @@ the terminal wraps the semantic spans."
                (format nil "Update the Nix flake or profile that provides ~A." (product-name)))))))
 
 (-> application--expected-error-entry
-    ((or autolith-error cl-llm-provider-api:provider-api-error))
+    ((or autolith-error world-protocol-error cl-llm-provider-api:provider-api-error))
     list)
 (defun application--expected-error-entry (condition)
   "Return the failure line describing expected CONDITION."
@@ -158,7 +158,7 @@ the terminal wraps the semantic spans."
            condition (typep condition 'credentials-unavailable) (product-name))))
 
 (-> application-handle-expected-error
-    (application (or autolith-error cl-llm-provider-api:provider-api-error))
+    (application (or autolith-error world-protocol-error cl-llm-provider-api:provider-api-error))
     null)
 (defun application-handle-expected-error (application condition)
   "Present expected CONDITION without abandoning APPLICATION's active path."
@@ -476,7 +476,10 @@ server loads every layer itself when it creates an application."
 (defgeneric main--start-session
     (command &key open-requested-p open-id new-directory authenticate-p
                   authentication-selection authentication-method)
-  (:documentation "Run the client session requested by COMMAND and return NIL."))
+  (:documentation "Run the client session requested by COMMAND and return NIL.
+Set OPEN-REQUESTED-P to open an existing channel and pass its identifier as OPEN-ID.
+Supply NEW-DIRECTORY to create a channel there. Set AUTHENTICATE-P to sign in
+with the provider in AUTHENTICATION-SELECTION and the selected AUTHENTICATION-METHOD."))
 
 (-> main--session-options () list)
 (defun main--session-options ()
@@ -555,7 +558,7 @@ server loads every layer itself when it creates an application."
                             (first (command-arguments command)))))))
 
 (defgeneric main--new-detached (directory)
-  (:documentation "Create a channel for DIRECTORY and print the instructions for opening it."))
+  (:documentation "Create a channel for DIRECTORY, print instructions for opening it and return NIL."))
 
 (-> main--new-command () clingon:command)
 (defun main--new-command ()
@@ -849,7 +852,7 @@ variables for later user and child consumers are restored here."
       (multiple-value-bind (status message) (main--launcher-exit condition)
         (format *error-output* "~&~A~%" message)
         (uiop:quit status)))
-    ((or autolith-error cl-llm-provider-api:provider-api-error) (condition)
+    ((or autolith-error world-protocol-error cl-llm-provider-api:provider-api-error) (condition)
       (format *error-output* "~A~%"
               (if daemon-p
                   (main--startup-error-text condition)

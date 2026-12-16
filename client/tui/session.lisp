@@ -369,7 +369,7 @@ With CANCELLABLE-P, let Esc cancel the switch while waiting for FUNCTION."
     (handler-case
         (multiple-value-setq (total local)
           (main--welcome-agent-counts connection directory))
-      (autolith-error ()
+      ((or autolith-error world-protocol-error) ()
         nil))
     (welcome-view-run
      screen configuration

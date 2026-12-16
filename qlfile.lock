@@ -238,6 +238,10 @@
  (:class qlot/source/git:source-git
   :initargs (:remote-url "https://github.com/lambda-symbolics/argo.git" :ref "f46d7804d404274c6fbdc7d6c94f70e95573d4d6")
   :version "git-f46d7804d404274c6fbdc7d6c94f70e95573d4d6"))
+("autolith-protocol" .
+ (:class qlot/source/git:source-git
+  :initargs (:remote-url "https://github.com/lambda-symbolics/autolith-protocol.git" :ref "638a6c79093a2f97eda1006654b82e57cd70656d")
+  :version "git-638a6c79093a2f97eda1006654b82e57cd70656d"))
 ("prezdivka" .
  (:class qlot/source/git:source-git
   :initargs (:remote-url "https://github.com/lambda-symbolics/prezdivka.git" :ref "0fd6b14df39cc1e21e0ecefdb7b6b030b84cd3fd")

@@ -22,6 +22,9 @@
   (:report (lambda (condition stream)
              (write-string (autolith-error-message condition) stream))))
 
+(defmethod autolith-error-message ((condition world-protocol-error))
+  (world-protocol-error-message condition))
+
 (define-condition configuration-error (autolith-error)
   ()
   (:documentation "A failure caused by invalid or unavailable configuration."))

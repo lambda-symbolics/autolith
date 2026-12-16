@@ -93,7 +93,7 @@ Extensions may specialize on their action keywords in the terminal process."))
               (unless (or (terminal-ui-defer-lisp-submission-p ui payload port)
                           (input-port-apply port action payload))
                 (terminal-ui-set-input ui payload))
-            (autolith-error (condition)
+            ((or autolith-error world-protocol-error) (condition)
               (terminal-ui-set-input ui payload)
               (terminal-ui-set-notice ui (autolith-error-message condition) :duration-seconds 4))))
          (:cycle-queue

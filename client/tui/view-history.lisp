@@ -70,7 +70,7 @@
                 (setf limit (max 1 (min (1- limit) (floor (length records) 2))))))
           (world-terminal-client-cancelled (condition)
             (error condition))
-          (autolith-error (condition)
+          ((or autolith-error world-protocol-error) (condition)
             (with-terminal-ui-locked (ui)
               (when (channel-view--history-current-p view before generation :initial-p (not (null initial-limit)))
                 (channel-view--failure view condition)))
@@ -151,7 +151,7 @@ Send the request without waiting for reconnection."
             (values nil nil nil)))
     (world-terminal-client-cancelled (condition)
       (error condition))
-    (autolith-error ()
+    ((or autolith-error world-protocol-error) ()
       (values nil nil nil))))
 
 (-> channel-view--load-input-history (channel-view) null)

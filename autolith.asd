@@ -26,6 +26,7 @@
   :default-component-class autolith-source-file
   :serial                  t
   :depends-on              (#:argo
+                            #:autolith-protocol
                             #:cl-base64
                             #:cl+ssl
                             #:cl-colorist
@@ -108,7 +109,6 @@
                                           (:file "core/lists")
                                           (:file "core/portable-values")
                                           (:file "core/version")
-                                          (:file "world/transport/protocol")
                                           (:file "core/bounded-text")
                                           (:file "core/platform")
                                           (:file "core/platform-posix" :if-feature (:not :win32))
@@ -117,9 +117,6 @@
                                           (:file "core/supervised-process")
                                           (:file "core/source-files")
                                           (:file "core/streams")
-                                          (:file "world/transport/framing")
-                                          (:file "world/transport/operations")
-                                          (:file "world/transport/mux")
                                           (:file "core/text-buffer")
                                           (:file "configuration/settings")
                                           (:file "configuration/keybinds")
@@ -389,12 +386,9 @@
                                           (:file "application/vault-edit")
                                           (:file "world/transport/runtime")
                                           (:file "world/transport/clients")
-                                          (:file "world/transport/mux-server")
-                                          (:file "world/transport/mux-client")
                                           (:file "world/transport/startup")
                                           (:file "world/transport/changes")
                                           (:file "state/usage")
-                                          (:file "world/transport/subscription")
                                           (:file "world/transport/approvals")
                                           (:file "application/onboarding")
                                           (:file "state/data-transfer")

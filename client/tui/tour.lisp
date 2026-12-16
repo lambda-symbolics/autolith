@@ -268,7 +268,7 @@
                         (setf (channel-view-interactions-tour dialogs) nil)
                         (onboarding-client--show client stage result))
                     (channel-view-interactions-paint dialogs))))
-            (autolith-error (condition)
+            ((or autolith-error world-protocol-error) (condition)
               (with-terminal-ui-locked (ui)
                 (setf (channel-view-interaction-waiting-p entry) nil
                       (onboarding-client-demo-running-p client) nil

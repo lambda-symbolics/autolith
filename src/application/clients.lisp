@@ -90,10 +90,6 @@
 (defparameter *application-client-replay-bytes* (* 256 1024)
   "Maximum serialized byte cost of retained channel events.")
 
-(defparameter *application-interaction-topics*
-  '(:interaction-opened :interaction-updated :interaction-settled)
-  "Topics required to follow a live interaction from admission through settlement.")
-
 (-> client-hub-note-change (client-hub &optional list) null)
 (defun client-hub-note-change (hub &optional (domains '(:status)))
   "Invalidate DOMAINS of the hosting world's observation after a semantic change."

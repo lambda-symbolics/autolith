@@ -175,7 +175,7 @@
                          :reader        world-server-change-feed
                          :documentation "The world's reactive sidebar subscriptions and shared snapshots.")
                         (operation-ledger
-                         :initform      (world-operation-ledger-create)
+                         :initform      (world-operation-ledger-create (make-identifier))
                          :reader        world-server-operation-ledger
                          :documentation "Retained results of identified world operations.")
                         (catalogue
@@ -949,6 +949,62 @@ its agent, serves it again."
     (loop until (world-server-stop-result server)
           do (condition-wait (world-server-condition-variable server) (world-server-lock server)))
     (values (world-server-stop-result server) t)))
+
+(defmethod world-host-version ((server world-server))
+  *autolith-version*)
+
+(defmethod world-host-principal ((server world-server))
+  (daemon-random-token))
+
+(defmethod world-host-open-session ((server world-server))
+  (application-client-upload-store-create :configuration (world-server-configuration server)))
+
+(defmethod world-host-close-session ((server world-server) session)
+  (application-client-upload-store-close session))
+
+(defmethod world-host-subscribe ((server world-server) route fields &key channel incarnation epoch cursor)
+  (if channel
+      (let ((target (world-server-channel-target server channel :incarnation incarnation)))
+        (unless target
+          (world-mux-reject (if incarnation ':stale-incarnation ':not-found)
+                            "The requested channel incarnation is unavailable."))
+        (world-mux-channel-subscribe target route fields :epoch epoch :cursor cursor))
+      (world-change-feed-subscribe (world-server-change-feed server) route :epoch epoch :cursor cursor)))
+
+(defmethod world-host-dispatch ((server world-server) method fields &key connection request-id route handle session)
+  (handler-case
+      (cond
+        (route
+         (let* ((channel     (getf fields :channel-id))
+                (incarnation (getf (world-mux-route-fields route) :incarnation))
+                (target      (world-server-channel-target server channel :incarnation incarnation)))
+           (unless target
+             (world-mux-reject (if (eq method ':interrupt-turn) ':conflict ':stale-incarnation)
+                               "The subscribed channel is unavailable."))
+           (values (world-mux-dispatch-channel target route method :fields       fields
+                                                                  :upload-store session
+                                                                  :ledger       (world-server-operation-ledger server)
+                                                                  :handle       handle
+                                                                  :request-id   request-id)
+                   nil nil)))
+        ((eq method ':stop)
+         (multiple-value-bind (result terminal-p) (world-server-request server method fields :connection connection)
+           (values result nil terminal-p)))
+        (t
+         (world-server-request server method fields :connection connection :request-id request-id)))
+    (application-interaction-error (condition)
+      (world-mux-reject (application-interaction-error-code condition) "The interaction answer was refused."))
+    (application-client-invalid-argument ()
+      (world-mux-reject ':invalid-arguments "The application arguments are invalid."))
+    (application-client-unavailable ()
+      (world-mux-reject ':unavailable "The application request is unavailable."))))
+
+(setf *world-mux-failure-reporter*
+      (lambda (context condition)
+        (format *error-output* "~&~A~%"
+                (sanitize-text (format nil "World ~A failed (~A): ~A"
+                                       context (type-of condition) (condition--report-text condition))
+                               :single-line-p t))))
 
 (-> world-server-request
     (world-server keyword list &key (:connection t) (:request-id (option (unsigned-byte 64)))) (values t &optional t))

@@ -58,6 +58,7 @@ git surgeon https://github.com/lambda-symbolics/surgeon.git :ref 8e65190bcbc4e5e
 git structlisp https://github.com/lambda-symbolics/structlisp.git :ref ec25eaeef981c72279fe0352abe1de0e71a0248a
 git llh2 https://github.com/lambda-symbolics/llh2.git :ref 3d4dab65b1995dfdb767db67b447a73b161c30b6
 git argo https://github.com/lambda-symbolics/argo.git :ref f46d7804d404274c6fbdc7d6c94f70e95573d4d6
+git autolith-protocol https://github.com/lambda-symbolics/autolith-protocol.git :ref 638a6c79093a2f97eda1006654b82e57cd70656d
 git prezdivka https://github.com/lambda-symbolics/prezdivka.git :ref 0fd6b14df39cc1e21e0ecefdb7b6b030b84cd3fd
 git sito https://github.com/lambda-symbolics/sito.git :ref e1320f96e0438e233f1094571c0c5dc48361df72
 git setinka https://github.com/lambda-symbolics/setinka.git :ref 13185f1c367423e899aebd1d34ecfb6791996f4f

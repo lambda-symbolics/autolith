@@ -609,7 +609,7 @@ Use / to search, Tab to change scope, or n to create a fact."))) width))
          (answer (with-terminal-ui-locked (ui) (fact-manager--event manager event))))
     (when answer
       (handler-case (fact-manager--perform manager (first answer) (second answer))
-        (autolith-error (condition)
+        ((or autolith-error world-protocol-error) (condition)
           (with-terminal-ui-locked (ui)
             (fact-manager--notice manager ':failure (autolith-error-message condition)))))))
   nil)

@@ -1,27 +1,5 @@
 (in-package #:autolith)
 
-(defparameter *application-client-methods*
-  '((:state () () nil (:lane :query :input-required-p nil))
-    (:settings () () nil (:lane :query :input-required-p nil))
-    (:models () () nil (:lane :query :input-required-p nil))
-    (:interaction-detail (:interaction-id :revision) (:offset :limit :field-index :entry-only-p) nil
-                         (:lane :query :input-required-p nil))
-    (:facts () (:scope :query :offset :limit) nil (:lane :query :input-required-p nil))
-    (:fact-get (:fact-id) () nil (:lane :query :input-required-p nil))
-    (:fact-save () (:fact-id :revision :scope :title :tags :content) t)
-    (:fact-forget (:fact-id :revision) () t)
-    (:set-setting (:name :value) (:revision) t)
-    (:operations () (:topic) nil (:lane :query :input-required-p nil))
-    (:complete (:kind :query) (:limit) nil (:lane :query :input-required-p nil))
-    (:invoke () (:operation :arguments :input :subscription-id) t)
-    (:jobs () (:cursor :limit) nil (:lane :query :input-required-p nil))
-    (:job (:job-id) () nil (:lane :query :input-required-p nil))
-    (:job-transcript (:job-id) (:output :offset :before :limit) nil (:lane :query :input-required-p nil))
-    (:job-cancel (:job-id) () t (:lane :control :server-control-p t :ledger-control-p t))
-    (:resource (:uri) (:start-line :line-count :byte-offset :byte-count :revision) nil (:lane :query :input-required-p nil))
-    (:upload (:content) (:name :mime :resource-id :offset :more-p) t (:sensitive-p t)))
-  "Application method declarations in the same format as *WORLD-MUX-WORLD-METHODS*.")
-
 ;;;; -- Portable Client Values --
 
 (define-condition application-client-unavailable (error)

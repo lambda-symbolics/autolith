@@ -5,7 +5,7 @@
 (-> test-client-ledger-settlement () null)
 (defun test-client-ledger-settlement ()
   "Test that a normalized operation can be admitted and settled once within its scope."
-  (let ((ledger (world-operation-ledger-create)))
+  (let ((ledger (world-operation-ledger-create (make-identifier))))
     (multiple-value-bind (scope high-water lease) (world-operation-ledger-scope ledger)
       (declare (ignore lease))
       (let ((identity (format nil "~A:2" scope))
@@ -32,7 +32,7 @@
           (test-assert
            (and (eq ':pending (world-operation-ledger-status ledger identity :scope scope))
                 (eq ':unavailable (world-operation-ledger-status ledger identity :scope other))
-                (not (world-operation-ledger-settle (world-operation-ledger-create) handle :result nil)))
+                (not (world-operation-ledger-settle (world-operation-ledger-create (make-identifier)) handle :result nil)))
            "A pending operation or settlement handle was not isolated to its ledger and scope.")
           (dolist (outcome '(() (:result nil :error (:code :internal-error :message "Failed."))
                              (:error (:code :internal-error))))
@@ -66,7 +66,7 @@
 (-> test-client-ledger-identity () null)
 (defun test-client-ledger-identity ()
   "Test that only canonical positive unsigned 64-bit counters advance a retained scope."
-  (let* ((ledger (world-operation-ledger-create))
+  (let* ((ledger (world-operation-ledger-create (make-identifier)))
          (scope  (world-operation-ledger-scope ledger)))
     (dolist (suffix '("" "0" "01" "+1" "-1" " 1" "1 " "1:2" "1a" "18446744073709551616"))
       (let ((identity (format nil "~A:~A" scope suffix)))
@@ -92,7 +92,7 @@
 (-> test-client-ledger-sensitive () null)
 (defun test-client-ledger-sensitive ()
   "Test that sensitive inputs are not encoded for retries and that status omits response data."
-  (let* ((ledger (world-operation-ledger-create))
+  (let* ((ledger (world-operation-ledger-create (make-identifier)))
          (scope  (world-operation-ledger-scope ledger)))
     (loop for index from 1 to 2
           for identity = (format nil "~A:~D" scope index)
@@ -132,7 +132,7 @@
   "Test that scopes are retained and admissions respect the ordinary and control limits."
   (let* ((*world-operation-scope-limit*  1)
          (*world-operation-active-limit* 1)
-         (ledger                         (world-operation-ledger-create)))
+         (ledger                         (world-operation-ledger-create (make-identifier))))
     (multiple-value-bind (scope high-water lease) (world-operation-ledger-scope ledger :pin-p t)
       (let ((first  (format nil "~A:1" scope))
             (second (format nil "~A:2" scope)))
@@ -191,7 +191,7 @@
            "A retired scope could be resumed or an old identity could execute again.")))))
   (let* ((*world-operation-active-limit*    1)
          (*world-operation-control-reserve* 1)
-         (ledger                            (world-operation-ledger-create))
+         (ledger                            (world-operation-ledger-create (make-identifier)))
          (scope                             (world-operation-ledger-scope ledger))
          (submit                            (format nil "~A:1" scope))
          (cancel                            (format nil "~A:2" scope))
@@ -264,7 +264,7 @@
   "Test that count and byte eviction remove receipts without reopening their operation identities."
   (dolist (limits '((1 4096) (8 100)))
     (destructuring-bind (*world-operation-receipt-limit* *world-operation-receipt-byte-limit*) limits
-      (let* ((ledger (world-operation-ledger-create))
+      (let* ((ledger (world-operation-ledger-create (make-identifier)))
              (scope  (world-operation-ledger-scope ledger))
              (first  (format nil "~A:1" scope))
              (second (format nil "~A:2" scope))
