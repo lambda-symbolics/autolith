@@ -1819,7 +1819,7 @@ A frame sends its shared views and its task as consecutive user messages."
 
 (-> test-rlm-child-route-authority () null)
 (defun test-rlm-child-route-authority ()
-  "Refuse cross-provider models and incompatible inherited effort before execution."
+  "Test that child routes respect the root provider and the ceiling on reasoning effort."
   (let ((snapshot      (provider--registry-snapshot))
         (configuration (test-configuration)))
     (unwind-protect
@@ -1827,6 +1827,7 @@ A frame sends its shared views and its task as consecutive user messages."
            (register-provider "child-a" :family ':codex
                               :factory          #'provider-selection-tests--factory
                               :models           '((:name "child-root" :reasoning-efforts ("low" "high"))
+                                                  (:name "child-fixed" :reasoning-efforts ("on"))
                                                   (:name "child-low" :reasoning-efforts ("low"))))
            (register-provider "child-b" :family ':codex
                               :factory          #'provider-selection-tests--factory
@@ -1861,23 +1862,28 @@ A frame sends its shared views and its task as consecutive user messages."
                                    (push arguments calls)
                                    (values "answer" "trace" 0))))
               (lambda ()
-                (dolist (spec '(("child-other" nil) ("child-low" nil)
-                                ("child-low" "high")))
-                  (let ((result (rlm-map--run-item
-                                 (list :task "refuse" :model (first spec) :effort (second spec))
-                                 :provider (make-instance 'rlm-map-test-provider)
-                                 :configuration configuration :contract ':text
-                                 :budget   (rlm-budget-create))))
-                    (test-assert (getf result :error)
-                                 "local children refuse cross-provider and unsupported effective effort")))
-                (test-assert (null calls) "invalid child routes never enter inference")
-                (let ((result (rlm-map--run-item
-                               '(:task "accept" :model "child-low" :effort "low")
-                               :provider (make-instance 'rlm-map-test-provider)
-                               :configuration configuration :contract ':text
-                               :budget   (rlm-budget-create))))
-                  (test-assert (equal (getf result :value) "answer")
-                               "a same-provider model may lower the inherited effort"))))))
+                (flet ((route (model effort)
+                         "Return the result of a local child request for MODEL and EFFORT."
+                         (rlm-map--run-item
+                          (list :task "route" :model model :effort effort)
+                          :provider      (make-instance 'rlm-map-test-provider)
+                          :configuration configuration
+                          :contract      ':text
+                          :budget        (rlm-budget-create))))
+                  (dolist (spec '(("child-other" nil) ("child-low" nil)
+                                  ("child-low" "high") ("child-fixed" "on")))
+                    (test-assert (getf (apply #'route spec) :error)
+                                 "Children cannot change providers or use unsupported or incomparable efforts."))
+                  (test-assert (null calls) "Invalid child routes never enter inference.")
+                  (test-assert (equal (getf (route "child-low" "low") :value) "answer")
+                               "A child may lower the inherited effort.")
+                  (setf (config :model configuration) "child-fixed"
+                        (config :reasoning-effort configuration) "on")
+                  (test-assert (getf (route "child-low" "low") :error)
+                               "A fixed root effort does not authorize a ranked effort.")
+                  (dolist (effort '(nil "on"))
+                    (test-assert (equal (getf (route "child-fixed" effort) :value) "answer")
+                                 "A child may inherit or explicitly request the same fixed effort.")))))))
       (provider--registry-restore snapshot)))
   nil)
 
@@ -2105,10 +2111,11 @@ A frame sends its shared views and its task as consecutive user messages."
                 (test-assert (equal (first calls) (list "cheap" model lowest))
                              "the child's model and effort reach its frame")
                 (test-assert (and (< 1 (length efforts))
-                                  (search "may not exceed"
-                                          (getf (call ':infer :task "eager" :effort highest)
-                                                :message)))
-                             "a child may not raise effort above the root's")
+                                  (eq (getf (call ':infer :task "eager" :effort highest)
+                                            :status)
+                                      ':error)
+                                  (equal calls (list (list "cheap" model lowest))))
+                             "A child cannot raise effort above the root effort or enter inference.")
                 (test-assert (search "Unsupported model"
                                      (getf (call ':infer :task "elsewhere" :model "no-such-model")
                                            :message))

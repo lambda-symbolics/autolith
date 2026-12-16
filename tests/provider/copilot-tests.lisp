@@ -37,7 +37,7 @@
               (slot-value client 'cl-rfc8628::sleep-function) (lambda (seconds) (incf now seconds)))
         (test-call-with-function-replacements
          (list
-          (list 'dexador:post
+          (list 'dexador:request
                 (lambda (url &rest arguments)
                   (test-assert (search *copilot-oauth-client-id* (getf arguments :content))
                                "device requests include the Copilot client ID")

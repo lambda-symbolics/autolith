@@ -197,7 +197,7 @@
                 (test-call-with-function-replacements
                  (list
                   (list
-                   'dexador:post
+                   'dexador:request
                    (lambda (url &rest arguments)
                      (declare (ignore url arguments))
                      (error

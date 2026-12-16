@@ -108,12 +108,12 @@
   :version "git-50066ec1997720e44185069c31900b65812922bd"))
 ("cl-rfc8628" .
  (:class qlot/source/git:source-git
-  :initargs (:remote-url "https://github.com/lambda-symbolics/cl-rfc8628.git" :ref "ca2148593c783176c3ced2ac2fa7f5dfe8e6985b")
-  :version "git-ca2148593c783176c3ced2ac2fa7f5dfe8e6985b"))
+  :initargs (:remote-url "https://github.com/lambda-symbolics/cl-rfc8628.git" :ref "32647f3334ac034a8f0ea81de596e6f5bd565d8e")
+  :version "git-32647f3334ac034a8f0ea81de596e6f5bd565d8e"))
 ("cl-llm-provider-api" .
  (:class qlot/source/git:source-git
-  :initargs (:remote-url "https://github.com/lambda-symbolics/cl-llm-provider-api.git" :ref "20bd2c9e96f1102ae6c0cc4d93e6ede031a1eedd")
-  :version "git-20bd2c9e96f1102ae6c0cc4d93e6ede031a1eedd"))
+  :initargs (:remote-url "https://github.com/lambda-symbolics/cl-llm-provider-api.git" :ref "56d3ed222464b0116857aea4398b2ab872d6bd55")
+  :version "git-56d3ed222464b0116857aea4398b2ab872d6bd55"))
 ("cl-lsp" .
  (:class qlot/source/git:source-git
   :initargs (:remote-url "https://github.com/lambda-symbolics/cl-lsp.git" :ref "a4e80f062312e49fed0211e213a3867ef91a129d")

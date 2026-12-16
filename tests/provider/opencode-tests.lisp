@@ -84,7 +84,7 @@
                     (observed-url nil))
                (test-call-with-function-replacements
                 (list
-                 (list 'dexador:post
+                 (list 'dexador:request
                        (lambda (url &rest arguments)
                          (declare (ignore arguments))
                          (setf observed-url url)
@@ -356,7 +356,7 @@
             :source   ':runtime)
            (test-call-with-function-replacements
             (list
-             (list 'dexador:post
+             (list 'dexador:request
                    (lambda (url &key headers &allow-other-keys)
                      (declare (ignore url))
                      (setf captured-headers headers)
@@ -629,7 +629,7 @@
                      (test-assert (equal (config :provider-endpoint selected) endpoint)
                                   "Tier endpoint overrides are independent.")
                      (test-call-with-function-replacements
-                      (list (list 'dexador:post
+                      (list (list 'dexador:request
                                   (lambda (url &rest arguments)
                                     (declare (ignore arguments))
                                     (setf observed-url url)

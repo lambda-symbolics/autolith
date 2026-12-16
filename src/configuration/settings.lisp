@@ -402,13 +402,14 @@ Return NIL if MODEL is NIL or empty."
                                            (user-homedir-pathname)))))
 
 (-> configuration--provider-endpoint-for
-    ((option string) &optional (option string))
+    ((option string) &optional (option string) (option configuration))
     (option non-empty-string))
-(defun configuration--provider-endpoint-for (model &optional provider)
+(defun configuration--provider-endpoint-for (model &optional provider configuration)
   "Return the streaming endpoint for MODEL and PROVIDER.
 
 Return NIL if MODEL is NIL or empty. Check the environment override first,
-then the registered endpoint, then the family default.
+then the registered endpoint, then the family default. Use CONFIGURATION to
+resolve the Kimi Code region preference.
 
 To override an endpoint, set the environment variable for the provider family:
 - Codex: AUTOLITH_PROVIDER_ENDPOINT.
@@ -463,6 +464,8 @@ To override an endpoint, set the environment variable for the provider family:
            *openrouter-chat-completions-endpoint*)
           (:mistral
            *mistral-chat-completions-endpoint*)
+          (:kimi-code
+           (kimi-code-messages-endpoint configuration))
           (otherwise
            (error 'configuration-error
                   :message
