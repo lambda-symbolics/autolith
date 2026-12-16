@@ -1,3 +1,4 @@
+(require :sb-posix)
 (require :asdf)
 
 ;;; SBCL on NetBSD still stubs CONTEXT-FLOAT-REGISTER. Compiling

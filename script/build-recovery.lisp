@@ -1,3 +1,4 @@
+(require :sb-posix)
 (require :asdf)
 (pushnew ".qlot" asdf::*default-source-registry-exclusions* :test #'string=)
 (load (merge-pathnames "roots.lisp" (uiop:pathname-directory-pathname *load-truename*)))

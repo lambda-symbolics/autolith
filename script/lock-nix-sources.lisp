@@ -13,8 +13,8 @@
 ;;; and the dependencies of every release that it reaches. Nix evaluation
 ;;; fails while nix/sources.nix and qlfile.lock disagree.
 
-(require :asdf)
 (require :sb-md5)
+(require :asdf)
 
 
 ;;;; -- Policy --
