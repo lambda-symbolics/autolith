@@ -2171,7 +2171,7 @@ For each interaction, call SELECT with the offered choices and answer by label."
              (make-instance 'image-replay-skip :definition definition :key
                             (definition-key definition) :reason reason :message
                             "skipped"))))
-    (test-assert (null (application--replay-skips-entry nil))
+    (test-assert (null (application--replay-skips-document nil))
                  "an image without skips presents no notice")
     (let* ((skips
             (list (skip "(defun zeta-wrapper () 0)" ':tracked-changed)
@@ -2180,38 +2180,41 @@ For each interaction, call SELECT with the offered choices and answer by label."
                    ':revision-moved)
                   (skip "(defun alpha-wrapper () 0)" ':tracked-changed)))
            (entry
-            (application--replay-skips-entry skips :commit-identifier
-                                             "c3ec5281-3622-4c30-9bc9-a223fecccd47"
-                                             :lineage-source-commit
-                                             "07f0e1b86da2be055f1e836a4e62e57fbf9e4b7b"
-                                             :image-source-commit nil))
-           (text (terminal--spans-text entry))
+            (application--replay-skips-document skips :commit-identifier
+                                                "c3ec5281-3622-4c30-9bc9-a223fecccd47"
+                                                :lineage-source-commit
+                                                "07f0e1b86da2be055f1e836a4e62e57fbf9e4b7b"
+                                                :image-source-commit nil))
+           (blocks (getf entry :blocks))
+           (text   (document-text entry))
            (changed-title
             (position-if
-             (lambda (span) (search "changed since" (terminal-span-text span))) entry))
+             (lambda (block)
+               (and (eq (first block) ':heading)
+                    (search "changed since" (document-inline-text (second block)))))
+             blocks))
            (moved-title
-            (position-if (lambda (span) (search "moved on" (terminal-span-text span)))
-                         entry)))
+            (position-if
+             (lambda (block)
+               (and (eq (first block) ':heading)
+                    (search "moved on" (document-inline-text (second block)))))
+             blocks)))
       (test-assert
        (and (search "skipped 3 definitions" text) (search "c3ec5281" text)
             (search "07f0e1b8" text) (search "alpha-wrapper" text)
             (search "tool-execute" text))
        "the notice names the commit, revisions, and every skipped definition")
       (test-assert
-       (let ((command
-              (find "(fix-skipped-definitions)" entry :key #'terminal-span-text :test
-                    #'string=)))
-         (and command (eq (terminal-span-style command) ':code)))
+       (command-view-tests--kind-p entry ':command "(fix-skipped-definitions)")
        "the notice offers the repair operation as a Lisp command")
       (test-assert
        (and changed-title moved-title (< changed-title moved-title)
             (< (search "alpha-wrapper" text) (search "zeta-wrapper" text)))
        "groups follow the reason order and sort their definitions by name")
       (test-assert
-       (and (eq (terminal-span-style (first entry)) ':failure)
-            (eq (terminal-span-style (nth changed-title entry)) ':notice)
-            (find ':code entry :key #'terminal-span-style))
-       "the notice styles its header, group titles, and definition names")))
+       (and (eq (getf entry :level) ':error)
+            (command-view-tests--kind-p entry ':code "alpha-wrapper"))
+       "the notice is a failure and marks the definition names as code")))
   nil)
 
 (-> test-fix-skipped-definitions-prompt () null)
