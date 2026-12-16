@@ -584,7 +584,7 @@ content identities. No raw values or tool objects escape in the returned lists."
               (push (third snapshot) kinds))
             (progn
               (push (application-lisp--render-value
-                     value :columns        78
+                     value :columns        77
                            :initial-column 2)
                     texts)
               (push ':lisp kinds)))))

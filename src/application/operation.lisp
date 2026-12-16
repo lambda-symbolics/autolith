@@ -804,7 +804,7 @@ snapshot."
               (when present-p
                 (multiple-value-bind (text printed-p)
                     (application-lisp--render-value
-                     value :columns        78
+                     value :columns        77
                            :initial-column 2)
                   (when printed-p
                     (list text content ':lisp)))))
