@@ -83,7 +83,7 @@
                      (progn (acp-mcp--server
                               (agentcomms:acp-mcp-server-sse "sse" "https://example.invalid"))
                             nil)
-                   (agentcomms:acp-method-error () t))
+                   (mcp-configuration-error () t))
                  "unsupported SSE declarations fail before construction"))
   nil)
 
@@ -256,7 +256,7 @@
              (progn (acp-mcp-create-tool-registry configuration
                                                   (if native-p (list server) (list server server)))
                     nil)
-           (agentcomms:acp-method-error () t))
+           (mcp-configuration-error () t))
          "duplicate client/client and client/native names fail before connection"))))
   nil)
 
@@ -267,8 +267,8 @@
     (flet ((rejection (declarations)
              (handler-case
                  (progn (acp-mcp-create-tool-registry configuration declarations) nil)
-               (agentcomms:acp-method-error (condition)
-                 (agentcomms:acp-error-message condition)))))
+               (mcp-configuration-error (condition)
+                 (mcp-configuration-error-field condition)))))
       (let* ((sse       (agentcomms:acp-mcp-server-sse "sse" "https://example.invalid"))
              (malformed (list (json-object "name" "no-command")))
              (expected  (rejection malformed)))

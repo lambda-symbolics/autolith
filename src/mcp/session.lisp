@@ -1,6 +1,6 @@
 (in-package #:autolith)
 
-;;;; -- ACP MCP Overlay --
+;;;; -- Session MCP Servers --
 
 (defclass acp-mcp-stdio-transport-configuration
     (mcp-stdio-transport-configuration)
@@ -90,22 +90,63 @@
    :connect-timeout
    (mcp-http-configuration-connect-timeout-seconds transport)))
 
+(-> acp-mcp--kind (hash-table) keyword)
+(defun acp-mcp--kind (server)
+  "Return the declared transport. A missing type denotes standard I/O."
+  (let ((type (json-get server "type")))
+    (cond
+      ((or (null type) (equal type "stdio"))
+       ':stdio)
+      ((equal type "http")
+       ':http)
+      ((equal type "sse")
+       ':sse)
+      (t
+       (mcp-configuration--error "Unknown MCP transport." :field ':type)))))
+
+(-> acp-mcp--validate (list) list)
+(defun acp-mcp--validate (servers)
+  "Check every declaration before applying transport policy to any server."
+  (dolist (server servers servers)
+    (unless (and (hash-table-p server) (stringp (json-get server "name")))
+      (mcp-configuration--error "Each MCP server needs a name." :field ':name))
+    (case (acp-mcp--kind server)
+      (:stdio
+       (unless (stringp (json-get server "command"))
+         (mcp-configuration--error "Missing MCP command." :field ':command))
+       (unless (typep (json-get server "args") '(and vector (not string)))
+         (mcp-configuration--error "Expected an array of MCP arguments." :field ':arguments)))
+      ((:http :sse)
+       (unless (stringp (json-get server "url"))
+         (mcp-configuration--error "Missing MCP URL." :field ':url))))))
+
+(-> acp-mcp--bindings (t) list)
+(defun acp-mcp--bindings (entries)
+  "Copy the literal bindings without putting their contents in diagnostics."
+  (unless (or (alexandria:proper-list-p entries) (typep entries '(and vector (not string))))
+    (mcp-configuration--error "Expected a collection of MCP bindings."))
+  (loop for entry in (coerce entries 'list)
+        for name = (and (hash-table-p entry) (json-get entry "name"))
+        for value = (and name (json-get entry "value"))
+        unless (and (stringp name) (plusp (length name)) (stringp value))
+          do (mcp-configuration--error "Invalid MCP binding.")
+        collect (cons (copy-seq name) (copy-seq value))))
+
 (-> acp-mcp--server (hash-table) mcp-server-configuration)
 (defun acp-mcp--server (server)
   "Attach ephemeral literal bindings to native policy for a validated declaration."
-  (let* ((name (agentcomms:acp-field server "name"))
-         (kind (agentcomms:acp-mcp-server-transport server))
+  (let* ((name (json-get server "name"))
+         (kind (acp-mcp--kind server))
          (policy
           (case kind
             (:stdio
-             (list :type ':stdio :command (agentcomms:acp-field server "command")
-                   :arguments (coerce (agentcomms:acp-field server "args") 'list)
+             (list :type ':stdio :command (json-get server "command")
+                   :arguments (coerce (json-get server "args") 'list)
                    :directory ':workspace :environment nil))
             (:http
-             (list :type ':http :url (agentcomms:acp-field server "url") :headers nil))
+             (list :type ':http :url (json-get server "url") :headers nil))
             (otherwise
-             (agentcomms:acp-invalid-params
-              "Unsupported MCP transport ~A." (json-get server "type"))))))
+             (mcp-configuration--error "Unsupported MCP transport." :field ':type)))))
     (handler-case
         (let* ((configuration (mcp-server-configuration-create
                                :name name :transport policy :approval ':prompt :required-p t))
@@ -113,15 +154,13 @@
           (if (eq kind ':stdio)
               (change-class transport 'acp-mcp-stdio-transport-configuration
                             :environment-values
-                            (agentcomms:acp-name-value-pairs (json-get server "env")
-                                                           :strict-p t :label "environment"))
+                            (acp-mcp--bindings (json-get server "env")))
               (change-class transport 'acp-mcp-http-transport-configuration
                             :header-values
-                            (agentcomms:acp-name-value-pairs (json-get server "headers")
-                                                           :strict-p t :label "headers")))
+                            (acp-mcp--bindings (json-get server "headers"))))
           configuration)
       (mcp-configuration-error ()
-        (agentcomms:acp-invalid-params "Invalid MCP configuration for ~A." name)))))
+        (mcp-configuration--error "Invalid MCP configuration." :server-name name)))))
 
 (defmethod acp-mcp--transport-values ((transport acp-mcp-stdio-transport-configuration))
   "Return the client-supplied environment values."
@@ -138,8 +177,7 @@
 ACP validates its wire requests separately. World :OPEN arguments may come
 from local calls or IPC, so check the whole list here before applying native
 transport policy or decoding literal credentials."
-  (let* ((servers                    (mapcar #'acp-mcp--server
-                                             (agentcomms:acp-validate-mcp-servers declarations)))
+  (let* ((servers                    (mapcar #'acp-mcp--server (acp-mcp--validate declarations)))
          (*mcp-server-registrations* (mcp-server-registrations))
          (names                      (make-hash-table :test #'equal)))
     (dolist (registration *mcp-server-registrations*)
@@ -148,7 +186,7 @@ transport policy or decoding literal credentials."
     (dolist (server servers)
       (let ((name (mcp-server-configuration-name server)))
         (when (gethash name names)
-          (agentcomms:acp-invalid-params "MCP server name ~A is already registered." name))
+          (mcp-configuration--error "Duplicate MCP server name." :server-name name))
         (setf (gethash name names) t)
         (register-mcp-server server :source ':runtime)))
     (application--create-tool-registry configuration)))

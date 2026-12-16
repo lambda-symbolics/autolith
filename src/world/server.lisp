@@ -1836,8 +1836,7 @@ forgotten again when no thread could start."
                               (when-let ((servers (getf arguments :mcp-servers)))
                                 (lambda (configuration conversation)
                                   (declare (ignore conversation))
-                                  (acp-mcp-create-tool-registry
-                                     configuration (mapcar #'acp-extension-value servers))))))
+                                  (acp-mcp-create-tool-registry configuration servers)))))
          (host    (make-instance 'world-host :application application))
          (counts  (world-host--activity host)))
     (setf (application-world-server application) server)

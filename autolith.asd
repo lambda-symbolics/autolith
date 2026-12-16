@@ -428,7 +428,7 @@
                                           (:file "startup/data-transfer")
                                           (:file "acp/session")
                                           (:file "acp/observer")
-                                          (:file "acp/mcp")
+                                          (:file "mcp/session")
                                           (:file "acp/remote")
                                           (:file "acp/extensions")
                                           (:file "acp/runtime")
