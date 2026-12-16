@@ -40,7 +40,9 @@
 (-> application-client-data-text (list) (option string))
 (defun application-client-data-text (data)
   "Return the visible text of DATA without link targets."
-  (getf data :text))
+  (if (document-p data)
+      (document-text data)
+      (getf data :text)))
 
 (defparameter *application-notice-kinds*
   '((:brand :product) (:dim :aside) (:strong :label) (:code-copy :snippet)

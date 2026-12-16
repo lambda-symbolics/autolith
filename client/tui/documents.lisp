@@ -1,0 +1,178 @@
+(in-package #:autolith)
+
+;;;; -- Notice Documents --
+
+(defparameter *terminal-document-markers*
+  '((:success :success "✓") (:error :failure "!") (:info :notice "·"))
+  "The style and the marker of paragraphs at each document level.")
+
+(defparameter *terminal-document-kind-styles*
+  '((:code . :code) (:path . :code) (:command . :code) (:identifier . :dim) (:time . :dim)
+    (:detail . :dim) (:title . :strong) (:emphasis . :emphasis) (:hint . :hint)
+    (:success . :success) (:failure . :failure) (:warning . :notice) (:model . :model)
+    (:effort . :effort) (:tool . :tool) (:agent . :agent-name) (:channel . :child-name))
+  "The terminal style of each inline span kind. Spans of other kinds use the style of their block.")
+
+(defparameter *terminal-document-state-styles*
+  '((:done . :success) (:ok . :success) (:blocked . :failure) (:failed . :failure)
+    (:doing . :brand) (:note . :dim))
+  "The terminal style of list items in each state. Items in other states use :HINT.")
+
+(defparameter *terminal-document-meter-cells* 20
+  "The number of cells in the bar of a meter.")
+
+(-> terminal-document-entry (transcript-presenter list) list)
+(defun terminal-document-entry (presenter document)
+  "Return the terminal spans of the notice DOCUMENT for PRESENTER."
+  (let* ((blocks      (getf document :blocks))
+         (meter-width (loop for block in blocks
+                            when (eq (first block) ':meter)
+                              maximize (text-cell-width
+                                        (sanitize-text (document-inline-text (getf (rest block) :label))
+                                                       :single-line-p t)))))
+    (append
+     (when-let ((command (getf document :command)))
+       (list (terminal-span ':notice "› ")
+             (terminal-span ':code (sanitize-text command :single-line-p t))
+             (terminal-span ':plain (string #\Newline))
+             (terminal-span ':notice "└ ")))
+     (loop for block in blocks
+           append (terminal-document--block presenter block
+                                            :level       (getf document :level ':info)
+                                            :meter-width (or meter-width 0))))))
+
+(-> terminal-document--inline (t terminal-style) list)
+(defun terminal-document--inline (text style)
+  "Return the spans of the inline TEXT. Strings and spans of unknown kinds use STYLE."
+  (loop for part in (document-inline-parts text)
+        collect (if (stringp part)
+                    (terminal-span style (sanitize-text part))
+                    (let* ((part-style (or (rest (assoc (getf part :kind) *terminal-document-kind-styles*))
+                                           style))
+                           (part-text  (sanitize-text (getf part :text "")))
+                           (action     (application-spans--action part-style (getf part :action))))
+                      (if action
+                          (termdown:make-widget part-style part-text action)
+                          (terminal-span part-style part-text))))))
+
+(-> terminal-document--block
+    (transcript-presenter list &key (:level keyword) (:meter-width (integer 0)))
+    list)
+(defun terminal-document--block (presenter block &key level meter-width)
+  "Return the spans of BLOCK in a document at LEVEL, which end with a newline.
+
+Meter labels are padded to METER-WIDTH cells. Unknown blocks return NIL."
+  (let ((newline (list (terminal-span ':plain (string #\Newline)))))
+    (case (first block)
+      (:heading
+       (append (list (terminal-span ':brand "# "))
+               (terminal-document--inline (second block) ':brand)
+               newline))
+      (:paragraph
+       (destructuring-bind (style marker)
+           (rest (or (assoc level *terminal-document-markers*)
+                     (assoc ':info *terminal-document-markers*)))
+         (append (list (terminal-span style (format nil "~A " marker)))
+                 (terminal-document--inline (second block) style)
+                 newline)))
+      (:fields
+       (terminal-document--fields (second block)))
+      (:table
+       (terminal-document--table (getf (rest block) :columns) (getf (rest block) :rows)))
+      (:list
+       (loop for item in (second block)
+             append (terminal-document--item item)))
+      (:code
+       (let ((text (sanitize-text (getf (rest block) :text ""))))
+         (append (or (and (eq (getf (rest block) :language) ':lisp)
+                          (syntax--highlight-spans text :language *application-common-lisp-language*))
+                     (list (terminal-span ':code text)))
+                 newline)))
+      (:markdown
+       (append (application--markdown-body presenter (second block)) newline))
+      (:meter
+       (terminal-document--meter (rest block) meter-width)))))
+
+(-> terminal-document--fields (list) list)
+(defun terminal-document--fields (fields)
+  "Return the spans of FIELDS with the labels aligned in one column."
+  (let* ((label-texts (mapcar (lambda (field)
+                                (sanitize-text (princ-to-string (first field)) :single-line-p t))
+                              fields))
+         (width       (loop for label in label-texts
+                            maximize (text-cell-width label))))
+    (loop for field in fields
+          for label in label-texts
+          append (append (list (terminal-span ':dim (format nil "  ~A~vA  " label
+                                                            (- width (text-cell-width label)) "")))
+                         (terminal-document--inline (second field) ':plain)
+                         (list (terminal-span ':plain (string #\Newline)))))))
+
+(-> terminal-document--table (list list) list)
+(defun terminal-document--table (columns rows)
+  "Return the spans of a table with the COLUMNS labels and ROWS of inline cells."
+  (let* ((header (mapcar (lambda (label) (terminal-document--inline label ':dim)) columns))
+         (cells  (loop for row in rows
+                       collect (mapcar (lambda (cell) (terminal-document--inline cell ':plain)) row)))
+         (lines  (if header (cons header cells) cells))
+         (widths (terminal-document--column-widths lines)))
+    (loop for line in lines
+          append (append (list (terminal-span ':plain "  "))
+                         (loop for (cell . more) on line
+                               for width in widths
+                               append cell
+                               when more
+                                 collect (terminal-span
+                                          ':plain
+                                          (make-string (+ 2 (- width (text-cell-width (terminal--spans-text cell))))
+                                                       :initial-element #\Space)))
+                         (list (terminal-span ':plain (string #\Newline)))))))
+
+(-> terminal-document--column-widths (list) list)
+(defun terminal-document--column-widths (lines)
+  "Return the widest cell of each column of LINES, which are lists of span lists."
+  (let ((widths nil))
+    (dolist (line lines widths)
+      (loop for cell in line
+            for index from 0
+            for width = (text-cell-width (terminal--spans-text cell))
+            do (if (< index (length widths))
+                   (setf (nth index widths) (max width (nth index widths)))
+                   (setf widths (append widths (list width))))))))
+
+(-> terminal-document--item (list) list)
+(defun terminal-document--item (item)
+  "Return the spans of one list ITEM with its state and detail."
+  (let* ((state (getf item :state))
+         (style (if state
+                    (or (rest (assoc state *terminal-document-state-styles*)) ':hint)
+                    ':notice)))
+    (append (list (terminal-span style (if state (format nil "  [~(~A~)] " state) "  • ")))
+            (terminal-document--inline (getf item :text) ':plain)
+            (when (getf item :detail)
+              (cons (terminal-span ':dim (format nil "~%      "))
+                    (terminal-document--inline (getf item :detail) ':dim)))
+            (list (terminal-span ':plain (string #\Newline))))))
+
+(-> terminal-document--meter (list (integer 0)) list)
+(defun terminal-document--meter (meter label-width)
+  "Return the spans of METER, a plist with a label, a value, a maximum and a note.
+
+The label is padded to LABEL-WIDTH cells."
+  (let* ((value    (getf meter :value))
+         (maximum  (getf meter :maximum))
+         (fraction (if (plusp maximum) (/ (max 0 (min value maximum)) maximum) 0))
+         (label    (sanitize-text (document-inline-text (getf meter :label)) :single-line-p t))
+         (bar      (terminal--spans-text
+                    (clinedi:progress-bar-spans *terminal-document-meter-cells* 0
+                                                (round (* fraction *terminal-document-meter-cells*))
+                                                :appearance  ':block
+                                                :bracketed-p t
+                                                :track-style ':plain
+                                                :fill-style  ':plain))))
+    (append (list (terminal-span ':dim (format nil "  ~A~vA " label (- label-width (text-cell-width label)) ""))
+                  (terminal-span ':plain (format nil "~A ~D%" bar (round (* 100 fraction)))))
+            (when (getf meter :note)
+              (cons (terminal-span ':dim " ")
+                    (terminal-document--inline (getf meter :note) ':dim)))
+            (list (terminal-span ':plain (string #\Newline))))))

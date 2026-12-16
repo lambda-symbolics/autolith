@@ -317,9 +317,9 @@ Callers hold the lock of UI while they read or update this state."
                                   (otherwise
                                    ':plain)) source)))))))
 
-(-> terminal-channel-records--notice (list) (option list))
-(defun terminal-channel-records--notice (record)
-  "Return a conversation record for a notice with a native presentation."
+(-> terminal-channel-records--notice (transcript-presenter list) (option list))
+(defun terminal-channel-records--notice (presenter record)
+  "Return a conversation record for a notice with a native presentation for PRESENTER."
   (let* ((data   (getf record :data))
          (name   (getf data :name))
          (text   (getf data :text))
@@ -354,6 +354,8 @@ Callers hold the lock of UI while they read or update this state."
        (list* :side-status :spans (application--continuation-entry (sanitize-text text)) fields))
       ((equal name "tool-schemas")
        (list* :tool-schemas :names (getf data :names) fields))
+      ((document-p data)
+       (list* :side-status :spans (terminal-document-entry presenter data) fields))
       ((getf data :level)
        (list* :side-status :spans (terminal-notice-entry data) fields)))))
 
@@ -521,7 +523,7 @@ Commit parser offsets after successful replacement."
                         ((:tool-call :tool-result)
                          (terminal-channel-records--tool record))
                         (:notice
-                         (terminal-channel-records--notice record)))))
+                         (terminal-channel-records--notice application record)))))
     (cond
       ((and (eq (getf record :kind) ':notice) (getf data :call-id))
        (let ((entry (terminal-notice-entry data)))
