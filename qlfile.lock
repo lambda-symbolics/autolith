@@ -22,10 +22,6 @@
  (:class qlot/source/ql:source-ql
   :initargs (:%version "2026-01-01")
   :version "ql-2026-01-01"))
-("dexador" .
- (:class qlot/source/ql:source-ql
-  :initargs (:%version "2026-01-01")
-  :version "ql-2026-01-01"))
 ("fiveam" .
  (:class qlot/source/ql:source-ql
   :initargs (:%version "2026-01-01")
@@ -78,6 +74,10 @@
  (:class qlot/source/git:source-git
   :initargs (:remote-url "https://github.com/cl-plus-ssl/cl-plus-ssl.git" :ref "d7a92f9ed0cbae10f07b1b9a9c3c5cc179798748")
   :version "git-d7a92f9ed0cbae10f07b1b9a9c3c5cc179798748"))
+("dexador" .
+ (:class qlot/source/git:source-git
+  :initargs (:remote-url "https://github.com/fukamachi/dexador.git" :ref "bed37df7c1dc56185572f24adef4819f57b74920")
+  :version "git-bed37df7c1dc56185572f24adef4819f57b74920"))
 ("cl-jpeg" .
  (:class qlot/source/git:source-git
   :initargs (:remote-url "https://github.com/lambda-symbolics/cl-jpeg.git" :ref "c34f3f796f94b40eafc4b8084c8d03bfe8a4c28d")

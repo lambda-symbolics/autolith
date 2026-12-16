@@ -3,7 +3,6 @@ ql cl-base64 2026-01-01
 ql cffi 2026-01-01
 ql clingon 2026-01-01
 ql closer-mop 2026-01-01
-ql dexador 2026-01-01
 ql fiveam 2026-01-01
 ql ironclad 2026-01-01
 ql nyaml 2026-01-01
@@ -18,6 +17,7 @@ git agentcomms https://github.com/lambda-symbolics/agentcomms.git :ref faec0f0ff
 git fetch-gist https://github.com/lambda-symbolics/fetch-gist.git :ref 4a9fddb70be16feddf427099da9f8ec41219605e
 git cl-colorist https://github.com/lambda-symbolics/cl-colorist.git :ref 13b82d035dc2dae8f9ede7edf946cad2bccbf4d9
 git cl+ssl https://github.com/cl-plus-ssl/cl-plus-ssl.git :ref d7a92f9ed0cbae10f07b1b9a9c3c5cc179798748
+git dexador https://github.com/fukamachi/dexador.git :ref bed37df7c1dc56185572f24adef4819f57b74920
 git cl-jpeg https://github.com/lambda-symbolics/cl-jpeg.git :ref c34f3f796f94b40eafc4b8084c8d03bfe8a4c28d
 git clinedi https://github.com/lambda-symbolics/clinedi.git :ref 025158247ca68199621f455de865102afafdd091
 git clermaid https://github.com/lambda-symbolics/clermaid.git :ref 8d106b0123dd6a6b04dc2a035880a762db126ec2
