@@ -121,8 +121,8 @@
          (eq t (catch 'cold-start
                  (test-call-with-function-replacements
                   (list (list 'world-startup-spawn-fresh
-                              (lambda (configuration &key immutable-p permission-mode)
-                                (declare (ignore configuration permission-mode))
+                              (lambda (configuration &key immutable-p permission-mode pristine-p)
+                                (declare (ignore configuration permission-mode pristine-p))
                                 (throw 'cold-start immutable-p))))
                   (lambda () (run-client configuration "--immutable")))))
          "An explicit immutable request starts a new world in immutable mode.")
