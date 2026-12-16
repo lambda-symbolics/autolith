@@ -117,6 +117,13 @@
     (unwind-protect (world-mux-call connection method :fields fields)
       (world-mux-close connection))))
 
+(-> world-startup-pristine-warning (configuration) (option string))
+(defun world-startup-pristine-warning (configuration)
+  "Return a warning if the pristine image is requested and the world server of CONFIGURATION is already running."
+  (when (and *world-pristine-p* (world-server-running-p configuration))
+    (format nil "A world server is already running. The pristine image was not started. Run ~A stop first if you need the pristine image."
+            (product-command-name))))
+
 (-> world-startup-ensure-locator
     (configuration &key (:permission-mode keyword) (:immutable-p boolean)) list)
 (defun world-startup-ensure-locator (configuration &key (permission-mode ':ask) immutable-p)
@@ -129,10 +136,8 @@ Print a warning on standard error if the pristine image is requested and a serve
     (ls-flock:with-file-lock (pathname)
       (if (world-server-running-p configuration)
           (progn
-            (when *world-pristine-p*
-              (format *error-output*
-                      "~&~A: A world server is already running. The pristine image was not started. Run ~A stop first if you need the pristine image.~%"
-                      (product-name) (product-command-name))
+            (when-let ((warning (world-startup-pristine-warning configuration)))
+              (format *error-output* "~&~A: ~A~%" (product-name) warning)
               (finish-output *error-output*))
             (world-startup--running-locator configuration))
           (world-startup-spawn-fresh configuration :permission-mode permission-mode

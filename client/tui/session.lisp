@@ -395,6 +395,7 @@ With CANCELLABLE-P, let Esc cancel the switch while waiting for FUNCTION."
         (final-exit       nil)
         (cleanup-failures nil)
         (launch-directory (namestring (config :working-directory configuration)))
+        (pristine-warning (world-startup-pristine-warning configuration))
         (update-notice    (update-availability-notice
                            (update-availability-current
                             configuration (installation-provenance-detect configuration)))))
@@ -430,7 +431,7 @@ With CANCELLABLE-P, let Esc cancel the switch while waiting for FUNCTION."
                    with switching-p = nil
                    with restoring-p = nil
                    with client-version = *autolith-version*
-                   with notice = nil
+                   with notice = pristine-warning
                    with pending-input = nil
                    for exit =
                      (handler-case
