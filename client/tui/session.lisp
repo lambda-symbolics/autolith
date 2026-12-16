@@ -13,13 +13,7 @@
                                        (not (null (getopt* command ':immutable)))))
          (explicit-permission-mode (getopt* command ':permissions))
          (configuration
-            (let ((base (apply #'configuration-create
-                               :immutable-p                 immutable-p
-                               :defer-provider-validation-p t
-                               (append (main--site-root-arguments command)
-                                       (when new-directory
-                                         (list :working-directory new-directory))
-                                       (main--model-arguments command)))))
+            (let ((base (main--session-configuration command immutable-p new-directory)))
               (terminal-theme-install (config :terminal-theme base))
               base))
          (permission-mode          (or (config :permission-mode configuration) ':ask))
@@ -50,15 +44,8 @@
                          authentication-selection
                          authentication-method))
     (when handoff-record
-      (world-startup-begin-startup handoff-record))
-    (when handoff-record
-      (let* ((*world-startup-record* (shiftf handoff-record nil))
-             (status                 (world-server-run configuration
-                                                       :permission-mode
-                                                       (or explicit-permission-mode permission-mode))))
-        (when status
-          (uiop:quit status)))
-      (return-from main--start-session nil))
+      (return-from main--start-session
+        (main--run-server configuration handoff-record (or explicit-permission-mode permission-mode))))
     (when (and (main--interactive-input-p) (not pristine-p) (not authenticate-p))
       (user-init-load-client-layer configuration ':user))
     (when read-only-p

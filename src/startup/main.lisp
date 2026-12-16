@@ -452,6 +452,27 @@ server loads every layer itself when it creates an application."
       (list :model model :model-provider (or provider "")
             :model-selection-override-p t))))
 
+(-> main--session-configuration (clingon:command boolean (option pathname)) configuration)
+(defun main--session-configuration (command immutable-p directory)
+  "Build the startup configuration for COMMAND before loading user settings."
+  (apply #'configuration-create
+         :immutable-p                 immutable-p
+         :defer-provider-validation-p t
+         (append (main--site-root-arguments command)
+                 (when directory
+                   (list :working-directory directory))
+                 (main--model-arguments command))))
+
+(-> main--run-server (configuration list keyword) null)
+(defun main--run-server (configuration record permission-mode)
+  "Claim the startup ticket in RECORD and run the detached server."
+  (world-startup-begin-startup record)
+  (let* ((*world-startup-record* record)
+         (status                 (world-server-run configuration :permission-mode permission-mode)))
+    (when status
+      (uiop:quit status)))
+  nil)
+
 (defgeneric main--start-session
     (command &key open-requested-p open-id new-directory authenticate-p
                   authentication-selection authentication-method)
