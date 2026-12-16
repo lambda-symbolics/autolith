@@ -438,6 +438,7 @@
                                           (:file "startup/session-cli")
                                           (:file "startup/welcome")
                                           (:file "startup/main")
+                                          (:file "acp/command")
                                           (:file "world/server")
                                           (:file "world/client")
                                           (:file "world/sidebar")
