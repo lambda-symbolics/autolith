@@ -9,7 +9,7 @@
 (defun application-client--visible-setting-p (setting)
   "Return true if SETTING is visible and available through the channel settings methods."
   (and (setting-visible-p setting)
-       (not (member (setting-name setting) '(:terminal-theme :keybinds :boot-screen-linger-p)))))
+       (not (typep setting 'client-setting))))
 
 (-> application-client--setting-wire-value (t) t)
 (defun application-client--setting-wire-value (value)
