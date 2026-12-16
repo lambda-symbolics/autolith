@@ -143,7 +143,7 @@
                    '(:ok :operation :stop :session-id "world"))
       (error 'configuration-error :message "The older server did not acknowledge the stop request."))
     (loop while (and (world-server-running-p configuration)
-                     (eq (ls-compat.posix:process-state pid) ':alive))
+                     (platform-process-alive-p *platform* pid))
           do (sleep 0.05))
     (format t "· World server stopped.~%")))
 (-> main--world-stop-command () clingon:command)

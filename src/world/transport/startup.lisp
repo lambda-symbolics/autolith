@@ -91,7 +91,7 @@
         (let* ((endpoint (rest (image-daemon:daemon-registry-read-stream stream)))
                (pid      (getf endpoint :pid)))
           (when (and (equal (getf endpoint :session-id) "world")
-                     (eq (ls-compat.posix:process-state pid) ':alive))
+                     (platform-process-alive-p *platform* pid))
             (error 'world-previous-server :endpoint endpoint
                    :message (format nil "An older Autolith server is running (PID ~D). Run autolith stop and try again." pid)))))))
   (or (world-startup-locator configuration)
