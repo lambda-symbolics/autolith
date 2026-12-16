@@ -2,16 +2,6 @@
 
 ;;;; -- Base Conditions --
 
-(define-condition autolith-control-condition (condition)
-  ((message
-    :initarg       :message
-    :reader        autolith-control-condition-message
-    :type          string
-    :documentation "A concise explanation of the requested control transfer."))
-  (:documentation "The base condition for non-error Autolith control transfers.")
-  (:report (lambda (condition stream)
-             (write-string (autolith-control-condition-message condition) stream))))
-
 (define-condition autolith-error (error)
   ((message
     :initarg       :message
@@ -120,15 +110,6 @@
     :documentation "Secondary failures while restoring the previous runtime."))
   (:documentation
    "A live application runtime replacement failed during retirement or installation."))
-
-(define-condition update-requested (autolith-control-condition)
-  ((tag
-    :initarg       :tag
-    :reader        update-requested-tag
-    :type          non-empty-string
-    :documentation "The newer release tag explicitly selected by the user."))
-  (:documentation
-   "A control condition requesting an update after the terminal has been restored."))
 
 (define-condition application-turn-cancelled (serious-condition)
   ()

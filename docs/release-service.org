@@ -5,7 +5,7 @@
 
 When release documentation or release notes name an Autolith application
 command, use its canonical parenthesized Common Lisp form, such as
-=(update)= or =(info)=.
+=(status)= or =(info)=.
 
 * Components
 

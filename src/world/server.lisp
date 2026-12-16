@@ -212,11 +212,6 @@
                          :accessor      world-server-stop-reason
                          :type          (option string)
                          :documentation "The local shutdown notice for attached terminals.")
-                        (exit-status
-                         :initform      nil
-                         :accessor      world-server-exit-status
-                         :type          (option integer)
-                         :documentation "The launcher status a hosted session asked the process to exit with.")
                         (runtime
                          :initform      nil
                          :accessor      world-server-runtime
@@ -565,10 +560,9 @@ A server runs while a process holds the lease of the world."
 
 (-> world-server-run
     (configuration &key (:permission-mode (member :ask :auto :sandboxed :full-access)))
-    (option integer))
+    null)
 (defun world-server-run (configuration &key (permission-mode ':ask))
-  "Serve the world for CONFIGURATION until it is stopped.
-Return the requested launcher exit status, or NIL."
+  "Serve the world for CONFIGURATION until it is stopped."
   (let ((server (world-server-create configuration :permission-mode permission-mode
                                                   :launch-id        (getf (rest *world-startup-record*) :launch-id)
                                                   :created-at       (getf (rest *world-startup-record*) :created-at))))
@@ -576,11 +570,9 @@ Return the requested launcher exit status, or NIL."
          (world-server-serve server)
       (world-server--shutdown server))))
 
-(-> world-server-serve (world-server) (option integer))
+(-> world-server-serve (world-server) null)
 (defun world-server-serve (server)
-  "Run SERVER's main-thread jobs until it is stopped and its last channel has ended.
-
-Return the launcher status a hosted session asked for, or NIL."
+  "Run SERVER's main-thread jobs until it is stopped and its last channel has ended."
   (let* ((lock (world-server-lock server))
          (interval
           (* *world-server-sweep-seconds* internal-time-units-per-second))
@@ -607,7 +599,7 @@ Return the launcher status a hosted session asked for, or NIL."
                         ((not (deque-empty-p (world-server-jobs server)))
                          (deque-pop-front (world-server-jobs server)))
                         ((world-server-stopping-p server)
-                         (return (world-server-exit-status server)))
+                         (return nil))
                         ((and runtime (world-endpoint-failure runtime))
                          (lambda () (world-server--recover-endpoint server runtime)))
                         ((<= left 0)
@@ -1984,7 +1976,7 @@ shared server. A fatal error ends only this channel."
           (config :working-directory configuration)))
     (unwind-protect
         (handler-case
-         (handler-bind ((main-launcher-exit-condition
+         (handler-bind ((fatal-control-path-error
                          (lambda (condition)
                            (multiple-value-bind (status message details)
                                (main--launcher-exit-text condition)
@@ -2003,7 +1995,7 @@ shared server. A fatal error ends only this channel."
                                        (world-server--note-ready server
                                                                  host)))
                   ':finished)))
-         (main-launcher-exit-condition (condition)
+         (fatal-control-path-error (condition)
           (world-server--note-launcher-exit server host condition))
          (serious-condition (condition)
                 (world-server--note-failure server host condition)))
@@ -2049,20 +2041,14 @@ shared server. A fatal error ends only this channel."
 
 (-> world-server--note-launcher-exit (world-server world-host condition) null)
 (defun world-server--note-launcher-exit (server host condition)
-  "End HOST for launcher exit CONDITION, stopping SERVER for an update."
+  "Record that the fatal CONDITION ended the session of HOST and print the message of CONDITION."
   (with-lock-held ((world-server-lock server))
-    (setf (world-host-exit-reason host) ':launcher-exit)
-    (unless (typep condition 'fatal-control-path-error)
-      (setf (world-server-exit-status server)
-            (values (main--launcher-exit condition)))))
-  (if (typep condition 'fatal-control-path-error)
-      (progn
-        (multiple-value-bind (status message) (main--launcher-exit condition)
-          (declare (ignore status))
-          (format *error-output* "~&~A~%" message)
-          (finish-output *error-output*))
-        (world-server--wake server))
-      (world-server-stop server))
+    (setf (world-host-exit-reason host) ':launcher-exit))
+  (multiple-value-bind (status message) (main--launcher-exit condition)
+    (declare (ignore status))
+    (format *error-output* "~&~A~%" message)
+    (finish-output *error-output*))
+  (world-server--wake server)
   nil)
 
 (-> world-server--release-host (world-server world-host) null)

@@ -144,7 +144,7 @@ the terminal wraps the semantic spans."
             (if world-server-p " for the world server" "")
             (ecase (update-availability-method availability)
               (:release
-               "Run (update).")
+               (format nil "Run ~A update in a shell." (product-command-name)))
               (:nix
                (format nil "Update the Nix flake or profile that provides ~A." (product-name)))))))
 
@@ -317,24 +317,10 @@ reason of the controller."
 (defparameter *main-fatal-status* 70
   "The process status for a fatal session failure.")
 
-(defparameter *main-update-request-status* 76
-  "The process status asking a packaged outer launcher to perform an update.")
-
-(deftype main-launcher-exit-condition ()
-  "A condition ending the session with a status the stable launcher acts on."
-  '(or update-requested fatal-control-path-error))
-
 (defgeneric main--launcher-exit (condition)
   (:documentation
    "Return CONDITION's exit status, terminal message and style, and optional
 exit details for attached clients."))
-
-(defmethod main--launcher-exit ((condition update-requested))
-  "Ask the packaged outer launcher to install the requested release."
-  (values *main-update-request-status*
-          (format nil "~A will update to ~A after restoring the terminal."
-                  (product-name) (subseq (update-requested-tag condition) 1))
-          ':notice))
 
 (defmethod main--launcher-exit ((condition fatal-control-path-error))
   "Report the crash capsule and end the session."
@@ -467,10 +453,8 @@ server loads every layer itself when it creates an application."
 (defun main--run-server (configuration record permission-mode)
   "Claim the startup ticket in RECORD and run the detached server."
   (world-startup-begin-startup record)
-  (let* ((*world-startup-record* record)
-         (status                 (world-server-run configuration :permission-mode permission-mode)))
-    (when status
-      (uiop:quit status)))
+  (let ((*world-startup-record* record))
+    (world-server-run configuration :permission-mode permission-mode))
   nil)
 
 (defgeneric main--start-session

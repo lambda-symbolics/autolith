@@ -210,17 +210,6 @@ release_update()
     fail "the updater did not publish a runnable release."
 }
 
-release_restart()
-{
-  local launcher=$install_root/current/bin/autolith
-
-  [[ -x $launcher ]] || fail "the selected release launcher is unavailable."
-  export AUTOLITH_NO_UPDATE_CHECK=1
-  # A failed install can restart an older target that still has the update picker.
-  export AUTOLITH_SUPPRESS_UPDATE_OFFER=1
-  exec "$launcher" ${remaining_arguments[@]+"${remaining_arguments[@]}"}
-}
-
 release_images_usable_p()
 {
   local active_manifest
@@ -435,7 +424,6 @@ if [[ $release_platform == *-linux* ]]; then
 fi
 export GIT_OPTIONAL_LOCKS=0
 
-remaining_arguments=("$@")
 if [[ ${1:-} == --autolith-release-probe ]]; then
   printf 'version=%s\ntag=%s\ncommit=%s\nplatform=%s\nsource=%s\nruntime=%s\n' \
     "$release_version" "$release_tag" "$release_commit" "$release_platform" \
@@ -460,9 +448,5 @@ if "$source_root/bin/autolith" "$@"; then
   status=0
 else
   status=$?
-fi
-if [[ $client_requested == false && $status -eq 76 && $selected_release_p == true ]]; then
-  release_update || true
-  release_restart
 fi
 exit "$status"

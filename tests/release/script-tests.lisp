@@ -961,7 +961,6 @@ if [ \"$probe\" = true ]; then
 fi
 printf '%s %s\\n' \"$mode\" \"$*\"
 case \" $* \" in
-  *\" fixture-update \"*) exit 76 ;;
   *\" fixture-data-failure \"*) exit 1 ;;
   *\" fixture-session-crash \"*) exit 70 ;;
 esac
@@ -1100,15 +1099,6 @@ printf '(:SBCL-GENERATIONS-IMAGE-MANIFEST :VERSION 2\\n)\\n' > \"$active/manifes
                (uiop:directory-exists-p
                 (merge-pathnames "relative/state/autolith/" fixture-root))))
          "the source launcher falls back from relative XDG base directories"))
-      (multiple-value-bind (output error-output status)
-          (release-script-tests--run
-           (list (namestring launcher) "--from-source" "fixture-update")
-           :environment         environment
-           :ignore-error-status t
-           :output              nil)
-        (declare (ignore output error-output))
-        (test-assert (= status 76)
-                     "the update request returns its handoff status"))
       (multiple-value-bind (output error-output status)
           (release-script-tests--run
            (list (namestring launcher) "--from-source" "data" "import" "fixture-data-failure")
@@ -2037,7 +2027,7 @@ exec ~A \"$@\"
 
 (-> release-script-tests--update-handoff (pathname pathname) null)
 (defun release-script-tests--update-handoff (source-root root)
-  "Exercise clean update handoff and preservation of a custom installation prefix."
+  "Exercise the update command and preservation of a custom installation prefix."
   (let* ((tag               (format nil "v~A" *release-script-tests-version*))
          (next-tag          "v0.12.0")
          (fixture-root      (merge-pathnames "update-handoff/" root))
@@ -2076,8 +2066,6 @@ printf 'INNER_ROOT=%s\\n' \"${AUTOLITH_RELEASE_ROOT:-}\" >> \"$AUTOLITH_TEST_LOG
 printf 'INNER_ARGS=%s\\n' \"$*\" >> \"$AUTOLITH_TEST_LOG\"
 printf 'INNER_ARG=<%s>\\n' \"$@\" >> \"$AUTOLITH_TEST_LOG\"
 printf 'INNER_ARGC=%s\\n' \"$#\" >> \"$AUTOLITH_TEST_LOG\"
-[ \"${AUTOLITH_SUPPRESS_UPDATE_OFFER:-}\" != 1 ] || exit 0
-exit 76
 ")
     (test-write-text
      updated-launcher
@@ -2153,7 +2141,6 @@ printf 'RUNTIME=%s\\n' \"$*\" >> \"$AUTOLITH_TEST_LOG\"
                    (format nil "AUTOLITH_TEST_LOG=~A" (namestring log))
                    (format nil "AUTOLITH_TEST_UPDATED_LAUNCHER=~A"
                            (namestring updated-launcher))
-                   "AUTOLITH_SUPPRESS_UPDATE_OFFER="
                    "AUTOLITH_RELEASE_LATEST_URL=https://example.invalid/releases/latest"))
            (current      (merge-pathnames "current" install-root))
            (image-marker (merge-pathnames "autolith/release-images" data-home)))
@@ -2166,7 +2153,7 @@ printf 'RUNTIME=%s\\n' \"$*\" >> \"$AUTOLITH_TEST_LOG\"
                (run-command (arguments &key (latest-tag next-tag)
                                          (discovery-status 0) (install-status 0)
                                          (expected-status 0) installed-p
-                                         (discovered-p t) restart-p)
+                                         (discovered-p t) session-p)
                 (select-original)
                 (multiple-value-bind (output error-output status)
                     (release-script-tests--run
@@ -2189,11 +2176,10 @@ printf 'RUNTIME=%s\\n' \"$*\" >> \"$AUTOLITH_TEST_LOG\"
                    (eq discovered-p (not (null (search "DISCOVERY" events))))
                    "update validates arguments before release discovery")
                   (test-assert
-                   (eq restart-p
-                       (not (null (or (search "INNER_ARGS=" events)
-                                      (search "UPDATED_ARGS=" events)))))
-                   "only interactive updates start a session")
-                  (unless restart-p
+                   (and (eq session-p (not (null (search "INNER_ARGS=" events))))
+                        (not (search "UPDATED_ARGS=" events)))
+                   "only a session command starts a session, and an update starts none")
+                  (unless session-p
                     (test-assert (not (search "RUNTIME=" events))
                                  "update-only never probes or rebuilds images")))
                 (test-assert
@@ -2221,17 +2207,12 @@ printf 'RUNTIME=%s\\n' \"$*\" >> \"$AUTOLITH_TEST_LOG\"
         (dolist (arguments '(nil ("resume" "fixture-conversation")
                              ("resume" "--" "--recovery" "--from-source")
                              ("--model" "--recovery" "resume" "two words" "")))
-          (run-command arguments :installed-p t :restart-p t)
+          (run-command arguments :session-p t :discovered-p nil)
           (let ((events (uiop:read-file-string log)))
             (test-assert
              (and (search (format nil "INNER_ARGC=~D~%" (length arguments)) events)
-                  (search (format nil "UPDATED_ARGC=~D~%" (length arguments)) events)
-                  (search (format nil "~{INNER_ARG=<~A>~%~}" arguments) events)
-                  (search (format nil "~{UPDATED_ARG=<~A>~%~}" arguments) events))
-             "interactive update handoff preserves every original argument")))
-        (run-command '("resume") :latest-tag tag :restart-p t)
-        (run-command '("resume") :discovery-status 22 :restart-p t)
-        (run-command '("resume") :install-status 7 :restart-p t)
+                  (search (format nil "~{INNER_ARG=<~A>~%~}" arguments) events))
+             "the release launcher preserves every original argument")))
         (select-original)
         (release-script-tests--run
          (list (namestring launcher) "resume" "fixture-conversation")
@@ -2247,29 +2228,11 @@ printf 'RUNTIME=%s\\n' \"$*\" >> \"$AUTOLITH_TEST_LOG\"
                              "/"
                              (namestring (truename release-root))))
                     events))
-       "only the selected packaged topology receives release provenance")
-      (test-assert
-       (and (search (format nil "INSTALL_ROOT=~A"
-                            (string-right-trim
-                             "/"
-                             (namestring (truename install-root))))
-                    events)
-            (search (format nil "INSTALL_ARGS=without-command-link,~A" next-tag)
-                    events))
-       "the bundled installer receives the derived custom root and no-link mode")
-      (test-assert
-       (and (search "INNER_ARGS=resume fixture-conversation" events)
-            (search "UPDATED_ARGS=resume fixture-conversation" events))
-       "the restarted release receives the original command arguments"))
+       "only the selected packaged topology receives release provenance"))
     (test-assert
      (string= (release-script-tests--readlink command-link)
               (namestring (merge-pathnames "current/bin/autolith" install-root)))
-     "a custom command prefix remains untouched across an update")
-    (test-assert
-     (string= (release-script-tests--readlink
-               (merge-pathnames "current" install-root))
-              (format nil "releases/~A" next-tag))
-     "the verified updater atomically selects the new release"))
+     "a custom command prefix remains untouched across an update"))
   nil)
 
 (-> release-script-tests--uninstall (pathname pathname) null)
@@ -2362,7 +2325,7 @@ printf 'INNER\\n' >> \"$AUTOLITH_TEST_LOG\"
 
 (-> release-script-tests--musl-update-handoff (pathname pathname) null)
 (defun release-script-tests--musl-update-handoff (source-root root)
-  "Exercise musl-preserving update from a platform-qualified installation."
+  "Exercise the update command on a platform-qualified musl installation."
   (let* ((tag               (format nil "v~A" *release-script-tests-version*))
          (next-tag          "v0.12.0")
          (platform          "x86_64-linux-musl")
@@ -2372,7 +2335,6 @@ printf 'INNER\\n' >> \"$AUTOLITH_TEST_LOG\"
            (merge-pathnames (format nil "releases/~A-~A/" tag platform)
                             install-root))
          (packaged-source   (merge-pathnames "libexec/autolith/" release-root))
-         (inner-launcher    (merge-pathnames "bin/autolith" packaged-source))
          (bundled-installer (merge-pathnames "script/install" packaged-source))
          (launcher          (merge-pathnames "bin/autolith" release-root))
          (data-home         (merge-pathnames "data/" fixture-root))
@@ -2390,11 +2352,6 @@ printf 'INNER\\n' >> \"$AUTOLITH_TEST_LOG\"
     (sb-posix:symlink
      (format nil "releases/~A-~A" tag platform)
      (namestring (merge-pathnames "current" install-root)))
-    (test-write-text
-     inner-launcher
-     "#!/bin/sh
-exit 76
-")
     (test-write-text
      updated-launcher
      "#!/bin/sh
@@ -2418,7 +2375,7 @@ temporary=$AUTOLITH_INSTALL_ROOT/.current.$$
 ln -s \"releases/${requested}-x86_64-linux-musl\" \"$temporary\"
 mv -Tf \"$temporary\" \"$AUTOLITH_INSTALL_ROOT/current\"
 ")
-    (dolist (pathname (list inner-launcher bundled-installer updated-launcher))
+    (dolist (pathname (list bundled-installer updated-launcher))
       (release-script-tests--chmod "755" pathname))
     (let* ((active-root   (merge-pathnames "autolith/active/" data-home))
            (recovery-root (merge-pathnames "autolith/recovery/" data-home)))
@@ -2436,7 +2393,7 @@ mv -Tf \"$temporary\" \"$AUTOLITH_INSTALL_ROOT/current\"
        (merge-pathnames "autolith/release-images" data-home)
        (format nil "~A:~A~%" tag platform)))
     (release-script-tests--run
-     (list (namestring launcher) "resume" "fixture-conversation")
+     (list (namestring launcher) "update")
      :environment
      (list
       (format nil "PATH=~A:~A"
@@ -2455,10 +2412,7 @@ mv -Tf \"$temporary\" \"$AUTOLITH_INSTALL_ROOT/current\"
                        "INSTALL_ARGS=--musl --without-command-link --version ~A"
                        next-tag)
                events)
-       "a musl release preserves its variant during self-update")
-      (test-assert
-       (search "UPDATED_ARGS=resume fixture-conversation" events)
-       "the updated musl release receives the original arguments"))
+       "a musl release preserves its variant during an update"))
     (test-assert
      (string=
       (release-script-tests--readlink

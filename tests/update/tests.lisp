@@ -173,58 +173,13 @@
                  (update-availability-tag
                   (update-availability-current configuration release))
                  newer-tag)
-                "the latest release in a v1 cache is available even if it was previously dismissed")
-               (let ((*update-check-fetch-function* (constantly "v100.0.0")))
-                 (test-assert
-                  (and (update-state-refresh configuration :now 130 :force-p t)
-                       (string= (update-availability-tag (update-availability-current configuration release))
-                                "v100.0.0"))
-                  "refreshing a v1 cache makes the newly fetched release available"))))
+                "the latest release in a v1 cache is available even if it was previously dismissed")))
 
            (snapshot-write state-path '(:update-state :version 999))
            (let ((state (update-state-load configuration)))
              (test-assert
               (and (null (update-state-latest-tag state))
                    (null (update-state-last-attempt-at state)))
-              "malformed cached state degrades to safe empty state"))
-
-           (let* ((fetches 0)
-                  (*update-check-fetch-function*
-                    (lambda ()
-                      (incf fetches)
-                      "v101.2.3")))
-             (test-assert (update-state-refresh configuration :now 200)
-                          "a due successful refresh reports success")
-             (let ((state (update-state-load configuration)))
-               (test-assert
-                (and (= (update-state-last-attempt-at state) 200)
-                     (= (update-state-last-success-at state) 200)
-                     (string= (update-state-latest-tag state) "v101.2.3"))
-                "successful refresh atomically caches timing and release data"))
-             (test-assert
-              (not (update-state-refresh configuration :now 201))
-              "an ordinary refresh respects a fresh cache")
-             (test-assert
-              (update-state-refresh configuration :now 201 :force-p t)
-              "an explicit refresh bypasses a fresh cache")
-             (let ((state (update-state-load configuration)))
-               (test-assert
-                (and (= fetches 2)
-                     (= (update-state-last-attempt-at state) 201)
-                     (= (update-state-last-success-at state) 201)
-                     (string= (update-state-latest-tag state) "v101.2.3"))
-                "an explicit refresh records its fresh release result")))
-           (let ((*update-check-fetch-function*
-                   (lambda () (error "offline"))))
-             (let ((failed-at (+ 201 *update-check-interval*)))
-               (test-assert
-                (not (update-state-refresh configuration :now failed-at))
-                "a network failure is nonfatal")
-               (let ((state (update-state-load configuration)))
-                 (test-assert
-                  (and (= (update-state-last-attempt-at state) failed-at)
-                       (= (update-state-last-success-at state) 201)
-                       (string= (update-state-latest-tag state) "v101.2.3"))
-                  "failed refresh retains the last valid release cache")))))
+              "malformed cached state degrades to safe empty state")))
       (platform-delete-directory-tree *platform* root :validate t :if-does-not-exist ':ignore)))
   nil)

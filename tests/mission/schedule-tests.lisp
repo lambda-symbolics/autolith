@@ -1005,46 +1005,6 @@
              (setf (application-conversation application) original)))))))
   nil)
 
-(-> test-mission-schedule-non-error-controls () null)
-(defun test-mission-schedule-non-error-controls ()
-  "Test that a non-error update escape survives a failing publisher."
-  (let ((control (make-condition 'update-requested :tag "fixture")))
-    (mission-schedule-tests--fixture
-     (lambda (application service path clock commands executions)
-       (declare (ignore path clock commands executions))
-       (let ((caught nil) (published-p nil))
-         (setf (slot-value service 'run)
-               (lambda (owner content)
-                 (declare (ignore owner content))
-                 (signal control)
-                 (error "The outer control handler should transfer.")))
-         (application-mission-schedule-add application :id "control" :content "Control" :at 100)
-         (let ((ticket (mission-schedule-tests--ticket (first (application-mission-schedules-wake application)))))
-           (test-call-with-function-replacements
-            (list (list 'mission-schedule--publish-notices
-                        (lambda (&rest arguments)
-                          (declare (ignore arguments))
-                          (setf published-p t)
-                          (error "Publication must not mask the control transfer."))))
-            (lambda ()
-              (catch 'control-escape
-                (handler-bind ((autolith-control-condition
-                                (lambda (condition)
-                                  (setf caught condition)
-                                  (throw 'control-escape nil))))
-                  (application-mission-schedule-execute application ticket)))))
-           (test-assert (eq caught control) "the original non-error control object reaches its outer handler")
-           (test-assert (not published-p) "cleanup does not attempt publication during control transfer")
-           (test-assert (eq ':unknown (getf (first (getf (cl-jobpond:scheduler-snapshot
-                                                          (mission-schedule-scheduler service)) :wakeups)) :state))
-                        "a control escape remains UNKNOWN")
-           (test-assert (zerop (hash-table-count (mission-schedule-executing service)))
-                        "control unwind releases the execution reservation")
-           (mission-schedule--announce service)
-           (test-assert (= 1 (length (mission-schedule-test--notices application)))
-                        "later reconciliation publishes the retained interruption"))))))
-  nil)
-
 (-> test-mission-schedule-pending-exits () null)
 (defun test-mission-schedule-pending-exits ()
   "Preserve every pending exit when occurrence publication would fail."

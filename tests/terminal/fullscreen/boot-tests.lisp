@@ -352,7 +352,7 @@
                                             (eq ':session (world-terminal-screen-painted-layout screen))
                                             (search *terminal-ui-boot-linger-prompt* output :start2 output-start)
                                             (some (lambda (row)
-                                                    (and (search "99.0.0" row) (search "(update)" row)))
+                                                    (and (search "99.0.0" row) (search "autolith update" row)))
                                                   (clinedi:frame-snapshot-rows frame)))))
                                (queued-recording-terminal-enqueue terminal '(:insert " ")))))
                           (funcall input-ready-p candidate))))

@@ -319,7 +319,6 @@
   test-mission-schedule-notice-recovery-windows
   test-mission-schedule-restored-failure-notices
   test-mission-schedule-notice-conversation-switch
-  test-mission-schedule-non-error-controls
   test-mission-schedule-pending-exits
   test-mission-schedule-retry-failure-notices
   test-mission-schedule-hosted-notice-resolution
@@ -1494,7 +1493,6 @@
   test-replay-skips-notice
   test-fix-skipped-definitions-prompt
   test-application-git-branch
-  test-explicit-update-operation
   test-command-permission-modes
   test-end-of-input-open-instruction
   test-active-turn-interrupt-events

@@ -719,7 +719,7 @@ the version the client says it is, when it says one."
                           (task-tests--wait-until
                            (lambda ()
                              (let ((output (recording-terminal-output terminal)))
-                               (and (search "99.0.0" output) (search "(update)" output))))
+                               (and (search "99.0.0" output) (search "autolith update" output))))
                            5)
                           "the transcript shows the cached release and update command if boot is skipped"))
                       (test-assert (world-host-attached-p host)

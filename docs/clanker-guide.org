@@ -72,10 +72,8 @@ platforms. See [[file:release-service.org][Release service]] for how archives ar
 ** Update
 
 For a packaged installation, run =autolith update= and then start Autolith
-again. Use =autolith update --help= to see the command syntax. To update and
-restart from a running session, enter =(update)=. Your original launch
-arguments are used for the restart. Automatic update checks run at most once
-every 20 hours.
+again. Use =autolith update --help= to see the command syntax. Automatic
+update checks run at most once every 20 hours.
 
 On Unix, a successful installation keeps the selected release and up to two
 older installations. Older release directories and their contents are

@@ -470,25 +470,6 @@ that carries a platform accepts only that platform's qualified name."
       (funcall *update-check-fetch-function*)
       (update-check--fetch-latest-tag)))
 
-(-> update-state-refresh
-    (configuration &key (:now integer) (:force-p boolean))
-    boolean)
-(defun update-state-refresh
-    (configuration &key (now (get-universal-time)) force-p)
-  "Refresh CONFIGURATION's cache once, bypassing freshness when FORCE-P."
-  (block nil
-    (unless (or force-p
-                (update-state-check-due-p
-                 (update-state-load configuration) :now now))
-      (return nil))
-    (handler-case
-        (progn
-          (update-state--mark-attempt configuration now)
-          (update-state--record-success configuration now (update-check--fetch))
-          t)
-      (serious-condition ()
-        nil))))
-
 (-> update-check-start
     (configuration installation-provenance)
     t)

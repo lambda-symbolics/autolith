@@ -345,7 +345,7 @@ if [[ "$data_requested" == true || "$acp_requested" == true ]]; then
 fi
 
 # Status 70 already carries pristine advice from the active fatal reporter.
-if [[ "$status" -ne 64 && "$status" -ne 70 && "$status" -ne 76 &&
+if [[ "$status" -ne 64 && "$status" -ne 70 &&
       "$status" -ne 130 && "$status" -ne 143 ]]; then
   printf 'Run autolith --pristine to start a pristine session.\n' >&2
 fi

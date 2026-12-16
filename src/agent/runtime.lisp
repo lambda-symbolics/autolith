@@ -1234,10 +1234,8 @@ If CREATE-P is true, add a missing slot initialized to NIL."
                     (lambda ()
                       (tool-registry-execute-call
                        (agent-tool-registry agent) call context)))))))
-      ((or autolith-control-condition
-           serious-condition)
-       (failure)
-       (setf condition failure)))
+      (serious-condition (failure)
+        (setf condition failure)))
     (list
      :plan                          plan
      :result                        result

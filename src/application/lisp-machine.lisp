@@ -60,7 +60,6 @@ are presented by the evaluator."
   (typep condition
          '(or application-turn-cancelled
               application-input-failed
-              autolith-control-condition
               agent-loop-error
               conversation-invariant-error
               active-image-corruption)))

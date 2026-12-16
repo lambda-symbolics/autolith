@@ -77,8 +77,6 @@
          (if (eq (job-aborted-reason condition) ':timeout) ':timeout ':cancelled))
         ((typep condition 'authentication-error)
          ':authentication)
-        ((typep condition 'autolith-control-condition)
-         ':cancelled)
         ((typep condition '(or provider-transport-error stream-error))
          ':transport)
         ((typep condition 'cl-llm-provider-api:provider-error)

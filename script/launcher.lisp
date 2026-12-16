@@ -48,7 +48,7 @@
     "--days" "--examples")
   "Options whose next argument is forwarded verbatim, as script/launcher-cli.sh does.")
 
-(defparameter *launcher-terminal-statuses* '(64 70 76 130 143)
+(defparameter *launcher-terminal-statuses* '(64 70 130 143)
   "Session exit statuses that need no launcher-level failure advice.")
 
 (defparameter *launcher-active-heap-size* "4GB"

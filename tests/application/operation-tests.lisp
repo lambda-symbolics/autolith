@@ -588,7 +588,6 @@
                        ("(goal \"pause\")" :apply)
                        ("(exit)" :execute)
                        ("(progn (exit))" :defer)
-                       ("(update)" :apply)
                        ("(compact)" :apply)
                        ("(resource.read :uri \"workspace:.\")" :execute)
                        ("(lisp.paren-check :path \".\")" :execute)
@@ -730,21 +729,6 @@
                    (equal (application-lisp-evaluation-values evaluation)
                           '(":FINISHED")))
               "nested help runs inside a larger form"))
-           (let ((*update-check-fetch-function* (lambda () "v99.0.0")))
-             (setf (application-installation-provenance application)
-                   (make-instance
-                    'installation-provenance
-                    :method      ':release
-                    :current-tag (format nil "v~A" *autolith-version*)))
-             (test-assert
-              (handler-case
-                  (progn
-                    (application-lisp-evaluate
-                     "(update)" :application application)
-                    nil)
-                (update-requested (condition)
-                  (string= (update-requested-tag condition) "v99.0.0")))
-              "a canonical update operation requests the packaged launcher handoff"))
            (let ((evaluation
                    (application-lisp-evaluate
                     "(test-operation.echo :text)"
