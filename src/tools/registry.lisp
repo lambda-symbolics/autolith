@@ -730,19 +730,6 @@ ARGUMENTS is a proper alternating key/value list. Preserve caller-owned data."))
   "Serialize tools sharing one declared runtime identity."
   (tool-runtime-identity tool))
 
-(defgeneric tool-compact-result-visible-p (tool)
-  (:documentation
-   "Return true when TOOL's successful result remains visible in compact mode."))
-
-(defmethod tool-compact-result-visible-p ((tool tool-presentation))
-  "Return the recorded compact-result visibility policy."
-  (tool-presentation-compact-result-visible-p tool))
-
-(defmethod tool-compact-result-visible-p ((tool resource-edit-presentation))
-  "Keep successful resource mutations visible in compact presentation."
-  (declare (ignore tool))
-  t)
-
 (defgeneric tool-runtime-identity (tool)
   (:documentation
    "Return TOOL's shared ephemeral runtime identity, or NIL when it owns none."))

@@ -1,13 +1,5 @@
 (in-package #:autolith)
 
-(-> terminal-completion-label (list) string)
-(defun terminal-completion-label (entry)
-  "Return completion ENTRY's display name including its argument hint."
-  (let ((argument (getf entry :argument)))
-    (if argument
-        (format nil "~A ~A" (getf entry :name) argument)
-        (getf entry :name))))
-
 (-> terminal-ui--job-cancel-text (string) string)
 (defun terminal-ui--job-cancel-text (identifier)
   "Return a portable job.cancel call for IDENTIFIER, independent of printer bindings."

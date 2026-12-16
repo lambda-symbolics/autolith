@@ -1266,10 +1266,6 @@ Return NIL if the pattern contains an escape that cannot be converted safely."
        (mcp-tool-read-only-p (mcp-provider-tool-raw-tool tool))
        (not (mcp-tool-destructive-p (mcp-provider-tool-raw-tool tool)))))
 
-(defmethod tool-compact-result-visible-p ((tool mcp-provider-tool))
-  "Collapse successful MCP answers independently of authorization annotations."
-  nil)
-
 (-> mcp-provider-tool-approval-required-p (mcp-provider-tool) boolean)
 (defun mcp-provider-tool-approval-required-p (tool)
   "Return true when TOOL needs an external authorization decision."

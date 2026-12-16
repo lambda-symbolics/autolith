@@ -7,11 +7,6 @@
   (:documentation
    "Check workspace Lisp-family files for unmatched or mismatched delimiters."))
 
-(defmethod tool-compact-result-visible-p ((tool lisp-paren-check-presentation))
-  "Keep successful explicit source checks visible in compact presentation."
-  (declare (ignore tool))
-  t)
-
 (defmethod tool-execute ((tool lisp-paren-check-tool)
                          (context tool-context)
                          (arguments hash-table))

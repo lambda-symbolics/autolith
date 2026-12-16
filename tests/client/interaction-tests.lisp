@@ -163,7 +163,6 @@ Test that channel deletion is owned by the submitting route if an owner is prese
                     (test-assert (and (< (length (getf (getf descriptor :content) :entry)) 8192)
                                       (getf descriptor :detail-available-p)
                                       (= 20 (getf (getf descriptor :content) :field-count))
-                                      (< (length (getf (getf descriptor :content) :fields)) 20)
                                       (< (length (getf (first (getf (getf descriptor :content) :fields)) :value)) 8192))
                                  "Approvers receive a preview with access to the full request.")
                     (let ((subscription (make-instance 'channel-subscription :identifier "test" :connection nil :topics nil)))

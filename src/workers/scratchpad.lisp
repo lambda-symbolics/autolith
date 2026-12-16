@@ -11,10 +11,6 @@
   ()
   (:documentation "Load one conversation scratchpad file into a named Lisp REPL."))
 
-(defmethod tool-compact-result-visible-p ((tool lisp-scratchpad-run-tool))
-  "Keep arbitrary scratchpad execution visible in compact presentation."
-  t)
-
 (defclass scratchpad-resolver (resource-resolver)
   ()
   (:documentation
