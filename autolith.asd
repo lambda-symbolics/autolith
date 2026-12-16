@@ -410,6 +410,7 @@
                                           (:file "terminal/usage")
                                           (:file "startup/usage")
                                           (:file "world/transport/subscription")
+                                          (:file "world/transport/approvals")
                                           (:file "terminal/channel-records")
                                           (:file "world/transport/view-fact-details")
                                           (:file "world/transport/view-facts")

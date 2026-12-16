@@ -71,36 +71,6 @@
                                       "")))
                              :single-line-p t)))))))
 
-(-> channel-view-interaction--approval-spans (list) list)
-(defun channel-view-interaction--approval-spans (content)
-  "Return the external tool identity and complete arguments from CONTENT."
-  (let* ((fields (getf content :fields))
-         (width (min 24 (loop for field in fields
-                             maximize (text-cell-width (sanitize-text (getf field :name) :single-line-p t)) into width
-                             finally (return (or width 0))))))
-    (append
-     (when (eq (getf content :kind) ':external-tool)
-       (list (terminal-span ':tool "◇ external tool permission") (terminal-span ':plain (string #\Newline))))
-     (if fields
-         (loop for field in fields
-               for label = (sanitize-text (getf field :name) :single-line-p t)
-               for separate-label-p = (> (text-cell-width label) width)
-               append (append
-                       (when separate-label-p
-                         (list (terminal-span ':dim (format nil "  ~A~%" label))))
-                       (loop for line in (uiop:split-string (getf field :value) :separator '(#\Newline))
-                             for first-p = t then nil
-                             append (list (terminal-span ':dim
-                                                         (concatenate 'string "  "
-                                                                      (termdown:fit-text
-                                                                       (if (and first-p (not separate-label-p)) label "") width)
-                                                                      "  "))
-                                          (terminal-span ':code (sanitize-text line :single-line-p t))
-                                          (terminal-span ':plain (string #\Newline))))))
-         (list (terminal-span ':plain (sanitize-text (or (getf content :entry) "")))))
-     (when (eq (getf content :kind) ':external-tool)
-       (list (terminal-span ':dim "  external execution is not confined by the local command sandbox"))))))
-
 (-> channel-view-interaction--picker (list) clinedi:selection-session)
 (defun channel-view-interaction--picker (descriptor)
   "Restore the selected choice and search query for a complete list or a page."
