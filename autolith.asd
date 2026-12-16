@@ -417,6 +417,7 @@
                                           (:file "world/transport/view")
                                           (:file "world/transport/view-history")
                                           (:file "world/transport/view-auth")
+                                          (:file "terminal/tour")
                                           (:file "application/onboarding")
                                           (:file "state/data-transfer")
                                           (:file "state/data-transfer-collect")
