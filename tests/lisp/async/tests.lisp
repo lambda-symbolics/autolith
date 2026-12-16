@@ -30,6 +30,11 @@
                                       :validate t :if-does-not-exist ':ignore)))
   nil)
 
+(-> async-lisp-tests--entry (application keyword list) list)
+(defun async-lisp-tests--entry (application kind data)
+  "Return the TUI entry of one local record of KIND with DATA."
+  (terminal-channel-records-lisp-entry application (list :kind kind :data data) (or (getf data :text) "")))
+
 (-> async-lisp-tests--last-job (application) tool-execution-job)
 (defun async-lisp-tests--last-job (application)
   "Return APPLICATION's most recently admitted execution."
@@ -142,14 +147,14 @@
   "Offer the job.cancel call when a background evaluation starts, as an agent's handoff does."
   (async-lisp-tests--call-with-application
    (lambda (application)
-     (let ((present (symbol-function 'application-present))
+     (let ((present (symbol-function 'application-transcript-local))
            (entries nil))
        (setf *async-lisp-test-started* (sb-thread:make-semaphore))
        (test-call-with-function-replacements
-        (list (list 'application-present
-                    (lambda (owner entry &rest arguments)
-                      (push entry entries)
-                      (apply present owner entry arguments))))
+        (list (list 'application-transcript-local
+                    (lambda (owner &rest arguments &key kind data)
+                      (push (async-lisp-tests--entry owner kind data) entries)
+                      (apply present owner arguments))))
         (lambda ()
           (application-run-async-lisp-input
            application
@@ -289,9 +294,9 @@
                      (tool-success report)
                      (apply execute arguments))))
          (list 'application-async-lisp--present
-               (lambda (application conversation entry)
-                 (push entry entries)
-                 (funcall present application conversation entry))))
+               (lambda (application conversation &key kind data)
+                 (push (async-lisp-tests--entry application kind data) entries)
+                 (funcall present application conversation :kind kind :data data))))
         (lambda ()
           (dolist (plain '(nil t))
             (setf plain-p plain

@@ -2532,23 +2532,19 @@ input of that command as :COMMAND."
            *application-thinking-words*)
       "pondering"))
 
-(-> application--present-transient-tool-result (application list) boolean)
+(-> application--present-transient-tool-result (application list) null)
 (defun application--present-transient-tool-result (application details)
-  "Present one transient tool result and reconcile its original fullscreen call."
-  (let* ((tool-name (getf details :tool))
-         (tool      (and (stringp tool-name)
-                         (application--find-tool application tool-name)))
-         (call-id   (getf details :call-id))
-         (record    (list :tool-result
-                          :call-id call-id
-                          :tool    tool-name
-                          :status  (if (getf details :success-p) ':ok ':error)
-                          :details (conversation--bounded-tool-details (getf details :details))
-                          :output  (or (getf details :output) ""))))
-    (when tool
-      (let* ((entry    (application-tool-result-entry tool application record))
-             (metadata (application--record-entry-semantics record entry)))
-        (application-present application entry :group (getf metadata :group))))))
+  "Publish one transient tool result from DETAILS as a tool result record of APPLICATION."
+  (let* ((record (list :tool-result
+                       :call-id (getf details :call-id)
+                       :tool    (getf details :tool)
+                       :status  (if (getf details :success-p) ':ok ':error)
+                       :details (conversation--bounded-tool-details (getf details :details))
+                       :output  (or (getf details :output) "")))
+         (data   (application-transcript--tool-result
+                  (application-client-history--scope (application-conversation application)) record)))
+    (when data
+      (application-transcript-local application :kind ':tool-result :data data))))
 
 (-> application--skill-load-result-details
     (t)

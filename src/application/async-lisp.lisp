@@ -3,19 +3,18 @@
 ;;;; -- Asynchronous Active-image Lisp --
 
 (defclass application-async-lisp-result (tool-result)
-  ((entry :initarg       :entry
-          :reader        application-async-lisp-result-entry
-          :type          list
-          :documentation "The captured terminal spans for the completed evaluation."))
-  (:documentation "An asynchronous Lisp outcome with styled local presentation."))
+  ((evaluation :initarg       :evaluation
+               :reader        application-async-lisp-result-evaluation
+               :type          application-lisp-evaluation
+               :documentation "The outcome of the completed evaluation."))
+  (:documentation "An asynchronous Lisp outcome with the evaluation for local presentation."))
 
-(-> application-async-lisp--present
-    (application conversation (or string list)) null)
-(defun application-async-lisp--present (application conversation entry)
-  "Present ENTRY only while APPLICATION is displaying its originating CONVERSATION."
+(-> application-async-lisp--present (application conversation &key (:kind keyword) (:data list)) null)
+(defun application-async-lisp--present (application conversation &key kind data)
+  "Publish a local record of KIND with DATA only while APPLICATION is displaying its originating CONVERSATION."
   (with-lock-held ((application-task-presentation-lock application))
     (when (eq conversation (application-conversation application))
-      (application-present application entry)))
+      (application-transcript-local application :kind kind :data data)))
   nil)
 
 (-> application-async-lisp--evaluate
@@ -46,16 +45,15 @@
             (multiple-value-list (eval (self-read-form source))) application))
          :source source :operation-kind ':lisp :retry-p nil)
       (declare (ignore restart-names selected-restart))
-      (let* ((evaluation
-               (application-lisp-evaluation-create
-                :status status :values (first values) :value-kinds (second values)
-                :condition condition))
-             (entry (application-lisp--result-entry evaluation)))
+      (let ((evaluation
+              (application-lisp-evaluation-create
+               :status status :values (first values) :value-kinds (second values)
+               :condition condition)))
         (make-instance 'application-async-lisp-result
-                       :content   (tool-result-content
-                                   (tool-success (terminal--spans-text entry)))
-                       :entry     entry
-                       :success-p (eq status ':ok))))))
+                       :content    (tool-result-content
+                                    (tool-success (application-lisp-evaluation-text evaluation)))
+                       :evaluation evaluation
+                       :success-p  (eq status ':ok))))))
 
 (-> application-async-lisp--finish
     (&key (:application application) (:conversation conversation)
@@ -92,18 +90,20 @@
             (application-async-lisp-output-flush output)
             (application-async-lisp--present
              application conversation
-              (append
-               (list (terminal-span ':notice
-                                    (format nil "? ~A~%" (session-job-identifier job))))
-               (if (and (not final-report)
-                        (typep result 'application-async-lisp-result)
-                        (string= outcome
-                                 (terminal--spans-text
-                                  (application-async-lisp-result-entry result))))
-                   (application-async-lisp-result-entry result)
-                   (list (terminal-span
-                          (if (eq final-state ':completed) ':success ':failure)
-                          (or final-report outcome)))))))
+             :kind ':output
+             :data (append
+                    (application-transcript--text ':plain (or final-report outcome)
+                                                  :name   "async-result"
+                                                  :job-id (session-job-identifier job)
+                                                  :state  final-state)
+                    (let ((evaluation (and (not final-report)
+                                           (typep result 'application-async-lisp-result)
+                                           (application-async-lisp-result-evaluation result))))
+                      (when (and evaluation (string= outcome (application-lisp-evaluation-text evaluation)))
+                        (list :status      (application-lisp-evaluation-status evaluation)
+                              :values      (application-lisp-evaluation-values evaluation)
+                              :value-kinds (application-lisp-evaluation-value-kinds evaluation)
+                              :condition   (application-lisp-evaluation-condition evaluation)))))))
         (error (condition)
           (setf final-report
                 (format nil "~@[~A; ~]Async Lisp presentation failed: ~A"
@@ -131,15 +131,11 @@ so completion enters the originating session even after a session switch."
               (lambda (text)
                 (application-async-lisp--present
                  application conversation
-                 (list (terminal-span ':notice
-                                      (format nil "? output ~A~%" submission-identifier))
-                       (terminal-span ':plain text)))))))
+                 :kind ':output
+                 :data (application-transcript--text ':plain text :name "stdout" :submission-id submission-identifier))))))
       (application-async-lisp--present
        application conversation
-       (append (list (terminal-span ':lisp-prompt "? "))
-               (or (syntax--highlight-spans
-                    form-source :language *application-common-lisp-language*)
-                   (list (terminal-span ':code form-source)))))
+       :kind ':input :data (application-transcript--text ':lisp form-source :async-p t))
       (let ((job
               (handler-case
                   (task-orchestrator-start-execution-job
@@ -158,11 +154,14 @@ so completion enters the originating session even after a session switch."
                   (let ((message (format nil "Async Lisp could not start: ~A" condition)))
                     (conversation-append-async-lisp-event
                      conversation source message :submission-identifier submission-identifier)
-                    (application-async-lisp--present application conversation message)
+                    (application-async-lisp--present
+                     application conversation
+                     :kind ':notice :data (document-line message :level ':error))
                     (return-from application-run-async-lisp-input ':failed))))))
         (application-async-lisp--present
          application conversation
-         (application--tool-execution-handoff-entry
-          application "async-lisp"
-          (session-job-handoff-form job (application-agent application) ':requested))))
+         :kind ':output
+         :data (application-lisp--handoff-data
+                (application-lisp--handoff
+                 "async-lisp" (session-job-handoff-form job (application-agent application) ':requested)))))
       ':continue)))
