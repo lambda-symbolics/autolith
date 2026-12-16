@@ -439,6 +439,7 @@
                                           (:file "world/sidebar-panel")
                                           (:file "terminal/sidebar-subscription")
                                           (:file "terminal/script")
+                                          (:file "terminal/session")
                                           (:file "startup/active-image"))))
   :in-order-to             ((asdf:test-op (asdf:test-op #:autolith/tests))))
 
