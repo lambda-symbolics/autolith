@@ -359,6 +359,5 @@
                (lines (uiop:split-string text :separator '(#\Newline))))
           (test-assert (every (lambda (line) (<= (text-cell-width line) width)) lines)
                        "help prose and examples fit the current terminal width")))))
-  (with-help-tests-application (application terminal)
-    (help-tests--heading-rendering terminal))
+  (help-tests--heading-rendering (make-instance 'recording-terminal :columns 100))
   nil)

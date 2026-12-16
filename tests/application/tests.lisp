@@ -4112,7 +4112,6 @@ For each interaction, call SELECT with the offered choices and answer by label."
          (registry      (task-augment-tool-registry (make-default-tool-registry)))
          (run-tool      (tool-registry-find registry "child" "spawn"))
          (orchestrator  (task-orchestrator-tool-orchestrator run-tool))
-         (clock         65)
          (presenter (make-instance 'transcript-presenter :tool-registry registry))
          (application
           (make-instance 'application :configuration configuration :conversation

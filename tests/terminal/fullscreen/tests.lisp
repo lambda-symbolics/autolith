@@ -1165,6 +1165,7 @@
 (defun test-terminal-fullscreen-decoded-source-reflow ()
   "Reuse semantic source previews through reflow and outcomes."
   (with-test-configuration (configuration)
+    (declare (ignore configuration))
     (let* ((*fullscreen-transcript-character-limit* 50000)
            (terminal                                (make-instance 'recording-terminal :columns 120 :rows 24))
            (ui                                      (fullscreen-test--ui terminal))
@@ -1251,6 +1252,7 @@
 (defun test-terminal-fullscreen-source-tool-reflow ()
   "Rerender original call arguments and folded outcomes across inline/table layouts."
   (with-test-configuration (configuration)
+    (declare (ignore configuration))
     (let* ((terminal    (make-instance 'recording-terminal :columns 120 :rows 16))
            (ui          (fullscreen-test--ui terminal))
            (application (make-instance 'terminal-transcript-presenter :ui ui :tool-registry nil))
@@ -1326,6 +1328,7 @@
   "Expand Lisp input by clicking its source, then reflow, fold an outcome and collapse."
   (fullscreen-test--long-lisp-source-rail)
   (with-test-configuration (configuration)
+    (declare (ignore configuration))
     (let* ((terminal    (make-instance 'recording-terminal :columns 100 :rows 48))
            (ui          (fullscreen-test--ui terminal))
            (application (make-instance 'terminal-transcript-presenter :ui ui :tool-registry (make-default-tool-registry)))
