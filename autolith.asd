@@ -440,6 +440,7 @@
                                           (:file "terminal/sidebar-subscription")
                                           (:file "terminal/script")
                                           (:file "terminal/cli")
+                                          (:file "terminal/world-commands")
                                           (:file "terminal/session")
                                           (:file "startup/active-image"))))
   :in-order-to             ((asdf:test-op (asdf:test-op #:autolith/tests))))

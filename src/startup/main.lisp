@@ -540,6 +540,9 @@ server loads every layer itself when it creates an application."
                             (main--single-selection command "channel or agent designator")
                             (first (command-arguments command)))))))
 
+(defgeneric main--new-detached (directory)
+  (:documentation "Create a channel for DIRECTORY and print the instructions for opening it."))
+
 (-> main--new-command () clingon:command)
 (defun main--new-command ()
   "Return the command that creates a channel and attaches unless asked not to."
@@ -672,6 +675,9 @@ Lisp starts; on Windows it prints the folders to delete."
 (defvar *main-client-command-functions* nil
   "Each loaded client registers a function that creates its command.")
 
+(defvar *main-world-commands-function* nil
+  "The client function that constructs the world management commands.")
+
 (-> main--top-level-command () clingon:command)
 (defun main--top-level-command ()
   "Return Autolith's top-level command-line definition."
@@ -695,13 +701,9 @@ release and exits without starting a session.
                                (main--update-command)
                                (main--uninstall-command)
                                (main--data-command)
-                               (main--usage-command)
-                               (main--world-status-command)
-                               (main--world-tell-command)
-                               (main--world-channel-command "detach" "detach a hosted channel from its terminal" ':detach)
-                               (main--world-channel-command "pause" "pause a hosted channel" ':pause)
-                               (main--world-start-command)
-                               (main--world-stop-command)))
+                               (main--usage-command))
+                         (when *main-world-commands-function*
+                           (funcall *main-world-commands-function*)))
    :handler
    (lambda (command)
      (when (command-arguments command)
