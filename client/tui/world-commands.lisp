@@ -127,6 +127,25 @@
        (unwind-protect (main--world-print-status connection)
          (world-mux-close connection))))))
 
+;; Remove this request with the 0.76 registry reader in 0.78.0.
+(-> main--stop-previous-server (configuration list) null)
+(defun main--stop-previous-server (configuration endpoint)
+  "Ask the older server to stop and wait for it to release the world lease."
+  (let ((pid (getf endpoint :pid)))
+    (format t "· Stopping the older Autolith server (PID ~D).~%" pid)
+    (force-output)
+    (unless (equal (handler-case
+                       (image-daemon:daemon-call (getf endpoint :port) (getf endpoint :token) ':stop
+                                                 :request-tag         ':world-terminal-request
+                                                 :response-deadline-p nil)
+                     (error ()
+                       nil))
+                   '(:ok :operation :stop :session-id "world"))
+      (error 'configuration-error :message "The older server did not acknowledge the stop request."))
+    (loop while (and (world-server-running-p configuration)
+                     (eq (ls-compat.posix:process-state pid) ':alive))
+          do (sleep 0.05))
+    (format t "· World server stopped.~%")))
 (-> main--world-stop-command () clingon:command)
 (defun main--world-stop-command ()
   "Return the command that waits for the world server to confirm shutdown."
@@ -136,8 +155,14 @@
    :handler
    (lambda (command)
      (main--world-no-arguments command "stop")
-     (let ((connection (world-startup-connect (main--world-configuration))))
-       (if connection
+     (let* ((configuration (main--world-configuration))
+            (connection    (handler-case (world-startup-connect configuration)
+                             (world-previous-server (condition)
+                               condition))))
+       (cond
+         ((typep connection 'world-previous-server)
+          (main--stop-previous-server configuration (world-previous-server-endpoint connection)))
+         (connection
             (unwind-protect
                  (progn
                    (world-terminal--write-styled-line
@@ -152,10 +177,11 @@
                     *standard-output* (list (terminal-span ':success "· world server stopped"))
                     (world-terminal--status-output-styled-p *standard-output*))
                    (force-output *standard-output*))
-              (world-mux-close connection))
+              (world-mux-close connection)))
+         (t
             (world-terminal--write-styled-line
              *standard-output* (list (terminal-span ':notice "· no world server is running"))
-             (world-terminal--status-output-styled-p *standard-output*)))))))
+             (world-terminal--status-output-styled-p *standard-output*))))))))
 
 (defmethod main--new-detached ((directory pathname))
   "Create a fresh channel for DIRECTORY without opening a view."

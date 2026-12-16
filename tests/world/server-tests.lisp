@@ -2571,6 +2571,19 @@ the version the client says it is, when it says one."
     (world-server-tests--call-with-server
      configuration
      (lambda (server)
+       ;; Remove the 0.76 fixture in 0.78.0. A prior v2 run can leave a locator.
+       (let* ((path   (image-daemon:daemon-registry-pathname (world-endpoint-directory configuration) "world"))
+              (record (image-daemon:daemon-registry-record :identifier "world"
+                                                           :token      (daemon-random-token)
+                                                           :port       (world-server-port server)
+                                                           :created-at (get-universal-time))))
+         (image-daemon:daemon-registry-publish path record)
+         (unwind-protect
+              (test-assert (handler-case (progn (world-startup-ensure-locator configuration) nil)
+                             (world-previous-server (condition)
+                               (equal (world-previous-server-endpoint condition) (rest record))))
+                           "The client detects the running older server despite a stale locator.")
+           (image-daemon:daemon-registry-delete-matching path record)))
        (let* ((opened      (world-server-open server (list :directory (world-tests--workspace root "project"))))
               (channel     (getf opened :channel-id))
               (locator     (world-server-locator server))
