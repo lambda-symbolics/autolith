@@ -21,7 +21,7 @@ Return whether either request succeeded, and show a notice with the outcome.
 Only report a host clipboard failure if neither request succeeded."
   (let ((lines (1+ (count #\Newline (string-right-trim '(#\Newline) text)))))
     (multiple-value-bind (host-p terminal-p host-condition)
-        (clipboard-copy-text text :terminal-writer (terminal-ui-clipboard-writer ui))
+        (sophisticated-clipboard:clipboard-copy-text text :terminal-writer (terminal-ui-clipboard-writer ui))
       (terminal-ui--transcript-action-notice
        ui
        (cond

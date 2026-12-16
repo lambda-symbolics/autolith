@@ -52,8 +52,6 @@
                             #:clifff
                             #:clinedi
                             #:clinedi/lisp-layout
-                            (:feature (:not :win32) #:clinedi/posix)
-                            (:feature :win32 #:clinedi/win32)
                             #:ls-compat/files
                             #:ls-compat/posix
                             #:clingon
@@ -96,7 +94,6 @@
                             #:yolokuva/opticl
                             #:sexp-config
                             #:sexp-store
-                            #:sophisticated-clipboard
                             #:structlisp
                             #:trivial-gray-streams
                             #:usocket)
@@ -418,7 +415,10 @@
 
 (asdf:defsystem #:autolith/tui
   :description             "The Autolith terminal client."
-  :depends-on              (#:autolith)
+  :depends-on              (#:autolith
+                            (:feature (:not :win32) #:clinedi/posix)
+                            (:feature :win32 #:clinedi/win32)
+                            #:sophisticated-clipboard)
   :default-component-class autolith-source-file
   :serial                  t
   :components              ((:module     "client/tui"

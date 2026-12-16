@@ -124,8 +124,6 @@
   (:import-from #:cl+ssl
                 #:cl+ssl-error
                 #:ssl-error-syscall)
-  (:import-from #:sophisticated-clipboard
-                #:clipboard-copy-text)
   (:import-from #:cl-colorist
                 #:color
                 #:color-value
@@ -1416,7 +1414,6 @@
            #:release-server-main
            #:run-tests
            #:setkey
-           #:terminal-ui-dispatch-event
            #:unregister-application-command
            #:unregister-context-contributor
            #:vault-contents
