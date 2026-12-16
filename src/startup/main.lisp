@@ -148,14 +148,18 @@ the terminal wraps the semantic spans."
               (:nix
                (format nil "Update the Nix flake or profile that provides ~A." (product-name)))))))
 
-(-> application--expected-error-entry
+(-> application--expected-error-document
     ((or autolith-error world-protocol-error cl-llm-provider-api:provider-api-error))
     list)
-(defun application--expected-error-entry (condition)
-  "Return the failure line describing expected CONDITION."
-  (terminal-failure-line
-   (format nil "~A~:[~;~%(auth) authenticates ~A directly~]"
-           condition (typep condition 'credentials-unavailable) (product-name))))
+(defun application--expected-error-document (condition)
+  "Return the document that describes the expected CONDITION."
+  (document
+   (cons (document-paragraph (princ-to-string condition))
+         (when (typep condition 'credentials-unavailable)
+           (list (document-paragraph
+                  (list (document-span ':command "(auth)")
+                        (format nil " authenticates ~A directly" (product-name)))))))
+   :level ':error))
 
 (-> application-handle-expected-error
     (application (or autolith-error world-protocol-error cl-llm-provider-api:provider-api-error))
@@ -163,8 +167,7 @@ the terminal wraps the semantic spans."
 (defun application-handle-expected-error (application condition)
   "Present expected CONDITION without abandoning APPLICATION's active path."
   (application-set-activity application nil)
-  (application-present application
-                       (application--expected-error-entry condition))
+  (application-present-document application (application--expected-error-document condition))
   nil)
 
 (-> application--initial-work-items ((option string)) list)
@@ -225,7 +228,7 @@ reason of the controller."
                           (update-availability-notice
                            (application-update-availability application)
                            :world-server-p (not (null (application-world-server application))))))
-               (application-present application (terminal-notice-line update-notice)))
+               (application-present-document application (document-line update-notice :subject ':update)))
              (when-let ((provenance
                           (application-installation-provenance application)))
                (setf (application-update-check-thread application)
@@ -234,15 +237,12 @@ reason of the controller."
                       provenance)))
              (dolist (failure
                       (application-mutation-replay-failures application))
-               (application-present
+               (application-present-document
                 application
-                (application--transcript-entry
-                 application
-                 :style  ':failure
-                 :header "! mutation replay skipped"
-                 :body   (format nil "~A~%~A"
-                                 (namestring (first failure))
-                                 (rest failure)))))
+                (document (list (document-paragraph "mutation replay skipped")
+                                (document-paragraph (document-span ':path (namestring (first failure))))
+                                (document-paragraph (princ-to-string (rest failure))))
+                          :level ':error)))
              (when-let ((skips (application-replay-skips-entry application)))
                (application-present application skips))
              (setf input-controller
@@ -262,7 +262,7 @@ reason of the controller."
                     (selection-notice (config :saved-model-selection-notice configuration)))
                (when (non-empty-string-p selection-notice)
                  (configuration-unset configuration :saved-model-selection-notice)
-                 (application-present application (terminal-notice-line selection-notice))))
+                 (application-present-document application (document-line selection-notice))))
              (application-conversation-maintenance-start application)
              ;; A channel served for a message, or opened while
              ;; messages waited, reads them now.

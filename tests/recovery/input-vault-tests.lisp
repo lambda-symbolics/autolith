@@ -699,10 +699,10 @@
               (lambda (run-application)
                 (declare (ignore run-application))
                 captures))
-        (list 'application-present
-              (lambda (run-application entry)
-                (declare (ignore run-application))
-                (push entry entries)
+        (list 'application-present-document
+              (lambda (run-application document &key transcript-p)
+                (declare (ignore run-application transcript-p))
+                (push document entries)
                 nil)))
        (lambda ()
          (test-assert
@@ -720,30 +720,27 @@
            (test-assert
             (application-recovery-input-vault-present-startup-warning application)
             "saved input produces a startup notice")
-           (let* ((entry   (first entries))
-                  (summary (first entry))
-                  (controls
-                    (remove-if-not
-                     (lambda (span) (eq (terminal-span-style span) ':code))
-                     entry)))
+           (let* ((document (first entries))
+                  (summary  (document-text document))
+                  (controls (remove ':command (test-document-spans document)
+                                    :key #'second :test-not #'eq)))
              (test-assert
-              (and (eq (terminal-span-style summary) ':notice)
-                   (= (parse-integer
-                       (terminal-span-text summary)
-                       :start        (position-if #'digit-char-p (terminal-span-text summary))
-                       :junk-allowed t)
+              (and (eq (getf document :level) ':info)
+                   (= (parse-integer summary
+                                     :start        (position-if #'digit-char-p summary)
+                                     :junk-allowed t)
                       (first case)))
               "notice severity reports message totals rather than capture totals")
              (test-assert
               (and controls
                    (every (lambda (span)
                             (let ((*read-eval* nil))
-                              (let ((form (read-from-string (terminal-span-text span))))
+                              (let ((form (read-from-string (getf span :text))))
                                 (and (consp form)
                                      (symbolp (first form))
                                      (null (rest form))))))
                           controls))
-              "vault controls use code-styled Lisp calls")))
+              "vault controls are Lisp commands")))
          (setf (application-recovery-input-vault-failure application)
                (make-condition 'recovery-input-vault-error
                                :message   "unreadable vault fixture"
@@ -753,7 +750,7 @@
           (application-recovery-input-vault-present-startup-warning application)
           "blocked recovery storage produces a startup notice")
          (test-assert
-          (eq (terminal-span-style (first (first entries))) ':failure)
+          (eq (getf (first entries) :level) ':error)
           "storage failure has failure severity")))))
   nil)
 
@@ -1098,30 +1095,31 @@
                    (lambda (controller) (declare (ignore controller)) 1))
              (list 'application-input-controller-vault-discard
                    (lambda (controller) (declare (ignore controller)) t))
-             (list 'application-present
-                   (lambda (application entry)
-                     (declare (ignore application)) (push entry entries) nil)))
+             (list 'application-present-document
+                   (lambda (application document &key transcript-p)
+                     (declare (ignore application transcript-p)) (push document entries) nil)))
        (lambda ()
          (application-operation-call application 'vault)
-         (let ((entry (first entries)))
-           (test-assert (terminal-styled-text-p entry) "ordinary vault view is structured")
-           (test-assert (command-view-tests--role-p entry ':plain "queued 猫") "input previews retain prose styling")
-           (test-assert (command-view-tests--role-p entry ':code "(vault-restore)") "restore action uses code styling"))
+         (let ((document (first entries)))
+           (test-assert (document-p document) "ordinary vault view is structured")
+           (test-assert (search "queued 猫" (document-text document)) "input previews retain their text")
+           (test-assert (test-document-span-p document ':command "(vault-restore)") "restore action is a command"))
          (setf (application-recovery-input-vault-failure application) failure
                captures nil)
          (application-operation-call application 'vault)
-         (test-assert (command-view-tests--role-p (first entries) ':failure "unreadable fixture")
+         (test-assert (test-document-span-p (first entries) ':failure "unreadable fixture")
                       "known storage failures have failure severity")
          (setf read-failure-p t)
          (application-operation-call application 'vault)
-         (test-assert (command-view-tests--role-p (first entries) ':failure "unreadable fixture")
+         (test-assert (and (eq (getf (first entries) :level) ':error)
+                           (search "unreadable fixture" (document-text (first entries))))
                       "read failures retain their severity")
-         (test-assert (command-view-tests--role-p (first entries) ':code "(vault-discard)")
+         (test-assert (test-document-span-p (first entries) ':command "(vault-discard)")
                       "read failures expose a structured discard action")
          (application-operation-call application 'vault-restore)
-         (test-assert (find ':success (first entries) :key #'terminal-span-style)
+         (test-assert (eq (getf (first entries) :level) ':success)
                       "successful restoration has success severity")
          (application-operation-call application 'vault-discard)
-         (test-assert (find ':success (first entries) :key #'terminal-span-style)
+         (test-assert (eq (getf (first entries) :level) ':success)
                       "successful discard has success severity")))))
   nil)

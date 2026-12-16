@@ -1029,7 +1029,9 @@
                             (knowledge-tests--recall configuration conversation)
                             "knowledge-changes"))
                      "each change is explained once")
-        (let ((notice (application--knowledge-changes-notice 2 :ids '("c-1234567890" "c-abcdefghij"))))
+        (let ((notice (terminal-document-entry
+                       (make-instance 'transcript-presenter)
+                       (application--knowledge-changes-notice 2 :ids '("c-1234567890" "c-abcdefghij")))))
            (test-assert (search "2" (terminal--spans-text notice))
                         "the notice counts changed facts")
           (test-assert (equal (remove-duplicates
@@ -1041,7 +1043,7 @@
                                     (list ':insert (format nil "(fact ~S)"
                                                            (application-fact--short "c-abcdefghij")))))
                        "a click on a lookup puts it in the composer"))
-        (test-assert (search "1" (terminal--spans-text (application--knowledge-changes-notice 1)))
+        (test-assert (search "1" (document-text (application--knowledge-changes-notice 1)))
                      "the notice counts changes even without identifiers"))))
   nil)
 

@@ -37,31 +37,46 @@
              (terminal-span ':plain (string #\Newline))
              (terminal-span ':notice "└ ")))
      (loop for block in blocks
+           for first-p = t then nil
            append (terminal-document--block presenter block
                                             :level       (getf document :level ':info)
+                                            :first-p     first-p
                                             :meter-width (or meter-width 0))))))
 
 (-> terminal-document--inline (t terminal-style) list)
 (defun terminal-document--inline (text style)
   "Return the spans of the inline TEXT. Strings and spans of unknown kinds use STYLE."
   (loop for part in (document-inline-parts text)
-        collect (if (stringp part)
-                    (terminal-span style (sanitize-text part))
-                    (let* ((part-style (or (rest (assoc (getf part :kind) *terminal-document-kind-styles*))
-                                           style))
-                           (part-text  (sanitize-text (getf part :text "")))
-                           (action     (application-spans--action part-style (getf part :action))))
-                      (if action
-                          (termdown:make-widget part-style part-text action)
-                          (terminal-span part-style part-text))))))
+        append (if (stringp part)
+                   (list (terminal-span style (sanitize-text part)))
+                   (terminal-document--span part style))))
+
+(-> terminal-document--span (list terminal-style) list)
+(defun terminal-document--span (span style)
+  "Return the terminal spans of one document SPAN. A span of an unknown kind uses STYLE.
+Commands are highlighted as Lisp. A span with an action becomes widgets."
+  (let* ((kind       (getf span :kind))
+         (span-style (or (rest (assoc kind *terminal-document-kind-styles*)) style))
+         (text       (sanitize-text (getf span :text "")))
+         (action     (application-spans--action span-style (getf span :action)))
+         (tokens     (if (eq kind ':command)
+                         (application-lisp-code-spans text)
+                         (list (terminal-span span-style text)))))
+    (if action
+        (mapcar (lambda (token)
+                  (termdown:make-widget (terminal-span-style token) (terminal-span-text token) action))
+                tokens)
+        tokens)))
 
 (-> terminal-document--block
-    (transcript-presenter list &key (:level keyword) (:meter-width (integer 0)))
+    (transcript-presenter list &key (:level keyword) (:first-p boolean) (:meter-width (integer 0)))
     list)
-(defun terminal-document--block (presenter block &key level meter-width)
+(defun terminal-document--block (presenter block &key level first-p meter-width)
   "Return the spans of BLOCK in a document at LEVEL, which end with a newline.
 
-Meter labels are padded to METER-WIDTH cells. Unknown blocks return NIL."
+A paragraph starts with the marker of LEVEL if FIRST-P is true, and with an
+indent otherwise. Meter labels are padded to METER-WIDTH cells. Unknown blocks
+return NIL."
   (let ((newline (list (terminal-span ':plain (string #\Newline)))))
     (case (first block)
       (:heading
@@ -72,7 +87,7 @@ Meter labels are padded to METER-WIDTH cells. Unknown blocks return NIL."
        (destructuring-bind (style marker)
            (rest (or (assoc level *terminal-document-markers*)
                      (assoc ':info *terminal-document-markers*)))
-         (append (list (terminal-span style (format nil "~A " marker)))
+         (append (list (terminal-span style (if first-p (format nil "~A " marker) "  ")))
                  (terminal-document--inline (second block) style)
                  newline)))
       (:fields

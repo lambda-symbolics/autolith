@@ -139,7 +139,7 @@
             (mention-text (format nil "~A and ~A, @unknown-participant" label label))
             (bindings     (list (list (list :label label :participant-id (participant-identifier human)))))
             (fields       (list :incarnation (world-channel-target-incarnation target) :watches-p t))
-            (notice-text  (terminal--spans-text (application--related-facts-notice 1 :ids '("m-12345"))))
+            (notice-text  (document-text (application--related-facts-notice 1 :ids '("m-12345"))))
             (cache-spans  (application--prompt-cache-miss-notice
                            '(:cached-tokens 10 :prompt-tokens 100 :lost-tokens 80)))
             (cache-text   (terminal--spans-text cache-spans))

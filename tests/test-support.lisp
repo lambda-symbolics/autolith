@@ -50,6 +50,28 @@
           for text = (application-client-data-text (getf record :data))
           when (and (eq (getf record :kind) ':notice) text) collect text)))
 
+(-> test-document-spans (list) list)
+(defun test-document-spans (document)
+  "Return the inline spans in the blocks of DOCUMENT in order."
+  (let ((spans nil))
+    (labels ((walk (value)
+               "Collect the spans in VALUE."
+               (cond
+                 ((and (consp value) (eq (first value) ':kind))
+                  (push value spans))
+                 ((consp value)
+                  (mapc #'walk value)))))
+      (walk (getf document :blocks)))
+    (nreverse spans)))
+
+(-> test-document-span-p (list keyword string) boolean)
+(defun test-document-span-p (document kind text)
+  "Return true if DOCUMENT contains a span of KIND whose text contains TEXT."
+  (and (find-if (lambda (span)
+                  (and (eq (getf span :kind) kind) (search text (getf span :text))))
+                (test-document-spans document))
+       t))
+
 (-> side-status-tests--records (conversation) list)
 (defun side-status-tests--records (conversation)
   "Return the display records from the fixture's durable history."

@@ -554,7 +554,8 @@ Commit parser offsets after successful replacement."
                          (terminal-channel-records--notice application record)))))
     (cond
       ((and (eq (getf record :kind) ':notice) (getf data :call-id))
-       (let ((entry (terminal-notice-entry data)))
+       (let ((entry (list (terminal-span ':annotation
+                                         (format nil "  ~A" (sanitize-text (document-text data) :single-line-p t))))))
          (list id entry
                (list :kind                       ':annotation
                      :call-key                   (application--tool-outcome-key application ':call (getf data :call-id))

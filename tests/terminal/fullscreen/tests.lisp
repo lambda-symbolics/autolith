@@ -994,7 +994,10 @@
               (when (eq (first action) ':insert)
                 (terminal-ui-set-input active (second action)))))
       (fullscreen-test--present
-       active (list (list ':facts (application--related-facts-notice 2 :ids ids) nil)))
+       active (list (list ':facts
+                          (terminal-document-entry (make-instance 'transcript-presenter)
+                                                   (application--related-facts-notice 2 :ids ids))
+                          nil)))
       (dolist (columns '(120 40 120))
         (terminal-ui-resize active columns :rows 16)
         (dolist (id ids)

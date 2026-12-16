@@ -508,8 +508,9 @@
                                           (setf received data)))))
                       event)
                      received))
-                 (notice (application--related-facts-notice
-                          (getf details :count) :ids (getf details :ids))))
+                 (notice (terminal-document-entry
+                          (make-instance 'transcript-presenter)
+                          (application--related-facts-notice (getf details :count) :ids (getf details :ids)))))
             (test-assert (equal ids (getf details :ids))
                          "the observer forwards delivered fact references")
             (test-assert (equal ids (fact-context-contribution-identifiers advice))

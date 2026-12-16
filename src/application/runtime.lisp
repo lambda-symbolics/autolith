@@ -2574,47 +2574,38 @@ input of that command as :COMMAND."
   (multiple-value-bind (name newly-selected-p valid-p)
       (application--skill-load-result-details (getf details :details))
     (and valid-p
-         (application-present
+         (application-present-document
           application
-          (list
-           (terminal-span
-            ':notice
-            (if newly-selected-p
-                "◆ loaded skill: "
-                "◆ skill already loaded: "))
-           (terminal-span
-            ':strong
-            (sanitize-text name :single-line-p t)))))))
+          (document-line (list (if newly-selected-p "loaded skill: " "skill already loaded: ")
+                               (document-span ':title name))
+                         :subject ':skill-load)))))
 
 (-> application--related-facts-notice
     ((integer 0) &key (:stale (integer 0)) (:unverified (integer 0)) (:ids list)) list)
 (defun application--related-facts-notice (count &key (stale 0) (unverified 0) ids)
-  "Return the delivered fact count, evidence warnings and click-to-insert lookups."
-  (let* ((style (if (or (plusp stale) (plusp unverified)) ':notice ':dim))
-         (text  (format nil "@ ~D related fact~:P~@[ · ~D stale~]~@[ · ~D unverified~]"
-                        count (and (plusp stale) stale) (and (plusp unverified) unverified))))
-    (cons (terminal-span style text) (application--lookup-spans style ids))))
+  "Return the notice of COUNT related facts with the STALE and UNVERIFIED counts and a lookup of each of IDS."
+  (document-line
+   (cons (document-span (if (or (plusp stale) (plusp unverified)) ':warning ':detail)
+                        (format nil "~D related fact~:P~@[, ~D stale~]~@[, ~D unverified~]"
+                                count (and (plusp stale) stale) (and (plusp unverified) unverified)))
+         (application--fact-lookups ids))
+   :subject ':related-facts))
 
-(-> application--lookup-spans (terminal-style list) list)
-(defun application--lookup-spans (style ids)
-  "Return a highlighted, click-to-insert (fact ID) lookup for each of IDS, each after a STYLE separator."
+(-> application--fact-lookups (list) list)
+(defun application--fact-lookups (ids)
+  "Return the inline (fact ID) command of each of IDS. Each command inserts itself."
   (loop for id in ids
         for call = (format nil "(fact ~S)" id)
-        for action = (list ':insert call)
-        append (cons (terminal-span style " · ")
-                     (mapcar (lambda (token)
-                               (termdown:make-widget (terminal-span-style token)
-                                                    (terminal-span-text token)
-                                                    action))
-                             (or (syntax--highlight-spans
-                                  call :language *application-common-lisp-language*)
-                                 (list (terminal-span ':code call)))))))
+        collect " "
+        collect (document-span ':command call :action (list ':insert call))))
 
 (-> application--knowledge-changes-notice ((integer 1) &key (:ids list)) list)
 (defun application--knowledge-changes-notice (count &key ids)
-  "Return the notice that COUNT facts given earlier changed, with a click-to-insert lookup of each of IDS."
-  (cons (terminal-span ':notice (format nil "@ ~D fact~:P given earlier changed" count))
-        (application--lookup-spans ':notice (mapcar #'application-fact--short ids))))
+  "Return the notice that COUNT facts given earlier changed, with a lookup of each of IDS."
+  (document-line
+   (cons (format nil "~D fact~:P given earlier changed" count)
+         (application--fact-lookups (mapcar #'application-fact--short ids)))
+   :subject ':knowledge-changes))
 
 (defvar *application-permission-turn* nil
   "The authorization scope of a turn observer, or NIL outside a turn observer.
@@ -2704,7 +2695,7 @@ The sequence is NIL before the first message and :CLOSED after the turn.")
                    (setf (rest permission-turn) sequence))))
               (:related-facts
                (unless related-facts-shown-p
-                 (application-present
+                 (application-present-document
                   application
                   (application--related-facts-notice
                    (getf details :count)
@@ -2713,17 +2704,16 @@ The sequence is NIL before the first message and :CLOSED after the turn.")
                    :ids        (getf details :ids)))
                  (setf related-facts-shown-p t)))
               (:knowledge-changes
-               (application-present
+               (application-present-document
                 application (application--knowledge-changes-notice (getf details :count) :ids (getf details :ids))))
               (:annealing-completed
                (application-present application (application--annealing-completion-entry details)))
               (:plan-changes
-               (application-present
+               (application-present-document
                 application
-                (list (terminal-span
-                       ':notice
-                       (format nil "@ ~D plan step~:P changed with ~:*~[~;its~:;their~] facts"
-                               (getf details :count))))))
+                (document-line (format nil "~D plan step~:P changed with ~:*~[~;its~:;their~] facts"
+                                       (getf details :count))
+                               :subject ':plan-changes)))
               (:provider-request-started
                (application--finish-stream application)
                (stream-begin)
@@ -2735,24 +2725,22 @@ The sequence is NIL before the first message and :CLOSED after the turn.")
               (:provider-retries-exhausted
                (application--finish-stream application)
                (application-set-activity application nil)
-               (application-present
+               (application-present-document
                 application
-                (list (terminal-span
-                       ':failure
-                       (format nil "· provider retries exhausted after ~D attempts (~A)"
-                               (getf details :attempts)
-                               (or (getf details :code) "transient provider error"))))))
+                (document-line (format nil "provider retries exhausted after ~D attempts (~A)"
+                                       (getf details :attempts)
+                                       (or (getf details :code) "transient provider error"))
+                               :level ':error)))
               (:provider-retrying
                (let ((partial-output-p request-output-p))
                  (application--finish-stream application)
                  (when partial-output-p
-                   (application-present
+                   (application-present-document
                     application
-                    (list (terminal-span
-                           ':hint
-                           (format nil "· provider stream interrupted; retrying ~D/~D"
-                                   (getf details :attempt)
-                                   (getf details :maximum-attempts))))))
+                    (document-line (document-span ':hint
+                                                  (format nil "provider stream interrupted; retrying ~D/~D"
+                                                          (getf details :attempt)
+                                                          (getf details :maximum-attempts))))))
                  (application-set-activity
                   application
                   (let ((delay (getf details :delay)))

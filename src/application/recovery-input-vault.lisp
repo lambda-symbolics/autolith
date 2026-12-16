@@ -586,9 +586,6 @@ The caller must hold the active controller's publication lock when one exists."
 
 ;;;; -- Vault Inspection and Discard --
 
-(defparameter *application-recovery-input-vault-preview-width* 96
-  "Maximum display width of one recovered-input preview.")
-
 (-> application-recovery-input-vault--capture-labeled-inputs (list) list)
 (defun application-recovery-input-vault--capture-labeled-inputs (capture)
   "Return CAPTURE's ordered inputs paired with concise labels."
@@ -611,18 +608,11 @@ The caller must hold the active controller's publication lock when one exists."
                (getf capture :steering-items))
        (labeled-work (nthcdr prefix-count work-items))))))
 
-(-> application-recovery-input-vault--preview
-    ((or string user-message-input))
-    string)
-(defun application-recovery-input-vault--preview (input)
-  "Return one sanitized bounded preview for recovered INPUT."
-  (let* ((text
-           (sanitize-text (user-message-input-text input)
-                          :single-line-p t))
-         (visible
-           (text-cell-prefix
-            text *application-recovery-input-vault-preview-width*)))
-    (if (plusp (length visible)) visible "(empty input)")))
+(-> application-recovery-input-vault--input-text ((or string user-message-input)) string)
+(defun application-recovery-input-vault--input-text (input)
+  "Return the text of the recovered INPUT, or (empty input) if the text is empty."
+  (let ((text (user-message-input-text input)))
+    (if (plusp (length text)) text "(empty input)")))
 
 (-> application-recovery-input-vault--input-count (list) (integer 0))
 (defun application-recovery-input-vault--input-count (captures)
@@ -667,78 +657,80 @@ The caller must hold the active controller's publication lock when one exists."
                  nil))))))
       (unless (or failure captures)
         (return nil))
-      (application-present
+      (application-present-document
        application
-       (append
-        (if failure
-            (terminal-failure-line
-             (format nil "vault storage error: ~A; new submissions are blocked. " failure))
-            (terminal-notice-line
-             (format nil "~D follow-up or steering message~:P saved to the vault: "
-                     (application-recovery-input-vault--input-count captures))))
-        (list (terminal-span ':code "(vault)")
-              (terminal-span ':dim " display contents, ")
-              (terminal-span ':code "(vault-restore)")
-              (terminal-span ':dim " resubmit messages, ")
-              (terminal-span ':code "(vault-discard)")
-              (terminal-span ':dim " delete queue"))))
+       (document-line
+        (list (if failure
+                  (format nil "vault storage error: ~A; new submissions are blocked. " failure)
+                  (format nil "~D follow-up or steering message~:P saved to the vault: "
+                          (application-recovery-input-vault--input-count captures)))
+              (document-span ':command "(vault)")
+              (document-span ':detail " display contents, ")
+              (document-span ':command "(vault-restore)")
+              (document-span ':detail " resubmit messages, ")
+              (document-span ':command "(vault-discard)")
+              (document-span ':detail " delete queue"))
+        :level   (if failure ':error ':info)
+        :subject ':recovery-input-vault))
       t)))
 
 (-> application-recovery-input-vault--actions (&key (:restore-p boolean)) list)
 (defun application-recovery-input-vault--actions (&key (restore-p t))
-  "Return semantic vault actions, offering restore only for readable captures."
-  (append
-   (list (terminal-span ':dim "  "))
-   (when restore-p
-     (list (terminal-span ':code "(vault-restore)")
-           (terminal-span ':dim " restores, ")))
-   (list (terminal-span ':code "(vault-discard)")
-         (terminal-span ':dim " discards"))))
+  "Return the paragraph of the vault commands. The paragraph offers restore only if RESTORE-P is true."
+  (document-paragraph
+   (append
+    (when restore-p
+      (list (document-span ':command "(vault-restore)")
+            (document-span ':detail " restores, ")))
+    (list (document-span ':command "(vault-discard)")
+          (document-span ':detail " discards")))))
 
-(-> application-recovery-input-vault-entry (application list) list)
-(defun application-recovery-input-vault-entry (application captures)
-  "Return chronological CAPTURES and storage failures as semantic terminal spans."
+(-> application-recovery-input-vault-document (application list) list)
+(defun application-recovery-input-vault-document (application captures)
+  "Return the document of the chronological CAPTURES and the storage failure of APPLICATION."
   (let ((failure (application-recovery-input-vault-failure application)))
-    (append
-     (list (terminal-span ':brand (format nil "# recovery input vault~%")))
-     (application--entry-fields
-      (list (list "conversation" ':code
-                  (conversation-identifier (application-conversation application)))
-            (list "captures" ':plain (length captures))
-            (list "inputs" ':plain (application-recovery-input-vault--input-count captures))))
-     (loop for capture in captures
-           for index from 1
-           append (append
-                   (list (terminal-span ':strong (format nil "~%~D. " index))
-                         (terminal-span ':dim
-                                        (format nil "~A~%"
-                                                (application--calendar-description
-                                                 (getf capture :captured-at)))))
-                   (application--entry-fields
-                    (loop for entry in (application-recovery-input-vault--capture-labeled-inputs capture)
-                          collect (list (first entry) ':plain
-                                        (application-recovery-input-vault--preview (rest entry)))))))
-     (when failure
-       (application--entry-fields (list (list "storage warning" ':failure failure))))
-     (if (or captures failure)
-        (application-recovery-input-vault--actions :restore-p (not (null captures)))
-        (application-hint-line "no recovered input is vaulted for this conversation")))))
+    (document
+     (append
+      (list (document-heading "recovery input vault")
+            (document-fields
+             (list (list "conversation"
+                         (document-span ':identifier (conversation-identifier (application-conversation application))))
+                   (list "captures" (princ-to-string (length captures)))
+                   (list "inputs" (princ-to-string (application-recovery-input-vault--input-count captures))))))
+      (loop for capture in captures
+            for index from 1
+            collect (document-heading
+                     (list (format nil "~D. " index)
+                           (document-span ':time (application--calendar-description (getf capture :captured-at)))))
+            collect (document-fields
+                     (loop for entry in (application-recovery-input-vault--capture-labeled-inputs capture)
+                           collect (list (first entry)
+                                         (application-recovery-input-vault--input-text (rest entry))))))
+      (when failure
+        (list (document-fields
+               (list (list "storage warning" (document-span ':failure (princ-to-string failure)))))))
+      (list (if (or captures failure)
+                (application-recovery-input-vault--actions :restore-p (not (null captures)))
+                (document-paragraph
+                 (document-span ':hint "no recovered input is vaulted for this conversation")))))
+     :subject ':recovery-input-vault)))
 
 (-> application-recovery-input-vault-present (application) null)
 (defun application-recovery-input-vault-present (application)
   "Present APPLICATION's vault or its exact validation failure."
   (handler-case
-      (application-present
+      (application-present-document
        application
-       (application-recovery-input-vault-entry
+       (application-recovery-input-vault-document
         application (application-recovery-input-vault-captures application)))
     (recovery-input-vault-error (condition)
       (setf (application-recovery-input-vault-failure application) condition)
-      (application-present
+      (application-present-document
        application
-       (append (terminal-failure-line (format nil "could not read vault: ~A" condition))
-               (list (terminal-span ':plain (string #\Newline)))
-               (application-recovery-input-vault--actions :restore-p nil)))))
+       (document (list (document-paragraph (format nil "could not read vault: ~A" condition))
+                       (application-recovery-input-vault--actions :restore-p nil))
+                 :level   ':error
+                 :subject ':recovery-input-vault))))
   nil)
 
 (-> application-recovery-input-vault--discard-legacy (application) null)
@@ -852,12 +844,12 @@ The caller must hold the active controller's publication lock when one exists."
              :message "Recovery input restore needs the interactive application."))
     (let ((count
             (application-input-controller-vault-restore controller)))
-      (application-present
+      (application-present-document
        application
        (if (plusp count)
-           (application-success-line
-            (format nil "restored ~D recovered input~:P before newer queued work" count))
-           (application-hint-line "no recovered input was available to restore")))))
+           (document-line (format nil "restored ~D recovered input~:P before newer queued work" count)
+                          :level ':success)
+           (document-line (document-span ':hint "no recovered input was available to restore"))))))
   ':continue)
 
 (define-application-command application--builtin-vault-discard-command
@@ -875,7 +867,7 @@ The caller must hold the active controller's publication lock when one exists."
       (error 'configuration-error
              :message "Recovery input discard needs the interactive application."))
     (application-input-controller-vault-discard controller)
-    (application-present
+    (application-present-document
      application
-     (application-success-line "discarded this conversation's recovered input")))
+     (document-line "discarded this conversation's recovered input" :level ':success)))
   ':continue)
