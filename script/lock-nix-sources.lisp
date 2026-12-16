@@ -23,7 +23,7 @@
   "The URL prefix of every git source that the Nix package can fetch.")
 
 (defparameter *lock-nix-sources-package-roots*
-  '("autolith" "autolith/acp" "autolith/structural" "autolith/debug")
+  '("autolith" "autolith/tui" "autolith/acp" "autolith/structural" "autolith/debug")
   "The Autolith systems that the Nix package builds.")
 
 (defparameter *lock-nix-sources-test-roots*

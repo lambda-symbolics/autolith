@@ -20,6 +20,7 @@
                  (fail "locked dependencies are absent."))
                (load setup)
                (asdf:load-asd (merge-pathnames "autolith.asd" source-root))
+               (asdf:load-system :autolith/tui)
                (asdf:load-system :autolith/acp))))
     (handler-case
         (progn

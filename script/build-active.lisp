@@ -46,6 +46,7 @@
   (load (merge-pathnames "script/build-sandbox.lisp" source-root))
   (autolith-script-configure-locked-cffi)
   (asdf:load-asd (merge-pathnames "autolith.asd" source-root))
+  (asdf:load-system :autolith/tui)
   (asdf:load-system :autolith/acp)
   (cond
     (child-p

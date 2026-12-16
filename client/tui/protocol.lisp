@@ -1,5 +1,7 @@
 (in-package #:autolith)
 
+(pushnew "client/tui/" *runtime-source-directories* :test #'equal)
+
 ;;;; -- Terminal Defaults --
 (defparameter *terminal-history-limit* 500
   "The most input history entries the line editor keeps resident.
