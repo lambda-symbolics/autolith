@@ -784,20 +784,18 @@ Only result types with an explicit native data contract opt in."))
       (get-properties (rest (tool-result-details result)) '(:goal))
     (values goal (not (null key)))))
 
-(-> application-lisp--snapshot-tool-value
-    (tool-result application string) list)
-(defun application-lisp--snapshot-tool-value (result application tool-name)
+(-> application-lisp--snapshot-tool-value (tool-result string) list)
+(defun application-lisp--snapshot-tool-value (result tool-name)
   "Snapshot TOOL-NAME's report and its content identity guard for local display.
-A background handoff becomes the entry an agent's handoff shows, with its
-job.cancel call. Otherwise use explicit native data when available, or retain
-the report text. No live result, tool, or native data object escapes in the
-snapshot."
+A background handoff becomes a plist with the :TOOL, :JOB-ID, :STATE and
+:REASON of the job. Otherwise use explicit native data when available, or
+retain the report text. No live result, tool, or native data object escapes in
+the snapshot."
   (let ((content (copy-seq (tool-result-content result)))
         (handoff (application--tool-execution-handoff
                   (list :tool-result :status ':ok :details (tool-result-details result)))))
     (or (when handoff
-          (list (application--tool-execution-handoff-entry application tool-name handoff)
-                content ':handoff))
+          (list (application-lisp--handoff tool-name handoff) content ':handoff))
         (handler-case
             (multiple-value-bind (value present-p)
                 (application-lisp--native-tool-value result)
@@ -858,7 +856,7 @@ Signal TOOL-ERROR if the call fails. Return the tool result."
       (let ((content (tool-result-content result)))
         (setf (gethash content *application-lisp-tool-results*)
               (unless (nth-value 1 (gethash content *application-lisp-tool-results*))
-                (application-lisp--snapshot-tool-value result application canonical-name)))))
+                (application-lisp--snapshot-tool-value result canonical-name)))))
     (tool-result-content result)))
 
 (defmethod application-operation-invoke

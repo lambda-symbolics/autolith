@@ -69,7 +69,7 @@
        (format output "● ~A~%" (getf data :name)))
       ((:input :output)
        (when (stringp text)
-         (let ((entry (terminal-channel-records-lisp-entry record (sanitize-text text))))
+         (let ((entry (terminal-channel-records-lisp-entry (make-instance 'transcript-presenter) record (sanitize-text text))))
            (when (or entry (eq (getf record :kind) ':output))
              (fresh-line output)
              (write-string (if entry (terminal--spans-text entry) text) output)

@@ -435,6 +435,7 @@
                                           (:file "usage")
                                           (:file "usage-command")
                                           (:file "documents")
+                                          (:file "lisp-records")
                                           (:file "channel-records")
                                           (:file "view-fact-details")
                                           (:file "view-facts")

@@ -248,29 +248,57 @@ Callers hold the lock of UI while they read or update this state."
                                 (not (uiop:string-prefix-p "@" participant-id)))
                        (list (list (subseq label 1) ':legend-accent participant-id)))))))
 
-(-> terminal-channel-records-lisp-entry (list string) list)
-(defun terminal-channel-records-lisp-entry (record text)
-  "Return the local Lisp presentation of sanitized TEXT from one input or output RECORD."
+(-> terminal-channel-records-lisp-entry (transcript-presenter list string) list)
+(defun terminal-channel-records-lisp-entry (presenter record text)
+  "Return the local Lisp presentation of sanitized TEXT from one input or output RECORD.
+PRESENTER describes the tools of background handoffs."
   (let* ((data   (getf record :data))
          (name   (getf data :name))
          (lisp-p (eq (getf data :format) ':lisp)))
     (cond
       ((eq (getf record :kind) ':input)
-       (when lisp-p (application-lisp--source-entry text)))
+       (when lisp-p
+         (application-lisp--source-entry text :prompt (if (getf data :async-p) "? " "* "))))
       ((equal name "stdout")
-       (application-lisp--output-spans text))
+       (application-lisp--output-spans
+        text :header (if-let ((identifier (getf data :submission-id)))
+                       (format nil "? output ~A" identifier)
+                       "· output")))
       ((equal name "handoff")
-       (terminal-notice-entry data))
+       (application-lisp--handoff-entry presenter data))
+      ((equal name "async-result")
+       (terminal-channel-records--async-lisp-result presenter data text))
       ((or (equal name "value") lisp-p)
        (application-lisp--result-entry
+        presenter
         (application-lisp-evaluation-create :status ':ok :output "" :values (list text)
                                             :value-kinds (list (if lisp-p ':lisp ':text)))))
       ((equal name "no-values")
-       (application-lisp--result-entry (application-lisp-evaluation-create :status ':ok :output "")))
+       (application-lisp--result-entry presenter (application-lisp-evaluation-create :status ':ok :output "")))
       ((member name '("aborted" "error") :test #'equal)
        (application-lisp--result-entry
+        presenter
         (application-lisp-evaluation-create :status (if (equal name "aborted") ':aborted ':error)
                                             :output "" :condition (when (plusp (length text)) text)))))))
+
+(-> terminal-channel-records--async-lisp-result (transcript-presenter list string) list)
+(defun terminal-channel-records--async-lisp-result (presenter data text)
+  "Return the outcome of one background Lisp evaluation in DATA below the identifier of the job.
+DATA contains the evaluation if the job finished it. Otherwise the sanitized
+TEXT contains the report of the job."
+  (flet ((sanitize (value)
+           "Return VALUE sanitized if it is a string."
+           (if (stringp value) (sanitize-text value) value)))
+    (cons (terminal-span ':notice (format nil "? ~A~%" (getf data :job-id)))
+          (if (typep (getf data :status) 'application-lisp-evaluation-status)
+              (application-lisp--result-entry
+               presenter
+               (application-lisp-evaluation-create :status      (getf data :status)
+                                                   :output      ""
+                                                   :values      (mapcar #'sanitize (getf data :values))
+                                                   :value-kinds (getf data :value-kinds)
+                                                   :condition   (sanitize (getf data :condition))))
+              (list (terminal-span (if (eq (getf data :state) ':completed) ':success ':failure) text))))))
 
 (-> terminal-channel-records--entry (transcript-presenter terminal-channel-block integer) list)
 (defun terminal-channel-records--entry (application block width)
@@ -281,7 +309,7 @@ Callers hold the lock of UI while they read or update this state."
          (source                                  (terminal-channel-records--display-source block)))
     (case (getf record :kind)
       ((:input :output)
-       (or (terminal-channel-records-lisp-entry record source) (list (terminal-span ':plain source))))
+       (or (terminal-channel-records-lisp-entry application record source) (list (terminal-span ':plain source))))
       (:thought
        (application--reasoning-summary-entry application source))
       (:message

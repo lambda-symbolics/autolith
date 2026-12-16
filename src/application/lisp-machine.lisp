@@ -221,75 +221,53 @@ journaling or provider conversation projection."
 
 ;;;; -- Local Evaluation Presentation --
 
-(-> application-lisp-code-spans (string) list)
-(defun application-lisp-code-spans (source)
-  "Return Lisp SOURCE as syntax-highlighted spans, or as plain code when it does not highlight."
-  (or (syntax--highlight-spans source
-                               :language              *application-common-lisp-language*
-                               :rainbow-parentheses-p t)
-      (list (terminal-span ':code source))))
+(-> application-lisp-evaluation-text (application-lisp-evaluation) string)
+(defun application-lisp-evaluation-text (evaluation)
+  "Return the output and the values or the condition of EVALUATION as plain text.
+Values start with ⇒ and failures start with !."
+  (with-output-to-string (stream)
+    (let ((output (application-lisp-evaluation-output evaluation)))
+      (when (non-empty-string-p output)
+        (format stream "· output~%~A~&" output)))
+    (case (application-lisp-evaluation-status evaluation)
+      (:ok
+       (if-let ((values (application-lisp-evaluation-values evaluation)))
+         (loop for value in values
+               for kind in (application-lisp-evaluation-value-kinds evaluation)
+               for first-p = t then nil
+               do (unless first-p
+                    (terpri stream))
+                  (if (eq kind ':handoff)
+                      (write-string (application-lisp--handoff-text value) stream)
+                      (format stream "⇒ ~A" value)))
+         (write-string "⇒ no values" stream)))
+      (:aborted
+       (format stream "! aborted~@[: ~A~]" (application-lisp-evaluation-condition evaluation)))
+      (:error
+       (format stream "! error: ~A" (or (application-lisp-evaluation-condition evaluation)
+                                        "unknown local evaluation failure"))))))
 
-(-> application-lisp--source-entry (string) list)
-(defun application-lisp--source-entry (source)
-  "Return exact submitted SOURCE as one syntax-highlighted local transcript entry."
-  (append
-   (list (terminal-span ':lisp-prompt "* "))
-   (application-lisp-code-spans source)))
+(-> application-lisp--handoff (string list) list)
+(defun application-lisp--handoff (tool-name handoff)
+  "Return the background job of the tool HANDOFF of TOOL-NAME as a plist.
+The plist contains the :TOOL, :JOB-ID, :STATE and :REASON of the job."
+  (let ((job (getf (rest handoff) :job)))
+    (list :tool   tool-name
+          :job-id (getf job :id)
+          :state  (getf job :state)
+          :reason (getf (rest handoff) :handoff-reason))))
 
-(-> application-lisp--output-spans (string) list)
-(defun application-lisp--output-spans (output)
-  "Return captured OUTPUT as a marked local evaluation section."
-  (when (non-empty-string-p output)
-    (append
-     (list (terminal-span ':notice "· output")
-           (terminal-span ':plain (string #\Newline))
-           (terminal-span ':plain output))
-     (unless (char= (char output (1- (length output))) #\Newline)
-       (list (terminal-span ':plain (string #\Newline)))))))
+(-> application-lisp--handoff-data (list) list)
+(defun application-lisp--handoff-data (handoff)
+  "Return the data of the output record of the tool HANDOFF."
+  (append (application-transcript--text ':plain (application-lisp--handoff-text handoff) :name "handoff")
+          handoff))
 
-(-> application-lisp--result-entry (application-lisp-evaluation) list)
-(defun application-lisp--result-entry (evaluation)
-  "Return EVALUATION's output, values, or condition as terminal spans."
-  (append
-   (application-lisp--output-spans
-    (application-lisp-evaluation-output evaluation))
-   (case (application-lisp-evaluation-status evaluation)
-     (:ok
-      (if-let ((values (application-lisp-evaluation-values evaluation)))
-          (loop for value in values
-                for index from 0
-                for kind = (nth index (application-lisp-evaluation-value-kinds evaluation))
-                append
-                (append
-                 (unless (zerop index)
-                   (list (terminal-span ':plain (string #\Newline))))
-                 (case kind
-                   (:handoff
-                    value)
-                   (:text
-                    (list (terminal-span ':success "⇒ ")
-                          (terminal-span ':plain value)))
-                   (otherwise
-                    (cons (terminal-span ':success "⇒ ")
-                          (application-lisp--value-spans value))))))
-          (list (terminal-span ':success "⇒ ")
-                (terminal-span ':dim "no values"))))
-     (:aborted
-      (append
-       (list (terminal-span ':failure "! aborted"))
-       (when (application-lisp-evaluation-condition evaluation)
-         (list
-          (terminal-span
-           ':failure
-           (format nil ": ~A"
-                   (application-lisp-evaluation-condition evaluation)))))))
-     (:error
-      (list
-       (terminal-span ':failure "! error: ")
-       (terminal-span
-        ':failure
-        (or (application-lisp-evaluation-condition evaluation)
-            "unknown local evaluation failure")))))))
+(-> application-lisp--handoff-text (list) string)
+(defun application-lisp--handoff-text (handoff)
+  "Return the background job of the tool HANDOFF as plain text."
+  (format nil "↪ ~A: background job ~A is ~(~A~)"
+          (getf handoff :tool) (getf handoff :job-id) (getf handoff :state)))
 
 (-> application-lisp--debugger-choice
     (string string &key (:group string) (:name (option string)) (:report (option string))
@@ -490,7 +468,7 @@ Publish the rendered values on success or the message on failure or cancellation
                    do (case kind
                         (:handoff
                          (application-transcript-local
-                          application :kind ':output :data (list* :name "handoff" (application-transcript--notice value))))
+                          application :kind ':output :data (application-lisp--handoff-data value)))
                         (:text
                          (output "value" ':plain value))
                         (otherwise
@@ -505,9 +483,8 @@ Publish the rendered values on success or the message on failure or cancellation
 (-> application-lisp--finish-input (application string application-lisp-evaluation) keyword)
 (defun application-lisp--finish-input (application source evaluation)
   "Present and durably retain the final outcome of local Lisp SOURCE."
-  (let* ((result-entry (application-lisp--result-entry evaluation))
-         (status       (application-lisp-evaluation-status evaluation))
-         (result       (terminal--spans-text result-entry)))
+  (let ((status (application-lisp-evaluation-status evaluation))
+        (result (application-lisp-evaluation-text evaluation)))
     (application-lisp--publish-output application evaluation)
     (conversation-append-user-operation
      (application-conversation application)
@@ -570,24 +547,6 @@ For any other STATUS, TEXT is the message of the condition."
      (application-lisp--finish-input
       application source (application-lisp-evaluation-create :status status :condition text))))
   nil)
-
-(-> application-lisp--value-spans (string) list)
-(defun application-lisp--value-spans (value)
-  "Highlight a rendered VALUE, including canonical Common Lisp booleans."
-  (if (member value '("NIL" "T") :test #'string-equal)
-      (list (terminal-span ':syntax-number value))
-      (or (handler-case
-              (syntax--highlight-spans value
-                                       :language              *application-common-lisp-language*
-                                       :rainbow-parentheses-p t)
-            (error () nil))
-          (list (terminal-span ':code value)))))
-
-(-> application-lisp-value-entry (string t) list)
-(defun application-lisp-value-entry (title value)
-  "Return VALUE as highlighted Lisp beneath a marked TITLE."
-  (cons (terminal-span ':brand (format nil "# ~A~%" title))
-        (application-lisp--value-spans (application-lisp-render-value value :columns 16000))))
 
 (-> application-lisp--render-values
     (list (option application)) (values list list))

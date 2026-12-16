@@ -1009,7 +1009,7 @@
                                     "(progn (format t \"captured~%\") (values (test-operation.echo :text \"native\") \"(:looks :like :lisp)\"))"
                                     :application application))
                              (values               (application-lisp-evaluation-values evaluation))
-                             (text                 (terminal--spans-text (application-lisp--result-entry evaluation))))
+                             (text                 (terminal--spans-text (application-lisp--result-entry application evaluation))))
                             (test-assert (eq ':ok (application-lisp-evaluation-status evaluation))
                                          "Native rendering preserves successful execution.")
                             (test-assert (equal native (read-from-string (first values)))
@@ -1182,7 +1182,7 @@
                        (application-lisp-evaluate
                         "(values (test-operation.echo :text \"report\") \"ordinary string\")"
                         :application application))
-                     (entry (application-lisp--result-entry evaluation)))
+                     (entry (application-lisp--result-entry application evaluation)))
                 (test-assert (eq ':ok (application-lisp-evaluation-status evaluation))
                              "Tool report rendering preserves successful evaluation.")
                 (test-assert (equal (list report "\"ordinary string\"")
@@ -1240,7 +1240,7 @@
               (let* ((evaluation (application-lisp-evaluate
                                   "(test-operation.echo :text \"background\")"
                                   :application application))
-                     (entry      (application-lisp--result-entry evaluation))
+                     (entry      (application-lisp--result-entry application evaluation))
                      (widgets    (remove-if-not #'termdown:widget-p entry))
                      (text       (terminal--spans-text entry)))
                 (test-assert (equal '(:handoff) (application-lisp-evaluation-value-kinds evaluation))
