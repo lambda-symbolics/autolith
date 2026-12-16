@@ -65,14 +65,16 @@
                        "ACP routing follows the command, not an operand")))))
   nil)
 
-(-> acp-launcher-tests--call-with-roots (pathname function) t)
-(defun acp-launcher-tests--call-with-roots (root function)
-  "Run FUNCTION with isolated process configuration and the managed SBCL."
+(-> acp-launcher-tests--call-with-roots (pathname function &key (:reuse-cache-p boolean)) t)
+(defun acp-launcher-tests--call-with-roots (root function &key reuse-cache-p)
+  "Run FUNCTION with isolated process configuration and optionally reuse the build cache."
   (test-call-with-environment
    (list (list "XDG_CONFIG_HOME" (namestring (merge-pathnames "config/" root)))
          (list "XDG_DATA_HOME" (namestring (merge-pathnames "data/" root)))
          (list "XDG_STATE_HOME" (namestring (merge-pathnames "state/" root)))
-         (list "XDG_CACHE_HOME" (namestring (merge-pathnames "cache/" root)))
+         (list "XDG_CACHE_HOME" (if reuse-cache-p
+                                    (uiop:getenv "XDG_CACHE_HOME")
+                                    (namestring (merge-pathnames "cache/" root))))
          (list "AUTOLITH_SITE_CONFIG_ROOT" nil)
          (list "AUTOLITH_SBCL" (sbcl-command)))
    function))
@@ -287,7 +289,9 @@
              (test-assert
               (agentcomms:acp-capability-enabled-p
                (agentcomms:json-get result "agentCapabilities") "loadSession")
-              "the subprocess advertises durable session loading"))))))))
+              "the subprocess advertises durable session loading")))))
+      ;; Measure the protocol exchange without rebuilding all dependencies.
+      :reuse-cache-p t)))
   nil)
 
 (-> test-acp-pristine-refused () null)
