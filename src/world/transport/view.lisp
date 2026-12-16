@@ -901,7 +901,7 @@ REQUESTS replaces the initial requests for mentions and paths."
        (let ((ui (channel-view-ui view)))
          (terminal-ui--markdown-render
           (list :source (application-help--keybinds-document *configuration*) :finished-p t)
-          (terminal-columns (terminal-ui-terminal ui))
+          (clinedi:transcript-viewport-width (fullscreen-terminal-ui-viewport ui))
           :base-directory (terminal-ui--completion-root ui)))))
     ((equal form '(onboard))
      (lambda () (channel-view-onboard view)))
@@ -912,7 +912,7 @@ REQUESTS replaces the initial requests for mentions and paths."
     ((and (eq (first form) 'model) (eq (second form) ':provider)
           (= (length form) 3) (stringp (third form)))
      (lambda () (channel-view-pick-model view :provider (third form) :effort-p t)))
-    ((and (member (first form) '(open switch))
+    ((and (eq (first form) 'open)
           (or (null (rest form)) (and (= (length form) 2) (stringp (second form)))))
      (lambda () (channel-view--open-target view (second form))))
     ((equal form '(new))
@@ -920,7 +920,7 @@ REQUESTS replaces the initial requests for mentions and paths."
        (let ((id (world-client-open (channel-subscription-connection view) :new-p t :switch-p t
                                     :directory (getf (channel-view-state view) :workspace))))
          (channel-view--finish view (list ':switch :session-id id)))))
-    ((member form '((detach) (exit)) :test #'equal)
+    ((equal form '(exit))
      (lambda () (channel-view--finish view (list ':detached))))
     ((equal form '(rename))
      (lambda () (channel-view--draft-call view "rename" (channel-view--pick-target view ':rename))))
@@ -955,7 +955,7 @@ REQUESTS replaces the initial requests for mentions and paths."
             (show result))
           (show (cons (terminal-span ':success "⇒ ")
                       (case (first form)
-                        ((model effort)
+                        ((model effort settings)
                          (list (terminal-span ':dim "no values")))
                         (setkey
                          (application-lisp--value-spans (application-lisp-render-value result)))
@@ -1065,7 +1065,14 @@ REQUESTS replaces the initial requests for mentions and paths."
                                                  (:open "switch channel")
                                                  (:tell "tell which channel?")
                                                  (:rename "rename which agent?"))
-                                        :content (list :choices choices :search-p t :default-id (and (eq purpose ':open) current))))
+                                        :content (list :choices choices :search-p t :default-id (and (eq purpose ':open) current)
+                                                       :hint (when (eq purpose ':open)
+                                                               (list (terminal-span ':legend-accent "Enter")
+                                                                     (terminal-span ':legend-dim " select ")
+                                                                     (terminal-span ':legend-accent "Delete")
+                                                                     (terminal-span ':legend-dim " remove ")
+                                                                     (terminal-span ':legend-accent "Escape")
+                                                                     (terminal-span ':legend-dim " cancel"))))))
         (case action
           (:result
            (return id))
