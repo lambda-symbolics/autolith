@@ -169,10 +169,27 @@ The world server runs agents. Clients connect to the world once and use
 channel identifiers for navigation and requests. See the [[file:client-protocol.org][native protocol]] for
 the message formats and recovery rules.
 
+The =autolith= system contains the server and shared code in =src/=. Both
+client systems depend on it. The terminal client is in =client/tui/= in
+=autolith/tui=. The ACP client is in =client/acp/= in =autolith/acp=.
+Neither client is a dependency of the server.
+
+The supervisor starts =bin/autolithd= on POSIX. On Windows it runs
+=bin/autolithd.lisp= with the selected Lisp runtime. The server claims the
+startup ticket before it publishes its endpoint. The launcher and the daemon
+use separate entry points in one saved image. When started from source,
+the daemon loads only the =autolith= system.
+
 ** Transport
 
-In =src/world/transport/=, =framing.lisp= encodes and decodes bounded UTF-8
-S-expressions. The vocabulary and request schemas are in =protocol.lisp=.
+The =autolith-protocol= library contains both peers of the native protocol.
+The client connects to the endpoint in a locator. The server accepts a
+socket and dispatches requests through the host methods in
+=src/world/server.lisp=. Autolith manages discovery, channel lookup, uploads
+and the production of events.
+
+In the library, =framing.lisp= encodes and decodes bounded UTF-8
+S-expressions. The method and capability tables are in =protocol.lisp=.
 The connection has one reader and one writer. Replies are matched by request
 identifier. Events for each subscription are delivered in order outside the
 reader. A client can request older history during delivery of a snapshot.
@@ -191,7 +208,7 @@ snapshot. Durable conversation records are available in pages independently
 of the event history.
 
 The terminal, script and ACP clients share the subscription code in
-=src/world/transport/subscription.lisp=. To wait for a submission, clients
+=subscription.lisp= in =autolith-protocol=. To wait for a submission, clients
 match the completion event by submission identifier. They finish processing
 earlier events before they return the result.
 

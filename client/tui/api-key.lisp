@@ -73,7 +73,8 @@ concealed signals AUTHENTICATION-ERROR before anything is read."
             (:input-file-descriptor (option integer)))
     (option string))
 (defun terminal-read-api-key (provider-name &key note input stream input-file-descriptor)
-  "Display the prompt for PROVIDER-NAME and read one concealed line from INPUT."
+  "Write the prompt for PROVIDER-NAME and optional NOTE to STREAM.
+Use INPUT-FILE-DESCRIPTOR to conceal input. Return the line from INPUT or NIL at end of input."
   (fresh-line stream)
   (dolist (span (api-key--prompt-spans provider-name :note note))
     (if (eq (terminal-span-style span) ':plain)
