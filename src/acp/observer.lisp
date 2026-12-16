@@ -589,7 +589,11 @@
                  (acp-plain-text->markdown
                   (terminal--spans-text (channel-view-interaction--approval-spans (getf request :content)))))))
               (acp-session-flush session))))
-      ((or world-mux-request-error channel-subscription-unavailable world-mux-interrupted) ()
+      (world-mux-request-error (condition)
+        (unless (eq (world-mux-request-error-code condition) ':conflict)
+          (error condition))
+        (return-from acp-session--approve nil))
+      ((or channel-subscription-unavailable world-mux-interrupted) ()
         (return-from acp-session--approve nil)))
     (multiple-value-bind (action choice)
         (acp-session--request-approval session :id id :offer offer :report report :choices choices)

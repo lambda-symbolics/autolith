@@ -526,7 +526,9 @@ Clear the notice if the cancelling turn ended. Hold the UI lock."
                     (getf full :fields-cut-p) nil
                     (getf copy :content) full)
               copy)
-          (world-mux-request-error () nil))
+          (world-mux-request-error (condition)
+            (unless (eq (world-mux-request-error-code condition) ':conflict)
+              (error condition))))
         descriptor)))
 
 (defmethod channel-subscription-attachment-ready ((view channel-view) cut connection-id)
