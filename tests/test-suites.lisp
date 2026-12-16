@@ -1482,11 +1482,7 @@
     test-release-runtime-openbsd-linker
     test-installer-checksum-verification
     test-release-scripts
-    test-release-server-system-registration))
-
-(when (test-fixture-available-p *platform* ':posix-shell)
-  (define-test-suite release-server
-    test-release-server))
+    test-release-archive-system-registration))
 
 (define-test-suite application
   test-provider-exhaustion-presentation

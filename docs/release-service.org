@@ -7,22 +7,7 @@ When release documentation or release notes name an Autolith application
 command, use its canonical parenthesized Common Lisp form, such as
 =(status)= or =(info)=.
 
-* Components
-
-The release service has three independent long-running processes:
-
-- =server/run serve= runs the Common Lisp HTTP server on loopback. It serves
-  the installers and the latest complete local release. Exact older release
-  URLs use GitHub; archives and checksums stream through the server without a
-  local copy. Caddy supplies public TLS.
-- =server/run build= checks the latest public GitHub release. It verifies the
-  archive checksums, publishes the complete release by one directory rename,
-  then removes superseded local publications. Later polls add platform pairs
-  only to the current release.
-- =server/run update= polls Git tags for release-host implementation updates.
-  It prepares the newest tag as a versioned deployment, atomically selects it,
-  verifies the restarted services, and rolls back to the preceding deployment
-  if activation fails.
+* Release archives
 
 GitHub Actions is the factory for release archives. The tag workflow validates
 the tag, creates the GitHub release, and uploads Linux x86-64 and aarch64
@@ -32,7 +17,6 @@ Windows x86-64 archives are built through =script/package-windows-release.ps1=.
 Tagged Windows builds require successful bootstrap and archive validation.
 The complete Windows test suite runs in package CI after validated artifacts
 are uploaded, with failures reported separately from release builds.
-The host updater bootstraps and checks a selected deployment before activating it.
 
 Windows package CI and tagged releases use the same cached-bootstrap action.
 The default-branch caches contain locked Lisp dependencies, the pinned runtime,
@@ -54,236 +38,15 @@ and =platform= set to =macos-arm64= or =macos-x86_64=. The Intel job uses the
 checksum-pinned SBCL runtime from 0.76.0 as its bootstrap compiler. It builds a
 new runtime and Autolith images from the selected tag.
 
-The installer, service entrypoints, and initial bootstrap remain shell because
-they must run before a Lisp image is available or replace the current Unix
-process.
+The installer and initial bootstrap remain shell because they must run before a
+Lisp image is available or replace the current Unix process.
 
-The HTTP process runs as the unprivileged =autolith-release= user. It can read
-the selected checkout and published artifacts but cannot write them.
-The updater runs as root because it owns deployments and controls s6 services,
-but it performs bootstrap, checks, and candidate probes as =autolith-release=.
+* Release server
 
-The builder and updater hold the same process-shared host-operation lock. An
-update therefore waits for an in-flight publication to finish before changing
-the selected source or restarting the builder. The builder cannot begin another
-publication until promotion or rollback releases that lock.
-
-=/releases/latest= redirects to the latest complete local release. During a new
-release's upload and verification, the previous complete release is current.
-A first publication requires the Linux x86-64 archive and checksum. Other
-platforms may arrive later.
-
-=GET= and =HEAD= on =/releases/latest/PLATFORM= redirect to =/releases/TAG=.
-The server prefers the active local release if both the archive and checksum
-for that platform are available. Otherwise, it selects the highest version
-with both assets from the first 20 entries in the public GitHub release list.
-Drafts and prereleases are skipped. The server shares one cached list across
-platforms for five minutes. It returns 503 if no pair is available and 502 if
-the list could not be fetched.
-
-* Filesystem layout
-
-#+BEGIN_SRC text
-/srv/autolith-release-server/current                 atomic deployment symlink
-/srv/autolith-release-server/previous                last known-good symlink
-/srv/autolith-release-server/deployments/TAG/        root-owned exact tag
-/srv/autolith-release-server/source/                 first-update bootstrap only
-/srv/autolith-release-server/public/                 latest local archives
-/var/lib/autolith-release-server/home/               service runtime and cache
-/var/lib/autolith-release-server/builder/            temporary staging and shared lock
-/var/lib/autolith-release-server/updater/            private update transaction
-#+END_SRC
-
-Private staging is removed after each publication attempt. Historical release
-requests do not write archives to disk.
-
-The updater retains the current and previous deployments. A failed activation
-is also retained for diagnosis. After a later successful activation it prunes
-older deployments only when they remain clean exact lightweight tags.
-
-* Initial Artix and s6 deployment
-
-Create the service account and roots:
-
-#+BEGIN_SRC sh
-useradd --system --home-dir /var/lib/autolith-release-server/home \
-  --shell /usr/bin/nologin autolith-release
-install -d -m 0755 /srv/autolith-release-server/public
-install -d -m 0755 /srv/autolith-release-server/deployments
-install -d -m 0700 /var/lib/autolith-release-server/builder
-install -d -m 0700 /var/lib/autolith-release-server/updater
-install -d -o autolith-release -g autolith-release -m 0700 \
-  /var/lib/autolith-release-server/home
-#+END_SRC
-
-Select an explicit lightweight release tag and record its exact remote commit.
-Never deploy a branch name, an annotated tag, or a tag whose identity changes
-between discovery and checkout.
-
-#+BEGIN_SRC sh
-tag=v0.16.1
-repository=https://github.com/lambda-symbolics/autolith.git
-commit=$(git ls-remote --tags --refs "$repository" "refs/tags/$tag" |
-  awk 'NR == 1 { print $1 }')
-test "${#commit}" -eq 40
-git clone --depth 1 --branch "$tag" --single-branch "$repository" \
-  "/srv/autolith-release-server/deployments/$tag"
-test "$(git -C "/srv/autolith-release-server/deployments/$tag" \
-  cat-file -t "refs/tags/$tag")" = commit
-test "$(git -C "/srv/autolith-release-server/deployments/$tag" rev-parse HEAD)" \
-  = "$commit"
-ln -s "deployments/$tag" /srv/autolith-release-server/current
-#+END_SRC
-
-Install Quicklisp into the service home, then bootstrap the selected deployment
-as the service account at its final pathname.
-
-#+BEGIN_SRC sh
-export HOME=/var/lib/autolith-release-server/home
-export XDG_DATA_HOME=$HOME/.local/share
-export XDG_STATE_HOME=$HOME/.local/state
-export XDG_CACHE_HOME=$HOME/.cache
-curl --fail --location --show-error --retry 3 \
-  --proto '=https' --tlsv1.2 --output /tmp/quicklisp.lisp \
-  https://beta.quicklisp.org/quicklisp.lisp
-sbcl --noinform --non-interactive --load /tmp/quicklisp.lisp \
-  --eval '(quicklisp-quickstart:install)'
-deployment="/srv/autolith-release-server/deployments/$tag"
-chown -R autolith-release:autolith-release "$HOME"
-chown -R autolith-release:autolith-release "$deployment"
-(cd "$deployment" &&
-  s6-setuidgid autolith-release "$deployment/script/bootstrap")
-(cd "$deployment" &&
-  s6-setuidgid autolith-release "$deployment/script/check")
-chown -R root:root "$deployment"
-chmod -R go-w "$deployment"
-#+END_SRC
-
-Copy all three tracked service directories from =server/deployment/s6/= into
-=/etc/s6/sv/=, add them to the active s6-rc bundle, and reload the compiled
-database. Replace the public Caddy site with
-=server/deployment/caddy.caddyfile=, validate the complete Caddy configuration,
-then reload Caddy.
-
-* One-time migration from the fixed checkout
-
-Release 0.16.1 is the first release that can update the host itself. An existing
-0.16.0 host needs one final attended migration. Do this before creating the
-0.16.1 tag so the updater is already polling when the tag appears.
-
-First, quiesce the old builder and wait for its supervised process to stop. Do
-not proceed while an Autolith release container remains active:
-
-#+BEGIN_SRC sh
-s6-svc -wd -T 600000 -d /run/service/autolith-release-builder
-docker ps --filter ancestor=autolith-release-builder:ubuntu-22.04
-#+END_SRC
-
-Require the existing fixed checkout to be clean. Never reset or discard it.
-Fetch the final pushed 0.16.1 commit into that checkout, detach at the explicit
-commit, then bootstrap it as =autolith-release=. This checkout is only the
-first-update runner.
-
-#+BEGIN_SRC sh
-source=/srv/autolith-release-server/source
-test -z "$(git -C "$source" status --porcelain)"
-git -C "$source" fetch origin
-commit=REPLACE_WITH_FINAL_PUSHED_0_16_1_COMMIT
-git -C "$source" checkout --detach "$commit"
-chown -R autolith-release:autolith-release \
-  /var/lib/autolith-release-server/home
-chown -R autolith-release:autolith-release "$source"
-(cd "$source" && s6-setuidgid autolith-release "$source/script/bootstrap")
-(cd "$source" && s6-setuidgid autolith-release "$source/script/check")
-chown -R root:root "$source"
-chmod -R go-w "$source"
-#+END_SRC
-
-Clone and bootstrap the exact current 0.16.0 tag under =deployments/= using the
-same commands from the initial setup, then point =current= at that baseline.
-Install the three new s6 definitions, but keep the builder supervised down
-through the s6 database reload. Immediately before pushing the 0.16.1 tag,
-request down again, wait for it, and verify that no release container exists.
-The 0.16.1 updater will start the builder only after successful promotion.
-
-#+BEGIN_SRC sh
-s6-svc -wd -T 600000 -d /run/service/autolith-release-builder
-docker ps --filter ancestor=autolith-release-builder:ubuntu-22.04
-#+END_SRC
-
-The updater run script detects that the selected 0.16.0 deployment has no
-updater and temporarily executes
-=/srv/autolith-release-server/source/server/run update=. Once 0.16.1 is tagged,
-it prepares and selects 0.16.1, cycles the server and builder, and exits. s6
-then restarts it from =current=, so every later update is autonomous.
-
-* Operation
-
-Run one foreground scan and build with:
-
-#+BEGIN_SRC sh
-HOME=/var/lib/autolith-release-server/home \
-XDG_DATA_HOME=/var/lib/autolith-release-server/home/.local/share \
-XDG_STATE_HOME=/var/lib/autolith-release-server/home/.local/state \
-XDG_CACHE_HOME=/var/lib/autolith-release-server/home/.cache \
-AUTOLITH_RELEASE_SOURCE_ROOT=/srv/autolith-release-server/current \
-AUTOLITH_RELEASE_STATE_ROOT=/var/lib/autolith-release-server/builder \
-AUTOLITH_RELEASE_PUBLIC_ROOT=/srv/autolith-release-server/public \
-  /srv/autolith-release-server/current/server/run build-once
-#+END_SRC
-
-Run one foreground host update scan with:
-
-#+BEGIN_SRC sh
-HOME=/var/lib/autolith-release-server/home \
-XDG_DATA_HOME=/var/lib/autolith-release-server/home/.local/share \
-XDG_STATE_HOME=/var/lib/autolith-release-server/home/.local/state \
-XDG_CACHE_HOME=/var/lib/autolith-release-server/home/.cache \
-AUTOLITH_RELEASE_SOURCE_ROOT=/srv/autolith-release-server/current \
-AUTOLITH_RELEASE_SELECTION_PATH=/srv/autolith-release-server/current \
-AUTOLITH_RELEASE_DEPLOYMENTS_ROOT=/srv/autolith-release-server/deployments \
-AUTOLITH_RELEASE_UPDATER_STATE_ROOT=/var/lib/autolith-release-server/updater \
-AUTOLITH_RELEASE_STATE_ROOT=/var/lib/autolith-release-server/builder \
-  /srv/autolith-release-server/current/server/run update-once
-#+END_SRC
-
-Verify the public boundary after deployment:
-
-#+BEGIN_SRC sh
-curl -fsS https://sh.lambda-symbolics.com/health
-curl -fsSIL https://sh.lambda-symbolics.com/releases/latest
-curl -fsSL https://sh.lambda-symbolics.com/autolith | sh -n
-#+END_SRC
-
-The builder follows GitHub's latest public release. It does not walk missed
-versions. If the latest release is incomplete or fails verification, the
-previous complete publication continues to serve. On successful rollover,
-old version pages and downloads use their exact GitHub release. A missing
-GitHub release or asset returns 404; an upstream failure returns 502.
-
-The updater independently chooses the newest release-host tag. It clones into a
-same-filesystem incoming path, verifies the exact direct tag and commit, renames
-the checkout to its final versioned pathname, and only then runs bootstrap and
-the complete repository check. This ordering is required because Qlot and image
-manifests may retain absolute source pathnames.
-
-A repository check is retried once in a fresh process before its immutable tag
-is suppressed. Network, fetch, and bootstrap failures remain retryable. Source,
-version, repeated check, candidate-probe, and moved-tag failures are recorded in
-the native deployment state and are not attempted every minute.
-
-Promotion first writes a =:prepared= native sexp transaction, updates the
-=previous= and =current= symlinks atomically, and writes =:selected=. It then
-drives the old server fully down and the selected server up. The selected
-process must answer =/health/TAG/COMMIT= before the builder is similarly cycled
-and verified up. Only then does the transaction become =:active=. After a crash
-in any intermediate phase, the transaction is completed when the updater next
-starts. If activation fails, =previous= is restored and both services are
-cycled against that source.
-Generic =/health= is accepted only when rolling back to the legacy 0.16.0
-deployment, which predates source-specific health.
-
-Release artifacts remain immutable across host implementation updates.
+The release server publishes the installers and the release archives at
+=sh.lambda-symbolics.com=. The server reads the releases from GitHub. The source
+and the deployment steps are in the
+[[https://github.com/lambda-symbolics/release-server][release-server]] repository.
 
 Installed clients poll =/releases/latest= for background availability. The
 background request updates private cached metadata without installing anything.

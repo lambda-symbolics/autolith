@@ -1579,7 +1579,7 @@
            #:request-context-tool-namespaces
            #:redact
            #:register-application-command
-           #:release-server-main
+           #:release-archive-main
            #:run-tests
            #:setkey
            #:unregister-application-command

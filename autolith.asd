@@ -468,19 +468,14 @@
                                           (:file "command")))))
 
 #-win32
-(asdf:defsystem #:autolith/release-server
-  :description             "The Autolith installer and binary release service."
-  :depends-on              (#:autolith
-                            #:sb-bsd-sockets)
+(asdf:defsystem #:autolith/release-archive
+  :description             "The builder of Autolith release archives."
+  :depends-on              (#:autolith)
   :default-component-class autolith-source-file
   :serial                  t
-  :components              ((:module     "server"
+  :components              ((:module     "release"
                              :serial     t
-                             :components ((:file "release-proxy")
-                                          (:file "release-server")
-                                          (:file "release-builder")
-                                          (:file "release-updater")
-                                          (:file "release-archive")
+                             :components ((:file "release-archive")
                                           (:file "release-main")))))
 
 ;; Load the shared dependencies of both clients in one ASDF plan.
@@ -490,7 +485,7 @@
 (asdf:defsystem #:autolith/tests
   :description             "Tests for Autolith."
   :depends-on              (#:autolith/clients
-                            (:feature (:not :win32) #:autolith/release-server)
+                            (:feature (:not :win32) #:autolith/release-archive)
                             #:fiveam)
   :default-component-class autolith-source-file
   :serial                  t
@@ -649,7 +644,6 @@
 
                                           (:file "release/script-tests":if-feature (:not :win32))
                                           (:file "installer/checksum-tests":if-feature (:not :win32))
-                                          (:file "release/server-tests":if-feature (:not :win32))
                                           (:file "application/tests")
                                           (:file "application/tool-outcomes/tests")
                                           (:file "presentation/transcript-tests")
