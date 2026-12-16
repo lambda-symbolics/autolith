@@ -63,4 +63,5 @@ secure: traffic is unencrypted, so put a TLS proxy in front."
                 :permission-mode permission-mode
                 :remote-endpoint remote-endpoint)))))
 
+(pushnew "client/acp/" *runtime-source-directories* :test #'equal)
 (pushnew 'main--acp-command *main-client-command-functions*)

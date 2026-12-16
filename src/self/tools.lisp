@@ -1235,7 +1235,7 @@ Inside WITH-TRACKED-DEFINITION-SNAPSHOT the source is read once for all lookups.
 
 (-> self--tracked-source-pathnames (configuration) (values list pathname))
 (defun self--tracked-source-pathnames (configuration)
-  "Return the tracked src/ files and the scan root for CONFIGURATION.
+  "Return the tracked runtime files and the scan root for CONFIGURATION.
 
 Use the existing directory pathname as the scan root if available. Otherwise
 use the configured source root. Exclude files that belong only to unloaded
@@ -1246,7 +1246,7 @@ optional systems or withheld features."
     (values (remove-if (lambda (pathname)
                          (member (self-source--component-relative-pathname pathname scan-root)
                                  withheld :test #'uiop:pathname-equal))
-                       (source-lisp-pathnames (merge-pathnames "src/" scan-root)))
+                       (runtime-source-pathnames scan-root))
             scan-root)))
 
 (-> self-tracked-definition (configuration list) (option tracked-definition))

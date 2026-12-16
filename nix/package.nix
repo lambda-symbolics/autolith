@@ -244,7 +244,7 @@ let
     pname = "autolith";
     version = lib.removeSuffix "\n" (builtins.readFile (metadataSource + "/VERSION"));
     inherit src;
-    systems = [ "autolith" "autolith/structural" "autolith/debug" ];
+    systems = [ "autolith" "autolith/acp" "autolith/structural" "autolith/debug" ];
     lispLibs = map (name: lispReleases.${name}) lispSources.packageLibs;
     nativeBuildInputs = [ gitMinimal ];
 

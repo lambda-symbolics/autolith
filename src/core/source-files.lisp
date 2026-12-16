@@ -14,3 +14,14 @@
     (sort (collect-pathnames (uiop:ensure-directory-pathname directory))
           #'string<
           :key #'namestring)))
+
+(defvar *runtime-source-directories* '("src/")
+  "Loaded systems register their source directories relative to the repository.")
+
+(-> runtime-source-pathnames (pathname) list)
+(defun runtime-source-pathnames (root)
+  "Return the Lisp files of the loaded runtime systems under ROOT."
+  (loop for directory in *runtime-source-directories*
+        for path = (merge-pathnames directory root)
+        when (uiop:directory-exists-p path)
+          append (source-lisp-pathnames path)))

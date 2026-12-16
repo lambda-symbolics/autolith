@@ -29,7 +29,7 @@
                  (fail "locked dependencies are absent."))
                (load setup)
                (asdf:load-asd (merge-pathnames "autolith.asd" source-root))
-               (asdf:load-system :autolith)
+               (asdf:load-system :autolith/acp)
                (let ((fff-library (uiop:getenv "AUTOLITH_FFF_LIBRARY")))
                  (unless (and fff-library (probe-file fff-library))
                    (fail "AUTOLITH_FFF_LIBRARY does not name the shared build."))

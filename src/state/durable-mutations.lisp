@@ -295,7 +295,9 @@ records resolves once."
        (non-empty-string-p (getf (rest record) :pathname))
        (let ((pathname (merge-pathnames (getf (rest record) :pathname)
                                         source-root)))
-         (or (uiop:subpathp pathname (merge-pathnames "src/" source-root))
+         (or (some (lambda (directory)
+                     (uiop:subpathp pathname (merge-pathnames directory source-root)))
+                   *runtime-source-directories*)
              (uiop:subpathp pathname
                             (configuration-image-commit-root configuration))
              (not (null

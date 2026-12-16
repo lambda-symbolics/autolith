@@ -33,7 +33,7 @@
                                          '#:autolith-script-configure-locked-cffi
                                          '#:autolith-script-configure-cffi)))
                  (asdf:load-asd (merge-pathnames "autolith.asd" source-root))
-                 (asdf:load-system :autolith)
+                 (asdf:load-system :autolith/acp)
                  (setf main (list (symbol-function (find-symbol "MAIN" "AUTOLITH"))
                                   (uiop:command-line-arguments)))))))
     ;; Ctrl-C while the system loads ends the launch like an interrupted command.

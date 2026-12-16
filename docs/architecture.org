@@ -211,7 +211,7 @@ client can reuse the same records at the new width.
 * ACP service
 
 Each ACP session has a subscription to one channel. Editor registration and
-translation state are in =src/acp/session.lisp=. The conversion from channel
+translation state are in =client/acp/session.lisp= in the =autolith/acp= system. The conversion from channel
 events to ACP updates and permission requests is in =observer.lisp=.
 
 To load a session, the ACP adapter obtains a cursor and reads history in
@@ -594,7 +594,7 @@ Here's a rough, probably outdated map of the repository
 | Images and recovery           | =src/startup/active-image.lisp=, =recovery/=, =bin/=, sbcl-generations                               |
 | Configuration and startup     | =src/configuration/=, =src/world/transport/startup.lisp=, =src/state/updates.lisp=, sexp-config |
 | Channels and world server     | =src/world/=, image-daemon                                                                     |
-| Channel clients               | =src/world/transport/clients.lisp=, =src/application/{clients,approvals}.lisp=, =src/acp/=      |
+| Channel clients               | =src/world/transport/clients.lisp=, =src/application/{clients,approvals}.lisp=, =client/acp/=   |
 | Client screen and sidebar     | =src/world/transport/screen.lisp=, =src/world/sidebar.lisp=, =src/world/sidebar-panel.lisp=, clinedi |
 
 Read [[file:clanker-guide.org][the guide]] for setup and operation. Read =AGENTS.md= for

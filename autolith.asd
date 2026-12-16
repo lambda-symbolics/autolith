@@ -25,8 +25,7 @@
   :version                 (:read-file-line "VERSION")
   :default-component-class autolith-source-file
   :serial                  t
-  :depends-on              (#:agentcomms
-                            #:argo
+  :depends-on              (#:argo
                             #:cl-base64
                             #:cl+ssl
                             #:cl-colorist
@@ -426,25 +425,33 @@
                                           (:file "state/data-transfer-knowledge")
                                           (:file "application/data-transfer")
                                           (:file "startup/data-transfer")
-                                          (:file "acp/session")
-                                          (:file "acp/observer")
                                           (:file "mcp/session")
-                                          (:file "acp/remote")
-                                          (:file "acp/extensions")
-                                          (:file "acp/runtime")
-                                          (:file "acp/input")
-                                          (:file "acp/extension-jobs")
                                           (:file "telemetry/hooks")
                                           (:file "startup/session-cli")
                                           (:file "startup/welcome")
                                           (:file "startup/main")
-                                          (:file "acp/command")
                                           (:file "world/server")
                                           (:file "world/client")
                                           (:file "world/sidebar")
                                           (:file "world/sidebar-panel")
                                           (:file "startup/active-image"))))
   :in-order-to             ((asdf:test-op (asdf:test-op #:autolith/tests))))
+
+(asdf:defsystem #:autolith/acp
+  :description             "The Autolith client for the Agent Client Protocol."
+  :depends-on              (#:autolith #:agentcomms)
+  :default-component-class autolith-source-file
+  :serial                  t
+  :components              ((:module     "client/acp"
+                             :serial     t
+                             :components ((:file "session")
+                                          (:file "observer")
+                                          (:file "remote")
+                                          (:file "extensions")
+                                          (:file "runtime")
+                                          (:file "input")
+                                          (:file "extension-jobs")
+                                          (:file "command")))))
 
 #-win32
 (asdf:defsystem #:autolith/release-server
@@ -465,6 +472,7 @@
 (asdf:defsystem #:autolith/tests
   :description             "Tests for Autolith."
   :depends-on              (#:autolith
+                            #:autolith/acp
                             (:feature (:not :win32) #:autolith/release-server)
                             #:fiveam)
   :default-component-class autolith-source-file
