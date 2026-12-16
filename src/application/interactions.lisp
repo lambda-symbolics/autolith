@@ -85,7 +85,7 @@ For an owned interaction, test ROUTE."
          application topic (if status
                                (list :id (getf descriptor :id) :revision (getf descriptor :revision)
                                      :status status)
-                                (application-interaction-public-descriptor descriptor))
+                               (application-interaction-public-descriptor descriptor))
          :operation-id     (application-interaction-operation-id interaction)
          :audience         audience
          :interaction-kind (getf descriptor :kind)
@@ -111,7 +111,7 @@ Return NIL if no client is eligible."
                                     :content content :actions actions :answer-schema answer-schema))
                  (interaction (make-instance 'application-interaction
                                              :application application :owner owner
-                                             :route route
+                                             :route           route
                                              :operation-id operation-id :descriptor descriptor
                                              :validate-answer validate-answer)))
             (setf (gethash identifier (client-hub-interactions hub)) interaction)

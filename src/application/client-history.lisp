@@ -82,12 +82,17 @@
                        (action (when (termdown:widget-p span)
                                  (application-spans--action style (termdown:widget-action span))))
                        (target (case (first action)
-                                 (:insert ':insert-text)
-                                 (:copy ':copy-text)
-                                 (:open-url ':url))))
+                                 (:insert
+                                   ':insert-text)
+                                 (:copy
+                                   ':copy-text)
+                                 (:open-url
+                                   ':url))))
                   (case kind
-                    (:failure (setf level ':error))
-                    (:success (when (eq level ':info) (setf level ':success))))
+                    (:failure
+                      (setf level ':error))
+                    (:success
+                      (when (eq level ':info) (setf level ':success))))
                   (when (or kind target)
                     (push (list :start offset :end end :kind (or kind ':text)) ranges))
                   (when target

@@ -310,8 +310,8 @@ journaling or provider conversation projection."
         collect (application-lisp--debugger-choice
                  (make-identifier) (format nil "~D" index)
                  :group "live restarts" :name (format nil "~(~A~)" name)
-                 :report (application-lisp--restart-report restart)
-                 :role (if (eq name 'abort-user-operation) ':abort ':restart)
+                 :report          (application-lisp--restart-report restart)
+                 :role            (if (eq name 'abort-user-operation) ':abort ':restart)
                  :argument-schema (when (member name *application-lisp-value-restart-names*)
                                     '(:type :string)))))
 
@@ -320,9 +320,9 @@ journaling or provider conversation projection."
   "Return the plain condition report, typed fields and source location."
   (let* ((snapshot *application-debugger-snapshot*)
          (metadata (or (getf snapshot :condition-metadata) (condition-metadata condition))))
-    (list :type (or (getf snapshot :condition-type) (string-downcase (string (type-of condition))))
-          :report (or (getf snapshot :condition-report) (princ-to-string condition))
-          :fields (loop for field in (getf metadata :fields)
+    (list :type     (or (getf snapshot :condition-type) (string-downcase (string (type-of condition))))
+          :report   (or (getf snapshot :condition-report) (princ-to-string condition))
+          :fields   (loop for field in (getf metadata :fields)
                         collect (list :name (getf field :label) :value (getf field :value)))
           :location (copy-list (getf metadata :location)))))
 
@@ -357,16 +357,16 @@ journaling or provider conversation projection."
 Return the selected restart or recovery and any Lisp argument source, or two NIL values."
   (unless (application-interaction-available-p application ':restart)
     (return-from application-lisp--select-restart (values nil nil)))
-  (let* ((live-items      (application-lisp--restart-items restarts))
-         (default-id      (getf (nth (application-lisp--preferred-restart-index restarts) live-items) :id))
-         (condition-data  (application-lisp--debugger-condition-data condition))
-         (recovery-ids    (loop repeat (length *application-debugger-recovery-names*) collect (make-identifier)))
-         (diagnose-id     (make-identifier))
-         (cancel-id       (make-identifier))
-         (info-id         (make-identifier))
-         (session         (make-instance 'application-debugger-session
+  (let* ((live-items     (application-lisp--restart-items restarts))
+         (default-id     (getf (nth (application-lisp--preferred-restart-index restarts) live-items) :id))
+         (condition-data (application-lisp--debugger-condition-data condition))
+         (recovery-ids   (loop repeat (length *application-debugger-recovery-names*) collect (make-identifier)))
+         (diagnose-id    (make-identifier))
+         (cancel-id      (make-identifier))
+         (info-id        (make-identifier))
+         (session        (make-instance 'application-debugger-session
                                          :snapshot *application-debugger-snapshot* :application application))
-         (interaction     nil))
+         (interaction    nil))
     (labels ((describe-dialog (diagnosing-p diagnosis-session)
                "Return the content, actions and schemas for the current debugger page."
                (let* ((snapshot  (application-debugger-poll diagnosis-session))

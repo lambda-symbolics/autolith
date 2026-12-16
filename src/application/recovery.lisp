@@ -59,18 +59,18 @@ function and the classes of its arguments."
      pathname
      (list :crash
            :version 1
-           :id                identifier
-           :time              (get-universal-time)
-           :condition-type    (bounded-string (type-of condition) :limit 300)
+           :id             identifier
+           :time           (get-universal-time)
+           :condition-type (bounded-string (type-of condition) :limit 300)
            :condition
             (bounded-string (application-crash-condition-report condition)
                             :limit 2000)
-           :backtrace         safe-backtrace
+           :backtrace      safe-backtrace
            :conversation-id
            (let ((conversation (application-conversation application)))
              (and (conversation-persisted-p conversation)
                   (conversation-identifier conversation)))
-           :git-commit        commit
+           :git-commit     commit
            :journal-position
            (let ((journal (configuration-journal-path configuration)))
              (if (probe-file journal)

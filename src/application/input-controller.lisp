@@ -1919,17 +1919,17 @@ user messages."
                 (lambda ()
                   (application-select-approval
                    application
-                   :kind  ':command
-                   :title (format nil "run ~A"
+                   :kind   ':command
+                   :title  (format nil "run ~A"
                                   (text-cell-prefix
                                    (sanitize-text command :single-line-p t)
                                    56))
-                   :entry (format nil "Run ~A in ~A" command (namestring directory))
+                   :entry  (format nil "Run ~A in ~A" command (namestring directory))
                    :fields (list (list :name "command" :value command)
                                  (list :name "directory" :value (namestring directory)))
-                   :items (application--command-authorization-items
-                           command directory
-                           :sandbox-available-p sandbox-available-p))))))
+                   :items  (application--command-authorization-items
+                            command directory
+                            :sandbox-available-p sandbox-available-p))))))
         (application--apply-command-authorization-choice
          application command directory :choice choice)))))
 
@@ -2055,14 +2055,14 @@ External tools cannot receive a local command sandbox grant. ASK owns the UI."
             (lambda ()
               (application-select-approval
                application
-               :kind  ':external-tool
-               :title (application--tool-authorization-title tool)
-               :entry (application--tool-authorization-request tool arguments)
-               :tool-name (format nil "~{~A~^.~}" (mapcar #'second (tool-authorization-identity-fields tool)))
+               :kind        ':external-tool
+               :title       (application--tool-authorization-title tool)
+               :entry       (application--tool-authorization-request tool arguments)
+               :tool-name   (format nil "~{~A~^.~}" (mapcar #'second (tool-authorization-identity-fields tool)))
                :description (tool-description tool)
-               :fields (application--tool-authorization-fields tool arguments)
-               :items (application--command-authorization-items
-                       key directory :external-tool-p t))))))
+               :fields      (application--tool-authorization-fields tool arguments)
+               :items       (application--command-authorization-items
+                             key directory :external-tool-p t))))))
     (application--apply-command-authorization-choice
      application key directory
      :choice  choice

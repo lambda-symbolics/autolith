@@ -261,7 +261,6 @@ quiet text uses soft blue."
                          (apply #'make-style :foreground foreground :background
                                 canvas-darker arguments))))))
 
-
 ;;;; -- Themes --
 
 (defstruct (terminal-theme

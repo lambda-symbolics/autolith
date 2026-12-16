@@ -45,7 +45,7 @@ If KEYBINDS is NIL, read the bindings from CONFIGURATION or use the defaults."
                           (t
                            (constantly *terminal-keybinds-default*)))))
     (make-instance 'stream-terminal
-                   :keybinds-source keybinds-source
+                   :keybinds-source       keybinds-source
                    :event-decoder
                    (lambda (stream &key (escape-delay *terminal-escape-delay-seconds*))
                      (terminal--decode-editing-event

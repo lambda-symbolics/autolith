@@ -104,13 +104,13 @@
              (origin       (application--setting-source-text source setting))
              (adjustable-p (if local-p (application--setting-adjustable-p setting) (getf record :adjustable-p))))
         (list :id id :label (setting-label setting) :group (string-downcase (setting-group setting))
-              :detail (setting-render-value setting value)
+              :detail      (setting-render-value setting value)
               :description (format nil "~A~:[ · read-only~;~]" origin adjustable-p)
               :origin origin :setting setting :current value :record record :adjustable-p adjustable-p
-              :options (if local-p
-                           (setting-options setting *configuration*)
-                           (mapcar (lambda (option) (channel-view--setting-value setting option))
-                                   (getf record :options))))))))
+              :options     (if local-p
+                            (setting-options setting *configuration*)
+                            (mapcar (lambda (option) (channel-view--setting-value setting option))
+                                    (getf record :options))))))))
 
 (-> channel-view--adjust-setting (channel-view list) keyword)
 (defun channel-view--adjust-setting (view choice)
@@ -193,12 +193,12 @@
          (dialogs (channel-view-interactions view)))
     (when (or (not new-only-p) (and (getf state :enabled-p) (getf state :pending)))
       (let* ((*onboarding-source-snapshot* (onboarding-source--read))
-             (pages (onboarding-pages *configuration*))
-             (selected (if new-only-p
-                           (loop for page in pages
-                                 when (member (getf page :id) (getf state :pending) :test #'equal)
-                                   collect page)
-                           pages)))
+             (pages                        (onboarding-pages *configuration*))
+             (selected                     (if new-only-p
+                                            (loop for page in pages
+                                                  when (member (getf page :id) (getf state :pending) :test #'equal)
+                                                    collect page)
+                                            pages)))
         (when selected
           (with-terminal-ui-locked (ui)
             (unless (or (channel-view-exit view) (channel-view-interactions-tour dialogs))
@@ -249,14 +249,14 @@
                     (unless (channel-view-interactions-entries dialogs)
                       (channel-view-interactions-tour dialogs)))))
     (when entry
-      (let* ((client (channel-view-interaction-onboarding entry))
+      (let* ((client                       (channel-view-interaction-onboarding entry))
              (*onboarding-source-snapshot* (onboarding-client-source client))
-             (answer (with-terminal-ui-locked (ui)
-                       (let ((choice (onboarding-client--event client event)))
-                         (setf (onboarding-client-demo-running-p client) (eq (first choice) ':demo)
-                               (channel-view-interaction-waiting-p entry) (not (null choice)))
-                         (channel-view-interactions-paint dialogs)
-                         choice))))
+             (answer                       (with-terminal-ui-locked (ui)
+                                            (let ((choice (onboarding-client--event client event)))
+                                              (setf (onboarding-client-demo-running-p client) (eq (first choice) ':demo)
+                                                    (channel-view-interaction-waiting-p entry) (not (null choice)))
+                                              (channel-view-interactions-paint dialogs)
+                                              choice))))
         (when answer
           (handler-case
               (multiple-value-bind (stage result) (channel-view--tour-action view client answer)

@@ -182,11 +182,11 @@
       (dolist (route (client-hub-routes hub))
         (when (client-hub--route-receives-p route topic audience)
           (world-mux-route-publish
-           route topic :cursor                 cursor
-                       :data                   (if route-data (funcall route-data route) data)
-                       :operation-id           (when (or (null operation-scope)
-                                                         (equal operation-scope (application-client--route-scope route)))
-                                                 operation-id))))))
+           route topic :cursor       cursor
+                       :data         (if route-data (funcall route-data route) data)
+                       :operation-id (when (or (null operation-scope)
+                                               (equal operation-scope (application-client--route-scope route)))
+                                           operation-id))))))
   nil)
 
 (-> application-interaction-route-eligible-p (t keyword) boolean)
@@ -330,7 +330,7 @@
           (setf (client-hub-queue-state hub) (list controller generation pending))
           (client-hub--publish-locked
            hub ':state (list :queue (application-client--route-pending hub nil pending))
-           :retain-p nil
+           :retain-p   nil
            :route-data (lambda (route) (list :queue (application-client--route-pending hub route pending))))))))
   nil)
 
@@ -418,6 +418,7 @@
           do (client-sign-in--cancel-locked attempt)
              (remhash identifier (client-hub-sign-ins hub)))
   nil)
+
 (-> application-client-hub-close (application keyword &key (:data list)) null)
 (defun application-client-hub-close (application reason &key data)
   "Retire this channel's routes without closing their physical connections."
@@ -522,8 +523,8 @@
 (-> application-client--route-state-locked (application t list) list)
 (defun application-client--route-state-locked (application route queue)
   "Project state with the interaction descriptors authorized for ROUTE."
-  (application-client-state application :queue queue
-                                        :interactions  (application-client--route-interactions-locked application route)))
+  (application-client-state application :queue        queue
+                                        :interactions (application-client--route-interactions-locked application route)))
 
 (-> application-client--subscribe-locked
     (application &key (:route t) (:epoch t) (:cursor t) (:queue list) (:world (option world))
@@ -558,7 +559,7 @@
                            (when resumed-p
                              (let ((resume-state (copy-list state)))
                                (remf resume-state :interactions)
-                             (list :state resume-state :interactions (getf state :interactions))))))
+                              (list :state resume-state :interactions (getf state :interactions))))))
 
                  (frame (snapshot through)
                    "Construct the complete reply envelope for the selected snapshot."
@@ -577,7 +578,7 @@
                                                                 (world-mux-connection-capabilities
                                                                  (world-mux-route-connection route)))
                                                     route)
-                                    :sources-p (getf (world-mux-route-fields route) :sources-p)))))
+                                    :sources-p    (getf (world-mux-route-fields route) :sources-p)))))
           (select-cut)
           (unless (funcall commit-function
                            (lambda ()
@@ -615,7 +616,7 @@
                                                                      :epoch           epoch
                                                                      :cursor          cursor
                                                                      :world           world
-                                                                     :queue   pending
+                                                                     :queue           pending
                                                                      :commit-function commit-function))))))))
     (when committed-p
       (client-hub-note-change hub))

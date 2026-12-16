@@ -846,9 +846,9 @@ Signal TOOL-ERROR if the call fails. Return the tool result."
 (defmethod application-operation-invoke
     ((operation application-tool-operation) application arguments &key context)
   "Invoke a tool through the registry's native or textual path."
-  (let* ((tool              (application-operation-backend operation))
-         (canonical-name    (tool-canonical-name tool))
-         (tool-context      (or context (application-operation--tool-context application)))
+  (let* ((tool           (application-operation-backend operation))
+         (canonical-name (tool-canonical-name tool))
+         (tool-context   (or context (application-operation--tool-context application)))
          (result
            (application-operation--call-tool
             tool-context tool arguments

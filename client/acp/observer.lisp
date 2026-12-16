@@ -606,8 +606,8 @@
                                connection ':answer-interaction
                                :channel-id (channel-subscription-identifier session) :route route
                                :connection-id connection-id
-                               :fields (list :interaction-id id :revision (acp-approval-offer-revision offer)
-                                             :action action :value (or choice ':null)))))))
+                               :fields        (list :interaction-id id :revision (acp-approval-offer-revision offer)
+                                               :action action :value (or choice ':null)))))))
               (when ticket (world-mux-await-call connection ticket)))
           (world-mux-request-error () nil)
           (world-mux-interrupted () nil)))))

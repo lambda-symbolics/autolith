@@ -11,10 +11,13 @@
     (sb-sys:interactive-interrupt (condition)
       (error condition))
     (serious-condition (condition)
-      (let ((pathname (ignore-errors
-                        (ecase layer
-                          (:site (configuration-site-init-path configuration))
-                          (:user (configuration-user-init-path configuration))))))
+      (let ((pathname (handler-case
+                          (ecase layer
+                            (:site
+                              (configuration-site-init-path configuration))
+                            (:user
+                              (configuration-user-init-path configuration)))
+                        (error () nil))))
         (format stream "~&Autolith: ~(~A~) initialization failed~@[ at ~A~]: ~A~%"
                 layer pathname (bounded-string (princ-to-string condition) :limit 400))
         (finish-output stream))

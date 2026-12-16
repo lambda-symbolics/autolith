@@ -2175,7 +2175,7 @@ A channel message shows its sender and channel instead of an operation."
 (defun application--record-presentation (application record identifier)
   "Return IDENTIFIER, the styled entry of RECORD and the presentation semantics of the entry."
   (let ((*application-transcript-source-cache* (make-hash-table :test #'equal))
-        (*application-tool-entry-description* nil))
+        (*application-tool-entry-description*  nil))
     (let* ((entry                  (conversation-record-entry application record))
            (tool-entry-description *application-tool-entry-description*)
            (metadata               (append (application--record-entry-semantics record entry)
@@ -2218,6 +2218,7 @@ A channel message shows its sender and channel instead of an operation."
       (when finish
         (funcall finish))))
   nil)
+
 
 ;;;; -- Session Goal --
 

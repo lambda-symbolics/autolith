@@ -55,7 +55,6 @@ of each progress event for this operation."
     (values channel-id (not (null (getf result :started-p))) incarnation)))
 
 
-
 ;;;; -- Tell --
 
 (defclass tell-channel-subscription (channel-subscription)

@@ -1760,7 +1760,7 @@ selects the phase origin."
 (-> terminal-ui--context-used-style ((integer 0) (integer 1)) terminal-style)
 (defun terminal-ui--context-used-style (used limit)
   "Return the color of USED in five percentage point steps from 20% to 95% of LIMIT."
-  (let* ((step (floor (- (* 20 used) (* 4 limit)) limit))
+  (let* ((step      (floor (- (* 20 used) (* 4 limit)) limit))
          (last-step (1- (length *terminal-context-gradient-names*))))
     (nth (max 0 (min step last-step)) *terminal-context-gradient-names*)))
 
@@ -2116,7 +2116,6 @@ compaction label and annealing progress are right-aligned, in that order."
            (terminal-ui--prompt-content ui :columns columns)
          (values (cons prompt-spans (terminal-ui--completion-rows ui columns))
                  0 cursor-offset))))))
-
 
 (-> terminal-ui--stream-output (terminal list) (values string string list))
 (defun terminal-ui--stream-output (terminal rows)

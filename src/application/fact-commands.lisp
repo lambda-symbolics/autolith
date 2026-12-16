@@ -292,9 +292,9 @@
     (list :id id :title (application-fact--title fact) :retracted-p t
           :dependents (loop for dependent in dependents
                             collect (list :id (node-identifier dependent) :title (application-fact--title dependent)))
-          :changes (remove-if (lambda (change)
-                                (or (equal id (getf change :claim))
-                                    (not (member (getf change :kind) '(:withdrawn :changed)))))
+          :changes    (remove-if (lambda (change)
+                                  (or (equal id (getf change :claim))
+                                      (not (member (getf change :kind) '(:withdrawn :changed)))))
                               (knowledge-view-changes before (knowledge-view-current configuration))))))
 
 (-> application-fact-forget-entry (application string &key (:guard (option function))) list)
@@ -309,7 +309,7 @@
              (error 'fact-manager-conflict :key reference))
            (return-from application-fact-forget-entry
              (terminal-failure-line "You cannot retract a derived fact. Use (why \"ID\") to inspect the supporting facts.")))
-         (let* ((result (application-fact-retract application fact :guard guard))
+         (let* ((result     (application-fact-retract application fact :guard guard))
                 (dependents (getf result :dependents)))
            (append
             (list (terminal-span ':success (format nil "✓ forgot  ~A~%" (getf result :title))))

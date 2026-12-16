@@ -24,7 +24,7 @@
 (defun channel-view-interaction--approval-spans (content)
   "Return the external tool identity and complete arguments from CONTENT."
   (let* ((fields (getf content :fields))
-         (width (min 24 (loop for field in fields
+         (width  (min 24 (loop for field in fields
                              maximize (text-cell-width (sanitize-text (getf field :name) :single-line-p t)) into width
                              finally (return (or width 0))))))
     (append

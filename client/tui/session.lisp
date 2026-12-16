@@ -388,7 +388,7 @@ With CANCELLABLE-P, let Esc cancel the switch while waiting for FUNCTION."
     (configuration &key (permission-mode ':ask) immutable-p conversation-id (attachment-mode ':control)
                         new-p inbox-p latest-p welcome-p launch)
   "Serve one terminal and restore the previous terminal view if a channel switch fails."
-  (let ((*configuration* configuration)
+  (let ((*configuration*  configuration)
         (connection       nil)
         (panel            nil)
         (screen           nil)

@@ -578,7 +578,7 @@
               (test-assert (and (= 1 (length requests))
                                 (gethash (getf current :id) (terminal-channel-records-resident renderer))
                                 (search "visible" (format nil "~{~A~%~}" (channel-record-test--contents ui))))
-                            "The visible label counts toward the display budget instead of the copy target."))
+                           "The visible label counts toward the display budget instead of the copy target."))
              (otherwise
               (test-assert (and (= 1 (length requests)) (equal before (channel-record-test--contents ui)))
                            (format nil "A rejected page changes no resident rows for ~S." mode))))

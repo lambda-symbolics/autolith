@@ -73,13 +73,20 @@
                             (terminal-span ':dim " · ")
                             (terminal-span (fact-manager--status-style state)
                                            (case state
-                                             (:current "holds")
-                                             (:changed "changed")
-                                             (:missing (if (eq (getf support :reason) ':forgotten) "was forgotten" "is missing"))
-                                             (:expired "expired")
-                                             (:retracted "was retracted")
-                                             (:pending "is not valid yet")
-                                             (otherwise "could not be checked")))
+                                             (:current
+                                               "holds")
+                                             (:changed
+                                               "changed")
+                                             (:missing
+                                               (if (eq (getf support :reason) ':forgotten) "was forgotten" "is missing"))
+                                             (:expired
+                                               "expired")
+                                             (:retracted
+                                               "was retracted")
+                                             (:pending
+                                               "is not valid yet")
+                                             (otherwise
+                                               "could not be checked")))
                             (terminal-span ':dim (format nil " · ~A~%" (sanitize-text (getf support :support) :single-line-p t)))
                             (terminal-span (if (eq state ':current) ':emphasis ':dim)
                                            (format nil "~A  ~A~%" padding (sanitize-text (getf support :text))))))
@@ -110,7 +117,7 @@
 (defun fact-manager--record-spans (record)
   "Render the full semantic fact RECORD in the detail pane."
   (let ((assessment (getf record :assessment))
-        (scope (getf record :scope)))
+        (scope      (getf record :scope)))
     (append
      (list (terminal-span ':brand (format nil "# fact  ~A~%" (sanitize-text (getf record :label) :single-line-p t)))
            (terminal-span ':dim "  ") (fact-manager--link (getf record :id))
@@ -144,9 +151,12 @@
      (fact-manager--field "scope" (list (terminal-span ':code
                                                       (sanitize-text
                                                        (case scope
-                                                         (:workspace (format nil "workspace ~A" (getf record :workspace)))
-                                                         (:personal "personal")
-                                                         (otherwise "global")) :single-line-p t))))
+                                                         (:workspace
+                                                           (format nil "workspace ~A" (getf record :workspace)))
+                                                         (:personal
+                                                           "personal")
+                                                         (otherwise
+                                                           "global")) :single-line-p t))))
      (fact-manager--timestamp "created" (getf record :created-at))
      (fact-manager--timestamp "updated" (getf record :updated-at))
      (when (getf record :source-conversation)

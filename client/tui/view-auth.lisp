@@ -27,10 +27,10 @@
       (multiple-value-bind (status method)
           (channel-view-pick view '(:kind :picker :title "Choose a ChatGPT sign-in method"
                                     :content (:default-id "browser"
-                                              :choices ((:id "browser" :label "browser"
-                                                         :description "Use a browser on the server host")
-                                                        (:id "device-code" :label "device-code"
-                                                         :description "Use a browser on any machine")))))
+                                              :choices    ((:id "browser" :label "browser"
+                                                            :description "Use a browser on the server host")
+                                                           (:id "device-code" :label "device-code"
+                                                            :description "Use a browser on any machine")))))
         (unless (eq status ':cancelled)
           (return (values status name (if (equal method "browser") ':browser ':device-code))))))))
 
@@ -42,8 +42,8 @@
          (spans (api-key--prompt-spans label :note (getf item :note))))
     (multiple-value-bind (status key)
         (channel-view--dialog view (list :kind ':form :title (format nil "~A authentication" label)
-                                         :content (list :body-spans (application-spans-encode spans))
-                                         :actions '((:id :submit :label "Save key") (:id :cancel :label "Cancel"))
+                                         :content       (list :body-spans (application-spans-encode spans))
+                                         :actions       '((:id :submit :label "Save key") (:id :cancel :label "Cancel"))
                                          :answer-schema '((:action :submit :schema (:type :string))
                                                           (:action :cancel :schema (:type :null)))))
       (if key
@@ -68,8 +68,8 @@
       (unwind-protect
            (multiple-value-bind (status reply)
                (channel-view--dialog view (list :kind ':page :title (getf challenge :title)
-                                                :content (list :body (getf challenge :instructions))
-                                                :actions '((:id :cancel :label "Cancel"))
+                                                :content       (list :body (getf challenge :instructions))
+                                                :actions       '((:id :cancel :label "Cancel"))
                                                 :answer-schema '((:action :cancel :schema (:type :null))))
                                      :poll #'poll)
              (or reply (list :status status)))
@@ -81,6 +81,7 @@
   "Finish the sign-in lesson even if the user declines to change models."
   (let ((status (channel-view-pick-model view :provider provider)))
     (if (eq status ':cancelled) ':result status)))
+
 (-> channel-view--sign-in-result (channel-view list boolean) keyword)
 (defun channel-view--sign-in-result (view reply onboarding-p)
   "Show the public outcome of REPLY and offer model selection during onboarding."

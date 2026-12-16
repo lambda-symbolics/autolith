@@ -87,8 +87,8 @@
 (-> fact-manager--inspect (fact-manager) null)
 (defun fact-manager--inspect (manager)
   "Fetch the selected fact and render the detail locally."
-  (let* ((ui (fact-manager-ui manager))
-         (id (with-terminal-ui-locked (ui) (getf (fact-manager--selected manager) :id)))
+  (let* ((ui     (fact-manager-ui manager))
+         (id     (with-terminal-ui-locked (ui) (getf (fact-manager--selected manager) :id)))
          (record (when id (funcall (fact-manager-request-function manager) ':fact-get :fact-id id))))
     (with-terminal-ui-locked (ui)
       (unless (equal id (fact-manager-detail-item manager)) (setf (fact-manager-scroll manager) 0))
@@ -127,7 +127,7 @@
     (setf (fact-manager-query manager) (or query ""))
     (fact-manager--reload manager)
     (when identifier
-      (let* ((exact (find-if (lambda (row) (or (equal identifier (getf row :id))
+      (let* ((exact   (find-if (lambda (row) (or (equal identifier (getf row :id))
                                               (equal identifier (getf row :fact-id))))
                              (fact-manager-inventory manager)))
              (matches (if exact (list exact)
@@ -386,7 +386,7 @@ Use / to search, Tab to change scope, or n to create a fact."))) width))
 (-> fact-manager--move (fact-manager integer) list)
 (defun fact-manager--move (manager delta)
   "Move through the locally filtered order and request the selected detail."
-  (let* ((items (fact-manager-items manager))
+  (let* ((items    (fact-manager-items manager))
          (selector (clinedi:selection-session-selector (fact-manager-session manager))))
     (when items
       (let ((index (mod (+ (clinedi:selector-selection selector) delta) (length items))))
@@ -472,7 +472,7 @@ Use / to search, Tab to change scope, or n to create a fact."))) width))
       ((and (eq focus ':search) (member event '(:complete :complete-previous)))
        (fact-manager--move manager (if (eq event ':complete) 1 -1)))
       ((member event '(:complete :complete-previous))
-       (let* ((scopes (if (find ':personal (fact-manager-inventory manager)
+       (let* ((scopes  (if (find ':personal (fact-manager-inventory manager)
                                 :key (lambda (item) (getf item :scope)))
                           '(:all :workspace :global :personal) '(:all :workspace :global)))
               (choices (if (eq event ':complete) scopes (reverse scopes))))
@@ -550,20 +550,20 @@ Use / to search, Tab to change scope, or n to create a fact."))) width))
 (-> fact-manager--perform (fact-manager keyword t) null)
 (defun fact-manager--perform (manager action value)
   "Apply a local ACTION and issue any fact data requests outside the UI lock."
-  (let ((ui (fact-manager-ui manager))
-        (request (fact-manager-request-function manager))
+  (let ((ui        (fact-manager-ui manager))
+        (request   (fact-manager-request-function manager))
         (inspect-p nil))
     (case action
       (:refresh
        (fact-manager--reload manager (getf (fact-manager--selected manager) :id)))
       (:save
        (destructuring-bind (title tags content scope) value
-         (let* ((item (fact-manager-edit-item manager))
+         (let* ((item      (fact-manager-edit-item manager))
                 (arguments (append (when item (list :fact-id (getf item :id) :revision (getf item :revision)))
                                    (list :title title :content content :scope scope
                                          :tags (remove "" (mapcar (lambda (tag) (string-trim '(#\Space #\Tab) tag))
                                                                   (uiop:split-string tags :separator '(#\,))) :test #'equal))))
-                (saved (apply request ':fact-save arguments)))
+                (saved     (apply request ':fact-save arguments)))
            (with-terminal-ui-locked (ui)
              (setf (fact-manager-mode manager)  ':browse
                    (fact-manager-focus manager) ':list
@@ -571,7 +571,7 @@ Use / to search, Tab to change scope, or n to create a fact."))) width))
              (fact-manager--notice manager ':success "Fact saved."))
            (fact-manager--reload manager (getf saved :uri)))))
       (:confirm
-       (let* ((item (fact-manager-edit-item manager))
+       (let* ((item   (fact-manager-edit-item manager))
               (result (funcall request ':fact-forget :fact-id (getf item :id) :revision (getf item :revision))))
          (with-terminal-ui-locked (ui)
            (setf (fact-manager-mode manager) ':browse
@@ -605,7 +605,7 @@ Use / to search, Tab to change scope, or n to create a fact."))) width))
 (-> fact-manager-dispatch (fact-manager t) null)
 (defun fact-manager-dispatch (manager event)
   "Handle EVENT locally and perform data requests outside the UI lock."
-  (let* ((ui (fact-manager-ui manager))
+  (let* ((ui     (fact-manager-ui manager))
          (answer (with-terminal-ui-locked (ui) (fact-manager--event manager event))))
     (when answer
       (handler-case (fact-manager--perform manager (first answer) (second answer))

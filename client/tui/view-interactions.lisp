@@ -67,8 +67,8 @@
                                         (format nil ":~D~@[:~D~]" (getf location :line) (getf location :column)))
                                        ((getf location :position)
                                         (format nil " at stream position ~D" (getf location :position)))
-                                     (t
-                                      "")))
+                                      (t
+                                       "")))
                              :single-line-p t)))))))
 
 (-> channel-view-interaction--picker (list) clinedi:selection-session)
@@ -338,16 +338,16 @@
                  (terminal-ui-live-output-suspended-p ui) nil
                  restore t)
            (terminal-ui-fullscreen-invalidate ui))
-        (when (and entry (eq (getf (channel-view-interaction-descriptor entry) :kind) ':restart))
-          (when-let ((notice (channel-view-interaction--condition-spans
-                             (getf (getf (channel-view-interaction-descriptor entry) :content) :condition))))
-            (terminal-ui-append-finalized
-             ui (format nil "debugger-condition/~A" (getf (channel-view-interaction-descriptor entry) :id)) notice)))
-        (when (and entry (eq (getf (channel-view-interaction-descriptor entry) :kind) ':approval)
-                   (eq (getf (getf (channel-view-interaction-descriptor entry) :content) :kind) ':external-tool))
-          (terminal-ui-append-finalized
-           ui (format nil "approval-request/~A" (getf (channel-view-interaction-descriptor entry) :id))
-           (channel-view-interaction--approval-spans (getf (channel-view-interaction-descriptor entry) :content))))
+         (when (and entry (eq (getf (channel-view-interaction-descriptor entry) :kind) ':restart))
+           (when-let ((notice (channel-view-interaction--condition-spans
+                               (getf (getf (channel-view-interaction-descriptor entry) :content) :condition))))
+             (terminal-ui-append-finalized
+              ui (format nil "debugger-condition/~A" (getf (channel-view-interaction-descriptor entry) :id)) notice)))
+         (when (and entry (eq (getf (channel-view-interaction-descriptor entry) :kind) ':approval)
+                    (eq (getf (getf (channel-view-interaction-descriptor entry) :content) :kind) ':external-tool))
+           (terminal-ui-append-finalized
+            ui (format nil "approval-request/~A" (getf (channel-view-interaction-descriptor entry) :id))
+            (channel-view-interaction--approval-spans (getf (channel-view-interaction-descriptor entry) :content))))
          (when (and entry (channel-view-interaction-composer-p entry))
            (channel-view-interaction--show-composer ui entry))
          (when picker
@@ -507,7 +507,7 @@
 (-> channel-view-interactions-dispatch (channel-view-interactions t) boolean)
 (defun channel-view-interactions-dispatch (controller event)
   "Handle EVENT if a dialog owns input. Send an answer without the UI lock."
-  (let* ((ui (channel-view-interactions-ui controller))
+  (let* ((ui      (channel-view-interactions-ui controller))
          (manager (with-terminal-ui-locked (ui)
                     (and (not (terminal-ui-boot-waiting-p ui))
                          (null (channel-view-interactions-entries controller))

@@ -12,7 +12,7 @@
   "Return named field previews using the existing tool field count."
   (loop for field in fields
         repeat *application-tool-structure-items*
-        collect (list :name (application-interaction--preview (getf field :name))
+        collect (list :name  (application-interaction--preview (getf field :name))
                       :value (application-interaction--preview (getf field :value)))))
 
 (-> application-interaction-public-descriptor (list) list)
@@ -91,8 +91,8 @@
   "Read a window of the live report, the original request or one named field."
   (unless (and (typep offset '(integer 0)) (or (null limit) (typep limit '(integer 1))))
     (world-mux-reject ':invalid-arguments "Use a nonnegative offset and a positive detail limit."))
-  (let* ((hub        (application-client-hub application))
-         (route      *application-client-route*)
+  (let* ((hub    (application-client-hub application))
+         (route  *application-client-route*)
          (descriptor
            (with-lock-held ((client-hub-lock hub))
              (let* ((interaction (gethash interaction-id (client-hub-interactions hub)))
@@ -104,10 +104,10 @@
                              interaction route (world-mux-route-principal route)))
                  (world-mux-reject ':conflict "The interaction revision is unavailable."))
                descriptor)))
-         (field      (when field-index
+         (field  (when field-index
                        (or (nth field-index (getf (getf descriptor :content) :fields))
                            (world-mux-reject ':invalid-arguments "The request has no such field."))))
-         (text       (cond
+         (text   (cond
                        (field
                         (concatenate 'string (getf field :name) (getf field :value)))
                        (entry-only-p
@@ -115,9 +115,9 @@
                             (world-mux-reject ':invalid-arguments "The interaction has no request text.")))
                        (t
                         (application-interaction--detail-text descriptor))))
-         (length     (length text))
-         (limit      (min (or limit (application-transcript-source-window-limit))
-                          (application-transcript-source-window-limit))))
+         (length (length text))
+         (limit  (min (or limit (application-transcript-source-window-limit))
+                      (application-transcript-source-window-limit))))
     (when (> offset length)
       (world-mux-reject ':invalid-arguments "The detail offset is past the end of the report."))
     (let ((end (min length (+ offset limit))))

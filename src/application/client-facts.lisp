@@ -14,10 +14,10 @@
   "Return the identity, revision and searchable metadata of ITEM."
   (let ((fact (fact-manager-item-data item)))
     (list :id (fact-manager-item-identifier item) :uri (fact-manager-item-key item)
-          :revision (application-client--fact-revision item)
+          :revision    (application-client--fact-revision item)
           :scope (fact-scope fact) :title (fact-manager-item-title item) :tags (copy-list (fact-tags fact))
           :updated-at (fact-updated-at fact) :status (fact-manager-item-status item)
-          :editable-p (application-fact-manager-editable-p item)
+          :editable-p  (application-fact-manager-editable-p item)
           :search-text (fact-manager-item-search-text item))))
 
 (-> application-client--fact-item (application string &key (:revision (option string))) fact-manager-item)
@@ -96,11 +96,11 @@
 (-> application-client-fact-get (application &key (:fact-id string) &allow-other-keys) list)
 (defun application-client-fact-get (application &key fact-id &allow-other-keys)
   "Return a visible fact record with assessed provenance, proof and dependents."
-  (let* ((item (application-client--fact-item application fact-id))
-         (fact (fact-manager-item-data item))
-         (assessor (fact-assessor-create (application-configuration application)))
+  (let* ((item       (application-client--fact-item application fact-id))
+         (fact       (fact-manager-item-data item))
+         (assessor   (fact-assessor-create (application-configuration application)))
          (assessment (fact-assess assessor fact))
-         (record (copy-list (rest (fact--record fact)))))
+         (record     (copy-list (rest (fact--record fact)))))
     (remf record :proposition)
     (setf (getf record :uri) (fact-manager-item-key item)
           (getf record :revision) (application-client--fact-revision item)
@@ -109,9 +109,9 @@
           (getf record :label) (fact-manager-item-title item)
           (getf record :proposition-text) (when (node-proposition fact)
                                            (proposition-display (node-proposition fact) (node-schema fact)))
-          (getf record :assessment) (list :status (fact-assessment-status assessment)
-                                         :summary (fact-assessment-summary assessment)
-                                         :sources (copy-tree (fact-assessment-source-outcomes assessment))
+          (getf record :assessment) (list :status  (fact-assessment-status assessment)
+                                         :summary  (fact-assessment-summary assessment)
+                                         :sources  (copy-tree (fact-assessment-source-outcomes assessment))
                                          :premises (copy-tree (fact-assessment-premise-outcomes assessment)))
           (getf record :proof) (when (node-proposition fact)
                                 (application-client--fact-proof
@@ -131,9 +131,9 @@
     (world-mux-reject ':invalid-arguments "Supply the observed revision for an edit."))
   (handler-case
       (let* ((arguments (append (when scope-p (list :scope scope))
-                                 (when title-p (list :title (and (non-empty-string-p title) title)))
-                                 (when tags-p (list :tags tags))
-                                 (when content-p (list :content (and (non-empty-string-p content) content)))))
+                                (when title-p (list :title (and (non-empty-string-p title) title)))
+                                (when tags-p (list :tags tags))
+                                (when content-p (list :content (and (non-empty-string-p content) content)))))
              (fact      (if fact-id
                             (apply #'application-fact-manager-save application
                                    (application-client--fact-item application fact-id :revision revision) arguments)

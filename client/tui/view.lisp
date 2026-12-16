@@ -431,17 +431,17 @@ Clear the notice if the cancelling turn ended. Hold the UI lock."
 (-> channel-view--set-state (channel-view list) null)
 (defun channel-view--set-state (view state)
   "Install the semantic STATE and update the status and prompt hint for the pane. Hold the UI lock."
-  (let* ((ui                 (channel-view-ui view))
-         (old                (channel-view-state view))
-         (title              (getf state :title))
-         (usage              (getf state :usage))
-         (used               (unless (getf state :inbox-p) (getf usage :context-used)))
-         (details            (terminal-status-details state))
-         (status             (case (getf state :turn-state)
-                               (:cancelling
-                                "Cancelling")
-                               (otherwise
-                                (or (getf state :activity) (when (eq (getf state :turn-state) ':running) "Working"))))))
+  (let* ((ui      (channel-view-ui view))
+         (old     (channel-view-state view))
+         (title   (getf state :title))
+         (usage   (getf state :usage))
+         (used    (unless (getf state :inbox-p) (getf usage :context-used)))
+         (details (terminal-status-details state))
+         (status  (case (getf state :turn-state)
+                        (:cancelling
+                         "Cancelling")
+                        (otherwise
+                         (or (getf state :activity) (when (eq (getf state :turn-state) ':running) "Working"))))))
     (when-let ((revision (getf state :completion-revision)))
       (unless (equal revision (channel-view-completion-revision view))
         (setf (channel-view-completion-refresh-p view) t)))
@@ -877,7 +877,7 @@ REQUESTS replaces the initial requests for mentions and paths."
        (apply #'setkey (loop for item in (rest form) collect (if (consp item) (second item) item)))))
     ((and (eq (first form) 'settings) (eq (second form) ':terminal-theme)
           (or (= (length form) 2) (and (= (length form) 3) (keywordp (third form)))))
-     (lambda () (apply #'channel-view--theme-setting view (cddr form))))
+     (lambda () (apply #'channel-view--theme-setting view (rest (rest form)))))
     ((equal form '(help :keybinds))
      (lambda ()
        (let ((ui (channel-view-ui view)))
@@ -936,13 +936,13 @@ REQUESTS replaces the initial requests for mentions and paths."
           (when (and (rest form) (member (first form) '(help settings)))
             (show result))
           (show (cons (terminal-span ':success "⇒ ")
-                       (case (if (and (eq (first form) 'settings) (rest form)) nil (first form))
-                        ((model effort settings)
-                         (list (terminal-span ':dim "no values")))
-                        (setkey
-                         (application-lisp--value-spans (application-lisp-render-value result)))
-                        (otherwise
-                         (application-lisp--value-spans "NIL")))))))
+                      (case (if (and (eq (first form) 'settings) (rest form)) nil (first form))
+                       ((model effort settings)
+                        (list (terminal-span ':dim "no values")))
+                       (setkey
+                        (application-lisp--value-spans (application-lisp-render-value result)))
+                       (otherwise
+                        (application-lisp--value-spans "NIL")))))))
       t)))
 
 (-> channel-view--catalogue (channel-view) list)
@@ -983,7 +983,7 @@ REQUESTS replaces the initial requests for mentions and paths."
                           (list :id id :label *world-inbox-designator* :description "messages for you")))
                        (:channel
                         (list :id id :group group
-                              :label (format nil "~A~A" (make-string (* 2 (getf row :depth)) :initial-element #\Space)
+                              :label       (format nil "~A~A" (make-string (* 2 (getf row :depth)) :initial-element #\Space)
                                              (or name (getf row :title) (getf row :display-id)))
                               :description (format nil "~@[~A · ~]~A~:[~; · open~]" (and name (getf row :title))
                                                    (getf row :channel-path) (gethash id open)))))
@@ -992,7 +992,7 @@ REQUESTS replaces the initial requests for mentions and paths."
 (-> channel-view--agent-choices (list) list)
 (defun channel-view--agent-choices (records)
   "Return unambiguous rename targets for the resident agents in RECORDS."
-  (let ((agents (loop for row in records
+  (let ((agents   (loop for row in records
                       when (and (eq (getf row :participant-kind) ':agent) (getf row :channel-id)) collect row))
         (channels (make-hash-table :test 'equal)))
     (dolist (row records)
@@ -1004,21 +1004,21 @@ REQUESTS replaces the initial requests for mentions and paths."
           for channel = (gethash id channels)
           for path = (getf channel :channel-path)
           when (and channel name)
-            collect (list :label name
-                          :id (cond
-                                ((= 1 (count name agents :key (lambda (item) (getf item :name)) :test #'equalp))
-                                 name)
-                                ((= 1 (count id agents :key (lambda (item) (getf item :channel-id)) :test #'equal))
-                                 path)
-                                (t
-                                 (conversation-identifier-display (getf agent :participant-id))))
+            collect (list :label       name
+                          :id          (cond
+                                        ((= 1 (count name agents :key (lambda (item) (getf item :name)) :test #'equalp))
+                                         name)
+                                        ((= 1 (count id agents :key (lambda (item) (getf item :channel-id)) :test #'equal))
+                                         path)
+                                        (t
+                                         (conversation-identifier-display (getf agent :participant-id))))
                           :description (format nil "in ~@[~A · ~]~A" (getf channel :title) path)))))
 
 (-> channel-view--draft-call (channel-view string (option string)) null)
 (defun channel-view--draft-call (view operator target)
   "Start a call to OPERATOR with TARGET and place the cursor inside its empty string."
   (when target
-    (let ((ui (channel-view-ui view))
+    (let ((ui   (channel-view-ui view))
           (text (format nil "(~A ~S \"\")" operator target)))
       (with-terminal-ui-locked (ui)
         (let ((editor (terminal-ui-editor ui)))
@@ -1043,10 +1043,13 @@ REQUESTS replaces the initial requests for mentions and paths."
     (loop
       (multiple-value-bind (action id)
           (channel-view-pick view (list :kind ':picker :removable-p (eq purpose ':open)
-                                        :title (ecase purpose
-                                                 (:open "switch channel")
-                                                 (:tell "tell which channel?")
-                                                 (:rename "rename which agent?"))
+                                        :title   (ecase purpose
+                                                  (:open
+                                                    "switch channel")
+                                                  (:tell
+                                                    "tell which channel?")
+                                                  (:rename
+                                                    "rename which agent?"))
                                         :content (list :choices choices :search-p t :default-id (and (eq purpose ':open) current)
                                                        :hint (when (eq purpose ':open)
                                                                (list (terminal-span ':legend-accent "Enter")
@@ -1065,7 +1068,7 @@ REQUESTS replaces the initial requests for mentions and paths."
                (progn
                  (channel-subscription-await-operation
                   view ':submit :fields (list :text (format nil "(delete ~S)" id))
-                  :await-function #'channel-view--await-removal)
+                  :await-function       #'channel-view--await-removal)
                  (setf choices (channel-view--channel-choices (channel-view--catalogue view) current))
                  (unless choices (return nil)))))
           (otherwise
@@ -1074,7 +1077,7 @@ REQUESTS replaces the initial requests for mentions and paths."
 (-> channel-view--pick-permissions (channel-view) null)
 (defun channel-view--pick-permissions (view)
   "Select an available permission mode on VIEW."
-  (let* ((state (channel-view-state view))
+  (let* ((state   (channel-view-state view))
          (choices (loop for (mode choice description) in (application--permission-mode-catalogue)
                         when (member mode (getf state :permission-modes))
                           collect (list :id choice :label (string-downcase (symbol-name choice))
@@ -1160,7 +1163,7 @@ REQUESTS replaces the initial requests for mentions and paths."
                            (list* :connection-id connection-id
                                   (channel-view--physical-call
                                    view ':cancel-input :connection-id connection-id
-                                                       :fields (list :submission-id id :return-draft-p t)))))))
+                                                       :fields        (list :submission-id id :return-draft-p t)))))))
          (retained (channel-view-recalled-input view)))
     (when entry
       (setf (channel-view-held-input view) entry)
@@ -1207,7 +1210,7 @@ REQUESTS replaces the initial requests for mentions and paths."
 (-> channel-view-facts (channel-view &key (:query (option string)) (:identifier (option string))) null)
 (defun channel-view-facts (view &key query identifier)
   "Browse facts locally while remote interactions retain input priority."
-  (let* ((ui (channel-view-ui view))
+  (let* ((ui      (channel-view-ui view))
          (dialogs (channel-view-interactions view))
          (manager (fact-manager-create ui (lambda (method &rest fields)
                                              (apply #'channel-subscription-call view method fields))
@@ -1223,7 +1226,6 @@ REQUESTS replaces the initial requests for mentions and paths."
         (setf (channel-view-interactions-local-fact-manager dialogs) nil)
         (channel-view-interactions-paint dialogs))))
   nil)
-
 
 (defmethod input-port-apply ((view channel-view) action &optional payload)
   "Translate ACTION to a semantic channel method or handle it locally."
@@ -1241,7 +1243,7 @@ REQUESTS replaces the initial requests for mentions and paths."
           (case action
             ((:submit :queue)
              (channel-view--submit view payload :steer-p (eq action ':submit)
-                                   :retained (channel-view-recalled-input view))
+                                   :retained             (channel-view-recalled-input view))
              (channel-view--finish-draft view)
              t)
             (:command
@@ -1449,7 +1451,7 @@ The server can request an answer before it admits the submitted command."
 (-> channel-view-pick (channel-view list) (values keyword t))
 (defun channel-view-pick (view descriptor)
   "Return the picker outcome and the selected ID, or NIL if no item was selected."
-  (channel-view--dialog view (list* :actions '((:id :choose) (:id :cancel))
+  (channel-view--dialog view (list* :actions       '((:id :choose) (:id :cancel))
                                     :answer-schema '((:action :choose :schema (:type :string))
                                                      (:action :cancel :schema (:type :null)))
                                     descriptor)))
@@ -1544,7 +1546,7 @@ Return :RESULT, :CANCELLED or :DISCONNECTED. Cancelling effort keeps the selecte
           (when (eq status ':result)
             (let ((choice (find id choices :test #'equal :key (lambda (item) (getf item :id)))))
               (channel-subscription-call view ':invoke :operation "model"
-                                         :arguments (list (getf choice :model) ':provider (getf choice :provider))))
+                                         :arguments               (list (getf choice :model) ':provider (getf choice :provider))))
             (when (and effort-p (eq (channel-view-pick-effort view) ':disconnected))
               (return-from channel-view-pick-model ':disconnected)))
           status))

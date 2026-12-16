@@ -144,18 +144,18 @@
 (-> application-client--authenticate (application string &key (:key (option string)) (:method (option keyword)) (:challenge (option function))) list)
 (defun application-client--authenticate (application name &key key method challenge)
   "Authenticate NAME privately and return the provider and default model on success."
-  (let* ((configuration (application-configuration application))
-         (input         (make-string-input-stream ""))
-         (output        (make-broadcast-stream))
-         (io            (make-two-way-stream input output))
-         (*standard-input*  input)
-         (*standard-output* output)
-         (*error-output*    output)
-         (*trace-output*    output)
-         (*terminal-io*     io)
-         (*query-io*        io)
-         (*debug-io*        io)
-         (*provider-authentication-read-key-function* (constantly key))
+  (let* ((configuration                                (application-configuration application))
+         (input                                        (make-string-input-stream ""))
+         (output                                       (make-broadcast-stream))
+         (io                                           (make-two-way-stream input output))
+         (*standard-input*                             input)
+         (*standard-output*                            output)
+         (*error-output*                               output)
+         (*trace-output*                               output)
+         (*terminal-io*                                io)
+         (*query-io*                                   io)
+         (*debug-io*                                   io)
+         (*provider-authentication-read-key-function*  (constantly key))
          (*provider-authentication-challenge-function* challenge))
     (handler-case
         (let ((provider (provider-authentication-provider
@@ -209,9 +209,9 @@
                (catch exit
                  (application-client--authenticate
                   application name :method method
-                  :challenge (lambda (challenge wait)
-                               (client-sign-in--wait :hub hub :attempt attempt :challenge challenge
-                                                     :wait wait :exit exit)))))
+                  :challenge               (lambda (challenge wait)
+                                            (client-sign-in--wait :hub hub :attempt attempt :challenge challenge
+                                                                  :wait wait :exit exit)))))
       (with-lock-held ((client-hub-lock hub))
         (setf (client-sign-in-result attempt) (or result (list :status ':failed)))
         (condition-notify (client-sign-in-ready attempt)))))
@@ -233,7 +233,7 @@
       (make-thread
        (lambda ()
          (client-sign-in--run :application application :attempt attempt
-                              :name (provider-registration-name registration)
+                              :name   (provider-registration-name registration)
                               :method (when (eq (provider-registration-family registration) ':codex) method)))
        :name "Autolith provider sign-in")
       (setf (gethash identifier (client-hub-sign-ins hub)) attempt)
@@ -259,6 +259,7 @@
         (when (client-sign-in-result attempt)
           (remhash identifier (client-hub-sign-ins hub)))
         (or (client-sign-in-result attempt) (list :status ':pending))))))
+
 (-> application-client-auth-set-key (application t t) list)
 (defun application-client-auth-set-key (application name key)
   "Supply KEY only to a registered API key provider."
@@ -267,6 +268,7 @@
                  (non-empty-string-p key))
       (world-mux-reject ':invalid-arguments "Choose an API key provider and supply a key."))
     (application-client--authenticate application (provider-registration-name registration) :key key)))
+
 (-> application-client-dispatch
     (application keyword list &key (:channel-id (option string)) (:interactions list)
                                   (:upload-store t) (:admit-function (option function))
@@ -284,8 +286,8 @@
     (handler-case
         (case method
           (:state
-           (application-client-state application :interactions  interactions
-                                                 :queue (application-client-pending-input application)))
+           (application-client-state application :interactions interactions
+                                                 :queue        (application-client-pending-input application)))
           (:settings
            (application-client-settings application))
           (:auth-providers

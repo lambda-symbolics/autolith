@@ -12,8 +12,8 @@
   "Return a concise summary of the private image and the pending live mutations."
   (multiple-value-bind (selected-identifier selected-history-commit)
       (image-commit--pointer-state configuration)
-    (let* ((pending             (image-commit-pending-records configuration))
-           (effective           (image-commit-effective-diff-records configuration))
+    (let* ((pending   (image-commit-pending-records configuration))
+           (effective (image-commit-effective-diff-records configuration))
            (selection-current-p
              (and (equal *active-image-commit-identifier* selected-identifier)
                   (equal *active-image-history-commit*
