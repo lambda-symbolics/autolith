@@ -315,6 +315,7 @@
                                           (:file "application/client-defaults")
                                           (:file "application/styled-text")
                                           (:file "application/syntax-highlighting")
+                                          (:file "application/command-labels")
                                           (:file "terminal/style")
                                           (:file "application/marked-lines")
                                           (:file "terminal/prompt")
