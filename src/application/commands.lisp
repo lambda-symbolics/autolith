@@ -2,27 +2,6 @@
 
 ;;;; -- Interactive Commands --
 
-(-> application--entry-fields (list) list)
-(defun application--entry-fields (fields)
-  "Return terminal spans for FIELDS, a list of label, style, and value triples.
-
-Align sanitized labels by terminal cell width. Values wrap in the transcript
-renderer, including in fullscreen."
-  (let* ((labels (mapcar (lambda (field)
-                          (sanitize-text (first field) :single-line-p t))
-
-                        fields))
-         (width  (loop for label in labels maximize (text-cell-width label) into size
-                       finally (return (or size 0)))))
-    (loop for field in fields
-          for safe-label in labels
-          append (list (terminal-span ':dim
-                                      (format nil "  ~A~A  " safe-label
-                                              (make-string (- width (text-cell-width safe-label))
-                                                           :initial-element #\Space)))
-                       (terminal-span (second field) (princ-to-string (third field)))
-                       (terminal-span ':plain (string #\Newline))))))
-
 (-> application-agenda-document (application) list)
 (defun application-agenda-document (application)
   "Return the current workspace agenda as a document."
@@ -184,42 +163,37 @@ renderer, including in fullscreen."
 
 (-> application--prompt-cache-miss-notice (list) list)
 (defun application--prompt-cache-miss-notice (miss)
-  "Return measured lost reads or stalled shared-history growth, with current usage."
-  (append
-   (list (terminal-span ':failure "! ")
-         (terminal-span ':notice
-                        (if (eq (getf miss :kind) ':stalled)
-                            "cache stalled · "
-                            "cache miss ")))
-   (when (getf miss :lost-tokens)
-     (list (terminal-span ':code
-                          (application--token-count-description (getf miss :lost-tokens)))
-           (terminal-span ':dim " cached tokens lost · ")))
-   (list (terminal-span ':code
-                        (application--token-count-description (getf miss :cached-tokens)))
-         (terminal-span ':dim " / ")
-         (terminal-span ':code
-                        (application--token-count-description (getf miss :prompt-tokens)))
-         (terminal-span ':dim " input tokens cached"))
-   (when (eq (getf miss :kind) ':stalled)
-     (list (terminal-span ':dim
-                          (format nil " · shared history grew ~A characters"
-                                  (application--token-count-description
-                                   (getf miss :history-growth-characters))))))
-   (list (terminal-span ':dim
-                        (case (getf miss :cause)
-                          (:model-changed
-                           " · model changed")
-                          (:idle
-                           " · idle interval exceeded local heuristic")
-                          (:prompt-shrank
-                           " · prompt size decreased")
-                          (:resumed
-                           " · resumed session")
-                          (otherwise
-                           ""))))
-   (when-let ((description (application--wire-change-description (getf miss :wire-change))))
-     (list (terminal-span ':dim (format nil " · request ~A" description))))))
+  "Return the notice of measured lost reads or stalled shared-history growth, with current usage."
+  (let ((cause (case (getf miss :cause)
+                 (:model-changed
+                  "model changed")
+                 (:idle
+                  "idle interval exceeded local heuristic")
+                 (:prompt-shrank
+                  "prompt size decreased")
+                 (:resumed
+                  "resumed session"))))
+    (document-line
+     (append
+      (list (document-span ':warning (if (eq (getf miss :kind) ':stalled) "cache stalled · " "cache miss ")))
+      (when (getf miss :lost-tokens)
+        (list (document-span ':code (application--token-count-description (getf miss :lost-tokens)))
+              (document-span ':detail " cached tokens lost · ")))
+      (list (document-span ':code (application--token-count-description (getf miss :cached-tokens)))
+            (document-span ':detail " / ")
+            (document-span ':code (application--token-count-description (getf miss :prompt-tokens)))
+            (document-span ':detail " input tokens cached"))
+      (when (eq (getf miss :kind) ':stalled)
+        (list (document-span ':detail
+                             (format nil " · shared history grew ~A characters"
+                                     (application--token-count-description
+                                      (getf miss :history-growth-characters))))))
+      (when cause
+        (list (document-span ':detail (format nil " · ~A" cause))))
+      (when-let ((description (application--wire-change-description (getf miss :wire-change))))
+        (list (document-span ':detail (format nil " · request ~A" description)))))
+     :level   ':error
+     :subject ':prompt-cache)))
 
 (-> application--wire-change-description (list) (option string))
 (defun application--wire-change-description (change)

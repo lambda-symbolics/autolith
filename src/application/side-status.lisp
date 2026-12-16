@@ -41,14 +41,11 @@ under :SPANS."
   nil)
 
 (-> application-side-status-present (application string list) null)
-(defun application-side-status-present (application source output)
-  "Persist OUTPUT once and present it with the same identity used after resume.
-
-OUTPUT is a notice document, which is stored under :DOCUMENT, or a list of
-terminal spans, which is stored under :SPANS."
+(defun application-side-status-present (application source document)
+  "Persist the notice DOCUMENT once and present it with the same identity used after resume."
   (let* ((conversation (application-conversation application))
-         (properties   (list :source (conversation-user-operation--bounded-text source 4096)
-                             (if (terminal-styled-text-p output) ':spans ':document) output)))
+         (properties   (list :source   (conversation-user-operation--bounded-text source 4096)
+                             :document document)))
     (application-side-status--validate-record
      conversation (list* :seq  (conversation-next-sequence conversation)
                          :time (get-universal-time) properties))

@@ -35,10 +35,10 @@
            (list (list 'application-input-controller--publish-counts (constantly nil))
                  (list 'application-client--persist-queue-locked (constantly t))
                  (list 'application-world-before-turn (constantly nil))
-                 (list 'application-present
-                       (lambda (candidate spans)
-                         (declare (ignore candidate))
-                         (push spans presentations)))
+                 (list 'application-present-document
+                       (lambda (candidate document &key transcript-p)
+                         (declare (ignore candidate transcript-p))
+                         (push document presentations)))
                  (list 'application-clients-publish
                        (lambda (candidate event &rest arguments)
                          (push event events)
@@ -53,7 +53,7 @@
                                            (eq route *application-client-route*)
                                            (equal "native-operation" *application-interaction-operation-id*))
                                       "The submission owner and presentation invocation are bound on both paths.")
-                         (application-present candidate (list (terminal-span ':plain "native result")))
+                         (application-present-document candidate (document-line "native result"))
                          (case mode
                            (:invalid
                             (error 'application-command-invalid-choice :message "Synthetic invalid choice."))
@@ -125,7 +125,7 @@
                                    (eq escaped-p (eq mode ':failed))
                                    (= calls (if (eq mode ':cancelled) 0 1))
                                    (= (length presentations) calls)
-                                   (every (lambda (spans) (equalp spans (list (terminal-span ':plain "native result"))))
+                                   (every (lambda (document) (equal document (document-line "native result")))
                                           presentations)
                                    (not (gethash identifier (client-hub-submissions hub))))
                             (format nil "The result, presentation and settlement are correct for ~A ~A." lane mode))))))))))
@@ -386,7 +386,6 @@ Test that active submission identities are private to their writable scope."
                         (declare (ignore candidate))
                         (push effort events)
                         nil))
-                (list 'application-present (constantly nil))
                 (list 'application-present-document (constantly nil))
                 (list 'channel-subscription-call
                       (lambda (view method &rest fields)

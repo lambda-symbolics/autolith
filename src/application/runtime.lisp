@@ -1736,31 +1736,6 @@ MENTIONS are the bindings of the mentions in TEXT."
     (and tool
          (tool-compact-result-visible-p tool))))
 
-(-> application--field-label-width (list) (integer 0))
-(defun application--field-label-width (labels)
-  "Return the label column width fitting every string in LABELS."
-  (loop for label in labels
-        maximize (length label)))
-
-(-> application--field-spans (string string (integer 0)) list)
-(defun application--field-spans (label value width)
-  "Return one dim LABEL padded to WIDTH and its plain VALUE line as spans."
-  (list (terminal-span :dim (format nil "  ~vA " width label))
-        (terminal-span :plain (format nil "~A~%" value))))
-
-(-> application--field-rows (list &key (:width (option (integer 0)))) list)
-(defun application--field-rows (fields &key width)
-  "Return FIELDS, a list of (LABEL VALUE) pairs, as aligned transcript spans.
-
-NIL entries are skipped so callers can include conditional rows. The label
-column is WIDTH cells, or otherwise wide enough for the longest label present."
-  (let* ((present (remove nil fields))
-         (width   (or width
-                      (application--field-label-width
-                       (mapcar #'first present)))))
-    (loop for (label value) in present
-          append (application--field-spans label value width))))
-
 (-> web-search-call-detail (json-object) string)
 (defun web-search-call-detail (item)
   "Return a short human-readable description of a web search call ITEM."
@@ -2064,43 +2039,6 @@ The optional :REASON string of COMPLETION is shown below the notice."
          (application-tool-result-entry tool application record))))
     (otherwise
      nil)))
-
-(-> application--command-presentation-entry
-    (application-command-invocation list)
-    terminal-styled-text)
-(defun application--command-presentation-entry (invocation entry)
-  "Return ENTRY beneath a visible heading for its originating INVOCATION."
-  (append
-   (list (terminal-span ':notice "› ")
-         (terminal-span
-          ':code
-            (serapeum:trim-whitespace
-             (application-command-invocation-input invocation)))
-         (terminal-span ':plain (string #\Newline))
-         (terminal-span ':notice "└ "))
-   entry))
-
-(-> application-present (application (or string list) &key (:group t) (:transcript-p boolean)) boolean)
-(defun application-present (application entry &key group (transcript-p t))
-  "Publish ENTRY as a notice of APPLICATION. Does not publish it if TRANSCRIPT-P is false. Returns true."
-  (let* ((entry (if (stringp entry) (terminal-notice-line entry) entry))
-         (invocation
-           (and *application-command-presentation-pending-p*
-                (typep *application-command-presentation-invocation*
-                       'application-command-invocation)
-                *application-command-presentation-invocation*))
-         (presented-entry
-           (if invocation
-               (application--command-presentation-entry invocation entry)
-               entry)))
-    (when (and *application-command-presentation-capture-p* entry)
-      (let ((text (terminal--spans-text entry)))
-        (push (format nil "~A~&~:[~%~;~]" text group) *application-command-presentation-text*)))
-    (when (and entry transcript-p)
-      (application-transcript-local application :kind ':notice :data (application-transcript--notice presented-entry)))
-    (when invocation
-      (setf *application-command-presentation-pending-p* nil))
-    t))
 
 (-> application-present-document (application list &key (:transcript-p boolean)) boolean)
 (defun application-present-document (application document &key (transcript-p t))
@@ -3050,12 +2988,13 @@ replaces only that name, once, and a process stops asking after
         (setf (application-input-controller-queued-work-paused-p controller) t))))
   (application-side-status-present
    application "context admission"
-   (terminal-failure-line
+   (document-line
     (format nil
             "context admission refused: approximately ~D input tokens plus ~D output tokens exceed the ~D-token model window; reduce context before retrying"
             (provider-context-budget-error-estimated-input-tokens condition)
             (provider-context-budget-error-output-reserve condition)
-            (provider-context-budget-error-context-window condition))))
+            (provider-context-budget-error-context-window condition))
+    :level ':error))
   nil)
 
 (-> application--run-turn

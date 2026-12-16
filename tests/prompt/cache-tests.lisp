@@ -372,10 +372,10 @@
                 (conversation-clear-ephemeral-input-items conversation)
                 (complete 12000 1024 current)
                 (test-assert (noticed-p) "qualified shared growth reaches the notice ledger")
-                (let ((counts (remove-if-not (lambda (span) (eq ':code (terminal-span-style span)))
-                                             (application--prompt-cache-miss-notice miss))))
+                (let ((counts (remove ':code (test-document-spans (application--prompt-cache-miss-notice miss))
+                                      :key #'second :test-not #'eq)))
                   (test-assert
-                   (equal (mapcar #'terminal-span-text counts)
+                   (equal (mapcar (lambda (span) (getf span :text)) counts)
                           (mapcar #'application--token-count-description '(1024 12000)))
                    "stall notices present only measured cache and input token quantities"))
                 (complete 15000 1024 (project "a different request-local tail"))
@@ -559,34 +559,34 @@
              (request (prompt-cache-tests--usage 33000 0))
              (test-assert (notice-counts-p 32000 33000)
                           "an idle miss reports measured lost cache reads")
-             (let* ((spans  (application--prompt-cache-miss-notice
+             (let* ((notice (application--prompt-cache-miss-notice
                               '(:kind :shrunk :lost-tokens 32000 :cached-tokens 0
                                 :prompt-tokens 33000)))
-                    (counts (remove-if-not
-                             (lambda (span) (eq ':code (terminal-span-style span))) spans)))
-               (test-assert (and (eq ':failure (terminal-span-style (first spans)))
-                                 (string= "! " (terminal-span-text (first spans))))
-                            "the cache-miss ledger entry begins with a red exclamation mark")
-               (test-assert (equal (mapcar #'terminal-span-text counts)
+                    (counts (remove ':code (test-document-spans notice) :key #'second :test-not #'eq)))
+               (test-assert (eq ':error (getf notice :level))
+                            "the cache-miss ledger entry is a failure")
+               (test-assert (equal (mapcar (lambda (span) (getf span :text)) counts)
                                    (mapcar #'application--token-count-description '(32000 0 33000)))
                             "the renderer reports lost reuse, cache reads and input"))
              (test-assert
-              (equal (terminal-span-text
-                      (first (last (application--prompt-cache-miss-notice
-                                    '(:kind :shrunk :lost-tokens 32000 :cached-tokens 0
-                                      :prompt-tokens 33000
-                                      :wire-change (:fields ("tools") :first-changed-item 4
-                                                    :items 9 :breakpoints-moved-p t))))))
+              (equal (getf (first (last (test-document-spans
+                                         (application--prompt-cache-miss-notice
+                                          '(:kind :shrunk :lost-tokens 32000 :cached-tokens 0
+                                            :prompt-tokens 33000
+                                            :wire-change (:fields ("tools") :first-changed-item 4
+                                                          :items 9 :breakpoints-moved-p t))))))
+                           :text)
                      " · request tools changed, item 5 of 9 changed, cache markers moved")
               "the notice names what changed in the request as sent")
              (test-assert
-              (and (equal (terminal-span-text
-                           (first (last (application--prompt-cache-miss-notice
-                                         '(:kind :stalled :cached-tokens 16384
-                                           :prompt-tokens 37566
-                                           :history-growth-characters 16900
-                                           :wire-change (:fields nil :first-changed-item nil
-                                                         :items 46 :breakpoints-moved-p nil))))))
+              (and (equal (getf (first (last (test-document-spans
+                                              (application--prompt-cache-miss-notice
+                                               '(:kind :stalled :cached-tokens 16384
+                                                 :prompt-tokens 37566
+                                                 :history-growth-characters 16900
+                                                 :wire-change (:fields nil :first-changed-item nil
+                                                               :items 46 :breakpoints-moved-p nil))))))
+                                :text)
                           " · request prefix intact")
                    (null (application--wire-change-description nil)))
               "a repeated reusable prefix reads as intact, and no comparison says nothing")
