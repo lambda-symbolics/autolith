@@ -349,7 +349,7 @@
                             :tool "papercut.report"
                             :status ':ok
                             :output (tool-result-content result)))
-                    (entry (application-tool-result-entry tool presenter record))
+                    (entry (application-tool-result-entry tool application record))
                     (text  (terminal--spans-text entry)))
                (test-assert
                 (and (search "! PAPERCUT RECORDED" text)

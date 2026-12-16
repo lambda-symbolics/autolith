@@ -41,7 +41,7 @@
         (let* ((arguments (json-object "uri" target "base-revision" (resource-observation-state-alias state)
                                        "operations" operations))
                (call      (list :name "resource.edit" :arguments arguments))
-               (spans     (application-tool-call-entry tool (make-instance 'terminal-transcript-presenter :ui (terminal-ui-create :terminal (make-instance 'recording-terminal :columns 100 :rows 24)) :tool-registry (application-tool-registry application)) call))
+               (spans     (application-tool-call-entry tool application call))
                (text      (uiop:split-string (terminal--spans-text spans) :separator '(#\Newline)))
                (inserted  (position-if (lambda (row) (search "inserted" row)) text))
                (removed   (position-if (lambda (row) (search "bravo" row)) text))
