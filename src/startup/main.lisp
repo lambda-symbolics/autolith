@@ -796,6 +796,7 @@ release and exits without starting a session.
      (worker-main))
     (t
      (let ((command (main--parse-command (main--top-level-command) arguments)))
+       (setf *world-image-selection* (and (getopt* command ':pristine) "pristine"))
        (funcall (command-handler command) command))))
   nil)
 
