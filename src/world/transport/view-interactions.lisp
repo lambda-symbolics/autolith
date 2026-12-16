@@ -378,7 +378,7 @@
           (terminal-ui-append-finalized
            ui (format nil "approval-request/~A" (getf (channel-view-interaction-descriptor entry) :id))
            (channel-view-interaction--approval-spans (getf (channel-view-interaction-descriptor entry) :content))
-           :group ':approval))
+           :group ':call))
          (when (and entry (channel-view-interaction-composer-p entry))
            (channel-view-interaction--show-composer ui entry))
          (when picker

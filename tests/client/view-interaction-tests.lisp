@@ -10,7 +10,8 @@
            (controller (channel-view-interactions-create ui (lambda (&rest answer) (push answer answers))))
            (manager (fact-manager-create ui (fact-manager-tests--request application ui)))
            (approval '(:id "approval" :revision 1 :kind :approval :title "Confirm"
-                       :content (:choices ((:id "allow" :label "Allow")))
+                       :content (:kind :external-tool :fields ((:name "server" :value "rig"))
+                                 :choices ((:id "allow" :label "Allow")))
                        :actions ((:id :choose :label "Choose"))
                        :answer-schema ((:action :choose :schema (:type :string :enum ("allow")))))))
       (setf (channel-view-interactions-local-fact-manager controller) manager)
