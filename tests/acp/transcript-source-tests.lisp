@@ -113,14 +113,13 @@
                  (test-assert (string= (concatenate 'string "hello from source-windows" text)
                                        (apply #'concatenate 'string (reverse output)))
                               "ACP emits the missing source suffix once after recovery.")))
-              (world-server-tests--call-with-mux
-               server
-               (lambda (legacy)
-                 (test-assert
-                  (eq ':permission-denied
-                      (client-recovery-tests--request-error
-                       (lambda () (world-mux-call legacy ':history :channel-id channel :fields '(:sources-p t)))))
-                  "Source references require explicit negotiation.")))
+               (test-assert
+                (eq ':permission-denied
+                    (client-recovery-tests--request-error
+                     (lambda ()
+                       (world-server-request server ':history (list :channel-id channel :sources-p t)
+                                             :connection (make-world-mux-connection)))))
+                "Source references require explicit negotiation.")
               (let ((changed (make-string (length text) :initial-element #\x)))
                 (acp-source-tests--replace-body conversation changed)
                 (test-assert
@@ -225,7 +224,7 @@
            (conversation                               (conversation-create configuration))
            (application                                (make-instance 'application :configuration configuration :conversation conversation :ui nil))
            (connection                                 (make-world-mux-connection :server       (world-mux-server-create nil :identity nil)
-                                                                                  :capabilities '(:transcript-sources :transcript-source-events)))
+                                                                                  :capabilities '(:transcript-sources)))
            (capable                                    (acp-source-tests--route application connection "1" :sources-p t))
            (legacy                                     (acp-source-tests--route application connection "2"))
            (session                                    (make-instance 'acp-session :identifier (conversation-identifier conversation)))
@@ -411,7 +410,7 @@
            (conversation                               (conversation-create configuration))
            (application                                (make-instance 'application :configuration configuration :conversation conversation :ui nil))
            (connection                                 (make-world-mux-connection :server       (world-mux-server-create nil :identity nil)
-                                                                                  :capabilities '(:transcript-sources :transcript-source-events)))
+                                                                                  :capabilities '(:transcript-sources)))
            (route                                      (acp-source-tests--route application connection "1" :sources-p t))
            (outer                                      (make-string 10000 :initial-element #\a))
            (inner                                      (make-string 10001 :initial-element #\λ))

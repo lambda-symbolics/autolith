@@ -59,8 +59,8 @@
          (versions     (getf fields :versions))
          (capabilities (getf fields :capabilities))
          (resume       (getf fields :operation-scope)))
-    (unless (and (listp versions) (member 1 versions :test #'eql))
-      (world-mux-reject ':version-mismatch "The client must offer world protocol version 1."))
+    (unless (and (listp versions) (member 2 versions :test #'eql))
+      (world-mux-reject ':version-mismatch "The client must offer world protocol version 2."))
     (unless (and (listp capabilities) (every #'world-frame-name-p capabilities)
                  (or (not (get-properties fields '(:client-pid)))
                      (typep (getf fields :client-pid) '(integer 1)))
@@ -84,7 +84,7 @@
               (application-client-upload-store-create :configuration
                                                       (world-server-configuration (world-mux-server-host server))))
         (append (world-mux-server-identity server)
-                (list :version 1 :server-version *autolith-version*
+                (list :version 2 :server-version *autolith-version*
                       :connection-id     (world-mux-connection-principal connection)
                       :capabilities      (world-mux-connection-capabilities connection)
                       :operation-scope scope :operation-counter counter

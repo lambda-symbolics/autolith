@@ -2,7 +2,7 @@
 
 ;;;; -- Semantic Interactions --
 
-(defparameter *application-interaction-kinds* '(:approval :restart :form :page)
+(defparameter *application-interaction-kinds* '(:approval :restart)
   "The supported semantic interaction kinds for client negotiation.")
 
 (defparameter *application-interaction-owner* nil
@@ -20,8 +20,6 @@
           :documentation "The route that opened the interaction. An owned interaction is delivered only to this route.")
    (operation-id :initarg :operation-id :reader application-interaction-operation-id
                  :documentation "The operation that opened the interaction.")
-   (protected-p :initarg :protected-p :reader application-interaction-protected-p
-                :documentation "Whether delivery requires a protected connection and excludes replay.")
    (descriptor :initarg :descriptor :accessor application-interaction-descriptor
                :documentation "The public descriptor of the current revision.")
    (validate-answer :initarg :validate-answer :accessor application-interaction-validate-answer
@@ -49,15 +47,15 @@
   (:documentation "An error signalled when an answer cannot be admitted to an interaction."))
 
 (-> application-interaction--audience-locked
-    (application keyword (or null keyword string) &key (:route t) (:protected-p boolean)) list)
-(defun application-interaction--audience-locked (application kind owner &key route protected-p)
+    (application keyword (or null keyword string) &key (:route t)) list)
+(defun application-interaction--audience-locked (application kind owner &key route)
   "Return the principals admitted for KIND, OWNER and ROUTE under the hub lock."
   (cond
-    ((and (eq owner ':channel) (eq kind ':approval) (not protected-p))
+    ((and (eq owner ':channel) (eq kind ':approval))
      (application-interaction-principals-locked application kind))
     ((and (stringp owner)
           (member route (client-hub-routes (application-client-hub application)))
-          (application-interaction-route-eligible-p route kind :protected-p protected-p)
+          (application-interaction-route-eligible-p route kind)
           (equal owner (world-mux-route-principal route)))
      (list owner))))
 
@@ -68,19 +66,16 @@
    (application-interaction-application interaction)
    (getf (application-interaction-descriptor interaction) :kind)
    (application-interaction-owner interaction)
-   :route       (application-interaction-route interaction)
-   :protected-p (application-interaction-protected-p interaction)))
+   :route (application-interaction-route interaction)))
 
 (-> application-interaction-available-p
-    (application keyword &key (:owner (or null keyword string)) (:route t) (:protected-p boolean)) boolean)
+    (application keyword &key (:owner (or null keyword string)) (:route t)) boolean)
 (defun application-interaction-available-p
-    (application kind &key (owner *application-interaction-owner*) (route *application-client-route*) protected-p)
+    (application kind &key (owner *application-interaction-owner*) (route *application-client-route*))
   "Return true if APPLICATION has an eligible client for KIND and OWNER.
-For an owned interaction, test ROUTE. If PROTECTED-P is true, require a
-protected connection."
+For an owned interaction, test ROUTE."
   (with-lock-held ((client-hub-lock (application-client-hub application)))
-    (not (null (application-interaction--audience-locked application kind owner
-                                                       :route route :protected-p protected-p)))))
+    (not (null (application-interaction--audience-locked application kind owner :route route)))))
 
 (-> application-interaction--publish-locked (application-interaction keyword &key (:status keyword)) t)
 (defun application-interaction--publish-locked (interaction topic &key status)
@@ -98,33 +93,30 @@ protected connection."
          :audience         audience
          :interaction-kind (getf descriptor :kind)
          :owner            (application-interaction-owner interaction)
-         :route            (application-interaction-route interaction)
-         :retain-p         (not (application-interaction-protected-p interaction))
-         :protected-p      (application-interaction-protected-p interaction)))))
+         :route            (application-interaction-route interaction)))))
 
 (-> application-interaction-open
     (application &key (:owner (or null keyword string)) (:route t) (:operation-id (option string))
      (:kind keyword) (:title string) (:content list) (:actions list) (:answer-schema list)
-     (:validate-answer (option function)) (:protected-p boolean))
+     (:validate-answer (option function)))
     (option application-interaction))
 (defun application-interaction-open
     (application &key (owner *application-interaction-owner*) (route *application-client-route*)
       (operation-id *application-interaction-operation-id*) kind title content actions
-      answer-schema validate-answer protected-p)
+      answer-schema validate-answer)
   "Publish and return a new interaction in APPLICATION.
 Return NIL if no client is eligible."
   (let ((hub (application-client-hub application)))
     (with-lock-held ((client-hub-lock hub))
-      (if (application-interaction--audience-locked application kind owner :route route :protected-p protected-p)
+      (if (application-interaction--audience-locked application kind owner :route route)
           (let* ((identifier  (make-identifier))
-                 (descriptor  (append (list :id identifier :revision 1 :kind kind :title title
-                                             :content content :actions actions :answer-schema answer-schema)
-                                      (when protected-p (list :protected-p t))))
+                 (descriptor  (list :id identifier :revision 1 :kind kind :title title
+                                    :content content :actions actions :answer-schema answer-schema))
                  (interaction (make-instance 'application-interaction
                                              :application application :owner owner
                                              :route route
                                              :operation-id operation-id :descriptor descriptor
-                                             :validate-answer validate-answer :protected-p protected-p)))
+                                             :validate-answer validate-answer)))
             (setf (gethash identifier (client-hub-interactions hub)) interaction)
             (application-interaction--publish-locked interaction ':interaction-opened)
             interaction)))))
@@ -312,21 +304,19 @@ Return :CANCELLED if a cancellation was accepted before closure."
 For owned interactions, also require the original route and owner."
   (let ((owner (application-interaction-owner interaction)))
     (and (application-interaction-route-eligible-p
-          route (getf (application-interaction-descriptor interaction) :kind)
-          :protected-p (application-interaction-protected-p interaction))
+          route (getf (application-interaction-descriptor interaction) :kind))
          (equal principal (world-mux-route-principal route))
          (or (eq owner ':channel)
              (and (equal owner principal) (eq route (application-interaction-route interaction)))))))
 
 (-> application-interactions-snapshot-locked (application string &key (:route t)) list)
 (defun application-interactions-snapshot-locked (application principal &key route)
-  "Return visible, unprotected descriptors, with unanswered dialogs above pending revisions.
+  "Return visible descriptors, with unanswered dialogs above pending revisions.
 The hub lock must be held."
   (let ((interactions
           (loop for interaction being the hash-values of (client-hub-interactions (application-client-hub application))
                 for action = (application-interaction-action interaction)
-                if (and (not (application-interaction-protected-p interaction))
-                        (or (null action)
+                if (and (or (null action)
                             (application-interaction-revises-p (application-interaction-descriptor interaction) action))
                         (application-interaction--route-matches-p interaction route principal))
                   collect interaction)))
@@ -347,8 +337,7 @@ The hub lock must be held."
                       (kind  (getf (application-interaction-descriptor interaction) :kind)))
                  (application-interaction--close-locked
                   interaction (if (eq owner ':channel) ':unavailable ':disconnected)
-                  :preserve-answer-p (and (not (application-interaction-protected-p interaction))
-                                          (not (eq kind ':restart))
+                  :preserve-answer-p (and (not (eq kind ':restart))
                                           (not (null (application-interaction-action interaction))))))))
            (client-hub-interactions (application-client-hub application)))
   nil)

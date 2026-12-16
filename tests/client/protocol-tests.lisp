@@ -232,7 +232,7 @@
   "Serve reversed replies, ordered replay, and concurrent routes with a slow consumer."
   (let ((hello (world-frame-read stream)))
     (client-protocol-tests--write
-     stream (format nil "(:reply :id ~D :wire-skew-field-71 t :result (:version 1 :server-id \"world\" :connection-id \"peer\" :operation-scope \"scope\" :operation-counter 0 :wire-skew-field-71 (:wire-kind-probe)))"
+     stream (format nil "(:reply :id ~D :wire-skew-field-71 t :result (:version 2 :server-id \"world\" :connection-id \"peer\" :operation-scope \"scope\" :operation-counter 0 :wire-skew-field-71 (:wire-kind-probe)))"
                     (third hello))))
   (client-protocol-tests--write stream "(:wire-packet-probe :wire-skew-field-71 (:wire-kind-probe))")
   (let* ((earlier (world-frame-read stream))
@@ -469,7 +469,7 @@ Test that one blocked subscription does not delay delivery to another."
       (test-assert (eq (world-mux-connection-reason connection) ':protocol-error)
                    "Malformed packets are not treated as unsupported extensions.")))
   (let* ((input      (concatenate '(vector (unsigned-byte 8))
-                                  (client-protocol-tests--raw-frame "(:hello :id 1 :versions (1) :capabilities nil)")
+                                  (client-protocol-tests--raw-frame "(:hello :id 1 :versions (2) :capabilities nil)")
                                   (client-protocol-tests--raw-frame "(:wire-method-probe :id 2 :wire-skew-field-71 t)")
                                   (client-protocol-tests--raw-frame "(:close :id 3 :operation-id \"scope:1\" :channel-id \"channel\" :wire-skew-field-71 t)")
                                   (client-protocol-tests--raw-frame "(:status :id 4)")))
@@ -478,7 +478,7 @@ Test that one blocked subscription does not delay delivery to another."
      (list (list 'world-mux--server-hello
                  (lambda (connection fields)
                    (declare (ignore connection fields))
-                   '(:version 1)))
+                   '(:version 2)))
            (list 'world-mux--dispatch-server
                  (lambda (connection method &key identifier fields handle)
                    (declare (ignore connection identifier fields handle))

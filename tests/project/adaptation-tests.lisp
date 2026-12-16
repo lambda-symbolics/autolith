@@ -43,10 +43,11 @@
                                                  :ui             nil))
          (controller  (make-instance 'application-input-controller :application application))
          (hub         (application-client-hub application))
-         (connection  (make-world-mux-connection :capabilities '(:interactions)))
+         (connection  (make-world-mux-connection :capabilities '(:approvals)))
          (writer      (make-world-mux-route :connection connection
                                             :principal  "writer"
-                                            :topics     *application-interaction-topics*))
+                                            :topics     *application-interaction-topics*
+                                            :fields     '(:approves-p t)))
          (observer    (make-world-mux-route :connection connection
                                             :principal  "observer"
                                             :topics     *application-interaction-topics*

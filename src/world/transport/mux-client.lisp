@@ -432,7 +432,7 @@ Call READY-FUNCTION with the cut and physical connection ID before later live ev
   (let* ((scope     (world-mux-connection-scope connection))
          (ticket    (with-lock-held ((world-mux-connection-lock connection))
                       (world-mux--submit-locked
-                       connection ':hello :fields (append (list :versions      '(1)
+                       connection ':hello :fields (append (list :versions      '(2)
                                                                  :client-pid   (current-process-id)
                                                                  :capabilities (world-mux-connection-capabilities connection))
                                                           (when scope
@@ -440,7 +440,7 @@ Call READY-FUNCTION with the cut and physical connection ID before later live ev
          (hello     (world-mux--ticket-result connection ticket))
          (server-id (getf (world-mux-connection-endpoint connection) :server-id)))
     (unless (and (world-mux--response-record-p hello nil)
-                 (eql (getf hello :version) 1)
+                 (eql (getf hello :version) 2)
                  (stringp (getf hello :server-id))
                  (stringp (getf hello :operation-scope))
                  (typep (getf hello :operation-counter) '(integer 0 #xffffffffffffffff)))

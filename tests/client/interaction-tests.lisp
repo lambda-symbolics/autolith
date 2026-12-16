@@ -6,7 +6,7 @@
 (defun interaction-tests--route (principal &key (approves-p t))
   "Return a test subscription of PRINCIPAL with the given approval role."
   (make-world-mux-route :principal  principal
-                        :connection (make-world-mux-connection :capabilities '(:interactions :protected-interactions))
+                        :connection (make-world-mux-connection :capabilities '(:approvals :debugger))
                         :topics     '(:interaction-opened :interaction-updated :interaction-settled)
                         :fields     (list :approves-p approves-p)))
 
@@ -40,9 +40,9 @@
       (test-call-with-function-replacements
        (list (list 'application-interaction-publish-locked
                    (lambda (application topic data
-                            &key operation-id audience interaction-kind owner route retain-p protected-p)
+                            &key operation-id audience interaction-kind owner route)
                      (declare (ignore application operation-id interaction-kind owner route))
-                     (deque-push-back events (list topic data audience retain-p protected-p))
+                     (deque-push-back events (list topic data audience))
                      (sb-thread:signal-semaphore available)
                      nil)))
        (lambda ()
@@ -51,9 +51,9 @@
                   (unless (sb-thread:wait-on-semaphore available :timeout 5)
                     (error "No interaction publication arrived for ~A." topic))
                   (with-lock-held ((client-hub-lock hub))
-                    (destructuring-bind (actual data audience retain-p protected-p) (deque-pop-front events)
+                    (destructuring-bind (actual data audience) (deque-pop-front events)
                       (test-assert (eq actual topic) "the interaction publication is in protocol order")
-                      (values data audience retain-p protected-p))))
+                      (values data audience))))
 
                 (admit (identifiers)
                   "Replace the admitted routes with those for IDENTIFIERS."
@@ -100,7 +100,7 @@
 (-> test-semantic-interaction-claims () null)
 (defun test-semantic-interaction-claims ()
   "Test that only the first valid answer from the owner route claims a revision.
-Test that disconnect preserves an accepted durable answer and discards a protected answer."
+Test that disconnect preserves an accepted durable answer."
   (interaction-tests--run
    (lambda (application event admit)
      (let* ((hub    (application-client-hub application))
@@ -133,57 +133,7 @@ Test that disconnect preserves an accepted durable answer and discards a protect
        (test-assert (equal '(:submit "yes" :accepted) (multiple-value-list (application-interaction-await dialog)))
                     "an admitted durable acknowledgement survives disconnect")
        (test-assert (not (application-interaction-revise dialog :title "Later"))
-                    "an acknowledged interaction cannot reopen after disconnect")
-       (funcall admit '("owner"))
-       (let* ((page       (application-interaction-open
-                           application :owner "owner" :kind ':page :title "Device sign-in" :protected-p t
-                           :content (list :body "Synthetic private device instructions.")
-                           :actions '((:id :cancel)) :answer-schema '((:action :cancel :schema (:type :null)))))
-              (descriptor (world-frame-decode (world-frame-encode (funcall event ':interaction-opened))))
-              (sibling    (interaction-tests--route "owner")))
-         (with-lock-held ((client-hub-lock hub))
-           (push sibling (client-hub-routes hub)))
-         (test-assert (eq ':conflict (interaction-tests--answer application descriptor ':cancel :route sibling))
-                      "A sibling route cannot cancel a private device challenge.")
-         (test-assert (eq ':accepted (interaction-tests--answer application descriptor ':cancel))
-                      "The owner route can cancel a private device challenge after a wire round trip.")
-         (funcall event ':interaction-settled)
-         (test-assert (eq ':cancelled (application-interaction-close page))
-                      "A completed poll cannot override an accepted cancellation."))
-       (let ((protected (application-interaction-open
-                         application :owner "owner" :kind ':form :title "Protected"
-                         :protected-p t :actions '((:id :submit))
-                         :answer-schema '((:action :submit
-                                           :schema (:type :object :required ("enabled" "none" "items")
-                                                    :properties (("enabled" (:type :boolean))
-                                                                 ("none" (:type :null))
-                                                                 ("items" (:type :array :max-items 2 :items (:type :boolean))))))))))
-         (multiple-value-bind (descriptor audience retain-p protected-p) (funcall event ':interaction-opened)
-           (test-assert (and (getf descriptor :protected-p) (equal audience '("owner")) (not retain-p) protected-p)
-                        "protected descriptors use private nonretained delivery")
-           (with-lock-held ((client-hub-lock hub))
-            (test-assert (null (application-interactions-snapshot-locked
-                                application "owner" :route *application-client-route*))
-                         "a protected interaction is absent even from its owner snapshot"))
-           (let* ((value   (json-object "enabled" (json-false) "items" (vector t (json-false))))
-                  (invalid (json-object "enabled" nil "none" nil "items" #())))
-             (setf (gethash "none" value) nil)
-             (test-assert (eq ':invalid-arguments
-                              (interaction-tests--answer application descriptor ':submit :value invalid))
-                          "A collection null cannot satisfy a boolean property.")
-             (test-assert (eq ':accepted
-                              (interaction-tests--answer application descriptor ':submit
-                                                         :value (getf (rest (world-frame-decode
-                                                                             (world-frame-encode (list :reply :result value))))
-                                                                      :result)))
-                          "The owner can answer a protected interaction with native null, false and arrays."))
-           (multiple-value-bind (data audience retain-p protected-p) (funcall event ':interaction-settled)
-             (test-assert (and (equal data (list :id (getf descriptor :id) :revision 1 :status ':accepted))
-                               (equal audience '("owner")) (not retain-p) protected-p)
-                          "a protected settlement is private and contains no answer")))
-         (funcall admit nil)
-         (test-assert (equal '(nil nil :disconnected) (multiple-value-list (application-interaction-await protected)))
-                      "disconnect discards a protected answer that the producer has not taken")))))
+                     "an acknowledged interaction cannot reopen after disconnect"))))
   nil)
 
 (-> test-semantic-approval-admission () null)

@@ -14,7 +14,7 @@
        configuration
        (lambda (server)
          (let ((connection (world-mux-connect (world-server-locator server)
-                                              :capabilities '(:approvals :evaluation :evaluation-cancel))))
+                                              :capabilities '(:approvals :evaluation))))
            (unwind-protect
                 (multiple-value-bind (identifier started-p incarnation)
                     (world-client-open connection :channel channel)

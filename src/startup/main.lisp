@@ -936,8 +936,7 @@ With CANCELLABLE-P, let Esc cancel the switch while waiting for FUNCTION."
            (setf connection (world-startup-connect configuration :start-p        t
                                                                 :permission-mode permission-mode
                                                                 :immutable-p     immutable-p
-                                                                :capabilities    '(:interactions :protected-interactions
-                                                                                   :evaluation :evaluation-cancel)))
+                                                                :capabilities    '(:approvals :debugger :evaluation)))
            (setf panel (world-client-sidebar connection))
            (setf screen
                  (world-terminal-client-screen-create

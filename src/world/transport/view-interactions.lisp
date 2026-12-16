@@ -213,9 +213,7 @@
 (defun channel-view-interaction--supported-p (descriptor)
   "Return true if the terminal can render the kind and actions in DESCRIPTOR."
   (not (null (and (getf descriptor :actions)
-                  (or (member (getf descriptor :kind) '(:picker :approval :restart))
-                      (and (getf descriptor :protected-p)
-                           (member (getf descriptor :kind) '(:form :page))))))))
+                  (member (getf descriptor :kind) '(:approval :restart))))))
 
 (-> channel-view-interactions-apply (channel-view-interactions keyword list) null)
 (defun channel-view-interactions-apply (controller topic data)
@@ -555,66 +553,58 @@
          (native-p nil)
          (action   nil)
          (payload  nil)
-         (answer   nil)
-         (secret   nil))
-    (unwind-protect
-         (progn
-           (with-terminal-ui-locked (ui)
-             (when (or (terminal-ui-boot-waiting-p ui)
-                       (null (setf entry (first (channel-view-interactions-entries controller))))
-                       (member event '(:stream-end :resize)))
-               (return-from channel-view-interactions-dispatch nil))
-             (when (channel-view-interaction-waiting-p entry)
-               (return-from channel-view-interactions-dispatch t))
-             (setf revision (getf (channel-view-interaction-descriptor entry) :revision)
-                   native-p (channel-view-interaction-composer-p entry))
-             (when native-p (setf (channel-view-interaction-notice entry) nil))
-             (if native-p
-                 (if (member event '(:escape :interrupt :end-of-input))
-                     (setf action event)
-                     (multiple-value-setq (action payload) (terminal-ui--process-locked-event ui event)))
-                 (progn
-                   (setf answer (channel-view-interaction--event entry event
-                                                               :height  (max 1 (- (terminal-rows terminal) 2))
-                                                               :columns (max 1 (terminal-columns terminal))))
-                   (when (and answer (channel-view-interaction-hidden-input entry) (eq (third answer) ':submit))
-                     (setf secret (fourth answer))))))
-           (when native-p
-             (when-let ((submission (terminal-ui--run-pending-action ui)))
-               (setf action ':submit payload submission)))
-           (with-terminal-ui-locked (ui)
-             (unless (and (eq entry (first (channel-view-interactions-entries controller)))
-                          (eql revision (getf (channel-view-interaction-descriptor entry) :revision))
-                          (not (channel-view-interaction-waiting-p entry)))
-               (return-from channel-view-interactions-dispatch t))
-             (when native-p
-               (setf answer (channel-view-interaction--composer-answer entry action payload)))
-             (when answer
-               (channel-view-interaction--clear entry :release-p nil)
-               (setf (channel-view-interaction-waiting-p entry) t
-                     (channel-view-interaction-revising-p entry)
-                     (application-interaction-revises-p (channel-view-interaction-descriptor entry) (third answer))))
-             (channel-view-interactions-paint controller))
-           (when answer
-             (multiple-value-bind (notice uncertain-p)
-                 (handler-case
-                     (progn (apply (channel-view-interactions-answer-function controller) answer) (values nil nil))
-                   (world-mux-request-error ()
-                     (values "The server did not accept the answer." nil))
-                   (error ()
-                     (values "The outcome is unknown. Wait for the interaction to update." t)))
-               (when notice
-                 (with-terminal-ui-locked (ui)
-                   (when (and (member entry (channel-view-interactions-entries controller))
-                              (eql (second answer) (getf (channel-view-interaction-descriptor entry) :revision)))
-                     (when (and (channel-view-interaction-picker entry)
-                                (channel-view-interaction-revising-p entry) (not uncertain-p))
-                       (setf (channel-view-interaction-revising-p entry) nil
-                             (channel-view-interaction-picker entry)
-                             (channel-view-interaction--picker (channel-view-interaction-descriptor entry))))
-                     (setf (channel-view-interaction-waiting-p entry) uncertain-p
-                           (channel-view-interaction-notice entry) notice)
-                     (channel-view-interactions-paint controller))))))
-           t)
-      (when secret
-        (fill secret #\Null)))))
+         (answer   nil))
+    (with-terminal-ui-locked (ui)
+      (when (or (terminal-ui-boot-waiting-p ui)
+                (null (setf entry (first (channel-view-interactions-entries controller))))
+                (member event '(:stream-end :resize)))
+        (return-from channel-view-interactions-dispatch nil))
+      (when (channel-view-interaction-waiting-p entry)
+        (return-from channel-view-interactions-dispatch t))
+      (setf revision (getf (channel-view-interaction-descriptor entry) :revision)
+            native-p (channel-view-interaction-composer-p entry))
+      (when native-p (setf (channel-view-interaction-notice entry) nil))
+      (if native-p
+          (if (member event '(:escape :interrupt :end-of-input))
+              (setf action event)
+              (multiple-value-setq (action payload) (terminal-ui--process-locked-event ui event)))
+          (setf answer (channel-view-interaction--event entry event
+                                                       :height  (max 1 (- (terminal-rows terminal) 2))
+                                                       :columns (max 1 (terminal-columns terminal))))))
+    (when native-p
+      (when-let ((submission (terminal-ui--run-pending-action ui)))
+        (setf action ':submit payload submission)))
+    (with-terminal-ui-locked (ui)
+      (unless (and (eq entry (first (channel-view-interactions-entries controller)))
+                   (eql revision (getf (channel-view-interaction-descriptor entry) :revision))
+                   (not (channel-view-interaction-waiting-p entry)))
+        (return-from channel-view-interactions-dispatch t))
+      (when native-p
+        (setf answer (channel-view-interaction--composer-answer entry action payload)))
+      (when answer
+        (channel-view-interaction--clear entry :release-p nil)
+        (setf (channel-view-interaction-waiting-p entry) t
+              (channel-view-interaction-revising-p entry)
+              (application-interaction-revises-p (channel-view-interaction-descriptor entry) (third answer))))
+      (channel-view-interactions-paint controller))
+    (when answer
+      (multiple-value-bind (notice uncertain-p)
+          (handler-case
+              (progn (apply (channel-view-interactions-answer-function controller) answer) (values nil nil))
+            (world-mux-request-error ()
+              (values "The server did not accept the answer." nil))
+            (error ()
+              (values "The outcome is unknown. Wait for the interaction to update." t)))
+        (when notice
+          (with-terminal-ui-locked (ui)
+            (when (and (member entry (channel-view-interactions-entries controller))
+                       (eql (second answer) (getf (channel-view-interaction-descriptor entry) :revision)))
+              (when (and (channel-view-interaction-picker entry)
+                         (channel-view-interaction-revising-p entry) (not uncertain-p))
+                (setf (channel-view-interaction-revising-p entry) nil
+                      (channel-view-interaction-picker entry)
+                      (channel-view-interaction--picker (channel-view-interaction-descriptor entry))))
+              (setf (channel-view-interaction-waiting-p entry) uncertain-p
+                    (channel-view-interaction-notice entry) notice)
+              (channel-view-interactions-paint controller))))))
+    t))

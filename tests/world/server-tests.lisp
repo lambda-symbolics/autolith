@@ -620,8 +620,7 @@ the version the client says it is, when it says one."
   (let* ((terminal   (make-instance 'queued-recording-terminal :rows 31 :columns 91))
          (screen     (world-terminal-screen-create :terminal terminal))
          (connection (world-startup-connect configuration
-                                            :capabilities '(:interactions :protected-interactions
-                                                            :evaluation :evaluation-cancel)))
+                                            :capabilities '(:approvals :debugger :evaluation)))
          (view       (channel-view-create connection identifier screen :read-only-p read-only-p))
          (attached   (sb-thread:make-semaphore))
          (exit       nil)
@@ -1184,8 +1183,7 @@ the version the client says it is, when it says one."
                                    (setf query (copy-seq (clinedi:selection-session-query picker))))))))
             (screen (world-terminal-screen-create :terminal terminal))
             (connection (world-startup-connect configuration
-                                               :capabilities '(:interactions :protected-interactions
-                                                               :evaluation :evaluation-cancel))))
+                                               :capabilities '(:approvals :debugger :evaluation))))
        (unwind-protect
             (test-call-with-function-replacements
              (list (list 'terminal--terminal-mode-or-nil (constantly t))
@@ -2061,10 +2059,10 @@ the version the client says it is, when it says one."
          (test-assert (null (world-startup-connect configuration))
                       "A connection without a start request ignores a stale locator.")
          (setf running-p t)
-         (test-assert (eq (world-startup-connect configuration :start-p t :capabilities '(:interactions))
+         (test-assert (eq (world-startup-connect configuration :start-p t :capabilities '(:approvals))
                           connection)
                       "A start request connects to the running world.")))
-      (test-assert (and (zerop launches) (equal connections (list (list locator '(:interactions)))))
+      (test-assert (and (zerop launches) (equal connections (list (list locator '(:approvals)))))
                    "Only the running locator is used, with the requested capabilities.")))
   nil)
 
@@ -2614,7 +2612,7 @@ the version the client says it is, when it says one."
                  (with-open-stream (stream (world-mux--socket-stream
                                             (world-mux--connect-socket (getf locator :host) (getf locator :port))))
                    (world-frame-write stream (list :hello :id 1
-                                                  :versions '(1) :capabilities nil))
+                                                  :versions '(2) :capabilities nil))
                    (let* ((hello   (getf (rest (world-frame-read stream)) :result))
                           (scope   (getf hello :operation-scope))
                           (counter (getf hello :operation-counter)))

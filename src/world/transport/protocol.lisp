@@ -101,8 +101,7 @@ optional policy plist. Policies are independent of mutation and table membership
   "Channel method declarations in the same format as *WORLD-MUX-WORLD-METHODS*.")
 
 (defparameter *world-mux-capabilities*
-  '(:evaluation :evaluation-cancel :interactions :approvals :protected-interactions
-     :transcript-sources :transcript-source-events)
+  '(:approvals :debugger :evaluation :transcript-sources)
   "Optional capabilities negotiated in hello.")
 
 (-> world-mux--method-row (keyword) list)

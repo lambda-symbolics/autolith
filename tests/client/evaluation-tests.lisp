@@ -144,7 +144,7 @@ Test that cancellation releases the waiter and that evaluation events are not re
   (with-test-configuration (configuration)
     (let* ((application (make-instance 'application :configuration configuration))
            (hub         (application-client-hub application))
-           (connection  (make-world-mux-connection :capabilities '(:evaluation :evaluation-cancel)))
+           (connection  (make-world-mux-connection :capabilities '(:evaluation)))
            (route       (make-world-mux-route :connection connection :principal "editor"
                                               :fields '(:evaluates-p t) :topics '(:evaluation :evaluation-cancelled)))
            (other       (make-world-mux-route :connection connection :principal "editor"

@@ -774,7 +774,6 @@
 
 (define-test-suite channel-view-interaction
   test-channel-view-interaction-lifecycle
-  test-channel-view-interaction-protected-answer
   test-channel-view-interaction-form
   test-channel-view-interaction-onboarding)
 

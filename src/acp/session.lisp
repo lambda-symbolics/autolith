@@ -95,8 +95,8 @@
 (defmethod channel-subscription-fields :around ((session acp-session))
   "Request source-bearing settlement if the server advertises support."
   (let ((connection (channel-subscription-connection session)))
-    (if (and connection (subsetp '(:transcript-sources :transcript-source-events)
-                                 (getf (world-mux-connection-hello connection) :capabilities)))
+    (if (and connection (member ':transcript-sources
+                                (getf (world-mux-connection-hello connection) :capabilities)))
         (list* :sources-p t (call-next-method))
         (call-next-method))))
 

@@ -168,30 +168,23 @@
           (setf (client-hub-replay-floor hub) (getf row :cursor)))))
   nil)
 
-(-> client-hub--protected-route-p (t) boolean)
-(defun client-hub--protected-route-p (route)
-  "Return true if ROUTE has negotiated private interaction delivery."
-  (not (null (member ':protected-interactions
-                     (world-mux-connection-capabilities (world-mux-route-connection route))))))
-
 (-> client-hub--publish-locked
     (client-hub keyword t &key (:operation-id (option string)) (:operation-scope (option string)) (:audience t)
-                (:retain-p boolean) (:protected-p boolean) (:route-data (option function))) null)
+                (:retain-p boolean) (:route-data (option function))) null)
 (defun client-hub--publish-locked (hub topic data &key operation-id operation-scope (audience t) (retain-p t)
-                                                     protected-p route-data)
+                                                     route-data)
   "Allocate one cursor and enqueue authorized delivery while holding HUB's lock."
   (unless (client-hub-closed-p hub)
     (let ((cursor      (incf (client-hub-cursor hub)))
           (attribution (when (and operation-id operation-scope)
                          (list operation-scope :operation-id operation-id))))
-      (when (and retain-p (not protected-p))
+      (when retain-p
         (client-hub--retain-event
          hub (append (list :topic topic :cursor cursor :data data)
                      (when (and operation-id (null operation-scope)) (list :operation-id operation-id)))
          audience :attribution attribution))
       (dolist (route (client-hub-routes hub))
-        (when (and (client-hub--route-receives-p route topic audience)
-                   (or (not protected-p) (client-hub--protected-route-p route)))
+        (when (client-hub--route-receives-p route topic audience)
           (world-mux-route-publish
            route topic :cursor                 cursor
                        :data                   (if route-data (funcall route-data route) data)
@@ -200,45 +193,42 @@
                                                  operation-id))))))
   nil)
 
-(-> application-interaction-route-eligible-p (t keyword &key (:protected-p boolean)) boolean)
-(defun application-interaction-route-eligible-p (route kind &key protected-p)
+(-> application-interaction-route-eligible-p (t keyword) boolean)
+(defun application-interaction-route-eligible-p (route kind)
   "Return true if ROUTE can receive and answer interactions of KIND."
   (when route
     (let ((capabilities (world-mux-connection-capabilities (world-mux-route-connection route))))
       (and (not (world-mux-route-watches-p route))
            (subsetp *application-interaction-topics* (world-mux-route-topics route))
-           (if (eq kind ':approval)
-               (and (world-mux-route-approves-p route)
-                    (or (member ':approvals capabilities) (member ':interactions capabilities)))
-               (member ':interactions capabilities))
-           (or (not protected-p) (client-hub--protected-route-p route))
+           (case kind
+             (:approval
+              (and (world-mux-route-approves-p route) (member ':approvals capabilities)))
+             (:restart
+              (member ':debugger capabilities)))
            t))))
 
-(-> application-interaction-principals-locked (application keyword &key (:protected-p boolean)) list)
-(defun application-interaction-principals-locked (application kind &key protected-p)
+(-> application-interaction-principals-locked (application keyword) list)
+(defun application-interaction-principals-locked (application kind)
   "Return principals admitted for interaction KIND under the hub lock."
   (remove-duplicates
    (loop for route in (client-hub-routes (application-client-hub application))
-          when (application-interaction-route-eligible-p route kind :protected-p protected-p)
+          when (application-interaction-route-eligible-p route kind)
            collect (world-mux-route-principal route))
    :test #'equal))
 
 (-> application-interaction-publish-locked
     (application keyword t &key (:operation-id (option string)) (:audience list)
-                  (:interaction-kind keyword) (:owner (or string keyword)) (:route t)
-                  (:retain-p boolean) (:protected-p boolean))
+                  (:interaction-kind keyword) (:owner (or string keyword)) (:route t))
     null)
 (defun application-interaction-publish-locked (application topic data
-                                                &key operation-id audience interaction-kind owner route
-                                                  (retain-p t) protected-p)
+                                                &key operation-id audience interaction-kind owner route)
   "Deliver current interaction data only to eligible exact routes."
-  (declare (ignore retain-p))
   (let ((hub (application-client-hub application)))
     (unless (client-hub-closed-p hub)
       (let ((cursor (incf (client-hub-cursor hub))))
         (dolist (candidate (client-hub-routes hub))
           (when (and (client-hub--route-receives-p candidate topic audience)
-                     (application-interaction-route-eligible-p candidate interaction-kind :protected-p protected-p)
+                     (application-interaction-route-eligible-p candidate interaction-kind)
                      (or (eq owner ':channel) (eq candidate route)))
             (world-mux-route-publish candidate topic :cursor       cursor
                                                      :data         data
@@ -282,8 +272,7 @@
   (and route
        (not (world-mux-route-close-reason route))
        (not (world-mux-route-watches-p route))
-       (member ':judgments (world-mux-route-topics route))
-       (client-hub--protected-route-p route)))
+       (not (null (member ':judgments (world-mux-route-topics route))))))
 
 (-> client-hub--route-judgments-locked (client-hub t) list)
 (defun client-hub--route-judgments-locked (hub route)
@@ -529,7 +518,7 @@
 
 (-> application-client--route-interactions-locked (application t) list)
 (defun application-client--route-interactions-locked (application route)
-  "Project open descriptors for this exact route, excluding protected interactions."
+  "Return the open interaction descriptors authorized for ROUTE."
   (when (or (application-interaction-route-eligible-p route ':restart)
             (application-interaction-route-eligible-p route ':approval))
     (application-interactions-snapshot-locked application (world-mux-route-principal route) :route route)))
