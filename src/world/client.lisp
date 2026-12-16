@@ -285,6 +285,6 @@ Lisp input is awaited until it has run. Other input is only admitted."
            (channel-subscription-attach subscription)
            (if (input-lisp-p text)
                (channel-subscription-await-submission subscription text)
-               (channel-subscription-submit subscription text)))
+               (channel-subscription-submit subscription text :steer-p t)))
       (channel-subscription-close subscription))
     channel))
