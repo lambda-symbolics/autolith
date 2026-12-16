@@ -92,10 +92,12 @@
                (pid      (getf endpoint :pid)))
           (when (and (equal (getf endpoint :session-id) "world")
                      (platform-process-alive-p *platform* pid))
-            (error 'world-previous-server :endpoint endpoint
-                   :message (format nil "An older Autolith server is running (PID ~D). Run autolith stop and try again." pid)))))))
+            (error 'world-previous-server
+                   :endpoint endpoint
+                   :message  (format nil "An older Autolith server is running (PID ~D). Run autolith stop and try again." pid)))))))
   (or (world-startup-locator configuration)
       (error 'configuration-error :message "The running world has no compatible locator.")))
+
 (-> world-startup-connect
     (configuration &key (:start-p boolean) (:permission-mode keyword) (:immutable-p boolean)
                         (:capabilities list)) t)

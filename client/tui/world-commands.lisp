@@ -149,6 +149,7 @@
                      (platform-process-alive-p *platform* pid))
           do (sleep 0.05))
     (format t "· World server stopped.~%")))
+
 (-> main--world-stop-command () clingon:command)
 (defun main--world-stop-command ()
   "Return the command that waits for the world server to confirm shutdown."
