@@ -443,10 +443,10 @@
              (- (get-internal-real-time) internal-time-units-per-second)
              (application-input-controller-pending-persistence-enabled-p controller) nil)
        (test-call-with-function-replacements
-        (list (list 'application-present
-                    (lambda (owner entry &key identifier)
-                      (declare (ignore owner identifier))
-                      (push entry presented))))
+        (list (list 'application-transcript-local
+                    (lambda (owner &key kind data)
+                      (declare (ignore owner kind))
+                      (push data presented))))
         (lambda ()
           (let ((ticket (second (application-job-completions--take-maintenance controller))))
             (test-assert (getf ticket :cancellation-scan-p) "inference guard permits terminal ticket")
@@ -480,7 +480,7 @@
                             (prog1 (funcall scan owner :now now)
                               (when gate-p (setf gate-p nil) (sb-thread:signal-semaphore admitted)
                                     (sb-thread:wait-on-semaphore proceed :timeout 5)))))
-                    (list 'application-present (lambda (owner entry &key identifier) (declare (ignore owner identifier)) (push entry presented))))
+                    (list 'application-transcript-local (lambda (owner &key kind data) (declare (ignore owner kind)) (push data presented))))
               (lambda ()
                 (close-boundary t)
                 (test-assert (null (application-job-completions--take-maintenance controller)) "closed guard issues no ticket")
@@ -522,11 +522,11 @@
        (test-assert (getf (getf (session-job-cancellation-observation job) :warning) :presentation-pending-p)
                     "selected delivery publishes retained terminal warning")
        (test-call-with-function-replacements
-         (list (list 'application-present (lambda (owner entry &key identifier) (declare (ignore owner entry identifier)) (throw 'defer nil))))
+         (list (list 'application-transcript-local (lambda (owner &key kind data) (declare (ignore owner kind data)) (throw 'defer nil))))
         (lambda () (catch 'defer (application-job-completions-maintain controller ticket))))
        (test-assert (zerop (task-cancellation-scan-wait parent)) "interrupted output retains retry")
        (test-call-with-function-replacements
-         (list (list 'application-present (lambda (owner entry &key identifier) (declare (ignore owner identifier)) (push entry presented))))
+         (list (list 'application-transcript-local (lambda (owner &key kind data) (declare (ignore owner kind)) (push data presented))))
         (lambda ()
           (application-job-completions-maintain controller (second (application-job-completions--take-maintenance controller)))
           (test-assert (= 1 (length presented)) "maintenance presents other-caller publication")

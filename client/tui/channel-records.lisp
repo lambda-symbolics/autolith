@@ -377,7 +377,9 @@ TEXT contains the report of the job."
                                    details
                                    (terminal-channel-records--shell-fallback-details text))))))
          (list* :job-completion :job-id (getf data :job-id) :outcome outcome
-                :summary text :transcript-shell shell fields)))
+                :summary text :transcript-shell shell
+                :reason (when-let ((reason (getf data :reason))) (sanitize-text reason))
+                fields)))
       ((equal name "continuation")
        (list* :side-status :spans (application--continuation-entry (sanitize-text text)) fields))
       ((equal name "tool-schemas")

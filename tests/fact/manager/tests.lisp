@@ -161,14 +161,15 @@
            (note        (application-fact-manager-create application :title "Fall back" :content "Visible detail"))
            (seen        nil))
       (test-call-with-function-replacements
-       (list (list 'application-present (lambda (target entry) (declare (ignore target)) (push entry seen))))
+       (list (list 'application-present-document
+                   (lambda (target document &rest options) (declare (ignore target options)) (push document seen))))
        (lambda ()
          (application-operation-invoke (application-operation-find application 'facts) application nil)
          (application-operation-invoke (application-operation-find application 'fact)
                                        application (list (node-identifier note)))))
       (test-assert (and (= 2 (length seen))
-                        (search "Visible detail" (terminal--spans-text (first seen)))
-                        (search "Fall back" (terminal--spans-text (second seen))))
+                        (search "Visible detail" (document-text (first seen)))
+                        (search "Fall back" (document-text (second seen))))
                    "both commands present facts without a terminal or a paired client")))
   (let ((view (allocate-instance (find-class 'channel-view))) (seen nil))
     (test-call-with-function-replacements

@@ -436,14 +436,16 @@ Tool namespaces have the display names of APPLICATION if given."
            (when-let ((data (application-transcript--tool-result scope record)))
              (values ':tool-result data)))
           (:side-status
-           (let* ((spans (getf fields :spans))
-                  (data  (application-transcript--notice spans)))
-             ;; Cache notices have a failure marker followed by the notice itself.
-             (when (and (second spans)
-                        (eq (terminal-span-style (first spans)) ':failure)
-                        (eq (terminal-span-style (second spans)) ':notice))
-               (setf (getf data :level) ':warning))
-             (values ':notice data)))
+           (if (getf fields :document)
+               (values ':notice (copy-tree (getf fields :document)))
+               (let* ((spans (getf fields :spans))
+                      (data  (application-transcript--notice spans)))
+                 ;; Cache notices have a failure marker followed by the notice itself.
+                 (when (and (second spans)
+                            (eq (terminal-span-style (first spans)) ':failure)
+                            (eq (terminal-span-style (second spans)) ':notice))
+                   (setf (getf data :level) ':warning))
+                 (values ':notice data))))
           (:assistant-yield
            (let ((jobs   (getf fields :job-count))
                  (agents (getf fields :agent-count)))

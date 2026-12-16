@@ -2052,9 +2052,9 @@ The item of a setting contains the name, the value, the source and the documenta
      :busy-behavior     :inspect
      :terminal-behavior :shared)
     (application)
-  (application-present
+  (application-present-document
    application
-   (skill-status-entry (application-configuration application)))
+   (skill-status-document (application-configuration application)))
   ':continue)
 
 (-> application--tool-capability-change-document (list list) (option list))

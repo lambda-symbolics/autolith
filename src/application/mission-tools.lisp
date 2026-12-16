@@ -127,11 +127,14 @@
     (mission--reject ':invalid "Invalid mission action or arguments."))
   (case action
     (:status
-     (application-present application
-                          (application-lisp-value-entry "mission" (application-goal application))))
+     (application-present-document
+      application
+      (document (list (document-heading "mission")
+                      (document-code (application-lisp-render-value (application-goal application) :columns 16000)
+                                     :language ':lisp)))))
     (:start
      (application-mission-start application (first arguments))
-     (application-present application "Mission installed; (mission :run) begins it."))
+     (application-present-document application (document-line "Mission installed; (mission :run) begins it.")))
     (:run
      (let ((goal (application-goal application)))
        (unless (and (mission-goal-p goal) (eq (getf goal :status) ':active))

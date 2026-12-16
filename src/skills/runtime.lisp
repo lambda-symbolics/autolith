@@ -8,9 +8,6 @@
 (defparameter *skill-selection-count-limit* 32
   "The maximum distinct skills selected during one logical user turn.")
 
-(defparameter *skill-status-entry-limit* 100
-  "The maximum skills or diagnostics rendered by one /skills invocation.")
-
 (defparameter *skill-warning-character-limit* 1000
   "The maximum characters in one request-local skill warning.")
 
@@ -529,48 +526,33 @@ bundled, then the configured extra skill roots in their given order."
 
 ;;;; -- Skill Status --
 
-(-> skill--diagnostic-line (skill-diagnostic) string)
-(defun skill--diagnostic-line (diagnostic)
-  "Return one concise human-readable skill DIAGNOSTIC line."
-  (format nil
-          "~(~A~)  ~A  ~A"
-          (skill-diagnostic-kind diagnostic)
-          (namestring (skill-diagnostic-pathname diagnostic))
-          (skill-diagnostic-message diagnostic)))
-
-(-> skill-status-entry (configuration) list)
-(defun skill-status-entry (configuration)
-  "Return discovered skills and diagnostics for CONFIGURATION as a transcript entry."
+(-> skill-status-document (configuration) list)
+(defun skill-status-document (configuration)
+  "Return a notice document with the discovered skills and diagnostics for CONFIGURATION."
   (let* ((catalog     (skill-catalog-for-configuration configuration))
          (skills      (skill-catalog-skills catalog))
          (diagnostics (cl-skills:skill-catalog-select-diagnostics catalog :exclude-kinds '(:missing-root))))
-    (flet ((shown (items)
-             (subseq items 0 (min (length items) *skill-status-entry-limit*)))
-
-           (omitted (items noun)
-             (when (> (length items) *skill-status-entry-limit*)
-               (list (terminal-span ':dim
-                                    (format nil "~%  ~D more ~A~:P omitted"
-                                            (- (length items) *skill-status-entry-limit*)
-                                            noun))))))
-      (append
-       (list (terminal-span ':brand "# skills"))
-       (if skills
-           (loop for metadata in (shown skills)
-                 append (list (terminal-span ':code
-                                             (format nil "~%  ~A" (skill-metadata-name metadata)))
-                              (terminal-span ':dim
-                                             (format nil "  ~A~%    ~A"
-                                                     (namestring (skill-metadata-pathname metadata))
-                                                     (skill-metadata-description metadata)))))
-           (list (terminal-span
-                  ':hint
-                  (format nil "~%  none discovered; create a directory named for the skill with SKILL.md or SKILL.sexp beneath one of:~{~%    ~A~}"
-                          (mapcar #'namestring (skill-roots configuration))))))
-       (omitted skills "skill")
-       (when diagnostics
-         (cons (terminal-span ':notice (format nil "~2%! diagnostics"))
-               (loop for diagnostic in (shown diagnostics)
-                     collect (terminal-span ':dim
-                                            (format nil "~%  ~A" (skill--diagnostic-line diagnostic))))))
-       (omitted diagnostics "diagnostic")))))
+    (document
+     (append
+      (list (document-heading "skills"))
+      (if skills
+          (list (document-list
+                 (loop for metadata in skills
+                       collect (document-item
+                                (list (document-span ':code (skill-metadata-name metadata))
+                                      " "
+                                      (document-span ':path (namestring (skill-metadata-pathname metadata))))
+                                :detail (skill-metadata-description metadata)))))
+          (list (document-paragraph
+                 (document-span ':hint "none discovered; create a directory named for the skill with SKILL.md or SKILL.sexp beneath one of:"))
+                (document-list
+                 (loop for root in (skill-roots configuration)
+                       collect (document-item (document-span ':path (namestring root)))))))
+      (when diagnostics
+        (list (document-heading (document-span ':warning "diagnostics"))
+              (document-table
+               (list "kind" "path" "message")
+               (loop for diagnostic in diagnostics
+                     collect (list (string-downcase (skill-diagnostic-kind diagnostic))
+                                   (document-span ':path (namestring (skill-diagnostic-pathname diagnostic)))
+                                   (skill-diagnostic-message diagnostic))))))))))

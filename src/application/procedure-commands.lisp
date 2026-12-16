@@ -9,67 +9,57 @@
 
 ;;; (procedures)
 
-(-> application-procedures-entry (application) list)
-(defun application-procedures-entry (application)
-  "Return terminal spans for the procedures in the workspace of APPLICATION.
+(-> application-procedures-document (application) list)
+(defun application-procedures-document (application)
+  "Return a notice document with the procedures in the workspace of APPLICATION.
 
-Include the parameters and documentation of the procedures."
+The document contains the parameters and the documentation of the procedures."
   (let* ((configuration (application-configuration application))
          (entries       (knowledge-base-procedures (knowledge-base-read configuration)
                                                    (knowledge--workspace configuration))))
     (if (null entries)
-        (application-hint-line "no procedures are defined yet")
-        (cons (terminal-span ':brand (format nil "# procedures~%"))
-              (loop for entry in entries
-                    append (application-procedures--entry-lines entry))))))
+        (document-line (document-span ':hint "no procedures are defined yet"))
+        (document (list (document-heading "procedures")
+                        (document-list (mapcar #'application-procedures--item entries)))))))
 
-(-> application-procedures--entry-lines (list) list)
-(defun application-procedures--entry-lines (entry)
-  "Return the terminal lines describing the procedure ENTRY."
+(-> application-procedures--item (list) list)
+(defun application-procedures--item (entry)
+  "Return the list item of the procedure ENTRY."
   (handler-case
-      (list (if (getf entry :retired-p)
-                (terminal-span ':dim "  × ")
-                (terminal-span ':success "  ✓ "))
-            (terminal-span ':strong
-                           (format nil "~A~%" (sanitize-text (procedure-signature entry)
-                                                             :single-line-p t)))
-            (terminal-span ':dim
-                           (format nil "    ~A~%" (sanitize-text (procedure-documentation entry)
-                                                                 :single-line-p t))))
+      (document-item (document-span ':title (procedure-signature entry))
+                     :state  (if (getf entry :retired-p) ':retired ':active)
+                     :detail (procedure-documentation entry))
     (knowledge-error (condition)
-      (list (terminal-span ':failure "  ! ")
-            (terminal-span ':strong (sanitize-text (getf entry :id) :single-line-p t))
-            (terminal-span ':dim (format nil " ~A~%" (autolith-error-message condition)))))))
+      (document-item (document-span ':title (getf entry :id))
+                     :state  ':failed
+                     :detail (autolith-error-message condition)))))
 
 
 ;;; (run-procedure), (retire-procedure)
 
-(-> application-procedure-run-entry (application string list) list)
-(defun application-procedure-run-entry (application identifier arguments)
-  "Run the procedure IDENTIFIER with the keyword ARGUMENTS. Return terminal spans for the result."
+(-> application-procedure-run-document (application string list) list)
+(defun application-procedure-run-document (application identifier arguments)
+  "Run the procedure IDENTIFIER with the keyword ARGUMENTS. Return a notice document with the result."
   (handler-case
-      (list (terminal-span ':success "✓ ran  ")
-            (terminal-span ':dim
-                           (format nil "~A~%"
-                                   (sanitize-text
-                                    (procedure-run (application-tool-context application)
-                                                   identifier arguments)))))
+      (document-line (list "ran "
+                           (document-span ':detail (procedure-run (application-tool-context application)
+                                                                  identifier arguments)))
+                     :level ':success)
     (shell-command-error (condition)
-      (terminal-failure-line (autolith-error-message condition)))
+      (document-line (autolith-error-message condition) :level ':error))
     (knowledge-error (condition)
-      (terminal-failure-line (autolith-error-message condition)))))
+      (document-line (autolith-error-message condition) :level ':error))))
 
-(-> application-procedure-retire-entry (application string) list)
-(defun application-procedure-retire-entry (application identifier)
-  "Retire the procedure IDENTIFIER. Return terminal spans for the result."
+(-> application-procedure-retire-document (application string) list)
+(defun application-procedure-retire-document (application identifier)
+  "Retire the procedure IDENTIFIER. Return a notice document with the result."
   (handler-case
       (progn
         (procedure-retire (application-configuration application) identifier)
-        (list (terminal-span ':success "✓ retired  ")
-              (terminal-span ':strong (format nil "~A~%" identifier))))
+        (document-line (list "retired " (document-span ':title identifier)) :level ':success))
     (knowledge-error (condition)
-      (terminal-failure-line
-       (format nil "~A (procedures) lists them." (autolith-error-message condition))))))
+      (document-line (format nil "~A (procedures) lists them." (autolith-error-message condition))
+                     :level ':error))))
 
 
 ;;;; -- Command Definitions --
@@ -82,7 +72,7 @@ Include the parameters and documentation of the procedures."
      :busy-behavior     :inspect
      :terminal-behavior :shared)
     (application)
-  (application-present application (application-procedures-entry application))
+  (application-present-document application (application-procedures-document application))
   ':continue)
 
 (define-application-command application--builtin-run-procedure-command
@@ -93,11 +83,12 @@ Include the parameters and documentation of the procedures."
      :busy-behavior     :apply
      :terminal-behavior :shared)
     (application &optional identifier &rest arguments)
-  (application-present
+  (application-present-document
    application
    (if identifier
-       (application-procedure-run-entry application identifier arguments)
-       (terminal-failure-line "usage: (run-procedure \"ID\" :NAME VALUE ...). Run (procedures) to list them.")))
+       (application-procedure-run-document application identifier arguments)
+       (document-line "usage: (run-procedure \"ID\" :NAME VALUE ...). Run (procedures) to list them."
+                      :level ':error)))
   ':continue)
 
 (define-application-command application--builtin-retire-procedure-command
@@ -108,11 +99,11 @@ Include the parameters and documentation of the procedures."
      :busy-behavior     :inspect
      :terminal-behavior :shared)
     (application &optional identifier)
-  (application-present
+  (application-present-document
    application
    (if identifier
-       (application-procedure-retire-entry application identifier)
-       (terminal-failure-line "usage: (retire-procedure \"ID\"). Run (procedures) to list them.")))
+       (application-procedure-retire-document application identifier)
+       (document-line "usage: (retire-procedure \"ID\"). Run (procedures) to list them." :level ':error)))
   ':continue)
 
 (define-application-command application--builtin-anneal-command
@@ -131,6 +122,9 @@ Include the parameters and documentation of the procedures."
           (unless (annealing-start configuration :force-p     t
                                                 :conversation conversation
                                                 :observer     (application-agent-observer application))
-            (application-present application (application-hint-line "no new experience or due definitions to review"))))
-        (application-present application (application-hint-line "annealing is disabled; use (settings :annealing-p t) to enable it"))))
+            (application-present-document
+             application (document-line (document-span ':hint "no new experience or due definitions to review")))))
+        (application-present-document
+         application
+         (document-line (document-span ':hint "annealing is disabled; use (settings :annealing-p t) to enable it")))))
   ':continue)

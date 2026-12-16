@@ -261,7 +261,7 @@
                 (and (consp result) (eq (first result) ':skipped)))
         (application-side-status-present
          application "mission schedule"
-         (terminal-notice-line
+         (document-line
           (format nil "mission schedule ~A occurrence ~S: ~A (~A)"
                   (getf wakeup :schedule) (getf wakeup :id)
                   (if (eq result ':stale-mission) "cancelled" "skipped")
@@ -510,10 +510,10 @@ Explicit failure/unknown keywords are never treated as successful execution."
            (typep (mission-error-cause condition) 'provider-error))))
 
 (-> mission-schedule--append-notice (mission-schedule-service string list) list)
-(defun mission-schedule--append-notice (service source spans)
-  "Append to the captured owner and return the durable record without presenting it."
+(defun mission-schedule--append-notice (service source document)
+  "Append the notice DOCUMENT to the captured owner. Return the durable record without presenting it."
   (let* ((conversation (mission-schedule-notice-conversation service))
-         (properties   (list :source source :spans spans)))
+         (properties   (list :source source :document document)))
     (application-side-status--validate-record
      conversation (list* :seq  (conversation-next-sequence conversation)
                          :time (get-universal-time) properties))
@@ -532,9 +532,9 @@ Explicit failure/unknown keywords are never treated as successful execution."
          (eq (getf current :state) (getf wakeup :state))
          (equal (getf current :result) (getf wakeup :result)))))
 
-(-> mission-schedule--notice-spans (keyword) list)
-(defun mission-schedule--notice-spans (reason)
-  "Describe the terminal outcome for REASON."
+(-> mission-schedule--notice-document (keyword) list)
+(defun mission-schedule--notice-document (reason)
+  "Return a notice document with the terminal outcome for REASON."
   (let ((body (ecase reason
                 (:provider-failed
                  "provider turn failed; not retried; effects may be partial")
@@ -544,7 +544,7 @@ Explicit failure/unknown keywords are never treated as successful execution."
                  "scheduled work admission refused; not retried")
                 (:interrupted
                  "scheduled work interrupted; outcome unknown; effects may be partial"))))
-    (terminal-failure-line (format nil "scheduled occurrence: ~A" body))))
+    (document-line (format nil "scheduled occurrence: ~A" body) :level ':error)))
 
 (-> mission-schedule--publish-notices (mission-schedule-service list) null)
 (defun mission-schedule--publish-notices (service pending)
@@ -571,8 +571,8 @@ Explicit failure/unknown keywords are never treated as successful execution."
           (with-recursive-lock-held ((mission-schedule-lock service))
             (when (mission-schedule--notice-current-p service (first entry))
               (with-recursive-lock-held ((conversation-append-lock conversation))
-                (let ((spans (mission-schedule--notice-spans (rest entry))))
-                  (mission-schedule--append-notice service source spans)))))))))
+                (mission-schedule--append-notice
+                 service source (mission-schedule--notice-document (rest entry))))))))))
   nil)
 
 (-> mission-schedule--announce (mission-schedule-service) null)

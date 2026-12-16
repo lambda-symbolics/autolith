@@ -300,10 +300,8 @@ does not stop the turn."
             (application-world--share-elsewhere configuration world
                                                  :sender agent :channel channel :text text)))
       (autolith-error (condition)
-        (application-present application
-                             (terminal-failure-line
-                              (format nil "the reply was not shared: ~A"
-                                      (bounded-string (princ-to-string condition) :limit 300))))
+        (application-present-document
+         application (document-line (format nil "the reply was not shared: ~A" condition) :level ':error))
         nil))))
 
 

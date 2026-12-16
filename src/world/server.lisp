@@ -1256,12 +1256,11 @@ The second value marks a reserved stop result as terminal."
        (unless started-p
          (world-server--reconcile-launch server host (getf arguments :launch)))
        (loop for (identifier . message) in skipped
-             do (application-present (world-host-application host)
-                                     (terminal-failure-line
-                                      (format nil
-                                              "channel ~A could not open: ~A"
-                                              (conversation-identifier-display identifier)
-                                              message))))
+             do (application-present-document
+                 (world-host-application host)
+                 (document-line (format nil "channel ~A could not open: ~A"
+                                        (conversation-identifier-display identifier) message)
+                                :level ':error)))
        (list :channel-id (world-host-channel host) :incarnation (world-host-incarnation host)
              :started-p (not (null started-p)))))))
 
@@ -1672,8 +1671,8 @@ The hub lock must be held."
                         (when (may-select-mode-p)
                           (application-set-channel-permission-mode application mode :publish-p nil)
                           t))
-                  (application-present application
-                                       (format nil "permission mode changed to ~(~A~)" mode))
+                  (application-present-document
+                   application (document-line (format nil "permission mode changed to ~(~A~)" mode)))
                   (application-clients-publish-state application)))))))))
   nil)
 

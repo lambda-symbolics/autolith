@@ -200,14 +200,13 @@
 
 (-> mission--present-terminal-notice (mission-context keyword t) null)
 (defun mission--present-terminal-notice (context status evidence)
-  "Persist a bounded terminal notice while holding CONTEXT's mission lock."
-  (let* ((application (mission-context-application context))
-         (header      (format nil "■ mission ~(~A~)" status))
-         (body        (sanitize-text (mission--bounded-text evidence)))
-         (style       (if (eq status ':blocked) ':notice ':failure)))
+  "Persist a notice with the terminal STATUS and the bounded EVIDENCE of the mission in CONTEXT."
+  (let ((application (mission-context-application context)))
     (application-side-status-present
      application (format nil "mission ~A" (string-downcase status))
-     (application--transcript-entry application :style style :header header :body body)))
+     (document (list (document-heading (format nil "mission ~(~A~)" status))
+                     (document-paragraph (document-span ':detail (mission--bounded-text evidence))))
+               :level (if (eq status ':blocked) ':info ':error))))
   nil)
 
 (-> mission--transition (mission-context keyword t &key (:cancel-p boolean)) null)

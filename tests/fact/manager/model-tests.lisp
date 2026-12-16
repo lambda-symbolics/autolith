@@ -104,8 +104,8 @@
                               (some (lambda (item) (search "tag-search" (fact-manager-item-search-text item))) items)
                               (search "manager evidence" (fact-manager-item-search-text formal-item)))
                          "search text includes source quotes, tags, raw IDs and formal evidence")
-            (test-assert (search "changed" (terminal--spans-text
-                                             (application-fact-entry application (fact-manager-item-key stale-item))))
+            (test-assert (search "changed" (document-text
+                                             (application-fact-document application (fact-manager-item-key stale-item))))
                          "note detail uses the evidence explanation"))))))
   nil)
 
@@ -213,8 +213,8 @@
         (test-assert (fact-manager-model-tests--conflict-p
                       (lambda () (application-fact-manager-forget application derived)))
                      "derived retraction is refused at the mutation boundary")
-        (test-assert (search "manager-copy" (terminal--spans-text
-                                              (application-fact-entry application (fact-manager-item-key derived))))
+        (test-assert (search "manager-copy" (document-text
+                                              (application-fact-document application (fact-manager-item-key derived))))
                      "derived detail includes its rule explanation")
         (knowledge-assert configuration (knowledge-make-proposition schema '("direct" 1))
                           :basis ':assumption)
