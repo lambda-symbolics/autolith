@@ -346,13 +346,9 @@ Choose a namespace or a tool name, for example `(help :lisp)` or `(help \"lisp.e
 
 (-> application-help--summary (application-operation) string)
 (defun application-help--summary (operation)
-  "Return the first description line, bounded for a compact operation listing."
-  (let* ((description (application-operation-description operation))
-         (line        (subseq description 0 (position #\Newline description)))
-         (prefix      (text-cell-prefix line 160)))
-    (if (= (length prefix) (length line))
-        line
-        (concatenate 'string prefix "…"))))
+  "Return the first line of the description of OPERATION."
+  (let ((description (application-operation-description operation)))
+    (subseq description 0 (position #\Newline description))))
 
 (-> application-help--inline-code (string) string)
 (defun application-help--inline-code (text)

@@ -216,8 +216,8 @@
          (test-assert (equal (getf picker :detail) (setting-render-value setting t))
                       "The terminal picker shows consent for the whole process.")
          (test-assert
-          (equalp (application--setting-value-entry application name)
-                  (application--setting-value-entry
+          (equalp (application--setting-value-document application name)
+                  (application--setting-value-document
                    (make-instance 'application :configuration configuration) name))
           "Terminal echoes the same effective value from either root."))
        (telemetry-call-with-run

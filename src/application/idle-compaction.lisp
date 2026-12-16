@@ -168,9 +168,9 @@ Neither successful nor failed compaction can rearm this opportunity."
       (application--call-with-model-error-handling
        application
        (lambda ()
-         (application-present
+         (application-present-document
           application
-          (list (terminal-span ':hint "· compacting idle history before estimated cache expiry")))
+          (document-line (document-span ':hint "compacting idle history before estimated cache expiry")))
          (application-compact application))
        :record-turn-aborted-p nil)))
   nil)

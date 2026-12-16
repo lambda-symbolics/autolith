@@ -249,8 +249,8 @@
                     (first
                      (context-delivery-diagnostic-contributions retained)))
                   (status (context-status conversation))
-                  (entry  (test-terminal-row-text
-                           (application-context-entry
+                  (entry  (document-text
+                           (application-context-document
                             (make-instance 'application :configuration configuration
                                                         :conversation  conversation)))))
              (test-assert

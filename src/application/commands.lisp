@@ -23,127 +23,90 @@ renderer, including in fullscreen."
                        (terminal-span (second field) (princ-to-string (third field)))
                        (terminal-span ':plain (string #\Newline))))))
 
-(-> application--agenda-status-style (agenda-status) keyword)
-(defun application--agenda-status-style (status)
-  "Return the terminal style associated with agenda STATUS."
-  (case status
-    (:done
-     ':success)
-    (:blocked
-     ':failure)
-    (:doing
-     ':brand)
-    (:note
-     ':dim)
-    (otherwise
-     ':hint)))
-
-(-> application-agenda-entry (application) list)
-(defun application-agenda-entry (application)
-  "Return the current workspace agenda as a readable transcript entry."
+(-> application-agenda-document (application) list)
+(defun application-agenda-document (application)
+  "Return the current workspace agenda as a document."
   (with-recursive-lock-held (*agenda-lock*)
     (let* ((configuration (application-configuration application))
            (record        (agenda-current configuration (agenda-load configuration)))
            (items         (and record (workspace-agenda-items record))))
       (if (null items)
-          (application-hint-line "the current workspace agenda is empty")
-          (append
-           (list (terminal-span ':brand "# agenda")
-                 (terminal-span
-                  ':dim
-                  (format nil "  ~A~%"
-                          (namestring
-                           (config :working-directory configuration)))))
-           (loop for item in items
-                 append
-                 (list
-                  (terminal-span
-                   (application--agenda-status-style
-                    (agenda-item-status item))
-                   (format nil "  [~(~A~)] " (agenda-item-status item)))
-                  (terminal-span ':plain (agenda-item-text item))
-                  (terminal-span
-                   ':dim
-                   (format nil "~%           id ~A~@[ · facts ~{~A~^, ~}~]~%"
-                           (agenda-item-identifier item)
-                           (agenda-item-fact-identifiers item))))))))))
+          (document-line (document-span ':hint "the current workspace agenda is empty"))
+          (document
+           (list (document-heading
+                  (list "agenda "
+                        (document-span ':path (namestring (config :working-directory configuration)))))
+                 (document-list
+                  (loop for item in items
+                        collect (document-item
+                                 (agenda-item-text item)
+                                 :state  (agenda-item-status item)
+                                 :detail (list "id "
+                                               (document-span ':identifier (agenda-item-identifier item))
+                                               (format nil "~@[ · facts ~{~A~^, ~}~]"
+                                                       (agenda-item-fact-identifiers item))))))))))))
 
-(-> application--papercut-list-row (papercut) list)
-(defun application--papercut-list-row (papercut)
-  "Return one styled compact row for PAPERCUT."
-  (list
-   (terminal-span
-    ':failure
-    (format nil "  ! ~A  " (papercut-short-identifier papercut)))
-   (terminal-span
-    ':strong
-    (format nil "~A~%"
-            (sanitize-text (papercut-title papercut)
-                           :single-line-p t)))
-   (terminal-span
-    ':dim
-    (format nil "    reported ~A  ·  ~A~%"
-            (format-utc-timestamp (papercut-reported-at papercut))
-            (papercut-call-source papercut)))))
+(-> application--papercut-item (papercut) list)
+(defun application--papercut-item (papercut)
+  "Return the list item that contains the short identifier, the title, the reporting time and the call source of PAPERCUT."
+  (document-item
+   (list (document-span ':identifier (papercut-short-identifier papercut))
+         " "
+         (document-span ':title (papercut-title papercut)))
+   :detail (list "reported "
+                 (document-span ':time (format-utc-timestamp (papercut-reported-at papercut)))
+                 (format nil " · ~A" (papercut-call-source papercut)))))
 
-(-> application--papercut-ambiguous-entry (string list) list)
-(defun application--papercut-ambiguous-entry (identifier matches)
-  "Return the failure saying IDENTIFIER names each of the MATCHES."
-  (append
-   (terminal-failure-line
-    (format nil "papercut ID ~A is ambiguous; enter more characters"
-            (sanitize-text identifier :single-line-p t)))
-   (list (terminal-span ':dim (format nil "~%  matching reports:~%")))
-   (loop for match in matches
-         append (application--papercut-list-row match))))
+(-> application--papercut-ambiguous-document (string list) list)
+(defun application--papercut-ambiguous-document (identifier matches)
+  "Return the failure document saying that IDENTIFIER matches each of the MATCHES."
+  (document
+   (list (document-paragraph
+          (format nil "papercut ID ~A is ambiguous; enter more characters" identifier))
+         (document-paragraph (document-span ':detail "matching reports:"))
+         (document-list (mapcar #'application--papercut-item matches)))
+   :level ':error))
 
-(-> application-papercuts-entry (application) list)
-(defun application-papercuts-entry (application)
-  "Return the current workspace's papercuts as a compact transcript entry."
+(-> application-papercuts-document (application) list)
+(defun application-papercuts-document (application)
+  "Return the papercuts of the current workspace as a document."
   (let* ((configuration (application-configuration application))
          (papercuts     (papercut-list configuration)))
     (if (null papercuts)
-        (application-hint-line "no papercuts recorded for this workspace")
-        (append
-         (list (terminal-span
-                ':failure
-                (format nil "# papercuts  ~D~%" (length papercuts)))
-               (terminal-span
-                ':dim
-                (format nil "  newest first · use (papercut \"ID\") for the full report~%")))
-         (loop for papercut in papercuts
-               append (application--papercut-list-row papercut))))))
+        (document-line (document-span ':hint "no papercuts recorded for this workspace"))
+        (document
+         (list (document-heading
+                (list "papercuts " (document-span ':detail (princ-to-string (length papercuts)))))
+               (document-paragraph
+                (document-span ':detail "newest first · use (papercut \"ID\") for the full report"))
+               (document-list (mapcar #'application--papercut-item papercuts)))))))
 
-(-> application-papercut-entry (application string) list)
-(defun application-papercut-entry (application identifier)
-  "Return one complete PAPERCUT report or a readable resolution notice."
+(-> application-papercut-document (application string) list)
+(defun application-papercut-document (application identifier)
+  "Return the complete papercut report selected by IDENTIFIER, or a resolution failure."
   (let ((configuration (application-configuration application)))
     (multiple-value-bind (papercut status matches)
         (papercut-resolve configuration identifier)
       (case status
         (:found
-         (list
-          (terminal-span ':failure (format nil "# papercut~%"))
-          (terminal-span
-           ':dim
-           (format nil "  id ~A~%  reported ~A~%"
-                   (papercut-identifier papercut)
-                   (format-utc-timestamp (papercut-reported-at papercut))))
-          (terminal-span
-           ':strong
-           (format nil "  ~A~%~%"
-                   (sanitize-text (papercut-title papercut)
-                                  :single-line-p t)))
-          (terminal-span ':plain (sanitize-text (papercut-content papercut)))))
+         (document
+          (list (document-heading "papercut")
+                (document-fields
+                 (list (list "id" (document-span ':identifier (papercut-identifier papercut)))
+                       (list "reported"
+                             (document-span ':time (format-utc-timestamp (papercut-reported-at papercut))))))
+                (document-paragraph (document-span ':title (papercut-title papercut)))
+                (document-paragraph (papercut-content papercut)))))
         (:ambiguous
-         (application--papercut-ambiguous-entry identifier matches))
+         (application--papercut-ambiguous-document identifier matches))
         (otherwise
-         (terminal-failure-line
-          (format nil "no papercut matches ~S; (papercuts) lists current reports" identifier)))))))
+         (document-line
+          (format nil "no papercut matches ~S; (papercuts) lists current reports" identifier)
+          :level ':error))))))
 
-(-> application-papercut-close-entry (application string) list)
-(defun application-papercut-close-entry (application identifier)
-  "Close one active papercut selected by IDENTIFIER and return feedback."
+(-> application-papercut-close-document (application string) list)
+(defun application-papercut-close-document (application identifier)
+  "Close one active papercut selected by IDENTIFIER and return the feedback document."
   (let ((configuration (application-configuration application)))
     (multiple-value-bind (papercut status matches)
         (papercut-resolve configuration identifier)
@@ -155,14 +118,14 @@ renderer, including in fullscreen."
           :resolution
           (format nil "Closed through (papercut-close ~S)."
                   (papercut-identifier papercut)))
-         (application-success-line
-          (format nil "closed papercut ~A"
-                  (sanitize-text (papercut-title papercut) :single-line-p t))))
+         (document-line (format nil "closed papercut ~A" (papercut-title papercut))
+                        :level ':success))
         (:ambiguous
-         (application--papercut-ambiguous-entry identifier matches))
+         (application--papercut-ambiguous-document identifier matches))
         (otherwise
-         (terminal-failure-line
-          (format nil "no active papercut matches ~S; (papercuts) lists reports" identifier)))))))
+         (document-line
+          (format nil "no active papercut matches ~S; (papercuts) lists reports" identifier)
+          :level ':error))))))
 
 
 ;;;; -- Usage Status --
@@ -373,82 +336,66 @@ if notices are disabled."
           (application--window-label (getf window :window-minutes)
                                      fallback-label)))
 
-(-> application--limit-spans (string list (integer 0)) list)
-(defun application--limit-spans (label window width)
-  "Return rate limit WINDOW as a usage bar row with LABEL padded to WIDTH."
-  (let* ((used   (min 100 (max 0 (getf window :used-percent))))
-         (left   (- 100 used))
-         (cells  20)
-         (filled (round (* cells left) 100))
-         (bar    (terminal--spans-text
-                  (clinedi:progress-bar-spans
-                   cells 0 filled
-                   :appearance  ':block
-                   :bracketed-p t
-                   :track-style ':plain
-                   :fill-style  ':plain))))
-    (list (terminal-span :dim (format nil "  ~vA " width label))
-          (terminal-span :plain (format nil "~A ~D% left" bar (round left)))
-          (terminal-span :dim
-                         (format nil "~@[ (resets ~A)~]~%"
-                                 (application--reset-description
-                                  (getf window :resets-at)))))))
+(-> application--limit-meter (string list) list)
+(defun application--limit-meter (label window)
+  "Return the meter block of the percentage left in the rate limit WINDOW under LABEL."
+  (let ((used (min 100 (max 0 (getf window :used-percent)))))
+    (document-meter label (- 100 used) 100
+                    :note (format nil "left~@[ (resets ~A)~]"
+                                  (application--reset-description (getf window :resets-at))))))
 
 (-> application--toggle-state (boolean) string)
 (defun application--toggle-state (enabled-p)
   "Return the compact user-facing state for ENABLED-P."
   (if enabled-p "on" "off"))
 
-(-> application-info-entry (application) list)
-(defun application-info-entry (application)
-  "Return APPLICATION's read-only model and runtime settings display."
+(-> application-info-document (application) list)
+(defun application-info-document (application)
+  "Return the document of the model and runtime settings of APPLICATION."
   (let ((configuration (application-configuration application)))
-    (append
-     (list (terminal-span ':brand (format nil "# settings~%")))
-     (application--field-rows
-      (list
-       (list "model" (or (config :model configuration) "no model"))
-       (list "effort" (if (configuration-model-selected-p configuration)
-                          (config :reasoning-effort configuration)
-                          "no model"))
-       (list "codex fast"
-             (cond
-               ((configuration-codex-fast-mode-active-p configuration)
-                "on")
-               ((config :codex-fast-mode-p configuration)
-                "on (saved; inactive)")
-               (t
-                "off")))
-       (list "web search" (string-downcase (config :web-search-mode configuration)))
-       (list "trace"
-             (application--toggle-state
-              (application-reasoning-traces-p application)))
-       (list "timestamps"
-             (application--toggle-state
-              (application-turn-timestamps-p application)))
-       (list "cache misses"
-             (application--toggle-state
-              (application-cache-miss-notices-p application)))
-       (list "session titles"
-             (application--toggle-state
-              (config :session-title-generation-p configuration)))
-       (list "permissions"
-             (application--permission-mode-name
-              (application-permission-mode application))))))))
+    (document
+     (list
+      (document-heading "settings")
+      (document-fields
+       (list
+        (list "model" (or (config :model configuration) "no model"))
+        (list "effort" (if (configuration-model-selected-p configuration)
+                           (config :reasoning-effort configuration)
+                           "no model"))
+        (list "codex fast"
+              (cond
+                ((configuration-codex-fast-mode-active-p configuration)
+                 "on")
+                ((config :codex-fast-mode-p configuration)
+                 "on (saved; inactive)")
+                (t
+                 "off")))
+        (list "web search" (string-downcase (config :web-search-mode configuration)))
+        (list "trace"
+              (application--toggle-state
+               (application-reasoning-traces-p application)))
+        (list "timestamps"
+              (application--toggle-state
+               (application-turn-timestamps-p application)))
+        (list "cache misses"
+              (application--toggle-state
+               (application-cache-miss-notices-p application)))
+        (list "session titles"
+              (application--toggle-state
+               (config :session-title-generation-p configuration)))
+        (list "permissions"
+              (application--permission-mode-name
+               (application-permission-mode application)))))))))
 
-(-> application-status-entry (application) list)
-(defun application-status-entry (application)
-  "Return the styled (status) summary of APPLICATION's session and rate limits."
-  (let* ((configuration   (application-configuration application))
-         (provider        (application-provider application))
-         (snapshot        (and provider (provider-rate-limits provider)))
-         (usage           (application--conversation-usage application))
-         (primary         (getf snapshot :primary))
-         (secondary       (getf snapshot :secondary))
-         (primary-label   (and primary
-                               (application--limit-label "primary" primary)))
-         (secondary-label (and secondary
-                               (application--limit-label "weekly" secondary)))
+(-> application-status-document (application) list)
+(defun application-status-document (application)
+  "Return the document of the session and the rate limits of APPLICATION."
+  (let* ((configuration (application-configuration application))
+         (provider      (application-provider application))
+         (snapshot      (and provider (provider-rate-limits provider)))
+         (usage         (application--conversation-usage application))
+         (primary       (getf snapshot :primary))
+         (secondary     (getf snapshot :secondary))
          (fields
            (remove
             nil
@@ -503,25 +450,20 @@ if notices are disabled."
                                (application--token-count-description window)
                                (round (* 100 used) (max 1 window))
                                (config :compaction-threshold-percent
-                                       configuration))))))))
-         (width
-           (application--field-label-width
-            (append (mapcar #'first fields)
-                    (remove nil (list primary-label secondary-label))))))
-    (append
-     (list (terminal-span :brand "# autolith")
-           (terminal-span :dim (format nil " v~A~%" *autolith-version*)))
-     (application--field-rows fields :width width)
-     (cond
-       ((null snapshot)
-        (list (terminal-span :dim
-                             "  no rate limit data yet; send a message first")))
-       (t
-        (append
-         (when primary
-           (application--limit-spans primary-label primary width))
-         (when secondary
-           (application--limit-spans secondary-label secondary width))))))))
+                                       configuration)))))))))
+    (document
+     (append
+      (list (document-heading
+             (list "autolith " (document-span ':detail (format nil "v~A" *autolith-version*))))
+            (document-fields fields))
+      (if (null snapshot)
+          (list (document-paragraph
+                 (document-span ':detail "no rate limit data yet; send a message first")))
+          (list (when primary
+                  (application--limit-meter (application--limit-label "primary" primary) primary))
+                (when secondary
+                  (application--limit-meter (application--limit-label "weekly" secondary)
+                                            secondary))))))))
 
 
 ;;;; -- Interactive Pickers --
@@ -683,23 +625,28 @@ combination."
                                                         "current")
                                                       (provider-model-description metadata)))))))))
 
-(-> application-models-entry (application list &key (:provider (option string))) list)
-(defun application-models-entry (application failures &key provider)
-  "Return offered provider/model selections and discovery FAILURES."
+(-> application-models-document (application list &key (:provider (option string))) list)
+(defun application-models-document (application failures &key provider)
+  "Return the document of the offered provider and model selections and the discovery FAILURES."
   (let ((items (application--model-items application :provider provider)))
-    (append
-     (list (terminal-span ':brand (format nil "# models~%")))
-     (if items
-         (loop for item in items
-               append (list (terminal-span ':code (format nil "  ~A" (getf item :name)))
-                            (terminal-span (if (getf item :current-p) ':success ':dim)
-                                           (format nil " ~A~%" (getf item :description)))))
-         (list (terminal-span ':hint (format nil "  no registered provider models are available~%"))))
-     (when failures
-       (cons (terminal-span ':notice (format nil "! model discovery warnings~%"))
-             (loop for failure in failures
-                   collect (terminal-span ':notice
-                                          (format nil "  ~A~%" (autolith-error-message failure)))))))))
+    (document
+     (list
+      (document-heading "models")
+      (if items
+          (document-list
+           (loop for item in items
+                 collect (document-item
+                          (document-span ':code (getf item :name))
+                          :detail (when (plusp (length (getf item :description)))
+                                    (document-span (if (getf item :current-p) ':success ':detail)
+                                                   (getf item :description))))))
+          (document-paragraph (document-span ':hint "no registered provider models are available")))
+      (when failures
+        (document-paragraph (document-span ':warning "model discovery warnings")))
+      (when failures
+        (document-list
+         (loop for failure in failures
+               collect (document-item (document-span ':warning (autolith-error-message failure))))))))))
 
 (-> application-models-command (application &key (:provider (option string))) null)
 (defun application-models-command (application &key provider)
@@ -707,7 +654,8 @@ combination."
   (when provider (provider-model-selections :provider provider))
   (let ((failures (provider-refresh-models (application-configuration application)
                                          :provider-name (and provider (provider--canonical-name provider)))))
-    (application-present application (application-models-entry application failures :provider provider)))
+    (application-present-document application
+                                  (application-models-document application failures :provider provider)))
   nil)
 
 (-> application--model-configuration
@@ -765,16 +713,14 @@ combination."
             (third signature)
             (fourth signature))))
 
-(-> application--replay-skip-row (image-replay-skip) list)
-(defun application--replay-skip-row (skip)
-  "Return one styled row naming SKIP's definition."
-  (list
-   (terminal-span
-    ':dim
-    (format nil "    ~(~10A~) "
-            (first (image-replay-skip-definition skip))))
-   (terminal-span ':code (application--replay-skip-name skip))
-   (terminal-span ':plain (string #\Newline))))
+(-> application--replay-skip-item (image-replay-skip) list)
+(defun application--replay-skip-item (skip)
+  "Return the list item of the kind and the name of the definition of SKIP."
+  (document-item
+   (list (document-span ':detail
+                        (format nil "~(~A~)" (first (image-replay-skip-definition skip))))
+         " "
+         (document-span ':code (application--replay-skip-name skip)))))
 
 (-> application--short-revision ((option string)) string)
 (defun application--short-revision (revision)
@@ -783,46 +729,45 @@ combination."
       (subseq revision 0 (min 8 (length revision)))
       "unknown"))
 
-(-> application--replay-skips-entry
+(-> application--replay-skips-document
     (list &key (:commit-identifier (option string))
                (:lineage-source-commit (option string))
                (:image-source-commit (option string)))
-    list)
-(defun application--replay-skips-entry
+    (option list))
+(defun application--replay-skips-document
     (skips &key commit-identifier lineage-source-commit image-source-commit)
-  "Return the styled startup notice for private replay SKIPS, or NIL for none.
+  "Return the startup failure document for private replay SKIPS, or NIL if there are none.
 
-The notice names the selected COMMIT-IDENTIFIER with the revision its lineage
-was published against and the revision this image runs, then lists every
-skipped definition grouped by reason."
+The document contains the selected COMMIT-IDENTIFIER, the revision
+LINEAGE-SOURCE-COMMIT that the lineage of the commit was published against and
+the revision IMAGE-SOURCE-COMMIT that this image runs. The document also
+contains all skipped definitions grouped by reason."
   (when skips
-    (append
-     (list (terminal-span
-            ':failure
-            (format nil "! private replay skipped ~D definition~:P~%" (length skips)))
-           (terminal-span
-            ':dim
-            (format nil "  commit ~A · published against ~A · this image runs ~A~%"
-                    (application--short-revision commit-identifier)
-                    (application--short-revision lineage-source-commit)
-                    (application--short-revision image-source-commit))))
-     (loop for (reason title) in *application-replay-skip-groups*
-           for group = (sort (remove-if-not
-                              (lambda (skip)
-                                (eq (image-replay-skip-reason skip) reason))
-                              skips)
-                             #'string<
-                             :key #'application--replay-skip-name)
-           when group
-             append (cons (terminal-span ':notice
-                                         (format nil "~%  ~A~%" title))
-                          (loop for skip in group
-                                append (application--replay-skip-row skip))))
-     (list (terminal-span ':hint (format nil "~%  "))
-           (terminal-span ':code "(fix-skipped-definitions)")
-           (terminal-span
-            ':hint
-            (format nil " rebuilds or drops them in one model turn · the next self.commit drops any still skipped~%"))))))
+    (document
+     (append
+      (list (document-paragraph
+             (format nil "private replay skipped ~D definition~:P" (length skips)))
+            (document-fields
+             (list (list "commit"
+                         (document-span ':identifier (application--short-revision commit-identifier)))
+                   (list "published against"
+                         (document-span ':identifier (application--short-revision lineage-source-commit)))
+                   (list "this image runs"
+                         (document-span ':identifier (application--short-revision image-source-commit))))))
+      (loop for (reason title) in *application-replay-skip-groups*
+            for group = (sort (remove-if-not
+                               (lambda (skip)
+                                 (eq (image-replay-skip-reason skip) reason))
+                               skips)
+                              #'string<
+                              :key #'application--replay-skip-name)
+            when group
+              append (list (document-heading title)
+                           (document-list (mapcar #'application--replay-skip-item group))))
+      (list (document-paragraph
+             (list (document-span ':command "(fix-skipped-definitions)")
+                   (document-span ':hint " rebuilds or drops them in one model turn · the next self.commit drops any still skipped")))))
+     :level ':error)))
 
 (-> application--replay-lineage-source-commit (application) (option string))
 (defun application--replay-lineage-source-commit (application)
@@ -834,11 +779,11 @@ skipped definition grouped by reason."
                     nil))))
     (and commit (image-commit-source-commit commit))))
 
-(-> application-replay-skips-entry (application) list)
-(defun application-replay-skips-entry (application)
-  "Return the startup notice for the running image's private replay skips, or NIL."
+(-> application-replay-skips-document (application) (option list))
+(defun application-replay-skips-document (application)
+  "Return the startup document for the private replay skips of the running image, or NIL."
   (when *image-replay-skips*
-    (application--replay-skips-entry
+    (application--replay-skips-document
      *image-replay-skips*
      :commit-identifier   *active-image-commit-identifier*
      :lineage-source-commit
@@ -944,9 +889,9 @@ it was published, and the tracked definition CONFIGURATION's source holds now."
   (let ((skips *image-replay-skips*))
     (cond
       ((null skips)
-       (application-present
+       (application-present-document
         application
-        (application-hint-line "no private definitions were skipped at startup")))
+        (document-line (document-span ':hint "no private definitions were skipped at startup"))))
       (t
        (let ((controller (application-input-controller application)))
          (unless controller
@@ -969,9 +914,9 @@ it was published, and the tracked definition CONFIGURATION's source holds now."
                                 (length skips))))
            (error 'configuration-error
                   :message "The repair turn was not accepted: the session is stopping."))
-         (application-present
+         (application-present-document
           application
-          (terminal-notice-line
+          (document-line
            (format nil "queued ~D skipped definition~:P for repair or removal" (length skips))))))))
   nil)
 
@@ -985,7 +930,8 @@ it was published, and the tracked definition CONFIGURATION's source holds now."
         (conversation (application-conversation application)))
     (cond
       ((null (conversation-input-items conversation))
-       (application-present application (application-hint-line "nothing to compact yet")))
+       (application-present-document application
+                                     (document-line (document-span ':hint "nothing to compact yet"))))
       ((null agent)
        (error 'configuration-error
               :message "No connected agent can compact the conversation."))
@@ -1294,9 +1240,10 @@ searches every task directory."
                          (application--project-adaptation-offer-idle-p application controller)))
                 (progn
                   (project-adaptation-offer-defer configuration project-root)
-                  (application-present
+                  (application-present-document
                    application
-                   "AUTOLITH.org is an optional record of project-specific Autolith adaptations.")
+                   (document-line
+                    "AUTOLITH.org is an optional record of project-specific Autolith adaptations."))
                   (let ((choice
                           (application-select-approval
                            application :kind ':project-adaptation :title "create AUTOLITH.org?"
@@ -1306,22 +1253,22 @@ searches every task directory."
                        (handler-case
                            (let ((pathname
                                    (project-adaptation-notes-create project-root)))
-                             (application-present
+                             (application-present-document
                               application
-                              (format nil "Created ~A" (namestring pathname))))
+                              (document-line (format nil "Created ~A" (namestring pathname)))))
                          (project-adaptation-error (condition)
                            (project-adaptation--offer-retry
                             configuration project-root)
                            (error condition))))
                       (:never
                        (project-adaptation-offer-refuse configuration project-root)
-                       (application-present
+                       (application-present-document
                         application
-                        "AUTOLITH.org offers are disabled permanently for this path."))
+                        (document-line "AUTOLITH.org offers are disabled permanently for this path.")))
                       (:not-now
-                       (application-present
+                       (application-present-document
                         application
-                        "The AUTOLITH.org offer is deferred for five days.")))))
+                        (document-line "The AUTOLITH.org offer is deferred for five days."))))))
                 (when controller
                   (with-lock-held ((application-input-controller-lock controller))
                     (setf (application-input-controller-project-adaptation-offer-p controller) t)))))
@@ -1340,9 +1287,10 @@ searches every task directory."
   (let ((directory (if location
                        (application-set-working-directory application location)
                        (config :working-directory (application-configuration application)))))
-    (application-present
+    (application-present-document
      application
-     (format nil "Working directory~A ~A" (if location " is now" ":") (namestring directory))))
+     (document-line
+      (format nil "Working directory~A ~A" (if location " is now" ":") (namestring directory)))))
   nil)
 
 
@@ -1383,31 +1331,43 @@ searches every task directory."
                                          (concatenate 'string "current; " description)
                                          description)))))
 
-(-> application-saved-permissions-entry (application) list)
-(defun application-saved-permissions-entry (application)
-  "Return saved approvals with request, domain, and pathname presentation roles."
-  (if-let ((rules (permission-state-rules (application-permission-state application))))
-      (append
-       (list (terminal-span ':brand (format nil "# saved exact approvals~%")))
-       (loop for rule in rules
-             for kind = (command-permission-kind rule)
-             append (application--entry-fields
-                     (list (list (if (eq kind ':command) "command" "request")
-                                 ':code (command-permission-command rule))
-                           (list "kind" ':dim (string-downcase (symbol-name kind)))
-                           (list "in" ':code
-                                 (application--abbreviated-directory
-                                  (command-permission-directory rule)))))))
-      (application-hint-line "no exact approvals are saved")))
+(-> application-saved-permissions-document (application) list)
+(defun application-saved-permissions-document (application)
+  "Return the document of the saved approvals.
 
-(-> application--permission-mode-entry (keyword string) list)
-(defun application--permission-mode-entry (mode description)
-  "Return a permission MODE receipt, emphasizing full user authority as a warning."
-  (list (terminal-span (if (eq mode ':full-access) ':notice ':success) "# permissions ")
-        (terminal-span ':code (string-downcase (symbol-name mode)))
-        (terminal-span ':dim
-                       (format nil "~%  ~A"
-                               (string-right-trim "." (string-downcase description :end (min 1 (length description))))))))
+The document contains the request, the kind and the directory of all approvals."
+  (if-let ((rules (permission-state-rules (application-permission-state application))))
+      (document
+       (cons (document-heading "saved exact approvals")
+             (loop for rule in rules
+                   for kind = (command-permission-kind rule)
+                   collect (document-fields
+                            (list (list (if (eq kind ':command) "command" "request")
+                                        (document-span ':code (command-permission-command rule)))
+                                  (list "kind" (document-span ':detail (string-downcase (symbol-name kind))))
+                                  (list "in" (document-span ':path
+                                                            (or (application--abbreviated-directory
+                                                                 (command-permission-directory rule))
+                                                                ""))))))))
+      (document-line (document-span ':hint "no exact approvals are saved"))))
+
+(-> application--permission-mode-document (keyword string) list)
+(defun application--permission-mode-document (mode description)
+  "Return the receipt document of the permission MODE and the DESCRIPTION of the mode.
+
+The heading of the :FULL-ACCESS mode is a warning. Other modes are successes."
+  (document
+   (list (document-heading
+          (list (if (eq mode ':full-access)
+                    (document-span ':warning "permissions")
+                    "permissions")
+                " "
+                (document-span ':code (string-downcase (symbol-name mode)))))
+         (document-paragraph
+          (document-span ':detail
+                         (string-right-trim
+                          "." (string-downcase description :end (min 1 (length description)))))))
+   :level (if (eq mode ':full-access) ':info ':success)))
 
 (-> application-permissions-command (application t) null)
 (defun application-permissions-command (application argument)
@@ -1423,9 +1383,9 @@ searches every task directory."
        nil)
       (mode
        (application-set-channel-permission-mode application mode)
-       (application-present
+       (application-present-document
         application
-        (application--permission-mode-entry
+        (application--permission-mode-document
          mode
          (ecase mode
            (:ask
@@ -1441,12 +1401,13 @@ searches every task directory."
            (:full-access
             "Commands in this channel may run with your full user privileges, including after reopening.")))))
       ((eq choice ':list)
-       (application-present application (application-saved-permissions-entry application)))
+       (application-present-document application (application-saved-permissions-document application)))
       ((eq choice ':clear)
        (permissions-clear
         (application-configuration application)
         (application-permission-state application))
-       (application-present application (application-success-line "saved command approvals cleared")))
+       (application-present-document
+        application (document-line "saved command approvals cleared" :level ':success)))
       (t
        (error 'configuration-error
               :message "Usage: (permissions), or (permissions :MODE) with :ask, :auto, :sandbox, :full, :list, or :clear.")))
@@ -1611,47 +1572,55 @@ The current value and its source sit in aligned columns of their own."
                                                (application--setting-source-text source setting)
                                                adjustable-p))))))
 
-(-> application-settings-entry (application) list)
-(defun application-settings-entry (application)
-  "Return every visible setting by group with its value, source, and meaning."
-  (let ((configuration (application-configuration application))
-        (group         nil))
-    (cons
-     (terminal-span ':brand "# settings")
-     (loop for setting in (application--grouped-settings configuration)
-           unless (eq group (setting-group setting))
-             append (progn
-                      (setf group (setting-group setting))
-                      (list (terminal-span ':notice (format nil "~2%  ~(~A~)" group))))
-            append (multiple-value-bind (value source)
-                       (application--setting-state application setting)
-                     (list
-                      (terminal-span ':code (format nil "~%    ~(~A~)" (setting-name setting)))
-                      (terminal-span ':dim " = ")
-                      (terminal-span ':plain (setting-render-value setting value))
-                      (terminal-span ':dim
-                                     (format nil " (~A)~%      ~A"
-                                             (application--setting-source-text source setting)
-                                             (setting-documentation setting)))))))))
+(-> application-settings-document (application) list)
+(defun application-settings-document (application)
+  "Return the document of all visible settings grouped by setting group.
 
-(-> application--setting-value-entry (application keyword) list)
-(defun application--setting-value-entry (application name)
-  "Return the setting getter and its effective value as one highlighted Lisp row."
+The item of a setting contains the name, the value, the source and the documentation."
+  (let ((configuration (application-configuration application))
+        (group         nil)
+        (items         nil)
+        (blocks        nil))
+    (flet ((finish-group ()
+             (when items
+               (push (document-list (nreverse items)) blocks)
+               (setf items nil))))
+      (dolist (setting (application--grouped-settings configuration))
+        (unless (eq group (setting-group setting))
+          (finish-group)
+          (setf group (setting-group setting))
+          (push (document-heading (format nil "~(~A~)" group)) blocks))
+        (multiple-value-bind (value source)
+            (application--setting-state application setting)
+          (push (document-item
+                 (list (document-span ':code (format nil "~(~A~)" (setting-name setting)))
+                       (document-span ':detail " = ")
+                       (setting-render-value setting value)
+                       (document-span ':detail
+                                      (format nil " (~A)" (application--setting-source-text source setting))))
+                 :detail (setting-documentation setting))
+                items)))
+      (finish-group))
+    (document (cons (document-heading "settings") (nreverse blocks)))))
+
+(-> application--setting-value-document (application keyword) list)
+(defun application--setting-value-document (application name)
+  "Return a document of Lisp code that contains the getter of the setting NAME and the effective value of the setting."
   (let ((setting (configuration-setting (application-configuration application) name)))
-    (append
-     (application-lisp--source-entry (format nil "(config :~(~A~))" name))
-     (list (terminal-span ':success " => "))
-     (application-lisp--value-spans
-      (application-lisp-render-value
-       (application--setting-state application setting)
-       :columns 16000)))))
+    (document
+     (list (document-code (format nil "(config :~(~A~)) => ~A"
+                                  name
+                                  (application-lisp-render-value
+                                   (application--setting-state application setting)
+                                   :columns 16000))
+                          :language ':lisp)))))
 
 (-> application--present-setting-value (application keyword) null)
 (defun application--present-setting-value (application name)
-  "Present a compact setting row with its getter as the command heading."
-  (let ((entry (application--setting-value-entry application name)))
+  "Present the getter of the setting NAME and the value of the setting without the heading of the command."
+  (let ((document (application--setting-value-document application name)))
     (setf *application-command-presentation-pending-p* nil)
-    (application-present application entry :group ':lisp-result))
+    (application-present-document application document))
   nil)
 
 (-> application-settings-command (application &optional t t) null)
@@ -1661,19 +1630,20 @@ The current value and its source sit in aligned columns of their own."
     (error 'configuration-error :message "Provide a setting name when changing a value."))
   (cond
     ((null name)
-     (application-present application (application-settings-entry application)))
+     (application-present-document application (application-settings-document application)))
     ((not value-supplied-p)
      (let* ((key     (application--setting-name name))
             (setting (configuration-setting (application-configuration application) key)))
        (multiple-value-bind (value source)
            (application--setting-state application setting)
-         (application-present
+         (application-present-document
           application
-          (format nil "~A is ~A (~A). ~A"
-                  (setting-label setting)
-                  (setting-render-value setting value)
-                  (application--setting-source-text source setting)
-                  (setting-documentation setting))))))
+          (document-line
+           (format nil "~A is ~A (~A). ~A"
+                   (setting-label setting)
+                   (setting-render-value setting value)
+                   (application--setting-source-text source setting)
+                   (setting-documentation setting)))))))
     (t
      (let ((key (application--setting-name name)))
        (application-apply-setting application key value)
@@ -1703,21 +1673,24 @@ The current value and its source sit in aligned columns of their own."
     (cond
       ((eq action ':stop)
        (slynk-stop)
-       (application-present application "Slynk stopped. sly connections to this image are closed."))
+       (application-present-document
+        application (document-line "Slynk stopped. sly connections to this image are closed.")))
       ((and (eq action ':start) (null (config :slynk-directory configuration)))
-       (application-present
+       (application-present-document
         application
-        "Slynk is unavailable: set AUTOLITH_SLYNK_DIRECTORY to your sly installation's slynk/ directory, or start Autolith from M-x autolith-ide."))
+        (document-line
+         "Slynk is unavailable: set AUTOLITH_SLYNK_DIRECTORY to your sly installation's slynk/ directory, or start Autolith from M-x autolith-ide.")))
       (t
        (when (eq action ':start)
          (slynk-start configuration))
        (destructuring-bind (&key state port message &allow-other-keys) (slynk-status)
-         (application-present
+         (application-present-document
           application
-          (if (eq state ':running)
-              (format nil "Slynk serves this image on ~A:~D. In Emacs: M-x sly-connect RET ~A RET ~D."
-                      *slynk-interface* port *slynk-interface* port)
-              (format nil "Slynk is ~(~A~)~@[: ~A~]." state message)))))))
+          (document-line
+           (if (eq state ':running)
+               (format nil "Slynk serves this image on ~A:~D. In Emacs: M-x sly-connect RET ~A RET ~D."
+                       *slynk-interface* port *slynk-interface* port)
+               (format nil "Slynk is ~(~A~)~@[: ~A~]." state message))))))))
   nil)
 
 (define-application-command application--builtin-slynk-command
@@ -1742,9 +1715,9 @@ The current value and its source sit in aligned columns of their own."
      :busy-behavior     :execute
      :terminal-behavior :shared)
     (application &optional topic)
-  (application-present
+  (application-present-document
    application
-   (application--markdown-body application (application-operation-help application topic)))
+   (document (list (document-markdown (application-operation-help application topic)))))
   ':continue)
 
 (define-application-command application--builtin-new-command
@@ -1777,20 +1750,23 @@ The current value and its source sit in aligned columns of their own."
   (handler-case (application--switch-target application designator)
     (world-channel-ambiguous (condition)
       (let ((channels (world-channel-ambiguous-channels condition)))
-        (application-present
+        (application-present-document
          application
-         (append (terminal-failure-line
-                  (format nil "~S matches ~D channels; use an exact channel path:"
-                          designator (length channels)))
+         (document
+          (list (document-paragraph
+                 (format nil "~S matches ~D channels; use an exact channel path:"
+                         designator (length channels)))
+                (document-list
                  (loop for channel in channels
-                       append (list (terminal-span ':plain (format nil "~%  "))
-                                    (terminal-span ':code
-                                     (world-channel-path (application-world application) channel))
-                                    (terminal-span ':dim (format nil "~@[  ~A~]" (channel-title channel)))))))
+                       collect (document-item
+                                (document-span ':code
+                                               (world-channel-path (application-world application) channel))
+                                :detail (channel-title channel)))))
+          :level ':error))
         nil))
     ((or autolith-error world-protocol-error) (condition)
-      (application-present application
-                           (terminal-failure-line (autolith-error-message condition)))
+      (application-present-document
+       application (document-line (autolith-error-message condition) :level ':error))
       nil)))
 
 (define-application-command application--builtin-open-command
@@ -1838,7 +1814,7 @@ The current value and its source sit in aligned columns of their own."
                                        :operation ':rename-participant))))
          (before        (participant-name participant)))
     (world-participant-rename configuration (participant-identifier participant) name)
-    (application-present application (terminal-notice-line (format nil "@~A is now @~A" before name))))
+    (application-present-document application (document-line (format nil "@~A is now @~A" before name))))
   ':continue)
 
 (define-application-command application--builtin-channel-id-command
@@ -1852,9 +1828,9 @@ The current value and its source sit in aligned columns of their own."
      :terminal-behavior :shared)
     (application)
   (let ((identifier (conversation-identifier (application-conversation application))))
-    (application-present
+    (application-present-document
      application
-     (terminal-notice-line
+     (document-line
       (format nil "channel ~A" (conversation-identifier-display identifier))))
     (values ':continue identifier)))
 
@@ -1876,9 +1852,9 @@ The current value and its source sit in aligned columns of their own."
     (let ((result (application-world-send application
                                           :channel target
                                           :text    (format nil "~{~A~^ ~}" words))))
-      (application-present
+      (application-present-document
        application
-       (terminal-notice-line
+       (document-line
         (format nil "sent to ~{~A~^, ~}~@[; waiting for a full inbox: ~{~A~^, ~}~]"
                 (mapcar #'conversation-identifier-display (getf result :channels))
                 (mapcar #'conversation-identifier-display (getf result :pending)))))))
@@ -1908,8 +1884,18 @@ The current value and its source sit in aligned columns of their own."
      :terminal-behavior :exclusive)
     (application &optional provider-name method)
   (declare (ignore provider-name method))
-  (application-present application (terminal-failure-line "Sign in from a client that supports private sign-in prompts."))
+  (application-present-document
+   application (document-line "Sign in from a client that supports private sign-in prompts." :level ':error))
   ':continue)
+
+(-> application--selection-document (string &key (:model (option string))) list)
+(defun application--selection-document (effort &key model)
+  "Return the document saying that the reasoning EFFORT and the optional MODEL are now in use."
+  (document-line
+   (if model
+       (list "the model is now " (document-span ':model model)
+             " with reasoning effort " (document-span ':effort effort))
+       (list "reasoning effort is now " (document-span ':effort effort)))))
 
 (define-application-command application--builtin-model-command
     (:name              "model"
@@ -1926,9 +1912,9 @@ The current value and its source sit in aligned columns of their own."
     (destructuring-bind (&key provider) (if model-supplied-p (rest arguments) arguments)
       (when model
         (application-set-model application model :provider provider)
-        (application-present
+        (application-present-document
          application
-         (application-selection-line
+         (application--selection-document
           (config :reasoning-effort (application-configuration application))
           :model (configuration-model-selection-id (application-configuration application)))))))
   ':continue)
@@ -1958,9 +1944,9 @@ The current value and its source sit in aligned columns of their own."
     (application &optional effort)
   (when effort
     (application-set-reasoning-effort application effort)
-    (application-present
+    (application-present-document
      application
-     (application-selection-line
+     (application--selection-document
       (config :reasoning-effort (application-configuration application)))))
   ':continue)
 
@@ -2002,7 +1988,7 @@ The current value and its source sit in aligned columns of their own."
      :busy-behavior     :inspect
      :terminal-behavior :shared)
     (application)
-  (application-present application (application-agenda-entry application))
+  (application-present-document application (application-agenda-document application))
   ':continue)
 
 (define-application-command application--builtin-papercuts-command
@@ -2015,7 +2001,7 @@ The current value and its source sit in aligned columns of their own."
      :busy-behavior     :inspect
      :terminal-behavior :shared)
     (application)
-  (application-present application (application-papercuts-entry application))
+  (application-present-document application (application-papercuts-document application))
   ':continue)
 
 (define-application-command application--builtin-papercut-command
@@ -2029,12 +2015,12 @@ The current value and its source sit in aligned columns of their own."
      :terminal-behavior :shared)
     (application &optional identifier)
   (if identifier
-      (application-present
+      (application-present-document
        application
-       (application-papercut-entry application identifier))
-      (application-present
+       (application-papercut-document application identifier))
+      (application-present-document
        application
-       (terminal-failure-line "usage: (papercut \"ID\"). Run (papercuts) to list reports.")))
+       (document-line "usage: (papercut \"ID\"). Run (papercuts) to list reports." :level ':error)))
   ':continue)
 
 (define-application-command application--builtin-papercut-close-command
@@ -2048,12 +2034,12 @@ The current value and its source sit in aligned columns of their own."
      :terminal-behavior :shared)
     (application &optional identifier)
   (if identifier
-      (application-present
+      (application-present-document
        application
-       (application-papercut-close-entry application identifier))
-      (application-present
+       (application-papercut-close-document application identifier))
+      (application-present-document
        application
-       (terminal-failure-line "usage: (papercut-close \"ID\"). Run (papercuts) to list reports.")))
+       (document-line "usage: (papercut-close \"ID\"). Run (papercuts) to list reports." :level ':error)))
   ':continue)
 
 (define-application-command application--builtin-skills-command
@@ -2071,56 +2057,62 @@ The current value and its source sit in aligned columns of their own."
    (skill-status-entry (application-configuration application)))
   ':continue)
 
-(-> application--tool-capability-change-entry (list list) (option list))
-(defun application--tool-capability-change-entry (added-tools removed-tools)
-  "Return a concise transcript entry for a changed runtime tool-name set."
+(-> application--tool-capability-change-document (list list) (option list))
+(defun application--tool-capability-change-document (added-tools removed-tools)
+  "Return the document of the ADDED-TOOLS and REMOVED-TOOLS names, or NIL if both are empty."
   (when (or added-tools removed-tools)
-    (list
-     (terminal-span ':hint "· tools added: ")
-     (terminal-span (if added-tools ':success ':dim)
-                    (if added-tools
-                        (format nil "~{~A~^, ~}" added-tools)
-                        "none"))
-     (terminal-span ':hint "; removed: ")
-     (terminal-span (if removed-tools ':failure ':dim)
-                    (if removed-tools
-                        (format nil "~{~A~^, ~}" removed-tools)
-                        "none")))))
+    (document-line
+     (list (document-span ':hint "tools added: ")
+           (document-span (if added-tools ':success ':detail)
+                          (if added-tools
+                              (format nil "~{~A~^, ~}" added-tools)
+                              "none"))
+           (document-span ':hint "; removed: ")
+           (document-span (if removed-tools ':failure ':detail)
+                          (if removed-tools
+                              (format nil "~{~A~^, ~}" removed-tools)
+                              "none"))))))
 
-(-> application-mcp-status-entry (list) list)
-(defun application-mcp-status-entry (records)
-  "Return detached MCP status RECORDS as aligned semantic server fields."
+(-> application-mcp-status-document (list) list)
+(defun application-mcp-status-document (records)
+  "Return the document of the detached MCP status RECORDS.
+
+The document contains a heading and a block of fields for every server."
   (if (null records)
-      (application-hint-line "no MCP servers are configured")
-      (loop for record in records
-            for state = (getf record :state)
-            for failure = (getf record :failure)
-            append
-            (append
-             (list (terminal-span ':brand (format nil "# ~A~%" (getf record :name))))
-             (application--entry-fields
-              (list (list "state"
-                          (cond
-                            ((or failure (member state '(:failed :error)))
-                             ':failure)
-                            ((eq state ':ready)
-                             ':success)
-                            (t
-                             ':notice))
-                          (string-downcase (princ-to-string state)))
-                    (list "policy" (if (getf record :required-p) ':notice ':dim)
-                          (if (getf record :required-p) "required" "optional"))
-                    (list "source" ':dim (getf record :source))
-                    (list "transport" ':code (getf record :transport))
-                    (list "tools" ':plain (getf record :tool-count))))
-             (when (plusp (or (getf record :task-required-tool-count) 0))
-               (application--entry-fields
-                (list (list "unavailable" ':notice
-                            (format nil "~D task-required tools: ~A"
-                                    (getf record :task-required-tool-count)
-                                    (getf record :task-required-tool-reason))))))
-             (when failure
-               (application--entry-fields (list (list "failure" ':failure failure))))))))
+      (document-line (document-span ':hint "no MCP servers are configured"))
+      (document
+       (loop for record in records
+             for state = (getf record :state)
+             for failure = (getf record :failure)
+             append
+             (list
+              (document-heading (princ-to-string (getf record :name)))
+              (document-fields
+               (list (list "state"
+                           (document-span
+                            (cond
+                              ((or failure (member state '(:failed :error)))
+                               ':failure)
+                              ((eq state ':ready)
+                               ':success)
+                              (t
+                               ':warning))
+                            (string-downcase (princ-to-string state))))
+                     (list "policy"
+                           (if (getf record :required-p)
+                               (document-span ':warning "required")
+                               (document-span ':detail "optional")))
+                     (list "source" (document-span ':detail (princ-to-string (getf record :source))))
+                     (list "transport" (document-span ':code (princ-to-string (getf record :transport))))
+                     (list "tools" (princ-to-string (getf record :tool-count)))
+                     (when (plusp (or (getf record :task-required-tool-count) 0))
+                       (list "unavailable"
+                             (document-span ':warning
+                                            (format nil "~D task-required tools: ~A"
+                                                    (getf record :task-required-tool-count)
+                                                    (getf record :task-required-tool-reason)))))
+                     (when failure
+                       (list "failure" (document-span ':failure (princ-to-string failure)))))))))))
 
 (define-application-command application--builtin-mcp-command
     (:name              "mcp"
@@ -2147,16 +2139,16 @@ The current value and its source sit in aligned columns of their own."
       (t
        (error 'configuration-error
               :message "Usage: (mcp), (mcp :refresh), or (mcp :reload).")))
-    (when-let ((change-entry
-                 (application--tool-capability-change-entry
+    (when-let ((change-document
+                 (application--tool-capability-change-document
                   added-tools removed-tools)))
-      (application-present application change-entry))
+      (application-present-document application change-document))
     (let ((manager
             (mcp-tool-registry-manager
              (application-tool-registry application))))
-      (application-present
+      (application-present-document
        application
-       (application-mcp-status-entry (and manager (mcp-manager-status-records manager))))))
+       (application-mcp-status-document (and manager (mcp-manager-status-records manager))))))
   ':continue)
 
 (define-application-command application--builtin-info-command
@@ -2169,7 +2161,7 @@ The current value and its source sit in aligned columns of their own."
      :busy-behavior     :inspect
      :terminal-behavior :shared)
     (application)
-  (application-present application (application-info-entry application))
+  (application-present-document application (application-info-document application))
   ':continue)
 
 (define-application-command application--builtin-status-command
@@ -2183,7 +2175,7 @@ The current value and its source sit in aligned columns of their own."
      :busy-behavior     :inspect
      :terminal-behavior :shared)
     (application)
-  (application-present application (application-status-entry application))
+  (application-present-document application (application-status-document application))
   ':continue)
 
 (define-application-command application--builtin-context-command
@@ -2196,7 +2188,7 @@ The current value and its source sit in aligned columns of their own."
      :busy-behavior     :inspect
      :terminal-behavior :shared)
     (application)
-  (application-present application (application-context-entry application))
+  (application-present-document application (application-context-document application))
   ':continue)
 
 (define-application-command application--builtin-compact-command

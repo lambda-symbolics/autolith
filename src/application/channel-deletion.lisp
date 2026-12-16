@@ -21,9 +21,9 @@ be released. Otherwise, a missing channel is reported as an error."
                                   (world-channel-find (world-load configuration) identifier)))
                             (channel-remove configuration (list identifier) :tool-name tool-name)
                             1)))
-    (application-present
+    (application-present-document
      application
-     (terminal-notice-line
+     (document-line
       (format nil "deleted channel ~A and ~D nested channel~:P"
               (conversation-identifier-display identifier) (1- removed)))))
   nil)
@@ -54,8 +54,8 @@ in use, and competing leases."
                 do (return (application--delete-channel application (getf request :target)))
               do (sleep 0.01))
       (autolith-error (condition)
-        (application-present application
-                             (terminal-failure-line (autolith-error-message condition))))))
+        (application-present-document
+         application (document-line (autolith-error-message condition) :level ':error)))))
   nil)
 
 (-> application--handoff-channel-deletion (application string string) null)
@@ -116,7 +116,8 @@ in use, and competing leases."
     (unless target
       (return-from application--builtin-delete-command ':continue))
     (unless channel
-      (application-present application (terminal-failure-line "That channel no longer exists. Nothing was deleted."))
+      (application-present-document
+       application (document-line "That channel no longer exists. Nothing was deleted." :level ':error))
       (return-from application--builtin-delete-command ':continue))
     (when (channel-inbox-p channel)
       (error 'configuration-error :message "The inbox cannot be deleted."))

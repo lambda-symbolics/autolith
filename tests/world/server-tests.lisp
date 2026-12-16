@@ -1207,9 +1207,9 @@ the version the client says it is, when it says one."
       (setf (application-world-server application) (world-tests--resolver-server configuration))
       (let ((destination (application--switch-target application "bsame2")))
         (test-call-with-function-replacements
-         (list (list 'application-present
-                     (lambda (candidate entry &key identifier)
-                       (declare (ignore candidate identifier)) (push entry presented)))
+         (list (list 'application-present-document
+                     (lambda (candidate document &rest options)
+                       (declare (ignore candidate options)) (push document presented)))
                (list 'application-interaction-available-p
                      (lambda (candidate kind &rest options)
                        (declare (ignore candidate kind options)) t))

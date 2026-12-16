@@ -387,6 +387,7 @@ Test that active submission identities are private to their writable scope."
                         (push effort events)
                         nil))
                 (list 'application-present (constantly nil))
+                (list 'application-present-document (constantly nil))
                 (list 'channel-subscription-call
                       (lambda (view method &rest fields)
                         (declare (ignore view))

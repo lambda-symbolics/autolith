@@ -1513,14 +1513,14 @@
           (presented   nil))
       (setf (application-world-server application) (world-tests--resolver-server configuration))
       (test-call-with-function-replacements
-       (list (list 'application-present
-                   (lambda (candidate entry &key identifier)
-                     (declare (ignore candidate identifier))
-                     (push entry presented))))
+       (list (list 'application-present-document
+                   (lambda (candidate document &rest options)
+                     (declare (ignore candidate options))
+                     (push document presented))))
        (lambda ()
          (test-assert (eq (application--builtin-tell-command application "bsame" "hello") ':continue)
                       "an ambiguous channel does not signal")))
-      (let ((lines (uiop:split-string (terminal--spans-text (first presented)) :separator '(#\Newline))))
+      (let ((lines (uiop:split-string (document-text (first presented)) :separator '(#\Newline))))
         (test-assert (and (search "\"bsame\" matches 2 channels" (first lines))
                           (= (length lines) 3)
                           (every (lambda (identifier)

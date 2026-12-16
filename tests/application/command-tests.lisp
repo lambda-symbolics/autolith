@@ -497,9 +497,9 @@
     (unwind-protect
          (test-call-with-function-replacements
           (list
-           (list 'application-present
-                 (lambda (candidate entry)
-                   (declare (ignore candidate entry))
+           (list 'application-present-document
+                 (lambda (candidate document &rest options)
+                   (declare (ignore candidate document options))
                    t)))
           (lambda ()
             (dolist (name '("cwd" "papercut" "papercut-close"))
@@ -558,19 +558,19 @@
          (let ((presented nil))
            (conversation-append-user-message (application-conversation application) "stay")
            (test-call-with-function-replacements
-            (list (list 'application-present
-                        (lambda (candidate entry &key identifier)
-                          (declare (ignore candidate identifier))
-                          (push entry presented))))
+            (list (list 'application-present-document
+                        (lambda (candidate document &rest options)
+                          (declare (ignore candidate options))
+                          (push document presented))))
             (lambda ()
               (application--builtin-rename-command application "helper")
-              (test-assert (search "is now @helper" (test-terminal-row-text (first presented)))
+              (test-assert (search "is now @helper" (document-text (first presented)))
                            "without a target the channel's agent is renamed")
               (application--builtin-rename-command application "helper" "worker")
-              (test-assert (search "@helper is now @worker" (test-terminal-row-text (first presented)))
+              (test-assert (search "@helper is now @worker" (document-text (first presented)))
                            "a participant is designated by its name")
               (application--builtin-rename-command application "user" "lukas")
-              (test-assert (search "@user is now @lukas" (test-terminal-row-text (first presented)))
+              (test-assert (search "@user is now @lukas" (document-text (first presented)))
                            "the person can take a name too")
               (test-assert (handler-case
                                (progn (application--builtin-rename-command application "bad name")
@@ -596,15 +596,15 @@
          (let ((identifier (conversation-identifier (application-conversation application)))
                (presented  nil))
            (test-call-with-function-replacements
-            (list (list 'application-present
-                        (lambda (candidate entry &key identifier)
-                          (declare (ignore candidate identifier))
-                          (push entry presented))))
+            (list (list 'application-present-document
+                        (lambda (candidate document &rest options)
+                          (declare (ignore candidate options))
+                          (push document presented))))
             (lambda ()
               (test-assert (equal (application-operation-call application "channel-id") identifier)
                            "a Lisp call of the command returns the channel's identifier")
               (test-assert (search (conversation-identifier-display identifier)
-                                   (test-terminal-row-text (first presented)))
+                                   (document-text (first presented)))
                            "the transcript shows the identifier in its display form"))))
       (tool-registry-close-runtime-state (application-tool-registry application))
       (platform-delete-directory-tree *platform* root :validate t :if-does-not-exist ':ignore)))
@@ -621,9 +621,9 @@
           (with-test-environment (("AUTOLITH_CODEX_FAST_MODE" nil))
             (test-call-with-function-replacements
              (list
-              (list 'application-present
-                    (lambda (candidate entry &key group)
-                      (declare (ignore candidate entry group)) t))
+              (list 'application-present-document
+                    (lambda (candidate document &rest options)
+                      (declare (ignore candidate document options)) t))
               (list 'application--install-configuration
                     (lambda (candidate replacement &key conversation)
                       (declare (ignore conversation))
@@ -745,34 +745,33 @@
              (values '("alpha.add" "zeta.add") '("beta.remove"))
              (values nil nil))))
       (list
-       'application-present
-       (lambda (candidate entry)
+       'application-present-document
+       (lambda (candidate document &rest options)
+         (declare (ignore options))
          (test-assert (eq candidate application)
                       "/mcp presents capability changes through its application")
-         (push entry presented)
+         (push document presented)
          t)))
      (lambda ()
        (test-assert
         (eq (application--builtin-mcp-command application ':reload) ':continue)
         "/mcp reload completes after reporting capability changes")
-       (let* ((entries      (nreverse presented))
-              (change-entry (first entries)))
+       (let* ((documents       (nreverse presented))
+              (change-document (first documents)))
          (test-assert
-          (and (= (length entries) 2)
-               (listp change-entry)
-               (string=
-                (apply #'concatenate
-                       'string
-                       (mapcar #'terminal-span-text change-entry))
-                "· tools added: alpha.add, zeta.add; removed: beta.remove")
-               (equal (mapcar #'terminal-span-style change-entry)
+          (and (= (length documents) 2)
+               (document-p change-document)
+               (string= (document-text change-document)
+                        "tools added: alpha.add, zeta.add; removed: beta.remove")
+               (equal (mapcar (lambda (span) (getf span :kind))
+                              (command-view-tests--spans change-document))
                       '(:hint :success :hint :failure))
-               (terminal-styled-text-p (second entries)))
+               (document-p (second documents)))
           "/mcp reload renders one deterministic added and removed tool chip"))
        (setf presented nil)
        (application--builtin-mcp-command application ':reload)
        (test-assert
-        (and (= (length presented) 1) (terminal-styled-text-p (first presented)))
+        (and (= (length presented) 1) (document-p (first presented)))
         "/mcp reload omits the capability chip when the tool-name set is unchanged")))
    nil))
 
@@ -874,32 +873,26 @@
        (test-application-typed-setting-values application))))
   nil)
 
-(-> test-application--setting-value-entry (configuration list keyword) null)
-(defun test-application--setting-value-entry (configuration entry name)
-  "Check feedback contains an executable getter, its native value, and one output row."
-  (let* ((text                    (terminal--spans-text entry))
+(-> test-application--setting-value-document (configuration list keyword) null)
+(defun test-application--setting-value-document (configuration document name)
+  "Check that the feedback DOCUMENT contains an executable getter of NAME and its native value as Lisp code."
+  (let* ((blocks                  (getf document :blocks))
+         (text                    (document-text document))
          (*read-eval*             nil)
          (*package*               (find-package '#:autolith))
          (setinka:*configuration* configuration))
+    (test-assert (and (= (length blocks) 1)
+                      (eq (first (first blocks)) ':code)
+                      (eq (getf (rest (first blocks)) :language) ':lisp))
+                 "setting feedback is one block of Lisp code")
     (multiple-value-bind (query end)
-        (read-from-string text nil nil :start 2 :preserve-whitespace t)
+        (read-from-string text nil nil :preserve-whitespace t)
       (test-assert (equal query (list 'config name))
                    "setting feedback names the real Lisp getter")
       (test-assert
        (equal (read-from-string text nil nil :start (+ end 4))
               (apply #'config (rest query)))
-       "the reported Lisp value is the getter's current native value"))
-    (test-assert
-     (and (eq (terminal-span-style (first entry)) ':lisp-prompt)
-          (find ':syntax-function entry :key #'terminal-span-style)
-          (find ':success entry :key #'terminal-span-style))
-     "setting feedback highlights the getter and marks its result")
-    (let ((ui (terminal-ui-create
-               :terminal (make-instance 'recording-terminal :columns 200))))
-      (test-assert
-       (string= (terminal-ui--finalized-content ui entry :group ':lisp-result)
-                (concatenate 'string text (string #\Newline)))
-       "each setting change occupies one finalized row without a blank separator")))
+       "the reported Lisp value is the getter's current native value")))
   nil)
 
 (-> test-application-settings-command () null)
@@ -914,15 +907,15 @@
                                        :conversation  conversation)))
     (unwind-protect
          (flet ((presented ()
-                  "Return the last entry in the client transcript."
+                  "Return the notice data of the last record in the client transcript."
                   (let* ((history (getf (application-client-history-snapshot application) :history))
                          (record  (first (last (getf history :records)))))
-                    (terminal-notice-entry (getf record :data)))))
+                    (getf record :data))))
            (test-assert
             (eq (application--builtin-settings-command application) ':continue)
             "(settings) completes through the canonical command")
            (test-assert
-            (let ((listing (test-entry-text (presented))))
+            (let ((listing (document-text (presented))))
               (and (search "cache-miss-notices-p = off (default)" listing)
                    (search "transcript" listing)
                    (not (search "provider-endpoint" listing))))
@@ -948,17 +941,17 @@
            (test-assert
             (application-cache-miss-notices-p application)
             "a named setting changes through the command")
-           (test-application--setting-value-entry
+           (test-application--setting-value-document
              configuration (presented) ':cache-miss-notices-p)
            (dolist (name '(:model :channel-idle-minutes :terminal-theme))
-             (test-application--setting-value-entry
-              configuration (application--setting-value-entry application name) name))
+             (test-application--setting-value-document
+              configuration (application--setting-value-document application name) name))
            (test-assert
             (eq (configuration-setting-source configuration :cache-miss-notices-p) ':session)
             "an interactive change records the session source")
            (application--builtin-settings-command application "cache-miss-notices-p")
            (test-assert
-            (search "cache miss notices is on (this session)" (test-entry-text (presented)))
+            (search "Cache miss notices is on (this session)" (document-text (presented)))
             "a named setting without a value is described")
            (test-assert
             (handler-case
@@ -1190,13 +1183,42 @@
                              (search text (terminal-span-text span))))
                       entry))))
 
+(-> command-view-tests--spans (list) list)
+(defun command-view-tests--spans (document)
+  "Return the spans of all inline texts in the blocks of DOCUMENT."
+  (remove-if-not
+   #'consp
+   (loop for block in (getf document :blocks)
+         append (loop for text in (case (first block)
+                                    ((:heading :paragraph)
+                                     (list (second block)))
+                                    (:fields
+                                     (mapcar #'second (second block)))
+                                    (:table
+                                     (apply #'append (getf (rest block) :rows)))
+                                    (:list
+                                     (loop for item in (second block)
+                                           collect (getf item :text)
+                                           collect (getf item :detail)))
+                                    (:meter
+                                     (list (getf (rest block) :label) (getf (rest block) :note))))
+                      append (document-inline-parts text)))))
+
+(-> command-view-tests--kind-p (list keyword string) boolean)
+(defun command-view-tests--kind-p (document kind text)
+  "Return true if DOCUMENT contains TEXT in a span of KIND."
+  (not (null (find-if (lambda (span)
+                        (and (eq (getf span :kind) kind)
+                             (search text (getf span :text))))
+                      (command-view-tests--spans document)))))
+
 (-> test-command-view-fields-and-mcp () null)
 (defun test-command-view-fields-and-mcp ()
-  "Exercise cell-aligned labels and the severity of detached MCP server states."
+  "Test that labels are aligned by cell width and that detached MCP server states have a severity."
   (let* ((fields       (application--entry-fields '(("猫" :code "one") ("abc" :plain "two"))))
          (first-label  (first fields))
          (second-label (fourth fields))
-         (entry        (application-mcp-status-entry
+         (entry        (application-mcp-status-document
                         '((:name "ready-server" :state :ready :source :workspace
                            :transport :stdio :required-p nil :tool-count 4
                            :task-required-tool-count 0)
@@ -1207,10 +1229,10 @@
     (test-assert (= (text-cell-width (terminal-span-text first-label))
                     (text-cell-width (terminal-span-text second-label)))
                  "field values align after labels with different character and cell widths")
-    (test-assert (terminal-styled-text-p entry) "MCP status is a typed transcript entry")
+    (test-assert (document-p entry) "MCP status is a document")
     (dolist (role '((:success "ready") (:failure "failed") (:failure "connection refused")
-                    (:notice "required") (:notice "task execution") (:dim "optional")))
-      (test-assert (command-view-tests--role-p entry (first role) (second role))
+                    (:warning "required") (:warning "task execution") (:detail "optional")))
+      (test-assert (command-view-tests--kind-p entry (first role) (second role))
                    "connection state, failure, policy and unavailable tools retain severity")))
   nil)
 
@@ -1229,16 +1251,17 @@
                                               (declare (ignore options)) (list failure)))
              (list 'application--credentialed-provider-names
                    (lambda (application) (declare (ignore application)) (list provider)))
-             (list 'application-present (lambda (application entry)
-                                           (declare (ignore application)) (push entry entries) nil)))
+             (list 'application-present-document (lambda (application entry &rest options)
+                                                    (declare (ignore application options))
+                                                    (push entry entries) nil)))
        (lambda ()
          (application-operation-call application 'models)
          (test-assert (= (length entries) 1) "native model discovery presents its view")
          (dolist (entry entries)
-           (test-assert (terminal-styled-text-p entry) "model discovery returns semantic spans")
-           (test-assert (command-view-tests--role-p entry ':code model) "model identifiers use code style")
-           (test-assert (command-view-tests--role-p entry ':success "current") "current model is distinguished")
-           (test-assert (command-view-tests--role-p entry ':notice "discovery unavailable")
+           (test-assert (document-p entry) "model discovery returns a document")
+           (test-assert (command-view-tests--kind-p entry ':code model) "model identifiers use code style")
+           (test-assert (command-view-tests--kind-p entry ':success "current") "current model is distinguished")
+           (test-assert (command-view-tests--kind-p entry ':warning "discovery unavailable")
                         "partial model discovery errors use warning severity"))))))
   nil)
 
@@ -1258,24 +1281,25 @@
                                                      :permission-state state))
            (entries      nil))
       (test-call-with-function-replacements
-       (list (list 'application-present (lambda (application entry)
-                                           (declare (ignore application)) (push entry entries) nil)))
+       (list (list 'application-present-document (lambda (application entry &rest options)
+                                                    (declare (ignore application options))
+                                                    (push entry entries) nil)))
        (lambda ()
          (application-operation-call application 'permissions ':list)
          (test-assert (= (length entries) 1) "the native command lists saved approvals")
          (test-assert (every (lambda (entry)
-                              (and (command-view-tests--role-p entry ':code "echo 猫")
-                                   (command-view-tests--role-p entry ':code "server.lookup {}")
-                                   (command-view-tests--role-p entry ':dim "external-tool"))) entries)
+                              (and (command-view-tests--kind-p entry ':code "echo 猫")
+                                   (command-view-tests--kind-p entry ':code "server.lookup {}")
+                                   (command-view-tests--kind-p entry ':detail "external-tool"))) entries)
                       "saved shell and external requests retain code styling and domain metadata")
          (setf entries nil)
          (application-operation-call application 'permissions ':full)
-         (test-assert (and (find ':notice (first entries) :key #'terminal-span-style)
-                           (command-view-tests--role-p (first entries) ':code "full-access"))
+         (test-assert (and (command-view-tests--kind-p (first entries) ':warning "permissions")
+                           (command-view-tests--kind-p (first entries) ':code "full-access"))
                       "full-access receipt distinguishes mode and warning severity")
          (application-operation-call application 'permissions ':ask)
-         (test-assert (and (find ':success (first entries) :key #'terminal-span-style)
-                           (command-view-tests--role-p (first entries) ':code "ask"))
+         (test-assert (and (eq (getf (first entries) :level) ':success)
+                           (command-view-tests--kind-p (first entries) ':code "ask"))
                       "ordinary permission changes distinguish mode and success severity")))))
   nil)
 
