@@ -197,7 +197,7 @@
                                                          :conversation  conversation))
            (observer                      (application-agent-observer application))
            (callback                      (agent--provider-event-callback observer))
-           (present                       (symbol-function 'application-present))
+           (present                       (symbol-function 'application-present-document))
            (notices                       nil)
            (counts                        nil))
       (loop for index from 1 to 3
@@ -220,10 +220,10 @@
                       (funcall callback event)))
                    delivery)))
         (test-call-with-function-replacements
-         (list (list 'application-present
-                     (lambda (application entry &rest options)
-                       (push entry notices)
-                       (apply present application entry options))))
+         (list (list 'application-present-document
+                     (lambda (application document &rest options)
+                       (push document notices)
+                       (apply present application document options))))
          (lambda ()
            (unwind-protect
                 (progn
@@ -237,9 +237,9 @@
                            :time     (getf (rest record) :time))))
                   (agent-observer-status observer :provider-request-started nil)
                   (notify)
-                  (let ((summary (first (first notices))))
-                    (test-assert (eq (terminal-span-style summary) ':dim)
-                                 "the fact notice uses dim presentation"))
+                  (let ((summary (first (test-document-spans (first notices)))))
+                    (test-assert (eq (getf summary :kind) ':detail)
+                                 "the fact notice is a detail"))
                   (agent-observer-status observer :provider-request-started nil)
                   (notify)
                   (funcall callback (make-instance 'provider-retry-event

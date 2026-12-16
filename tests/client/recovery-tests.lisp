@@ -140,9 +140,9 @@
             (bindings     (list (list (list :label label :participant-id (participant-identifier human)))))
             (fields       (list :incarnation (world-channel-target-incarnation target) :watches-p t))
             (notice-text  (document-text (application--related-facts-notice 1 :ids '("m-12345"))))
-            (cache-spans  (application--prompt-cache-miss-notice
+            (cache-notice (application--prompt-cache-miss-notice
                            '(:cached-tokens 10 :prompt-tokens 100 :lost-tokens 80)))
-            (cache-text   (terminal--spans-text cache-spans))
+            (cache-text   (document-text cache-notice))
             (delivered    (sb-thread:make-semaphore))
             (prepared     nil)
             (live         nil)
@@ -156,8 +156,8 @@
             (lambda (cut)
               (agent-observer-status (application-agent-observer application) ':related-facts
                                      '(:count 1 :ids ("m-12345") :facts ("private")))
-              (application-side-status-present application "prompt-cache" cache-spans)
-              (application-side-status-present application "other" (list (terminal-span ':notice cache-text)))
+              (application-side-status-present application "prompt-cache" cache-notice)
+              (application-side-status-present application "other" (document-line cache-text))
               (client-recovery-tests--append-results conversation)
               (conversation-append-user-message conversation mention-text)
               (conversation-append-user-message conversation "After the cut")
@@ -203,8 +203,8 @@
                                   when (and (eq (getf record :kind) ':notice)
                                             (eq (first (getf record :id)) ':durable))
                                     collect (getf (getf record :data) :level))
-                            '(:warning :info))
-                     "Only the marked cache notice has warning severity, even for identical text."))
+                            '(:error :info))
+                     "Only the cache notice has error severity, even for identical text."))
                   (test-assert
                    (equal (mapcar (lambda (data) (getf data :details)) results)
                           '((:output-streams
@@ -410,7 +410,7 @@
                            (lambda ()
                              (setf view-id (world-mux-route-identifier (channel-subscription-route view)))
                              (client-recovery-tests--completions view application)
-                             (application-present application "Pause the watcher")
+                             (application-present-document application (document-line "Pause the watcher"))
                              (unless (sb-thread:wait-on-semaphore started :timeout 5)
                                (error "The watcher's presentation callback did not start.")))))
                     "The terminal processes detach while the watcher's callback is blocked."))))

@@ -95,9 +95,3 @@ HANDOFF is a plist with the :TOOL, :JOB-ID, :STATE and :REASON of the job."
                                        :rainbow-parentheses-p t)
             (error () nil))
           (list (terminal-span ':code value)))))
-
-(-> application-lisp-value-entry (string t) list)
-(defun application-lisp-value-entry (title value)
-  "Return VALUE as highlighted Lisp beneath a marked TITLE."
-  (cons (terminal-span ':brand (format nil "# ~A~%" title))
-        (application-lisp--value-spans (application-lisp-render-value value :columns 16000))))

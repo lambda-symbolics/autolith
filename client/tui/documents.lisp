@@ -40,7 +40,13 @@
            for first-p = t then nil
            append (terminal-document--block presenter block
                                             :level       (getf document :level ':info)
-                                            :first-p     first-p
+                                            :prefix      (cond
+                                                           ((not first-p)
+                                                            ':indent)
+                                                           ((getf document :command)
+                                                            ':none)
+                                                           (t
+                                                            ':marker))
                                             :meter-width (or meter-width 0))))))
 
 (-> terminal-document--inline (t terminal-style) list)
@@ -69,14 +75,16 @@ Commands are highlighted as Lisp. A span with an action becomes widgets."
         tokens)))
 
 (-> terminal-document--block
-    (transcript-presenter list &key (:level keyword) (:first-p boolean) (:meter-width (integer 0)))
+    (transcript-presenter list
+     &key (:level keyword) (:prefix (member :marker :indent :none)) (:meter-width (integer 0)))
     list)
-(defun terminal-document--block (presenter block &key level first-p meter-width)
+(defun terminal-document--block (presenter block &key level (prefix ':marker) meter-width)
   "Return the spans of BLOCK in a document at LEVEL, which end with a newline.
 
-A paragraph starts with the marker of LEVEL if FIRST-P is true, and with an
-indent otherwise. Meter labels are padded to METER-WIDTH cells. Unknown blocks
-return NIL."
+A paragraph starts with the marker of LEVEL if PREFIX is :MARKER, with an
+indent if PREFIX is :INDENT, and with nothing if PREFIX is :NONE. The first
+string of a paragraph is normalized as the text of marked lines. Meter labels
+are padded to METER-WIDTH cells. Unknown blocks return NIL."
   (let ((newline (list (terminal-span ':plain (string #\Newline)))))
     (case (first block)
       (:heading
@@ -87,8 +95,14 @@ return NIL."
        (destructuring-bind (style marker)
            (rest (or (assoc level *terminal-document-markers*)
                      (assoc ':info *terminal-document-markers*)))
-         (append (list (terminal-span style (if first-p (format nil "~A " marker) "  ")))
-                 (terminal-document--inline (second block) style)
+         (append (list (terminal-span style (ecase prefix
+                                              (:marker
+                                               (format nil "~A " marker))
+                                              (:indent
+                                               "  ")
+                                              (:none
+                                               ""))))
+                 (terminal-document--inline (terminal-document--sentence (second block)) style)
                  newline)))
       (:fields
        (terminal-document--fields (second block)))
@@ -107,6 +121,14 @@ return NIL."
        (append (application--markdown-body presenter (second block)) newline))
       (:meter
        (terminal-document--meter (rest block) meter-width)))))
+
+(-> terminal-document--sentence (t) list)
+(defun terminal-document--sentence (text)
+  "Return the parts of the inline TEXT with the first part normalized as the text of marked lines if it is a string."
+  (let ((parts (document-inline-parts text)))
+    (if (stringp (first parts))
+        (cons (terminal--line-text (first parts)) (rest parts))
+        parts)))
 
 (-> terminal-document--fields (list) list)
 (defun terminal-document--fields (fields)

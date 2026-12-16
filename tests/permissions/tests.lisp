@@ -257,7 +257,7 @@
         (list 'application-input-controller-call-with-exclusive-input
               (lambda (controller function)
                 (declare (ignore controller)) (funcall function)))
-        (list 'application-present
+        (list 'application-present-document
               (lambda (&rest arguments) (declare (ignore arguments)) nil))
         (list 'application-select-approval
               (lambda (application &key kind title items entry tool-name description fields)

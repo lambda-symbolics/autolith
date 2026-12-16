@@ -337,15 +337,15 @@
            (terminal     (make-instance 'recording-terminal :columns 80 :rows 24 :styled-p t)))
       (application-command--call-with-presentation
        invocation (lambda ()
-                    (application-present application (list (terminal-span ':plain "ready")))
-                    (application-present application (list (terminal-span ':plain "next")))))
+                    (application-present-document application (document-line "ready"))
+                    (application-present-document application (document-line "next"))))
       (application-transcript-local
        application :kind ':input :data (application-transcript--text ':lisp "(search.content :query \"x\")"))
       (application-lisp--publish-output
        application (application-lisp-evaluation-create
                     :status      ':ok
                     :output      "progress"
-                    :values      (list "matches" "T" (list (terminal-span ':notice "↪ job")))
+                    :values      (list "matches" "T" (list :tool "job" :job-id "j-1" :state ':running :reason ':requested))
                     :value-kinds '(:text :lisp :handoff)))
       (dolist (status '(:ok :aborted :error))
         (application-lisp--publish-output

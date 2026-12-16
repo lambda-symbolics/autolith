@@ -19,17 +19,17 @@
         (destructuring-bind (status details style) case
           (let (presented)
             (test-call-with-function-replacements
-             (list (list 'application-present
-                         (lambda (application entry)
-                           (declare (ignore application))
-                           (setf presented entry)
+             (list (list 'application-present-document
+                         (lambda (owner document &key transcript-p)
+                           (declare (ignore transcript-p))
+                           (setf presented (terminal-document-entry owner document))
                            t)))
              (lambda ()
                (agent-observer-status (application-agent-observer application) status details)))
             (test-assert (and (terminal-styled-text-p presented)
                               (some (lambda (span) (eq (terminal-span-style span) style)) presented))
                          (format nil "~A has a visible semantic severity" status))
-            (let ((text (terminal--spans-text presented)))
+            (let ((text (string-right-trim '(#\Newline) (terminal--spans-text presented))))
               (test-assert (and (plusp (length text))
                                 (not (find #\Escape text))
                                 (not (find #\Newline text)))

@@ -662,9 +662,9 @@
                    (lambda (target &key provider-name)
                      (declare (ignore target provider-name))
                      nil))
-             (list 'application-present
-                   (lambda (target content)
-                     (declare (ignore target))
+             (list 'application-present-document
+                   (lambda (target content &key transcript-p)
+                     (declare (ignore target transcript-p))
                      (push content presented)
                      nil)))
        (lambda ()
@@ -1215,7 +1215,8 @@
 (-> test-command-view-fields-and-mcp () null)
 (defun test-command-view-fields-and-mcp ()
   "Test that labels are aligned by cell width and that detached MCP server states have a severity."
-  (let* ((fields       (application--entry-fields '(("猫" :code "one") ("abc" :plain "two"))))
+  (let* ((fields       (terminal-document-entry (make-instance 'transcript-presenter)
+                                                (document (list (document-fields '(("猫" "one") ("abc" "two")))))))
          (first-label  (first fields))
          (second-label (fourth fields))
          (entry        (application-mcp-status-document
