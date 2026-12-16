@@ -2,9 +2,6 @@
 
 ;;;; -- Workspace Path Completion --
 
-(defparameter *terminal-path-completion-limit* 32
-  "The initial workspace path completion window size.")
-
 (-> terminal-path--boundary-p (character) boolean)
 (defun terminal-path--boundary-p (character)
   "Return true when CHARACTER ends an @ path token."

@@ -312,6 +312,7 @@
                                           (:file "world/children")
                                           (:file "terminal/protocol")
                                           (:file "terminal/input")
+                                          (:file "application/client-defaults")
                                           (:file "application/styled-text")
                                           (:file "terminal/style")
                                           (:file "terminal/transcript-lines")

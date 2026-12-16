@@ -1,8 +1,5 @@
 (in-package #:autolith)
 
-(defparameter *terminal-agent-activity-recent-tool-limit* 8
-  "The maximum number of tool names in a child channel's activity row.")
-
 ;;;; -- UI Construction --
 
 (-> terminal-ui--maximum-live-rows (terminal) (integer 1))
