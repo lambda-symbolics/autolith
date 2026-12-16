@@ -47,8 +47,8 @@
   "Return the text of the notices in the client history of APPLICATION."
   (let ((history (getf (application-client-history-snapshot application) :history)))
     (loop for record in (getf history :records)
-          for spans = (getf (getf record :data) :spans)
-          when spans collect (test-entry-text (application-spans-decode spans)))))
+          for text = (application-client-data-text (getf record :data))
+          when (and (eq (getf record :kind) ':notice) text) collect text)))
 
 (-> side-status-tests--records (conversation) list)
 (defun side-status-tests--records (conversation)

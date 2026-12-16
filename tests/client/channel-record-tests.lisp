@@ -513,8 +513,10 @@
               (large-layouts 0)
               (entry         (symbol-function 'terminal-channel-records--entry)))
          (when (eq mode ':hidden-text)
-           (setf (getf (getf large :data) :format) ':spans
-                 (getf (getf large :data) :spans) (list (list :style ':plain :text "visible"))))
+           (setf (getf large :kind) ':notice
+                 (getf large :data) (application-transcript--notice
+                                     (list (termdown:make-widget ':code-copy "visible"
+                                                                 (list :copy (getf (getf large :data) :text)))))))
          (terminal-channel-records-reset renderer (unless (eq mode ':empty-oversized) (list current)) nil)
          (setf (channel-view-history-cursor view) (getf current :cursor)
                (fullscreen-terminal-ui-transcript-space ui) 8)
@@ -576,7 +578,7 @@
               (test-assert (and (= 1 (length requests))
                                 (gethash (getf current :id) (terminal-channel-records-resident renderer))
                                 (search "visible" (format nil "~{~A~%~}" (channel-record-test--contents ui))))
-                           "Spans fit according to their visible content rather than hidden text fields."))
+                            "The visible label counts toward the display budget instead of the copy target."))
              (otherwise
               (test-assert (and (= 1 (length requests)) (equal before (channel-record-test--contents ui)))
                            (format nil "A rejected page changes no resident rows for ~S." mode))))

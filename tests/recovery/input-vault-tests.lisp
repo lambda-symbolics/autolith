@@ -132,7 +132,7 @@
            (application-operation-call application 'vault)
            (let* ((history (getf (application-client-history-snapshot application) :history))
                   (record  (first (last (getf history :records))))
-                  (output  (test-entry-text (application-spans-decode (getf (getf record :data) :spans)))))
+                  (output  (application-client-data-text (getf record :data))))
              (test-assert
               (and (search "recovery input vault" output)
                    (search "old follow-up" output)
@@ -571,7 +571,7 @@
            (application-operation-call application 'vault-discard)
            (let* ((history (getf (application-client-history-snapshot application) :history))
                   (record  (first (last (getf history :records))))
-                  (output  (test-entry-text (application-spans-decode (getf (getf record :data) :spans)))))
+                  (output  (application-client-data-text (getf record :data))))
              (test-assert (search "discarded" output) "The client receives the discard confirmation."))
            (test-assert
             (and (not (probe-file current-vault))
@@ -616,7 +616,7 @@
            (test-input-controller-submit controller "(status)")
            (let* ((history (getf (application-client-history-snapshot application) :history))
                   (record  (first (last (getf history :records))))
-                  (output  (test-entry-text (application-spans-decode (getf (getf record :data) :spans)))))
+                  (output  (application-client-data-text (getf record :data))))
              (test-assert (search "recovered input storage is unavailable" output)
                           "The client receives the storage error."))
            (test-assert

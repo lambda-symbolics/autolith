@@ -165,11 +165,8 @@
          (application-input-controller--run-work controller work)
          (test-assert (= 1 (application-input-controller-work-status controller))
                       "the refused automatic turn reports a failed prompt")
-         (let ((history (getf (application-client-history-snapshot application) :history)))
-           (test-assert (loop for record in (getf history :records)
-                              for spans = (getf (getf record :data) :spans)
-                              thereis (and spans (search "cyber_policy" (test-entry-text (application-spans-decode spans)))))
-                        "The client receives the provider refusal."))
+         (test-assert (some (lambda (text) (search "cyber_policy" text)) (test-client-notices application))
+                      "The client receives the provider refusal.")
          (test-assert (find-if
                        (lambda (record)
                          (and (eq (first record) ':turn-aborted)

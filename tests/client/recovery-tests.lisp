@@ -202,8 +202,8 @@
                      (equal (loop for record in records
                                   when (and (eq (getf record :kind) ':notice)
                                             (eq (first (getf record :id)) ':durable))
-                                    collect (getf (getf record :data) :severity))
-                            '(:warning nil))
+                                    collect (getf (getf record :data) :level))
+                            '(:warning :info))
                      "Only the marked cache notice has warning severity, even for identical text."))
                   (test-assert
                    (equal (mapcar (lambda (data) (getf data :details)) results)

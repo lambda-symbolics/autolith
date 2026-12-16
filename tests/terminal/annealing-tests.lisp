@@ -93,7 +93,7 @@
         (let* ((history (getf (application-client-history-snapshot application) :history))
                (records (getf history :records))
                (data    (getf (first records) :data))
-               (text    (test-entry-text (application-spans-decode (getf data :spans)))))
+               (text    (application-client-data-text data)))
           (test-assert (and (search "rule update" text) (search "procedure update" text))
                        "The transcript identifies both kinds of definition.")))))
   nil)

@@ -39,10 +39,27 @@
 
 (-> application-client-data-text (list) (option string))
 (defun application-client-data-text (data)
-  "Return visible text from the plain text or semantic spans in DATA."
-  (if (eq (getf data :format) ':spans)
-      (application-spans-text (getf data :spans))
-      (getf data :text)))
+  "Return the visible text of DATA without link targets."
+  (getf data :text))
+
+(defparameter *application-notice-kinds*
+  '((:brand :product) (:dim :aside) (:strong :label) (:code-copy :snippet)
+    (:lisp-prompt :prompt) (:status-accent :status) (:status-dim :status-note)
+    (:status-plain :status-text) (:status-branch :branch) (:timestamp-time :time)
+    (:legend-accent :key) (:legend-dim :binding) (:legend-plain :legend)
+    (:syntax-comment :comment) (:syntax-keyword :keyword) (:syntax-string :string)
+    (:syntax-escape :escape) (:syntax-number :number) (:syntax-type :type)
+    (:syntax-function :function) (:syntax-property :property) (:syntax-heading :heading)
+    (:syntax-link :reference) (:syntax-parenthesis-1 :delimiter-1) (:syntax-parenthesis-2 :delimiter-2)
+    (:syntax-parenthesis-3 :delimiter-3) (:syntax-parenthesis-4 :delimiter-4)
+    (:syntax-parenthesis-5 :delimiter-5) (:syntax-parenthesis-6 :delimiter-6))
+  "Map presentation roles to the semantic kinds of notice ranges.")
+
+(defparameter *application-notice-roles*
+  '(:success :failure :notice :annotation :hint :code :emphasis :link :model :effort
+    :status-model :status-effort :agent-name :child-name :tool :user :command-id :command-tool
+    :compaction-label :annealing-notice :plan-active)
+  "These notice kinds already name the content of a range.")
 
 (-> application-client-choice-description (list) string)
 (defun application-client-choice-description (choice)

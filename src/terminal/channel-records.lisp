@@ -1,5 +1,45 @@
 (in-package #:autolith)
 
+(-> terminal-notice--action (list) (option cons))
+(defun terminal-notice--action (link)
+  "Return the terminal action for a supported notice LINK."
+  (cond
+    ((stringp (getf link :copy-text))
+     (list :copy (getf link :copy-text)))
+    ((stringp (getf link :insert-text))
+     (list :insert (getf link :insert-text)))
+    ((stringp (getf link :url))
+     (list :open-url (getf link :url)))
+    ((stringp (getf link :channel-id))
+     (list :insert (format nil "(open ~S)" (getf link :channel-id))))))
+
+(-> terminal-notice-entry (list) list)
+(defun terminal-notice-entry (data)
+  "Render the text of DATA with its ordered semantic ranges and optional links."
+  (let ((text   (getf data :text))
+        (links  (make-hash-table :test #'equal))
+        (offset 0)
+        (entry  nil))
+    (dolist (link (getf data :links))
+      (setf (gethash (cons (getf link :start) (getf link :end)) links) (terminal-notice--action link)))
+    (flet ((plain (end)
+             (when (< offset end)
+               (push (terminal-span ':plain (sanitize-text (subseq text offset end))) entry))))
+      (dolist (range (getf data :ranges))
+        (let ((start (getf range :start))
+              (end   (getf range :end))
+              (kind  (getf range :kind)))
+          (when (and (integerp start) (integerp end) (<= offset start end (length text)))
+            (plain start)
+            (let* ((style  (or (first (find kind *application-notice-kinds* :key #'second))
+                               (when (member kind *application-notice-roles*) kind) ':plain))
+                   (part   (sanitize-text (subseq text start end)))
+                   (action (application-spans--action style (gethash (cons start end) links))))
+              (push (if action (termdown:make-widget style part action) (terminal-span style part)) entry))
+            (setf offset end))))
+      (plain (length text)))
+    (nreverse entry)))
+
 (defstruct terminal-channel-block
   "The owned semantic record and retained rendering state for one transcript block."
   (record nil :type list)
@@ -206,7 +246,7 @@ Callers hold the lock of UI while they read or update this state."
       ((equal name "stdout")
        (application-lisp--output-spans text))
       ((equal name "handoff")
-       (application-spans-decode (getf data :spans)))
+       (terminal-notice-entry data))
       ((or (equal name "value") lisp-p)
        (application-lisp--result-entry
         (application-lisp-evaluation-create :status ':ok :output "" :values (list text)
@@ -300,8 +340,8 @@ Callers hold the lock of UI while they read or update this state."
        (list* :side-status :spans (application--continuation-entry (sanitize-text text)) fields))
       ((equal name "tool-schemas")
        (list* :tool-schemas :names (getf data :names) fields))
-      ((eq (getf data :format) ':spans)
-       (list* :side-status :spans (application-spans-decode (getf data :spans)) fields)))))
+      ((getf data :level)
+       (list* :side-status :spans (terminal-notice-entry data) fields)))))
 
 (-> terminal-channel-records--value-characters (t) (integer 0))
 (defun terminal-channel-records--value-characters (value)
@@ -468,9 +508,8 @@ Commit parser offsets after successful replacement."
                         (:notice
                          (terminal-channel-records--notice record)))))
     (cond
-      ((and (eq (getf record :kind) ':notice) (eq (getf data :format) ':spans)
-            (getf data :call-id))
-       (let ((entry (application-spans-decode (getf data :spans))))
+      ((and (eq (getf record :kind) ':notice) (getf data :call-id))
+       (let ((entry (terminal-notice-entry data)))
          (list id entry
                (list :kind                       ':annotation
                      :call-key                   (application--tool-outcome-key application ':call (getf data :call-id))
@@ -923,7 +962,6 @@ unknown or the event cannot continue a tracked stream."
         ;; Tool outcomes and notices can coalesce. Render them to measure their charge.
         (when (and (member (getf record :kind) '(:message :thought))
                    (not (getf data :active-p))
-                   (not (eq (getf data :format) ':spans))
                    (stringp text) (not (gethash id seen)))
           (setf (gethash id seen) t)
           (incf characters (length text))

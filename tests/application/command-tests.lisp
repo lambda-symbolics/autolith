@@ -916,7 +916,7 @@
                   "Return the last entry in the client transcript."
                   (let* ((history (getf (application-client-history-snapshot application) :history))
                          (record  (first (last (getf history :records)))))
-                    (application-spans-decode (getf (getf record :data) :spans)))))
+                    (terminal-notice-entry (getf record :data)))))
            (test-assert
             (eq (application--builtin-settings-command application) ':continue)
             "(settings) completes through the canonical command")
