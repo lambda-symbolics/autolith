@@ -18,7 +18,7 @@
                 (unwind-protect
                      (world-channel--catalogue-statuses connection)
                   (world-mux-close connection))))
-          (autolith-error () nil)))))
+          ((or autolith-error world-protocol-error) () nil)))))
 
 (-> world-channel--catalogue-statuses (t) list)
 (defun world-channel--catalogue-statuses (connection)

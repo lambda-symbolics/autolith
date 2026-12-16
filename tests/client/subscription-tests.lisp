@@ -146,9 +146,9 @@
                     (:detach
                      (channel-subscription-close client))
                     (:loss
-                     (channel-subscription--close client :wire-p t :reason ':lost))
+                     (autolith-protocol::channel-subscription--close client :wire-p t :reason ':lost))
                     (:reset-required
-                     (channel-subscription--prepare client '(:status :reset-required) nil)))
+                     (autolith-protocol::channel-subscription--prepare client '(:status :reset-required) nil)))
                   (test-assert (sb-thread:wait-on-semaphore done :timeout 3) "the unknown outcome releases the caller")
                   (test-assert (and (eq (first outcome) ':error)
                                     (typep (second outcome) 'channel-subscription-unavailable))

@@ -1835,7 +1835,7 @@ The current value and its source sit in aligned columns of their own."
                                      (world-channel-path (application-world application) channel))
                                     (terminal-span ':dim (format nil "~@[  ~A~]" (channel-title channel)))))))
         nil))
-    (autolith-error (condition)
+    ((or autolith-error world-protocol-error) (condition)
       (application-present application
                            (terminal-failure-line (autolith-error-message condition)))
       nil)))

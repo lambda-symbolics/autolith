@@ -236,7 +236,7 @@
       (flet ((queue (method identifier &optional fields)
                "Queue METHOD under an operation identity derived from IDENTIFIER."
                (let ((packet (list* method :id identifier :operation-id (format nil "~A:~D" scope identifier) fields)))
-                 (world-mux--queue-server-request connection packet :identifier identifier :size (world-frame-size packet)))))
+                 (autolith-protocol::world-mux--queue-server-request connection packet :identifier identifier :size (world-frame-size packet)))))
         (queue ':close 1 '(:channel-id "channel"))
         (test-assert (= 1 (world-operation-ledger-active-count ledger))
                      "The first ordinary operation is pending in the ledger.")

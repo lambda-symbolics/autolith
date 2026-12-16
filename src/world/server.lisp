@@ -951,27 +951,34 @@ its agent, serves it again."
     (values (world-server-stop-result server) t)))
 
 (defmethod world-host-version ((server world-server))
+  "Return the Autolith version for protocol negotiation."
   *autolith-version*)
 
 (defmethod world-host-principal ((server world-server))
+  "Return a random identity for the connection."
   (daemon-random-token))
 
 (defmethod world-host-open-session ((server world-server))
+  "Create an upload store for the connection to SERVER."
   (application-client-upload-store-create :configuration (world-server-configuration server)))
 
 (defmethod world-host-close-session ((server world-server) session)
+  "Close the upload store of SESSION."
   (application-client-upload-store-close session))
 
 (defmethod world-host-subscribe ((server world-server) route fields &key channel incarnation epoch cursor)
+  "Subscribe ROUTE to CHANNEL or to world changes if CHANNEL is NIL."
+  (declare (ignore fields))
   (if channel
       (let ((target (world-server-channel-target server channel :incarnation incarnation)))
         (unless target
           (world-mux-reject (if incarnation ':stale-incarnation ':not-found)
                             "The requested channel incarnation is unavailable."))
-        (world-mux-channel-subscribe target route fields :epoch epoch :cursor cursor))
+        (world-mux-channel-subscribe target route :epoch epoch :cursor cursor))
       (world-change-feed-subscribe (world-server-change-feed server) route :epoch epoch :cursor cursor)))
 
 (defmethod world-host-dispatch ((server world-server) method fields &key connection request-id route handle session)
+  "Dispatch METHOD on SERVER and translate application errors into protocol rejections."
   (handler-case
       (cond
         (route
@@ -981,7 +988,7 @@ its agent, serves it again."
            (unless target
              (world-mux-reject (if (eq method ':interrupt-turn) ':conflict ':stale-incarnation)
                                "The subscribed channel is unavailable."))
-           (values (world-mux-dispatch-channel target route method :fields       fields
+           (values (world-mux-dispatch-channel target route method :fields      fields
                                                                   :upload-store session
                                                                   :ledger       (world-server-operation-ledger server)
                                                                   :handle       handle
@@ -1420,7 +1427,7 @@ Wait for lease release outside admission locks. Return channel/state pairs for t
   "Refuse unavailable retained owners instead of constructing competitors."
   (let ((health (world-host-health host)))
     (when (member health '(:closing :failed :retired))
-      (error 'world-error :operation  ':closing
+      (error 'world-error :operation ':closing
                          :identifier (world-host-channel host)
                          :message    (format nil "Channel ~A is ~A; retry after its owner finishes the transition."
                                              (conversation-identifier-display (world-host-channel host))

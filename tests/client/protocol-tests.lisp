@@ -308,10 +308,10 @@
                             :close-function (lambda (reason) (setf closed reason)))))
       (when broken-output-p (close *error-output*))
       (test-call-with-function-replacements
-       (list (list 'world-mux--dispatch-server
+       (list (list 'autolith-protocol::world-mux--dispatch-server
                    (lambda (&rest arguments) (declare (ignore arguments)) (error "request-probe~C" #\Escape))))
        (lambda ()
-         (world-mux--run-server-request
+         (autolith-protocol::world-mux--run-server-request
           connection (list 1 ':invoke nil
                            (nth-value 1 (world-operation-ledger-admit ledger identity :scope scope :method ':invoke))))))
       (multiple-value-bind (status outcome) (world-operation-ledger-status ledger identity :scope scope)
@@ -322,8 +322,8 @@
                        "Settle and queue a generic reply even if diagnostics fail.")))
       (with-lock-held ((world-mux-connection-lock connection))
         (setf (gethash (world-mux-route-identifier route) (world-mux-connection-routes connection)) route)
-        (world-mux--queue-delivery route '(:event :cursor 1 :topic :history :data "event") 0))
-      (world-mux--delivery-loop route)
+        (autolith-protocol::world-mux--queue-delivery route '(:event :cursor 1 :topic :history :data "event") 0))
+      (autolith-protocol::world-mux--delivery-loop route)
       (test-assert (and (eq closed ':callback-failed)
                         (not (gethash (world-mux-route-identifier route) (world-mux-connection-routes connection)))
                         (zerop (world-mux-route-cursor route)))
@@ -345,7 +345,7 @@ Test that one blocked subscription does not delay delivery to another."
          (peer       (make-thread
                       (lambda ()
                         (let ((socket (sb-bsd-sockets:socket-accept listener)))
-                          (with-open-stream (stream (world-mux--socket-stream socket))
+                          (with-open-stream (stream (autolith-protocol::world-mux--socket-stream socket))
                             (client-protocol-tests--peer stream))))
                       :name "Protocol test peer")))
     (unwind-protect
@@ -424,10 +424,10 @@ Test that one blocked subscription does not delay delivery to another."
   (let ((connection                (make-world-mux-connection))
         (*world-mux-control-limit* 1))
     (loop for identifier from 1 to 33
-          do (world-mux--queue-server-request
+          do (autolith-protocol::world-mux--queue-server-request
               connection (list :operation-status :id identifier :operation-id "pending")
               :identifier identifier :size 128))
-    (world-mux--queue-server-request connection '(:unsubscribe :id 34 :subscription-id "route")
+    (autolith-protocol::world-mux--queue-server-request connection '(:unsubscribe :id 34 :subscription-id "route")
                                     :identifier 34 :size 128)
     (test-assert (= 33 (world-mux-queue-frames (world-mux-connection-control connection)))
                  "Unsubscribe can use the server reserve after 32 operation-status queries fill the control queue.")
@@ -467,7 +467,7 @@ Test that one blocked subscription does not delay delivery to another."
                                           (client-protocol-tests--raw-frame source)))))
       (setf (gethash 1 (world-mux-connection-pending connection))
             (make-world-mux-ticket :identifier 1 :method ':status))
-      (world-mux--client-reader connection)
+      (autolith-protocol::world-mux--client-reader connection)
       (test-assert (eq (world-mux-connection-reason connection) ':protocol-error)
                    "Malformed packets are not treated as unsupported extensions.")))
   (let* ((input      (concatenate '(vector (unsigned-byte 8))
@@ -477,20 +477,20 @@ Test that one blocked subscription does not delay delivery to another."
                                   (client-protocol-tests--raw-frame "(:status :id 4)")))
          (connection (make-world-mux-connection :stream (flexi-streams:make-in-memory-input-stream input))))
     (test-call-with-function-replacements
-     (list (list 'world-mux--server-hello
+     (list (list 'autolith-protocol::world-mux--server-hello
                  (lambda (connection fields)
                    (declare (ignore connection fields))
                    '(:version 2)))
-           (list 'world-mux--dispatch-server
+           (list 'autolith-protocol::world-mux--dispatch-server
                  (lambda (connection method &key identifier fields handle)
                    (declare (ignore connection identifier fields handle))
                    (test-assert (eq method ':status) "Only the valid query reaches dispatch.")
                    (values 4 nil nil nil))))
      (lambda ()
-       (world-mux--server-read connection)
+       (autolith-protocol::world-mux--server-read connection)
        (let ((item (world-mux--queue-pop (world-mux-connection-queries connection))))
          (test-assert (not (null item)) "The next valid request is admitted on the same connection.")
-         (when item (world-mux--run-server-request connection (world-mux-item-payload item))))))
+         (when item (autolith-protocol::world-mux--run-server-request connection (world-mux-item-payload item))))))
     (let ((replies (mapcar (lambda (item) (world-frame-decode (world-mux-item-payload item)))
                            (world-mux-queue-head (world-mux-connection-output connection)))))
       (test-assert (equal (mapcar #'third replies) '(1 2 3 4)) "Every request receives one correlated reply.")

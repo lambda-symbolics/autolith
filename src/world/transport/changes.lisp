@@ -101,7 +101,7 @@ send :subscription-ready at the current cursor before delivering live events."
                (world-mux-call connection ':changed :channel-id *world-change-channel-id*
                                                    :fields      (list :domains domains))
             (world-mux-close connection))))
-    (autolith-error () nil))
+    ((or autolith-error world-protocol-error) () nil))
   nil)
 
 (setf *world-change-relay-function* #'world-change--relay)

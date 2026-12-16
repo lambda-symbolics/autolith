@@ -192,7 +192,7 @@
                                    :channel-id (conversation-identifier (application-conversation application))
                                    :topics '(:transcript) :fields (list :sources-p sources-p))))
     (setf (gethash identifier (world-mux-connection-routes connection)) route)
-    (world-mux--check-channel-subscription route (world-mux-route-fields route))
+    (autolith-protocol::world-mux--check-channel-subscription route (world-mux-route-fields route))
     route))
 
 (-> acp-source-tests--replacement (list string) list)
@@ -367,7 +367,7 @@
           (:refusal
            (setf (world-mux-connection-draining-p connection) nil))
           (:disconnect
-           (world-mux--finish-io connection)))
+           (autolith-protocol::world-mux--finish-io connection)))
         (test-assert (and (zerop *application-transcript-source-lease-weight*)
                           (zerop (hash-table-count *application-transcript-source-leases*))
                           (zerop (world-mux-route-outstanding-frames route))

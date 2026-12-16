@@ -23,6 +23,7 @@
              (write-string (autolith-error-message condition) stream))))
 
 (defmethod autolith-error-message ((condition world-protocol-error))
+  "Return the protocol message for CONDITION."
   (world-protocol-error-message condition))
 
 (define-condition configuration-error (autolith-error)

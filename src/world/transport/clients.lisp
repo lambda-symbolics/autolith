@@ -2,29 +2,9 @@
 
 ;;;; -- Native Channel Service --
 
-(-> world-mux--check-channel-subscription (t list) null)
-(defun world-mux--check-channel-subscription (route fields)
-  "Require negotiated dialog and evaluator capabilities for the requested grants."
-  (let* ((topics       (world-mux-route-topics route))
-         (capabilities (world-mux-connection-capabilities (world-mux-route-connection route)))
-         (interactions (intersection topics *application-interaction-topics*)))
-    (when (and (getf fields :sources-p) (not (member ':transcript-sources capabilities)))
-      (world-mux-reject ':permission-denied "Negotiate transcript sources before requesting them."))
-    (when (and interactions (not (subsetp *application-interaction-topics* topics)))
-      (world-mux-reject ':invalid-arguments "Subscribe to opened, updated and settled interaction topics together."))
-    (when (and (getf fields :approves-p) (not (member ':approvals capabilities)))
-      (world-mux-reject ':permission-denied "Negotiate approvals before requesting them."))
-    (when (and interactions (not (intersection capabilities '(:approvals :debugger))))
-      (world-mux-reject ':permission-denied "Negotiate an interaction capability first."))
-    (when (and (or (getf fields :evaluates-p) (intersection topics '(:evaluation :evaluation-cancelled)))
-               (not (member ':evaluation capabilities)))
-      (world-mux-reject ':permission-denied "Negotiate evaluation before requesting it.")))
-  nil)
-
-(-> world-mux-channel-subscribe (t t list &key (:epoch t) (:cursor t)) boolean)
-(defun world-mux-channel-subscribe (target route fields &key epoch cursor)
+(-> world-mux-channel-subscribe (t t &key (:epoch t) (:cursor t)) boolean)
+(defun world-mux-channel-subscribe (target route &key epoch cursor)
   "Commit ROUTE for the channel selected by TARGET at the subscription cut."
-  (world-mux--check-channel-subscription route fields)
   (let* ((application (world-channel-target-application target))
          (server      (application-world-server application)))
     (when (and server (member ':state (world-mux-route-topics route)))

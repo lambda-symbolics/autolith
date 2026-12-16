@@ -299,7 +299,7 @@ Test that local notices are ordered by cursor if they have the same sequence."
                               (application-transcript-source-read
                                (application-client-history--scope conversation)
                                (getf fields :source-id) (getf fields :record-cursor) :after (getf fields :after)))))
-                (lambda () (setf data (world-mux--read-stream-prefix route data))))
+                (lambda () (setf data (autolith-protocol::world-mux--read-stream-prefix route data))))
                (test-assert (and (equal expected (getf data :text))
                                  (= (length expected) (getf (first events) :offset))
                                  (equal "more" (getf (first events) :text)))

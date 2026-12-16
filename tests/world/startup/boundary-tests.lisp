@@ -61,7 +61,7 @@
                (test-assert
                 (handler-case (progn (world-startup-assert-startup-active) nil)
                   (world-terminal-error (condition)
-                    (eq (image-daemon:daemon-error-operation condition) ':handoff)))
+                    (eq (autolith-protocol:world-terminal-error-operation condition) ':handoff)))
                 "If cancellation occurs during detachment, the replacement cannot proceed."))
           (image-daemon:handoff-ticket-delete pathname)))))
   nil)

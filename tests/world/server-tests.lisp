@@ -1964,14 +1964,14 @@ the version the client says it is, when it says one."
          (resumption (make-world-mux-resumption))
          (connection (world-mux-connect locator :resumption resumption))
          (scope      (getf (world-mux-connection-hello connection) :operation-scope))
-         (settle     (symbol-function 'world-mux--settle-server))
+         (settle     (symbol-function 'autolith-protocol::world-mux--settle-server))
          (settled    (sb-thread:make-semaphore))
          (release    (sb-thread:make-semaphore))
          (peer       nil)
          (opened     nil))
     (unwind-protect
          (test-call-with-function-replacements
-          (list (list 'world-mux--settle-server
+          (list (list 'autolith-protocol::world-mux--settle-server
                       (lambda (wire handle outcome)
                         (funcall settle wire handle outcome)
                         (when (and handle (not peer))
@@ -1989,7 +1989,7 @@ the version the client says it is, when it says one."
                                (world-mux-request-error (condition)
                                  (eq (world-mux-request-error-code condition) ':invalid-arguments)))
                              "The second operation was refused before admission.")
-                (world-mux--stop peer ':disconnected)
+                (autolith-protocol::world-mux--stop peer ':disconnected)
                 (test-assert (handler-case (progn (world-mux-await-call connection ticket) nil)
                                (world-mux-interrupted (condition)
                                  (and (equal id (world-mux-interrupted-operation-id condition)))))
@@ -2557,7 +2557,7 @@ the version the client says it is, when it says one."
                        (test-assert nil "A failed start cannot attach a channel."))))
          (lambda ()
            (test-assert (eq failure (handler-case (progn (main--run-world-client configuration) nil)
-                                      (autolith-error (condition) condition)))
+                                      (world-protocol-error (condition) condition)))
                         "The terminal start reports the original failure.")))
         (test-assert (eq closed (when (eq stage ':open) connection))
                      "A refusal closes the connection that was opened for the start."))))
@@ -2574,8 +2574,8 @@ the version the client says it is, when it says one."
               (channel     (getf opened :channel-id))
               (locator     (world-server-locator server))
               (output      (symbol-function 'world-mux--output-item))
-              (flush       (symbol-function 'world-mux--flush-item))
-              (dispatch    (symbol-function 'world-mux--run-server-request))
+              (flush       (symbol-function 'autolith-protocol::world-mux--flush-item))
+              (dispatch    (symbol-function 'autolith-protocol::world-mux--run-server-request))
               (status-item nil)
               (writing     (sb-thread:make-semaphore))
               (release     (sb-thread:make-semaphore))
@@ -2597,20 +2597,20 @@ the version the client says it is, when it says one."
                                            (sb-thread:signal-semaphore drained))))
                                (otherwise
                                 (funcall output packet after)))))
-                     (list 'world-mux--flush-item
+                     (list 'autolith-protocol::world-mux--flush-item
                            (lambda (stream item)
                              (when (eq item status-item)
                                (sb-thread:signal-semaphore writing)
                                (sb-thread:wait-on-semaphore release))
                              (funcall flush stream item)))
-                     (list 'world-mux--run-server-request
+                     (list 'autolith-protocol::world-mux--run-server-request
                            (lambda (connection request)
                              (unwind-protect (funcall dispatch connection request)
                                (when (eql (first request) 3)
                                  (sb-thread:signal-semaphore handled))))))
                (lambda ()
-                 (with-open-stream (stream (world-mux--socket-stream
-                                            (world-mux--connect-socket (getf locator :host) (getf locator :port))))
+                 (with-open-stream (stream (autolith-protocol::world-mux--socket-stream
+                                            (autolith-protocol::world-mux--connect-socket (getf locator :host) (getf locator :port))))
                    (world-frame-write stream (list :hello :id 1
                                                   :versions '(2) :capabilities nil))
                    (let* ((hello   (getf (rest (world-frame-read stream)) :result))

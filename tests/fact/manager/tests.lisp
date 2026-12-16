@@ -7,7 +7,7 @@
   "Return a native request function that exercises the UI lock and wire codec."
   (lambda (method &rest fields)
     (with-terminal-ui-locked (ui) (terminal-ui-fullscreen-invalidate ui))
-    (test-assert (world-mux--request-id (list* method :id 1 fields))
+    (test-assert (autolith-protocol::world-mux--request-id (list* method :id 1 fields))
                  "the fact request has a unique envelope identifier")
     (getf (rest (world-frame-decode
                  (world-frame-encode
