@@ -353,19 +353,6 @@ exit details for attached clients."))
     (declare (ignore style))
     (values status message details)))
 
-(-> main--authentication-provider (configuration (option string)) model-provider)
-(defun main--authentication-provider (configuration selection)
-  "Return a provider for the active or explicitly selected registration."
-  (if selection
-      (provider-authentication-provider configuration selection)
-      (provider-create configuration)))
-
-(-> main--output-styled-p (stream) boolean)
-(defun main--output-styled-p (stream)
-  "Return true when command-line output to STREAM may be styled."
-  (and (interactive-stream-p stream)
-       (terminal-environment-styling-p)))
-
 (defparameter *user-source-tree-skipped-directories*
   '("_build" "dist" "node_modules")
   "Directory leaves never searched for system definitions in user trees.
@@ -428,26 +415,6 @@ dependencies."
     (setf asdf:*system-definition-search-functions*
           (append asdf:*system-definition-search-functions*
                   (list 'main--locate-user-tree-system))))
-  nil)
-
-(-> main-authenticate
-    (configuration (option string) &optional (option keyword))
-    null)
-(defun main-authenticate (configuration selection &optional method)
-  "Authenticate a registered provider using native METHOD before the UI starts."
-  (let ((provider (main--authentication-provider configuration selection)))
-    (provider--authentication-method provider method)
-    (configuration-ensure-directories configuration)
-    (let ((*api-key-input-file-descriptor* (terminal-standard-input-file-descriptor))
-          (*api-key-output-styled-p*       (main--output-styled-p *standard-output*)))
-      (format t "~&~A~%"
-              (provider-authenticate-with-method
-               provider method :stream *standard-output* :open-browser-p t))
-      (when-let ((model (provider-authenticated-model configuration provider)))
-        (let ((provider-name (provider-registration-name (model-provider-registration provider))))
-          (setf (config :model-provider configuration) provider-name
-                (config :model configuration)          model)
-          (format t "~&Active provider: ~A; model: ~A.~%" provider-name model)))))
   nil)
 
 (-> main--site-root-arguments (clingon:command) list)
@@ -813,17 +780,13 @@ variables for later user and child consumers are restored here."
         (platform-unsetenv state-name))))
   nil)
 
-(-> main--startup-failure-line (string stream) string)
-(defun main--startup-failure-line (message stream)
-  "Return the line saying Autolith could not start because of MESSAGE.
+(defgeneric main--startup-failure-line (message stream)
+  (:documentation "Return the startup failure MESSAGE formatted for STREAM."))
 
-The line is colored as a failure when STREAM is a terminal that allows color."
-  (let ((line     (format nil "! ~A could not start: ~A" (product-name) message))
-        (sequence (and (main--output-styled-p stream)
-                       (terminal-style-sequence ':failure))))
-    (if sequence
-        (concatenate 'string sequence line *terminal-style-reset*)
-        line)))
+(defmethod main--startup-failure-line (message stream)
+  "Return a plain diagnostic when no client has installed a formatter."
+  (declare (ignore stream))
+  (format nil "! ~A could not start: ~A" (product-name) message))
 
 (-> main (list) null)
 (defun main (arguments)
