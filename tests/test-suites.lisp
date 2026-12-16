@@ -221,8 +221,7 @@
 
 (define-test-suite shell-output
   test-shell-retained-preview-and-ranges
-  test-shell-prelaunch-failure
-  test-shell-log-export-boundary)
+  test-shell-prelaunch-failure)
 
 (define-test-suite shell-session
   test-shell-session-platform-discovery
@@ -502,8 +501,7 @@
   test-fact-source-status
   test-fact-premise-status
   test-fact-recall-status
-  test-fact-commands
-  test-fact-premise-export)
+  test-fact-commands)
 
 (define-test-suite fact-manager-model
   test-fact-manager-model-listing
@@ -535,7 +533,6 @@
   test-knowledge-commands
   test-knowledge-activation
   test-knowledge-mission-observations
-  test-knowledge-transfer
   test-knowledge-usage-attribution
   test-knowledge-view-cache
   test-knowledge-plan-steps
@@ -603,8 +600,7 @@
   test-contract-repeated-variables
   test-contract-resource-admission
   test-contract-admission-reload
-  test-contract-import-duplicate-properties
-  test-contract-import-preserves-local-admission
+  test-contract-record-duplicate-properties
   test-contract-replacement-replay
   test-contract-reset-unreadable
   test-contract-reset-publication-failure
@@ -1487,14 +1483,6 @@
     test-installer-checksum-verification
     test-release-scripts
     test-release-server-system-registration))
-
-(define-test-suite data-transfer
-  test-data-transfer-commands
-  test-data-transfer-receipt-presentation
-  test-data-transfer-roundtrip
-  test-data-transfer-workspace
-  test-data-transfer-rejection
-  test-data-transfer-rollback)
 
 (when (test-fixture-available-p *platform* ':posix-shell)
   (define-test-suite release-server

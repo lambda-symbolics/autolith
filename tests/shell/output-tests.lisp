@@ -127,30 +127,3 @@
       (test-assert (search "sandbox-launch-probe" (tool-result-content result))
                    "The launch diagnostic is preserved without a capture result")))
   nil)
-
-(-> test-shell-log-export-boundary () null)
-(defun test-shell-log-export-boundary ()
-  "Collect task assets without reading private command-output subtrees."
-  (with-test-configuration (configuration root)
-    (declare (ignore root))
-    (let* ((owner      "log-export-owner")
-           (asset-root (data-transfer--asset-root configuration ':tasks owner))
-           (terminal   (merge-pathnames "execution/terminal.sexp" asset-root))
-           (capture    (merge-pathnames "execution/shell-log/artifact/raw.bin" asset-root)))
-      (ensure-directories-exist capture)
-      (dolist (path (list terminal capture))
-        (with-open-file (stream path :direction ':output)
-          (write-string "asset" stream)))
-      (let* ((original (symbol-function 'data-transfer--bytes))
-             (assets
-               (test-call-with-function-replacements
-                (list (list 'data-transfer--bytes
-                            (lambda (path)
-                              (test-assert (not (equal path capture))
-                                           "Session export never reads retained log bytes")
-                              (funcall original path))))
-                (lambda () (data-transfer--assets configuration ':tasks owner)))))
-        (test-assert (and (= 1 (length assets))
-                          (equal (getf (first assets) :path) '("execution" "terminal.sexp")))
-                     "Session task metadata is collected independently of log storage"))))
-  nil)

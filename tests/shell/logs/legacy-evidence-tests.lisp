@@ -68,14 +68,10 @@
               (test-assert (and (= count 1) (null remaining))
                            "A retry records the previously missing result without appending the first update again."))
             (let* ((base     (knowledge-tests--reread configuration))
-                   (evidence (knowledge-base-evidence-record base late-id))
-                   (records  (data-transfer--workspace-facts (data-transfer--fact-records configuration) nil
-                                                              (knowledge--workspace configuration)))
-                   (imported (data-transfer--fold-facts records (configuration-fact-path configuration) ':invalid)))
+                   (evidence (knowledge-base-evidence-record base late-id)))
               (test-assert (and (equal late-id (getf (knowledge-base-support base late-support) :evidence))
-                                (equal (getf evidence :source) (append source (list :shell-logs nil)))
-                                (equal evidence (knowledge-base-evidence-record imported late-id)))
-                           "Cold replay and workspace transfer distinguish a proven empty set from unresolved evidence.")))))))
+                                (equal (getf evidence :source) (append source (list :shell-logs nil))))
+                           "Cold replay distinguishes a proven empty set from unresolved evidence.")))))))
   nil)
 
 (-> test-shell-log-migrate-evidence-ambiguity () null)

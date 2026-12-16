@@ -886,34 +886,6 @@ probe rules out an outage; a stale endpoint gives you a specific setting to fix.
 Use =(diagnoses)= to review the evidence and saved diagnoses. Disable probes in
 =(settings)= or with =AUTOLITH_DIAGNOSIS=0=.
 
-** Exporting and importing data
-
-Export a workspace from the OS shell, then import it at its new path:
-
-#+BEGIN_SRC sh
-autolith data export project.sexp --workspace /home/al/code/project
-autolith data import project.sexp --workspace /home/al/src/project
-#+END_SRC
-
-Use the same archive format at the Autolith prompt:
-
-#+BEGIN_SRC lisp
-(data.export "project.sexp" :workspace "/home/al/code/project")
-(data.import "project.sexp" :workspace "/home/al/src/project")
-#+END_SRC
-
-Export includes conversations, notes, facts, rules, agendas, plans, papercuts
-and related assets. Copy the repository separately. Credentials, configuration,
-images and caches are excluded. Omit =--workspace= to export all workspaces and
-global data, or pass =--all= explicitly (=:all t= in Lisp).
-
-Pick a new filename for export. Import merges data by stable ID, skips identical
-records and stops before publication on an ID conflict. Use =--workspace= on
-import to relocate a single-workspace archive. Without it, the original paths
-are preserved. Run =autolith data export --help= or =autolith data import --help=
-for options. CLI exit codes are 0 for success, 64 for invalid arguments and 1
-for a transfer failure.
-
 ** Session titles and resume
 
 A channel gets a local title from your first prompt or image. Autolith can ask

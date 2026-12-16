@@ -104,18 +104,6 @@
                           (null (procedure-catalog-context request))
                           (not (getf entry :retired-p)))
                      "retirement is persistent and idempotent without changing prior snapshots")
-        (let ((archive     (merge-pathnames "procedures.sexp" root))
-              (destination (merge-pathnames "moved/" root)))
-          (ensure-directories-exist destination)
-          (data-export archive :workspace root :configuration configuration)
-          (with-test-configuration (target)
-            (let ((target (configuration-copy target :working-directory destination)))
-              (data-import archive :workspace destination :configuration target)
-              (let ((entry (knowledge-base-procedure
-                            (knowledge-tests--reread target) (knowledge--workspace target) "amount")))
-                (test-assert (and entry (equal source (getf entry :source))
-                                  (getf entry :retired-p))
-                             "workspace archives retain procedure definitions and retirement after remapping")))))
         (procedure-define configuration "amount" source)
         (let ((kinds nil))
           (sexp-store:log-map

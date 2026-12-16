@@ -229,6 +229,14 @@
                        "redefining a retired contract assigns a fresh version and needs admission")))))
   nil)
 
+(-> contract-tests--records (configuration) list)
+(defun contract-tests--records (configuration)
+  "Return the logical records in the fact ledger of CONFIGURATION."
+  (let ((records nil))
+    (knowledge--map-log-records (configuration-fact-path configuration)
+                                (lambda (record) (push record records)))
+    (nreverse records)))
+
 (-> test-contract-admission-reload () null)
 (defun test-contract-admission-reload ()
   "Persist exact admissions, reject stale approval, and keep legacy definitions inactive."
@@ -242,7 +250,7 @@
            (version  (getf entry :contract-version)))
       (knowledge-admit-contract configuration "report-read" :contract contract :version version
                                 :by ':user)
-      (let* ((records  (data-transfer--fact-records configuration))
+      (let* ((records  (contract-tests--records configuration))
              (base     (make-instance 'knowledge-base))
              (pathname (configuration-fact-path configuration)))
         (dolist (record records) (knowledge--reduce pathname base record))
@@ -266,17 +274,7 @@
           (knowledge--reduce pathname legacy-base legacy)
           (test-assert (null (knowledge-base-contracts
                               legacy-base "resource.read" :workspace (knowledge--workspace configuration)))
-                       "legacy records without admission provenance are inactive"))
-        (let* ((workspace (knowledge--workspace configuration))
-               (exported  (data-transfer--collect-facts configuration nil :workspace workspace)))
-          (test-assert (some (lambda (record) (getf (rest record) :admission)) exported)
-                       "export retains admission provenance")
-          (data-transfer--validate-facts (list :facts exported :workspace workspace) pathname)
-          (let ((imported    (data-transfer--merge-facts nil exported pathname))
-                (import-base (make-instance 'knowledge-base)))
-            (dolist (record imported) (knowledge--reduce pathname import-base record))
-            (test-assert (null (knowledge-base-contracts import-base "resource.read" :workspace workspace))
-                         "exported authorization cannot authorize a local contract"))))
+                       "legacy records without admission provenance are inactive")))
       (knowledge-define-contract configuration :id "report-read" :tool "resource.read"
                                  :observes (gethash "observes" (contract-tests--operation "report-43"))
                                  :admit    nil)
@@ -290,7 +288,7 @@
                    "stale approval leaves the current proposal inactive")
       (let ((base     (make-instance 'knowledge-base))
             (pathname (configuration-fact-path configuration)))
-        (dolist (record (data-transfer--fact-records configuration))
+        (dolist (record (contract-tests--records configuration))
           (knowledge--reduce pathname base record))
         (test-assert (equal (list contract)
                             (knowledge-base-contracts base "resource.read"
@@ -302,16 +300,14 @@
                    "trusted Lisp definitions explicitly admit their exact content")))
   nil)
 
-(-> test-contract-import-duplicate-properties () null)
-(defun test-contract-import-duplicate-properties ()
-  "Reject ambiguous authorization metadata before stripping imported receipts."
+(-> test-contract-record-duplicate-properties () null)
+(defun test-contract-record-duplicate-properties ()
+  "Test that contract records reject duplicate authorization properties."
   (with-test-configuration (configuration)
     (contract-tests--define-ready configuration)
     (knowledge-define-contract configuration :id "report-read" :tool "resource.read"
                                :observes (gethash "observes" (contract-tests--operation "report-42")))
-    (let* ((records               (data-transfer--fact-records configuration))
-           (record                (first (last records)))
-           (pathname              (configuration-fact-path configuration))
+    (let* ((record                (first (last (contract-tests--records configuration))))
            (duplicate-admission   (append (list :contract-defined :admission nil) (rest record)))
            (duplicate-receipt     (copy-tree record))
            (duplicate-contract    (copy-tree record))
@@ -328,72 +324,7 @@
       (dolist (hostile (list duplicate-admission duplicate-receipt
                             duplicate-contract duplicate-observation))
         (test-assert (not (knowledge--record-valid-p hostile))
-                     "duplicate security properties fail record validation")
-        (dolist (imported (list (list hostile)
-                               (list (list :transaction :records (list hostile)))))
-          (test-assert
-           (test-data-transfer--fails-p
-            (lambda () (data-transfer--validate-facts (list :facts imported) pathname)))
-           "archive validation rejects ambiguous records and batch envelopes")
-          (test-assert
-           (test-data-transfer--fails-p
-            (lambda () (data-transfer--merge-facts records imported pathname)))
-           "merge cannot expose a hidden admission while stripping metadata")))))
-  nil)
-
-(-> test-contract-import-preserves-local-admission () null)
-(defun test-contract-import-preserves-local-admission ()
-  "Imported proposals preserve local authorization and previously admitted requirements."
-  (dolist (newer-p '(nil t))
-    (with-test-configuration (configuration)
-      (contract-tests--define-ready configuration)
-      (knowledge-define-contract configuration :id "report-read" :tool "resource.read"
-                                 :observes (gethash "observes" (contract-tests--operation "report-42")))
-      (let ((exported (data-transfer--fact-records configuration)))
-        (when newer-p
-          (knowledge-define-contract configuration :id "report-read" :tool "resource.read"
-                                     :requires #(#("report.ready" "required-report"))))
-        (let* ((entry     (contract-tests--entry configuration))
-               (admission (getf entry :admission))
-               (version   (getf entry :contract-version))
-               (pathname  (configuration-fact-path configuration))
-               (existing  (data-transfer--fact-records configuration)))
-          (test-assert (test-data-transfer--fails-p
-                        (lambda ()
-                          (data-transfer--merge-facts
-                           existing
-                           (list (list :contract-retired :scope ':workspace
-                                       :workspace        (knowledge--workspace configuration)
-                                       :id "report-read" :time (get-universal-time)))
-                           pathname)))
-                       "an imported retirement cannot revoke a local admission")
-          (knowledge-transact
-           configuration
-           (lambda (base)
-             (declare (ignore base))
-             (let ((added (data-transfer--merge-facts existing exported pathname)))
-               (values added nil (not (null added))))))
-          (let ((restored (contract-tests--entry configuration)))
-            (test-assert (equal admission (getf restored :admission))
-                         "reimporting exact or older history preserves the local active receipt")
-            (test-assert (>= (getf restored :contract-version) version)
-                         "older archives cannot move the local version backwards")
-            (test-assert (equal (list (getf admission :contract))
-                                (knowledge-base-contracts
-                                 (knowledge-base-read configuration) "resource.read"
-                                 :workspace (knowledge--workspace configuration)))
-                         "import does not replace the admitted mapping with a proposal")
-            (when newer-p
-              (test-assert
-               (knowledge-contract-refusal
-                configuration (knowledge-contracts-for-call configuration "resource.read" (json-object)))
-               "requirements in the newer admitted contract still refuse the call"))))
-        ;; A later proposal must remain writable after importing old history.
-        (knowledge-define-contract configuration :id "report-read" :tool "resource.read"
-                                   :observes (gethash "observes" (contract-tests--operation "report-43"))
-                                   :admit    nil)
-        (test-assert (not (knowledge-contract-admitted-p (contract-tests--entry configuration)))
-                     "a new proposal still requires its own exact admission"))))
+                     "duplicate security properties fail record validation"))))
   nil)
 
 (-> test-contract-record-supersession () null)

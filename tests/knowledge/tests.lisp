@@ -1183,57 +1183,6 @@
                            "each gate result and only the latest mission status hold"))))))
   nil)
 
-(-> test-knowledge-transfer () null)
-(defun test-knowledge-transfer ()
-  "Relocate typed and prose facts, their evidence and premises, and an agenda attachment."
-  (with-test-configuration (base root)
-    (with-test-configuration (target target-root)
-      (let* ((source      (test-data-transfer--workspace base (merge-pathnames "project/" root)))
-             (workspace   (merge-pathnames "project/" root))
-             (path        (merge-pathnames "workspace.sexp" root))
-             (destination (merge-pathnames "moved/" target-root)))
-        (knowledge-tests--define-appointments source)
-        (knowledge-tests--admit-departure source)
-        (knowledge-tests--schedule-review source workspace "13:00")
-        (knowledge-tests--said source "event.buffer" '("review" "PT10M")
-                               :quote "be there ten minutes early")
-        (let ((travel (knowledge-tests--said source "event.travel" '("review" "PT30M")
-                                             :quote "half an hour to get there")))
-          (agenda-add :configuration source :state (agenda-load source) :text "Route"
-                      :fact-identifiers (list travel))
-          (fact-remember source :title "Travel note" :content "Half an hour by tram."
-                                :premises (list travel)))
-        (test-assert (plusp (getf (data-export path
-                                               :workspace     (config :working-directory source)
-                                               :configuration source)
-                                  :facts))
-                     "a workspace export carries its facts")
-        (test-write-text (merge-pathnames "schedule.txt" destination)
-                         (format nil "Design review at 13:00 UTC on 22 October.~%"))
-        (data-import path :workspace (namestring destination) :configuration target)
-        (let* ((moved  (test-data-transfer--workspace target destination))
-               (view   (knowledge-tests--view moved))
-               (travel (knowledge-claim-identifier
-                        (knowledge-tests--claim moved "event.travel" '("review" "PT30M"))
-                        :scope ':workspace :workspace (namestring destination)))
-               (note   (find "Travel note" (fact-list moved) :key    #'fact-title
-                                                               :test #'string=)))
-          (test-assert (equal (knowledge-tests--departures view) '("2026-10-22T12:20:00Z"))
-                       "the imported facts and rule derive the departure in the new directory")
-          (test-assert (node-supported-p (view-node view travel))
-                       "claim identities are recomputed for the new workspace")
-          (test-assert (and note
-                            (equal (getf (first (fact-premises note)) :id) travel)
-                            (eq (fact-source-tests--status moved note) ':current))
-                       "the prose fact premise follows the relocated typed fact")
-          (test-assert (find travel (data-transfer--agenda-fact-ids (data-transfer--collect moved nil)) :test #'string=)
-                       "the agenda attachment follows the relocated typed fact"))
-        (test-assert (zerop (getf (data-import path :workspace (namestring destination)
-                                               :configuration  target)
-                                  :installed-files))
-                     "importing the same archive again writes nothing"))))
-  nil)
-
 (-> test-knowledge-usage-attribution () null)
 (defun test-knowledge-usage-attribution ()
   "Test that requests where knowledge took part record its share and their usage."
