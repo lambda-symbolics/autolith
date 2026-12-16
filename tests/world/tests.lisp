@@ -804,7 +804,7 @@
 
 (-> test-world-channel-tools-first-send () null)
 (defun test-world-channel-tools-first-send ()
-  "Test an omitted channel sends to the current conversation before its first record."
+  "Test that the first local send uses the workspace selected after conversation creation."
   (with-test-configuration (configuration root)
     (world-tests--persisted-conversation configuration "bfirst1" 1000)
     (world-tests--persisted-conversation configuration "bsecnd2" 2000)
@@ -812,8 +812,8 @@
       (declare (ignore first-agent second-agent))
       (let* ((workspace                             (world-tests--workspace root "new-channel"))
              (conversation                          (conversation-create configuration
-                                                                         :identifier       "o6E1D2R"
-                                                                         :origin-directory workspace))
+                                                                         :identifier "o6E1D2R"))
+             (configuration                         (configuration-copy configuration :working-directory workspace))
              (registry                              (channel-register-tools (make-instance 'tool-registry)))
              (agent                                 (agent-create :configuration configuration
                                                                   :conversation  conversation

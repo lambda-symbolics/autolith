@@ -1336,7 +1336,9 @@ in the same transaction that registers a new agent."
 
 (-> world-register-conversation (configuration conversation &key (:subscribe-parent-p boolean)) (option participant))
 (defun world-register-conversation (configuration conversation &key subscribe-parent-p)
-  "Register durable CONVERSATION without replaying history. Subscribe its owner only on child creation."
+  "Register durable CONVERSATION in the current workspace without replaying history.
+
+Subscribe its owner only on child creation."
   (when (and (conversation-persisted-p conversation) (not (conversation-inbox-p conversation)))
     (let* ((identifier (conversation-identifier conversation))
            (title      (conversation-title conversation))
@@ -1346,8 +1348,7 @@ in the same transaction that registers a new agent."
       (multiple-value-bind (channel participant)
           (world-channel-register
            configuration identifier
-           :workspace          (or (conversation-origin-directory conversation)
-                                   (config :working-directory configuration))
+           :workspace          (namestring (config :working-directory configuration))
            :title              (and (world--name-p title) title)
            :name               (and (non-empty-string-p name) name)
            :parent             (and parent (world-channel-find world parent) parent)
