@@ -548,14 +548,6 @@ caller."
                                        application condition restarts)))))))
     (application-lisp--finish-input application source evaluation)))
 
-(-> application-lisp--value-columns ((option application)) (integer 1))
-(defun application-lisp--value-columns (application)
-  "Return the local result width after reserving its prefix and edge column."
-  (if (and application (slot-boundp application 'ui) (application-ui application))
-      (max 1 (- (terminal-columns
-                 (terminal-ui-terminal (application-ui application))) 3))
-      78))
-
 (-> application-lisp--value-spans (string) list)
 (defun application-lisp--value-spans (value)
   "Highlight a rendered VALUE, including canonical Common Lisp booleans."
@@ -581,6 +573,7 @@ caller."
 A :LISP or :TEXT value is display text. A :HANDOFF value is the finished entry
 of a background handoff. Use tool presentation only for unambiguous, unchanged
 content identities. No raw values or tool objects escape in the returned lists."
+  (declare (ignore application))
   (let ((texts nil)
         (kinds nil))
     (dolist (value values)
@@ -591,7 +584,7 @@ content identities. No raw values or tool objects escape in the returned lists."
               (push (third snapshot) kinds))
             (progn
               (push (application-lisp--render-value
-                     value :columns        (application-lisp--value-columns application)
+                     value :columns        78
                            :initial-column 2)
                     texts)
               (push ':lisp kinds)))))

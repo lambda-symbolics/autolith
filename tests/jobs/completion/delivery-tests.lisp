@@ -92,7 +92,7 @@
               (let* ((conversation (agent-conversation fresh))
                      (record       (first (conversation-records-newest conversation 1)))
                      (properties   (rest record))
-                     (application  (application-tests--ui-application :columns 100))
+                     (application  (application-tests--presenter :columns 100))
                      (entry        (application-tests--client-entry application record))
                      (text         (test-terminal-row-text entry)))
                 (test-assert

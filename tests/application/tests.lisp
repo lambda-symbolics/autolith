@@ -2,26 +2,23 @@
 
 ;;;; -- Presentation Test Support --
 
-(-> application-tests--ui-application (&key (:columns integer)) application)
-(defun application-tests--ui-application (&key (columns 40))
-  "Return a nonpersistent application presenting into a recording terminal."
-  (let ((*configuration-store* nil))
-    (make-instance 'application
-                   :configuration (make-configuration)
-                   :tool-registry (make-default-tool-registry)
-                   :ui            (terminal-ui-create
-                                   :terminal (make-instance 'recording-terminal
-                                                            :columns columns)))))
+(-> application-tests--presenter (&key (:columns integer)) transcript-presenter)
+(defun application-tests--presenter (&key (columns 40))
+  "Return a presenter with a recording terminal of the specified width."
+  (make-instance 'terminal-transcript-presenter
+                 :tool-registry (make-default-tool-registry)
+                 :ui (terminal-ui-create :terminal (make-instance 'recording-terminal :columns columns))))
 
-(-> application-tests--client-entry (application list) (option list))
+(-> application-tests--client-entry (transcript-presenter list) (option list))
 (defun application-tests--client-entry (application record)
   "Return the transcript entry that a client of APPLICATION shows for journal RECORD, if there is one."
-  (when-let ((wire (application-transcript--durable "scope" record application)))
+  (when-let ((wire (application-transcript--durable
+                   "scope" record (make-instance 'application :tool-registry (application-tool-registry application)))))
     (conversation-record-entry application (if (eq (getf wire :kind) ':notice)
                                                (terminal-channel-records--notice wire)
                                                (terminal-channel-records--tool wire)))))
 
-(-> application-tests--render-tool-result (application list) list)
+(-> application-tests--render-tool-result (transcript-presenter list) list)
 (defun application-tests--render-tool-result (application record)
   "Exercise formatting independently of whether RECORD receives a transcript row."
   (application-tool-result-entry
@@ -324,7 +321,6 @@ For each interaction, call SELECT with the offered choices and answer by label."
                (make-instance 'application
                               :configuration    configuration
                               :conversation     conversation
-                              :ui               ui
                               :permission-state state
                               :provider
                              (make-instance
@@ -618,8 +614,7 @@ For each interaction, call SELECT with the offered choices and answer by label."
   "Test that turn cancellation preserves FIFO steering."
   (let* ((configuration (test-configuration))
          (application   (make-instance 'application :configuration configuration
-                                                    :conversation  (conversation-create configuration)
-                                                    :ui            nil))
+                                                    :conversation  (conversation-create configuration)))
          (controller
            (make-instance
             'application-input-controller
@@ -720,8 +715,7 @@ For each interaction, call SELECT with the offered choices and answer by label."
   "Test that cancellation requested before the work handler is left pending."
   (let* ((configuration (test-configuration))
          (application   (make-instance 'application :configuration configuration
-                                                    :conversation  (conversation-create configuration)
-                                                    :ui            nil))
+                                                    :conversation  (conversation-create configuration)))
          (controller    (make-instance 'application-input-controller
                                        :application                   application
                                        :initial-work-items            (make-deque :initial-contents (list (list ':probe)))
@@ -773,7 +767,6 @@ For each interaction, call SELECT with the offered choices and answer by label."
                                                         (list (agent-test-message "not cancelled"))
                                                         :turn-completion ':end))))
            (terminal     (make-instance 'recording-terminal :columns 80))
-           (ui           (terminal-ui-create :terminal terminal))
            (registry     (agent-test-registry))
            (agent        (agent-create :configuration configuration
                                        :provider      provider
@@ -786,8 +779,7 @@ For each interaction, call SELECT with the offered choices and answer by label."
                                         :provider      provider
                                         :tool-registry registry
                                         :worker        nil
-                                        :agent         agent
-                                        :ui            ui))
+                                        :agent         agent))
            (entered-p    nil)
            (finished-p   nil)
            (producer     (make-thread
@@ -826,8 +818,6 @@ For each interaction, call SELECT with the offered choices and answer by label."
                                           :results (list (agent-test-result "steered" (list (agent-test-message "steered answer")))
                                                          (agent-test-result "follow-up" (list (agent-test-message "follow-up answer")))
                                                          (agent-test-result "extra" (list (agent-test-message "extra answer"))))))
-             (terminal     (make-instance 'recording-terminal :columns 80))
-             (ui           (terminal-ui-create :terminal terminal))
              (registry     (agent-test-registry))
              (agent        (agent-create :configuration configuration
                                          :provider      provider
@@ -840,8 +830,7 @@ For each interaction, call SELECT with the offered choices and answer by label."
                                           :provider      provider
                                           :tool-registry registry
                                           :worker        nil
-                                          :agent         agent
-                                          :ui            ui))
+                                          :agent         agent))
              (finished     0)
              (producer     (make-thread
                             (lambda ()
@@ -886,16 +875,13 @@ For each interaction, call SELECT with the offered choices and answer by label."
          (root                             (test-configuration-root configuration))
          (conversation                     (conversation-create configuration
                                                                :identifier "active-command-stop"))
-         (terminal                         (make-instance 'recording-terminal :columns 80))
-         (ui                               (terminal-ui-create :terminal terminal))
          (application                      (make-instance 'application
                                                           :configuration configuration
                                                           :conversation  conversation
                                                           :provider      nil
                                                           :tool-registry (make-instance 'tool-registry)
                                                           :worker        nil
-                                                          :agent         nil
-                                                          :ui            ui))
+                                                          :agent         nil))
          (command-lock                     (make-lock "Autolith active command stop-key test"))
          (command-gate                     (make-condition-variable
                                             :name "Autolith active command stop-key test"))
@@ -982,8 +968,6 @@ For each interaction, call SELECT with the offered choices and answer by label."
                                   (list (agent-test-message "the next turn ran"))
                                   :turn-completion ':end))))
            (registry    (agent-test-registry))
-           (terminal    (make-instance 'recording-terminal :columns 80))
-           (ui          (terminal-ui-create :terminal terminal))
            (agent       (agent-create :configuration configuration
                                       :provider      provider
                                       :conversation  conversation
@@ -995,8 +979,7 @@ For each interaction, call SELECT with the offered choices and answer by label."
                                        :provider      provider
                                        :tool-registry registry
                                        :worker        nil
-                                       :agent         agent
-                                       :ui            ui))
+                                       :agent         agent))
            (follow-up   "continue after cancellation")
            (tool-state  nil)
            (statuses    nil)
@@ -1015,7 +998,7 @@ For each interaction, call SELECT with the offered choices and answer by label."
                                (application-input-controller--request-active-turn-cancellation controller)
                                (application-input-controller--deliver-turn-cancellation controller)
                                (setf tool-state ':completed))))))
-      (application-tool-call-entry tool application '(:name "gate"))
+      (application-tool-call-entry tool (make-instance 'transcript-presenter :tool-registry registry) '(:name "gate"))
       (tool-registry-register registry tool)
       (test-call-with-function-replacements
        (list
@@ -1063,7 +1046,7 @@ For each interaction, call SELECT with the offered choices and answer by label."
   "Present native job identities, outcomes and progress from live and durable data."
   (with-test-configuration (configuration)
     (let* ((conversation (conversation-create configuration))
-           (application  (application-tests--ui-application :columns 100)))
+           (application  (application-tests--presenter :columns 100)))
       (dolist
           (case
            '((:running :notice) (:failed :failure) (:cancelled :notice)
@@ -1140,7 +1123,7 @@ For each interaction, call SELECT with the offered choices and answer by label."
 (-> test-native-continuity-presentation nil null)
 (defun test-native-continuity-presentation ()
                                            "Show completed jobs with failed retained outcomes."
-                                           (let ((application (application-tests--ui-application :columns 100)))
+                                           (let ((application (application-tests--presenter :columns 100)))
                                              (dolist
                                                  (case
                                                   (list
@@ -1161,7 +1144,7 @@ For each interaction, call SELECT with the offered choices and answer by label."
 (-> test-native-tool-result-presentation-bounds () null)
 (defun test-native-tool-result-presentation-bounds ()
   "Bound native details and literal tool text at the transcript boundary."
-  (let ((application (application-tests--ui-application :columns 100)))
+  (let ((application (application-tests--presenter :columns 100)))
     (dolist (details '(nil :corrupt (:job) (:job-get :job) (:job-get :job (:id))))
       (let ((entry (conversation-record-entry
                     application (list :tool-result :tool "job.get" :status ':error
@@ -1173,13 +1156,13 @@ For each interaction, call SELECT with the offered choices and answer by label."
          (record  (list :tool-result :tool "child.spawn" :status ':error
                         :output "native output" :details (list :task-run :results items))))
     (dolist (width '(1 4 12))
-      (let* ((application (application-tests--ui-application :columns width))
+      (let* ((application (application-tests--presenter :columns width))
              (entry       (conversation-record-entry application record))
              (lines       (application--display-lines (test-terminal-row-text entry))))
         (test-assert (< (length lines) 40) "native result rows are bounded independently of input size")
         (test-assert (every (lambda (line) (<= (text-cell-width line) width)) lines)
                      "native result rows fit narrow terminals"))))
-  (let* ((application (application-tests--ui-application :columns 12))
+  (let* ((application (application-tests--presenter :columns 12))
          (output      (concatenate 'string (make-string 10000 :initial-element #\[)
                                    "0" (make-string 10000 :initial-element #\])))
          (entry       (conversation-record-entry
@@ -1238,7 +1221,7 @@ For each interaction, call SELECT with the offered choices and answer by label."
                       (string= "(p) " (terminal-span-text prompt))
                       (find ':syntax-parenthesis-2 (second rows) :key #'terminal-span-style))
                  "The Lisp palette applies across source lines, not to the prompt."))
-  (let ((application (application-tests--ui-application :columns 100)))
+  (let ((application (application-tests--presenter :columns 100)))
     (dolist (namespace '("lisp" "self"))
       (let ((entry (conversation-record-entry
                     application
@@ -1269,7 +1252,7 @@ For each interaction, call SELECT with the offered choices and answer by label."
 (-> test-lisp-source-result-highlighting () null)
 (defun test-lisp-source-result-highlighting ()
   "Present returned Lisp source and mutation forms using syntax token roles."
-  (let ((application (application-tests--ui-application :columns 100)))
+  (let ((application (application-tests--presenter :columns 100)))
     (dolist (name '("lisp.source" "self.diff"))
       (let* ((record (list :tool-result :tool name :status ':ok
                            :output "(defun greet () \"hello\")"))
@@ -1282,7 +1265,7 @@ For each interaction, call SELECT with the offered choices and answer by label."
 (-> test-evaluation-value-highlighting () null)
 (defun test-evaluation-value-highlighting ()
   "Highlight Lisp values separately from arbitrary captured output."
-  (let ((application (application-tests--ui-application :columns 100)))
+  (let ((application (application-tests--presenter :columns 100)))
     (dolist (name '("lisp.eval" "lisp.scratchpad-run" "self.eval" "lisp.describe"))
       (let* ((record
                 (list :tool-result :tool name :status ':ok
@@ -1297,7 +1280,7 @@ For each interaction, call SELECT with the offered choices and answer by label."
 (-> test-tool-output-literal-presentation () null)
 (defun test-tool-output-literal-presentation ()
   "Preserve literal output, rails, terminal safety and row bounds."
-  (let* ((application (application-tests--ui-application :columns 100))
+  (let* ((application (application-tests--presenter :columns 100))
          (json        "{\"answer\":42,\"message\":\"hello\"}"))
     (dolist (output (list (format nil "```json~%~A~%```" json)
                           "(:state :ready :message \"hello\")"))
@@ -1334,7 +1317,7 @@ For each interaction, call SELECT with the offered choices and answer by label."
 (-> test-raw-diff-output-presentation () null)
 (defun test-raw-diff-output-presentation ()
   "Preserve captured diff prefixes and indentation beneath one output rail."
-  (let* ((application (application-tests--ui-application :columns 100))
+  (let* ((application (application-tests--presenter :columns 100))
          (lines       '("diff --git a/demo.lisp b/demo.lisp"
                         "index abcdef0..1234567 100644"
                         "--- a/demo.lisp"
@@ -1384,7 +1367,7 @@ For each interaction, call SELECT with the offered choices and answer by label."
 (-> test-resource-source-highlighting () null)
 (defun test-resource-source-highlighting ()
   "Render retained numbered file contents without depending on live file state."
-  (let ((application (application-tests--ui-application :columns 100)))
+  (let ((application (application-tests--presenter :columns 100)))
     (dolist (case '(("source.lisp" "(defun greet () \"hello\")" :syntax-function)
                     ("data.json" "{\"answer\":42}" :syntax-number)
                     ("task.sh" "echo \"hello\"" :syntax-string)
@@ -1410,7 +1393,7 @@ For each interaction, call SELECT with the offered choices and answer by label."
 (-> test-search-source-highlighting () null)
 (defun test-search-source-highlighting ()
   "Highlight retained source snippets while preserving match locations and text."
-  (let ((application (application-tests--ui-application :columns 100)))
+  (let ((application (application-tests--presenter :columns 100)))
     (dolist (path '("src/demo.lisp" "C:\\work\\demo.lisp"))
       (let* ((source "(defun greet () \"hello\")")
              (output (format nil "1 match~%~A:12:3 [git:clean]~%  > 12  ~A" path source))
@@ -1425,7 +1408,7 @@ For each interaction, call SELECT with the offered choices and answer by label."
 (-> test-lsp-result-visibility () null)
 (defun test-lsp-result-visibility ()
   "Hide successful diagnostics and display failed transport output literally."
-  (let ((application (application-tests--ui-application :columns 120)))
+  (let ((application (application-tests--presenter :columns 120)))
     (dolist (severity '(1 2 3 4))
       (let* ((output (lsp-tool--render
                       (vector (json-object "server" "working" "result"
@@ -1450,7 +1433,7 @@ For each interaction, call SELECT with the offered choices and answer by label."
      (let ((lock       (make-lock "Handoff presentation gate"))
            (gate       (make-condition-variable))
            (released-p nil)
-           (compact    (application-tests--ui-application :columns 100)))
+           (compact    (application-tests--presenter :columns 100)))
        (setf (application-conversation compact) (agent-conversation parent))
        (unwind-protect
             (loop for async-p in '(t nil)
@@ -1551,8 +1534,8 @@ For each interaction, call SELECT with the offered choices and answer by label."
 (-> test-transcript-entries () null)
 (defun test-transcript-entries ()
   "Test styled transcript entry construction, wrapping, and output bounds."
-  (let ((application (application-tests--ui-application :columns 40)))
-    (let* ((narrow-application (application-tests--ui-application :columns 20))
+  (let ((application (application-tests--presenter :columns 40)))
+    (let* ((narrow-application (application-tests--presenter :columns 20))
            (entry
              (application--reasoning-summary-entry
               narrow-application
@@ -1609,7 +1592,7 @@ For each interaction, call SELECT with the offered choices and answer by label."
               application (list :provider-item :seq 1 :wire-json (json-encode empty-item))))
        "empty tool discovery output has no transcript entry"))
     (let* ((narrow-application
-             (application-tests--ui-application :columns 32))
+             (application-tests--presenter :columns 32))
            (rows
              (application--tool-field-rows
               narrow-application
@@ -1634,7 +1617,7 @@ For each interaction, call SELECT with the offered choices and answer by label."
     (let* ((call
              (list :tool-call :name "resource.read" :arguments nil))
            (wide-application
-             (application-tests--ui-application :columns 80))
+             (application-tests--presenter :columns 80))
            (entry (conversation-record-entry wide-application call))
            (text  (test-terminal-row-text entry)))
       (test-assert
@@ -1642,7 +1625,7 @@ For each interaction, call SELECT with the offered choices and answer by label."
             (not (find #\Newline text)))
        "malformed provider arguments retain the tool header without fabricated fields"))
     (let* ((narrow-application
-             (application-tests--ui-application :columns 20))
+             (application-tests--presenter :columns 20))
            (entry
              (conversation-record-entry
               narrow-application
@@ -1660,7 +1643,7 @@ For each interaction, call SELECT with the offered choices and answer by label."
             (char= (char header (1- (length header))) #\…))
        "provider-controlled tool names are sanitized and width-bounded"))
     (let ((inline (conversation-record-entry
-                   (application-tests--ui-application :columns 100)
+                   (application-tests--presenter :columns 100)
                    (list :tool-call :name "odd.tool"
                          :arguments (json-decode "{\"z\":false,\"a key)\":true,\"nested\":{\"value\":null}}")))))
       (test-assert (string= (test-terminal-row-text inline)
@@ -1668,7 +1651,7 @@ For each interaction, call SELECT with the offered choices and answer by label."
                    "short call arguments fold into one header line"))
     (let* ((entry
              (conversation-record-entry
-              (application-tests--ui-application :columns 40)
+              (application-tests--presenter :columns 40)
               (list :tool-call :name "odd.tool"
                     :arguments (json-decode "{\"z\":false,\"a key)\":true,\"nested\":{\"value\":null}}"))))
            (lines         (rest (uiop:split-string (test-terminal-row-text entry)
@@ -1688,7 +1671,7 @@ For each interaction, call SELECT with the offered choices and answer by label."
       (dolist (uri '("fact:relevant" "workspace:example" "extension:example"))
         (let* ((entry
                  (conversation-record-entry
-                  (application-tests--ui-application :columns columns)
+                  (application-tests--presenter :columns columns)
                   (list :tool-call :name "resource.edit"
                         :arguments (json-object
                                     "uri" uri "base-revision" "Rfixture"
@@ -1765,7 +1748,7 @@ For each interaction, call SELECT with the offered choices and answer by label."
             (not (search "{\"forms\"" text)))
        "lisp.eval calls show a parenthesized name above their source rail"))
     (let* ((entry (conversation-record-entry
-                   (application-tests--ui-application :columns 100)
+                   (application-tests--presenter :columns 100)
                    (list :tool-call :name "shell.run"
                          :arguments (json-object
                                      "command" "printf hello && printf world"
@@ -1791,7 +1774,7 @@ For each interaction, call SELECT with the offered choices and answer by label."
         (destructuring-bind (namespace name arguments) case
           (let* ((entry
                    (conversation-record-entry
-                    (application-tests--ui-application :columns columns)
+                    (application-tests--presenter :columns columns)
                     (list :tool-call :name (format nil "~A.~A" namespace name) :arguments arguments)))
                  (lines (uiop:split-string (test-terminal-row-text entry)
                                            :separator '(#\Newline))))
@@ -1860,7 +1843,7 @@ For each interaction, call SELECT with the offered choices and answer by label."
                         '("Execution" "bytes retained" "shell-log:" "Log:")))
            (format nil "shell.run shows ~A without capture metadata: ~S" label text)))))
     (let* ((entry (conversation-record-entry
-                   (application-tests--ui-application :columns 100)
+                   (application-tests--presenter :columns 100)
                    (list :tool-result :seq 8 :time 0 :call-id "edit"
                          :tool "resource.edit" :status ':ok
                          :details (list :resource-edit (list :summary             "Applied replace-lines 3-4."
@@ -1871,7 +1854,7 @@ For each interaction, call SELECT with the offered choices and answer by label."
                         (= (count #\Newline text) 1))
                    "resource.edit shows one compact delimiter notice after the edit outcome"))
     (let* ((entry (conversation-record-entry
-                   (application-tests--ui-application :columns 100)
+                   (application-tests--presenter :columns 100)
                    (list :tool-result :seq 9 :time 0 :call-id "parens"
                          :tool "lisp.paren-check" :status ':ok
                          :output (format nil "Path: src/~%Checked 1,204 of 1,204 recognized ~
@@ -1964,14 +1947,14 @@ For each interaction, call SELECT with the offered choices and answer by label."
                                                 (terminal-span-text span))))
                                  entry))
                    "correctable failures separate condition, restarts, and retry help")))
-  (let ((application (application-tests--ui-application :columns 40)))
+  (let ((application (application-tests--presenter :columns 40)))
     (test-assert (string= (application--indented-body application
                                                       (format nil "3~%"))
                           "  3")
                  "trailing output newlines leave no blank body row"))
-  (let* ((application (application-tests--ui-application))
+  (let* ((application (make-instance 'application :tool-registry (make-default-tool-registry)))
          (help        (application-operation-help application "status")))
-      (test-assert (search "status" help) "help resolves a registered operation"))
+    (test-assert (search "status" help) "help resolves a registered operation"))
   nil)
 
 (-> test-tool-call-inline-arguments () null)
@@ -1983,7 +1966,7 @@ For each interaction, call SELECT with the offered choices and answer by label."
       (dolist (fits-p '(nil t))
         (let* ((columns (+ width (if fits-p 1 0)))
                (entry   (conversation-record-entry
-                         (application-tests--ui-application :columns columns)
+                         (application-tests--presenter :columns columns)
                          (list :tool-call :name "odd.tool" :arguments (json-object "value" value))))
                (text    (test-terminal-row-text entry)))
           (test-assert
@@ -1998,7 +1981,7 @@ For each interaction, call SELECT with the offered choices and answer by label."
                        (uiop:split-string text :separator '(#\Newline))))
            "inline and table presentations preserve keyword styling and width bounds")))))
   (let* ((entry (conversation-record-entry
-                 (application-tests--ui-application :columns 24)
+                 (application-tests--presenter :columns 24)
                  (list :tool-call :name "odd.tool"
                        :arguments (json-decode "{\"value\":\"alpha beta gamma delta epsilon zeta\"}"))))
          (text  (test-terminal-row-text entry)))
@@ -2019,8 +2002,7 @@ For each interaction, call SELECT with the offered choices and answer by label."
            (origin      nil)
            (failure     (lambda ()
                           (error "Injected fatal failure."))))
-      (unwind-protect
-           (test-call-with-function-replacements
+      (test-call-with-function-replacements
             (list (list 'application-raise-fatal
                         (lambda (application condition backtrace)
                           (setf origin (list application condition))
@@ -2053,8 +2035,7 @@ For each interaction, call SELECT with the offered choices and answer by label."
                   (application-lisp-call-with-debugger failure :application application)
                 (declare (ignore values))
                 (test-assert (and (eq status ':aborted) (non-empty-string-p report))
-                             "ordinary native Lisp failures return through their local debugger"))))
-        (terminal-ui-stop (application-ui application)))))
+                             "ordinary native Lisp failures return through their local debugger"))))))
   nil)
 
 (-> test-crash-capsule-correlation () null)
@@ -2071,8 +2052,7 @@ For each interaction, call SELECT with the offered choices and answer by label."
                           :provider      nil
                           :tool-registry (make-instance 'tool-registry)
                           :worker        nil
-                          :agent         nil
-                           :ui           nil)))
+                          :agent         nil)))
     (unwind-protect
          (progn
            (conversation-append-user-message conversation "preserve crash context")
@@ -2097,12 +2077,12 @@ For each interaction, call SELECT with the offered choices and answer by label."
                     (application-write-crash-capsule
                      application
                      (handler-case
-                         (application-ui "credential-value")
+                         (application-tool-registry "credential-value")
                        (error (condition)
                          condition))))
                   (report  (getf (rest (read-portable-form capsule)) :condition)))
              (test-assert
-              (and (search "APPLICATION-UI" report)
+              (and (search "APPLICATION-TOOL-REGISTRY" report)
                    (search "STRING" report))
               "a failed generic function call names the function and argument classes")
              (test-assert
@@ -2181,8 +2161,7 @@ For each interaction, call SELECT with the offered choices and answer by label."
                 (equal (application-input-controller--state restored :work-items)
                        '((:message "accepted before failure") (:lisp "help")))
                 "fatal publication retains the accepted FIFO after teardown clears memory")))
-        (setf (application-input-controller application) nil)
-        (terminal-ui-stop (application-ui application)))))
+        (setf (application-input-controller application) nil))))
   nil)
 
 (-> test-compaction-presentation-lifecycle () null)
@@ -2217,8 +2196,7 @@ For each interaction, call SELECT with the offered choices and answer by label."
                           :configuration configuration
                           :conversation  conversation
                           :tool-registry registry
-                          :agent         agent
-                          :ui            ui)))
+                          :agent         agent)))
     (unwind-protect
          (progn
            (terminal-ui-start ui)
@@ -2394,7 +2372,6 @@ For each interaction, call SELECT with the offered choices and answer by label."
                      "responsive-queued"
                      (list (agent-test-message "queued answer"))
                      :turn-completion ':end))))
-                (ui          (terminal-ui-create :terminal (make-instance 'recording-terminal)))
                 (registry    (agent-test-registry))
                 (agent       (agent-create :configuration configuration
                                            :provider      provider
@@ -2407,8 +2384,7 @@ For each interaction, call SELECT with the offered choices and answer by label."
                                             :provider      provider
                                             :tool-registry registry
                                             :worker        nil
-                                            :agent         agent
-                                            :ui            ui))
+                                            :agent         agent))
                 (finished    0)
                 (producer
                   (make-thread
@@ -2487,7 +2463,6 @@ For each interaction, call SELECT with the offered choices and answer by label."
            (conversation-create configuration
                                 :identifier "responsive-apply"))
          (application   (make-instance 'application
-                                       :ui            ui
                                        :configuration configuration
                                        :conversation  conversation))
          (controller    nil))
@@ -2592,8 +2567,7 @@ For each interaction, call SELECT with the offered choices and answer by label."
                                            :provider      provider
                                            :tool-registry registry
                                            :worker        nil
-                                           :agent         agent
-                                           :ui            ui))
+                                           :agent         agent))
                       (uiop:chdir root)
                       (setf *default-pathname-defaults* root)
                       (with-terminal-ui (active-ui ui)
@@ -2661,7 +2635,7 @@ For each interaction, call SELECT with the offered choices and answer by label."
   (let* ((configuration (test-configuration))
          (terminal      (make-instance 'waiting-recording-terminal :columns 60))
          (ui            (terminal-ui-create :terminal terminal))
-         (application   (make-instance 'application :ui ui :configuration configuration
+         (application   (make-instance 'application :configuration configuration
                                        :conversation (conversation-create configuration)))
          (controller    nil))
     (with-terminal-ui (active-ui ui)
@@ -2695,7 +2669,7 @@ For each interaction, call SELECT with the offered choices and answer by label."
   (let* ((configuration (test-configuration))
          (terminal      (make-instance 'waiting-recording-terminal :columns 60))
          (ui            (terminal-ui-create :terminal terminal))
-         (application   (make-instance 'application :ui ui :configuration configuration
+         (application   (make-instance 'application :configuration configuration
                                        :conversation (conversation-create configuration)))
          (controller    nil))
     (with-terminal-ui (active-ui ui)
@@ -2819,8 +2793,7 @@ For each interaction, call SELECT with the offered choices and answer by label."
                   (run (list ':message "after offer"))
                   (test-assert (and (= offers 1) (deque-empty-p queue))
                                "subsequent completed turns do not repeat the offer"))))
-          (application-input-controller-stop controller)
-          (terminal-ui-stop (application-ui application))))))
+          (application-input-controller-stop controller)))))
   nil)
 
 (-> test-primary-prompt-admission () null)
@@ -2830,7 +2803,7 @@ For each interaction, call SELECT with the offered choices and answer by label."
              (with-test-configuration (configuration)
                (let* ((terminal    (make-instance 'waiting-recording-terminal :columns 60))
                       (ui          (terminal-ui-create :terminal terminal))
-                      (application (make-instance 'application :ui ui :configuration configuration
+                      (application (make-instance 'application :configuration configuration
                                                   :conversation (conversation-create configuration))))
                  (with-terminal-ui (active-ui ui)
                    (let ((controller (application-input-controller-create
@@ -2984,7 +2957,7 @@ For each interaction, call SELECT with the offered choices and answer by label."
   (with-test-configuration (configuration)
     (let* ((terminal    (make-instance 'waiting-recording-terminal :columns 60))
            (ui          (terminal-ui-create :terminal terminal))
-           (application (make-instance 'application :ui ui :configuration configuration
+           (application (make-instance 'application :configuration configuration
                                        :conversation (conversation-create configuration))))
       (with-terminal-ui (active-ui ui)
         (let ((controller (application-input-controller-create application)))
@@ -3839,8 +3812,7 @@ For each interaction, call SELECT with the offered choices and answer by label."
                           :provider      provider
                           :conversation  first-conversation
                           :tool-registry old-registry
-                          :worker        nil)
-            :ui            nil))
+                          :worker        nil)))
          (owned-registries           (list old-registry)))
     (ensure-directories-exist workspace-one)
     (ensure-directories-exist workspace-two)
@@ -4011,8 +3983,7 @@ For each interaction, call SELECT with the offered choices and answer by label."
               :provider      provider
               :tool-registry old-registry
               :worker        nil
-              :agent         old-agent
-              :ui            nil))
+              :agent         old-agent))
            (old-orchestrator
              (application--task-orchestrator application))
            (new-orchestrator
@@ -4146,11 +4117,10 @@ For each interaction, call SELECT with the offered choices and answer by label."
          (run-tool      (tool-registry-find registry "child" "spawn"))
          (orchestrator  (task-orchestrator-tool-orchestrator run-tool))
          (clock         65)
-         (terminal      (make-instance 'recording-terminal :columns 72 :styled-p t))
-         (ui            (terminal-ui-create :terminal terminal :clock-function (lambda () clock)))
+         (presenter (make-instance 'transcript-presenter :tool-registry registry))
          (application
           (make-instance 'application :configuration configuration :conversation
-                          conversation :tool-registry registry :ui ui)))
+                          conversation :tool-registry registry)))
     (unwind-protect
         (progn
          (dolist (arguments
@@ -4161,7 +4131,7 @@ For each interaction, call SELECT with the offered choices and answer by label."
              (dolist (restored (list arguments (json-decode (json-encode arguments))))
                (let ((text (test-terminal-row-text
                             (conversation-record-entry
-                             application
+                             presenter
                              (list :tool-call :name (tool-canonical-name run-tool) :arguments restored)))))
                  (test-assert
                   (and (= 1 (test-substring-count "reviewer" text))
@@ -4175,7 +4145,7 @@ For each interaction, call SELECT with the offered choices and answer by label."
               (search "invalid task request"
                       (test-terminal-row-text
                        (conversation-record-entry
-                        application
+                        presenter
                         (list :tool-call :name (tool-canonical-name run-tool) :arguments restored))))
               "live and restored presentations use execution's request validation")))
          (application-connect-task-presentation application)
@@ -4300,8 +4270,7 @@ For each interaction, call SELECT with the offered choices and answer by label."
                                  :provider      provider
                                  :tool-registry registry
                                  :worker        nil
-                                 :agent         agent
-                                 :ui            ui)))
+                                 :agent         agent)))
            (conversation-append-user-message conversation "Change this channel to the selected workspace.")
            (world-register-conversation configuration conversation)
            (let ((received nil))
@@ -4413,8 +4382,7 @@ For each interaction, call SELECT with the offered choices and answer by label."
                                  :provider      provider
                                  :tool-registry registry
                                  :worker        worker
-                                 :agent         agent
-                                 :ui            ui)))
+                                 :agent         agent)))
            (setf (provider-rate-limits provider) '(:primary (:used-percent 25)))
            (application-set-reasoning-effort application "low")
            (test-assert (string= (config :reasoning-effort
@@ -4562,8 +4530,7 @@ For each interaction, call SELECT with the offered choices and answer by label."
          (application
            (make-instance 'application
                           :configuration configuration
-                          :conversation  conversation
-                          :ui            ui))
+                          :conversation  conversation))
          (controller              nil)
          (restored                nil)
          (restored-after-append   nil)
@@ -4704,8 +4671,7 @@ For each interaction, call SELECT with the offered choices and answer by label."
                   (legacy-application
                     (make-instance 'application
                                    :configuration configuration
-                                   :conversation  legacy-conversation
-                                   :ui            ui))
+                                   :conversation  legacy-conversation))
                   (legacy-pathname
                     (configuration-legacy-pending-inputs-path configuration))
                   (canonical-pathname
@@ -4763,8 +4729,7 @@ For each interaction, call SELECT with the offered choices and answer by label."
            (make-instance 'application
                           :configuration configuration
                           :conversation  conversation
-                          :tool-registry registry
-                          :ui            (terminal-ui-create :terminal (make-instance 'recording-terminal))))
+                          :tool-registry registry))
          (handled-condition nil))
     (unwind-protect
          (test-call-with-function-replacements
@@ -4960,8 +4925,7 @@ For each interaction, call SELECT with the offered choices and answer by label."
          (application
            (make-instance 'application
                           :configuration configuration
-                          :conversation  conversation
-                          :ui            ui))
+                          :conversation  conversation))
          (controller      nil)
          (gate            (make-lock "Pending publication test gate"))
          (condition       (make-condition-variable :name "Pending publication test gate"))
@@ -5145,7 +5109,6 @@ For each interaction, call SELECT with the offered choices and answer by label."
   "Test clicked copy and link actions reach the clipboard, the terminal, and the browser."
   (let* ((terminal    (make-instance 'recording-terminal :columns 60 :rows 12 :styled-p t))
          (ui          (terminal-ui-create :terminal terminal))
-         (application (make-instance 'application :ui ui))
          (text        (format nil "alpha~%beta")))
     (with-terminal-ui (active ui)
       (terminal-ui-connect-transcript-actions active)
@@ -5160,7 +5123,7 @@ For each interaction, call SELECT with the offered choices and answer by label."
                    "a successful copy is announced")
       (let ((sophisticated-clipboard:*clipboard-backend*
               (make-instance 'sophisticated-clipboard:terminal-backend :writer (constantly nil))))
-        (terminal-ui-transcript-action (application-ui application) (list ':copy "solo")))
+        (terminal-ui-transcript-action ui (list ':copy "solo")))
       (test-assert (uiop:string-prefix-p "· sent 1 line to the terminal clipboard"
                                          (terminal-ui-notice active))
                    "a host clipboard failure still reports the terminal request")
@@ -5174,7 +5137,7 @@ For each interaction, call SELECT with the offered choices and answer by label."
                   t)))
          (lambda ()
            (dolist (url '("https://example.com/x" "file:///tmp/lesson.md" "custom:target"))
-             (terminal-ui-transcript-action (application-ui application) (list ':open-url url)))))
+             (terminal-ui-transcript-action ui (list ':open-url url)))))
         (test-assert (equal '("custom:target" "file:///tmp/lesson.md" "https://example.com/x") opened)
                      "clicked URLs reach the host launcher without a scheme whitelist"))
       (let* ((renderer (terminal-markdown-renderer 60))
@@ -5186,7 +5149,7 @@ For each interaction, call SELECT with the offered choices and answer by label."
                      "a closing fence renders a widget copying its source"))
       (test-assert (find-if #'termdown:widget-p
                             (application--markdown-body
-                             application
+                             (make-instance 'terminal-transcript-presenter :ui ui :tool-registry nil)
                              (format nil "intro~%```sh~%ls~%```~%outro")))
                    "finalized markdown bodies carry copy widgets")))
   nil)
@@ -5214,8 +5177,7 @@ For each interaction, call SELECT with the offered choices and answer by label."
                                         :provider      provider
                                         :tool-registry registry
                                         :worker        t
-                                        :agent         agent
-                                        :ui            ui))
+                                        :agent         agent))
            (text         "Generated repair instructions the user never typed.")
            (request      (list :operation "fix-skipped-definitions"
                                :summary   "Rebuild or drop the 1 private definition skipped at startup.")))
@@ -5231,7 +5193,7 @@ For each interaction, call SELECT with the offered choices and answer by label."
                        "the model receives the generated text")
           (test-assert (and record (getf (rest record) :automatic-p))
                        "the request is stored as an automatic message with its metadata")
-          (let ((shown (terminal--spans-text (application-tests--client-entry application record))))
+          (let ((shown (terminal--spans-text (application-tests--client-entry (make-instance 'terminal-transcript-presenter :ui ui :tool-registry registry) record))))
             (test-assert (and (search "▸ fix-skipped-definitions" shown)
                               (not (search text shown)))
                          "a rendered transcript shows the same notice"))))
@@ -5245,8 +5207,7 @@ For each interaction, call SELECT with the offered choices and answer by label."
   (with-test-configuration (configuration)
     (let* ((application (make-instance 'application
                                        :configuration configuration
-                                       :conversation  (conversation-create configuration :identifier "exhaustion")
-                                       :ui            nil))
+                                       :conversation  (conversation-create configuration :identifier "exhaustion")))
            (observer    (application-agent-observer application))
            (send-status (callback-agent-observer-status-callback observer)))
       (funcall send-status :provider-request-started nil)

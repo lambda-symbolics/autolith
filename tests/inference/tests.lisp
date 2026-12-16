@@ -153,7 +153,7 @@
          (application   (make-instance 'application
                                        :configuration configuration
                                        :conversation  conversation
-                                       :tool-registry registry :ui ui))
+                                       :tool-registry registry))
          (context       (make-instance 'tool-context
                                       :configuration configuration :worker nil
                                       :conversation conversation :registry registry

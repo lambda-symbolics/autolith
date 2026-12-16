@@ -136,7 +136,7 @@
   "Call FUNCTION with an application and controller containing three owned inputs."
   (with-test-configuration (configuration)
     (let* ((conversation (conversation-create configuration))
-           (application  (make-instance 'application :configuration configuration :conversation conversation :ui nil))
+           (application  (make-instance 'application :configuration configuration :conversation conversation))
            (controller   (make-instance 'application-input-controller
                                         :application application :main-thread (current-thread)))
            (hub          (application-client-hub application))
@@ -161,7 +161,7 @@
   "Call FUNCTION with COUNT owned queued inputs and one foreign input."
   (with-test-configuration (configuration)
     (let* ((conversation (conversation-create configuration))
-           (application  (make-instance 'application :configuration configuration :conversation conversation :ui nil))
+           (application  (make-instance 'application :configuration configuration :conversation conversation))
            (controller   (make-instance 'application-input-controller :application application :main-thread (current-thread)))
            (hub          (application-client-hub application))
            (connection   (make-world-mux-connection :server (world-mux-server-create nil :identity nil)

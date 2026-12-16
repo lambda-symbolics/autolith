@@ -212,7 +212,7 @@
            (credentials                     (make-instance 'oauth-credentials :access-token "public-cache-fixture"))
            (other-key                       (make-instance 'oauth-credentials :access-token "other-cache-fixture"))
            (application                     (make-instance 'application :configuration configuration
-                                                                         :conversation conversation :ui nil))
+                                                                         :conversation conversation))
            (observer                        (application-agent-observer application))
            (status                          (callback-agent-observer-status-callback observer))
            (*context-contributors*          nil)
@@ -506,8 +506,7 @@
          (start         0)
          (application   (make-instance 'application
                                        :configuration configuration
-                                       :conversation  conversation
-                                       :ui            nil)))
+                                       :conversation  conversation)))
     (unwind-protect
          (let* ((observer (application-agent-observer application))
                 (send-status

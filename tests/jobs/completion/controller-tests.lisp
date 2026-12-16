@@ -51,8 +51,7 @@
                        (lambda (&optional (value nil supplied-p))
                          (when supplied-p (setf notices value))
                          notices))))
-        (setf (application-input-controller application) nil)
-        (terminal-ui-stop (application-ui application)))))
+        (setf (application-input-controller application) nil))))
   nil)
 
 (-> test-job-completion-controller-coalescing () null)
@@ -90,7 +89,7 @@
                                 (application-conversation application) 10)))
             (replayed (and record
                            (terminal--spans-text
-                            (application-tests--client-entry application record)))))
+                            (application-tests--client-entry (application-tests--presenter :columns 100) record)))))
        (test-assert (null (application-goal application))
                     "the wakeup runs without a session goal")
        (test-assert (and replayed
@@ -300,8 +299,7 @@
                           "completion retains data without reopening cancelled work"))
         (application-input-controller-stop controller)
         (setf (application-input-controller application) nil)
-        (task-orchestrator-close runtime)
-        (terminal-ui-stop (application-ui application)))))
+        (task-orchestrator-close runtime))))
   nil)
 
 (-> test-job-completion-controller-mixed-overflow () null)
@@ -348,8 +346,7 @@
                                "eligible publication schedules itself without unrelated user input"))))
           (application-input-controller-stop controller)
           (setf (application-input-controller application) nil)
-          (task-orchestrator-close runtime)
-          (terminal-ui-stop (application-ui application)))))
+          (task-orchestrator-close runtime))))
   nil)
 
 (-> test-job-completion-controller-after-terminal-mission () null)
@@ -400,8 +397,7 @@
                             "a consumed ticket cannot spend another provider turn")))
         (application-input-controller-stop controller)
         (setf (application-input-controller application) nil)
-        (task-orchestrator-close runtime)
-        (terminal-ui-stop (application-ui application)))))
+        (task-orchestrator-close runtime))))
   nil)
 
 (-> test-job-completion-terminal-mission-authority () null)
@@ -451,10 +447,10 @@
            (parent    (application-agent application))
            (registry
             (task-augment-tool-registry (application-tool-registry application)))
+           (presenter (application-tests--presenter :columns 100))
            (runtime   (task-completion--runtime parent))
            (controller
             (application-input-controller-create application :load-pending-p nil))
-           (terminal  (terminal-ui-terminal (application-ui application)))
            (release   (sb-thread:make-semaphore))
            (held-jobs nil))
       (declare (ignore registry))
@@ -493,16 +489,15 @@
              (hold-job parent)
              (test-assert (= 2 (application-job-completions-awaited-count application))
                           "only the two owned jobs are unfinished wakeups")
-             (recording-terminal-reset terminal)
              (application-run-message application "Wait for asynchronous work.")
              (let* ((record (first (yield-records)))
-                    (entry  (conversation-record-entry application record)))
+                    (entry  (conversation-record-entry presenter record)))
                (test-assert
                 (and (= 1 (length (yield-records))) (= 2 (getf (rest record) :job-count)))
                 "an empty final response persists one exact wakeup snapshot")
                (test-assert
                 (equal (first entry)
-                       (first (application--message-header application :role ':assistant)))
+                       (first (application--message-header presenter :role ':assistant)))
                 "the notice uses the normal assistant header style")
                (test-assert
                 (find (json-encode (agent-test-message ""))
@@ -543,7 +538,7 @@
                 (and (zerop (application-job-completions-awaited-count application))
                      (= 1 (length (yield-records))))
                 "completion before the snapshot cannot invent a running wakeup")
-               (test-assert (equal entry (conversation-record-entry application record))
+               (test-assert (equal entry (conversation-record-entry presenter record))
                             "historical replay does not consult completed jobs")
                (let ((agents 1))
                  (setf (application-world-server application) (world-tests--resolver-server configuration))
@@ -568,7 +563,7 @@
                    (setf (application-world-server application) nil)))
                (test-assert
                 (null
-                 (conversation-record-entry application
+                 (conversation-record-entry presenter
                                             '(:assistant-yield :job-count 0)))
                 "invalid or zero snapshots are invisible")))
           (dotimes (index (length held-jobs))
@@ -576,8 +571,7 @@
             (sb-thread:signal-semaphore release))
           (application-input-controller-stop controller)
           (setf (application-input-controller application) nil)
-          (task-orchestrator-close runtime)
-          (terminal-ui-stop (application-ui application))))))
+          (task-orchestrator-close runtime)))))
   nil)
 
 (-> job-completion-controller-tests--ready (agent) list)
@@ -617,7 +611,6 @@
                  (setf (getf (application-goal application) :unknown-usage) unknown-usage))
                (application--record-goal application)
                (when wait-ready-p (job-completion-controller-tests--ready parent))
-               (recording-terminal-reset (terminal-ui-terminal (application-ui application)))
                (funcall function application controller parent job)))
           (setf (application-input-controller-stopping-p controller) nil
                 (application-input-controller-failure controller) nil
@@ -625,8 +618,7 @@
         (application-world-terminal-resume application)
         (application-input-controller-stop controller)
         (setf (application-input-controller application) nil)
-        (task-orchestrator-close runtime)
-        (terminal-ui-stop (application-ui application)))))
+        (task-orchestrator-close runtime))))
   nil)
 
 (-> test-job-completion-terminal-boundaries () null)

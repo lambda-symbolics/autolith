@@ -154,11 +154,11 @@
                                        :registry      registry))
          (terminal      (make-instance 'recording-terminal :columns 80))
          (ui            (terminal-ui-create :terminal terminal))
+         (presenter     (make-instance 'terminal-transcript-presenter :ui ui :tool-registry registry))
          (application   (make-instance 'application
                                        :configuration configuration
                                        :conversation  conversation
-                                       :tool-registry registry
-                                       :ui            ui)))
+                                       :tool-registry registry)))
     (unwind-protect
          (progn
            (let* ((first
@@ -340,7 +340,7 @@
                               :status ':ok
                               :output (tool-result-content repeat)))
                       (text (terminal--spans-text
-                             (application-tool-result-entry tool application record))))
+                             (application-tool-result-entry tool presenter record))))
                  (test-assert (and (search "! PAPERCUT ALREADY REPORTED" text)
                                    (not (search "! PAPERCUT RECORDED" text)))
                               "repeated reports are presented as already reported")))
@@ -349,7 +349,7 @@
                             :tool "papercut.report"
                             :status ':ok
                             :output (tool-result-content result)))
-                    (entry (application-tool-result-entry tool application record))
+                    (entry (application-tool-result-entry tool presenter record))
                     (text  (terminal--spans-text entry)))
                (test-assert
                 (and (search "! PAPERCUT RECORDED" text)
@@ -358,7 +358,7 @@
                      (search (papercut-call-source report) text))
                 "successful papercut reports render as prominent complete cards")
                (test-assert
-                (conversation-record-entry application record)
+                (conversation-record-entry presenter record)
                 "compact transcript filtering retains papercut result cards")))
            (terminal-ui-start ui)
            (test-assert (eq ':ok (application-lisp-evaluation-status

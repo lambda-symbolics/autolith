@@ -1580,8 +1580,7 @@
                                      :provider      nil
                                      :tool-registry registry
                                      :worker        nil
-                                     :agent         nil
-                                     :ui            nil)))
+                                     :agent         nil)))
                (setf (application-mutation-replay-failures application)
                      failures)
                (test-assert

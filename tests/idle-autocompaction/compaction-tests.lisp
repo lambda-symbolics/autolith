@@ -16,14 +16,12 @@
       (setf (slot-value provider 'configuration) configuration
             (application-input-controller application) controller
             (config :prompt-cache-retention-seconds configuration) 300)
-      (change-class (terminal-ui-terminal (application-ui application)) 'waiting-recording-terminal)
       (conversation-append-user-message
        (application-conversation application)
        (make-string *idle-compaction-minimum-history-characters* :initial-element #\x))
       (unwind-protect
            (funcall function application controller configuration)
-        (setf (application-input-controller application) nil)
-        (terminal-ui-stop (application-ui application)))))
+        (setf (application-input-controller application) nil))))
   nil)
 
 (-> idle-compaction-tests--prime

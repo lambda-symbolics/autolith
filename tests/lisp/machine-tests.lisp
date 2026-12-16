@@ -31,28 +31,20 @@
     session))
 
 (-> lisp-machine-tests--application
-    (&key (:terminal (option terminal)))
+    ()
     (values application pathname))
-(defun lisp-machine-tests--application (&key terminal)
-  "Return a temporary application using TERMINAL and its data root."
+(defun lisp-machine-tests--application ()
+  "Return a temporary application and its data root."
   (let* ((configuration (test-configuration))
          (root          (test-configuration-root configuration))
          (conversation
            (conversation-create configuration
                                 :identifier (make-identifier)))
-         (ui
-           (terminal-ui-create
-            :terminal
-            (or terminal
-                (make-instance 'recording-terminal
-                               :columns  100
-                               :styled-p t))))
          (application
            (make-instance 'application
                           :configuration configuration
                           :conversation  conversation
-                          :tool-registry (make-default-tool-registry)
-                          :ui            ui)))
+                          :tool-registry (make-default-tool-registry))))
     (values application root)))
 
 (-> lisp-machine-tests--controller (application) application-input-controller)
@@ -247,9 +239,7 @@
            (multiple-value-bind (application root)
                (lisp-machine-tests--application)
              (unwind-protect
-                   (let* ((ui         (application-ui application))
-                          (controller (lisp-machine-tests--controller application)))
-                    (terminal-ui-start ui)
+                   (let ((controller (lisp-machine-tests--controller application)))
                     (flet ((run (responsive-p)
                              "Evaluate the native command on the selected prompt path."
                              (if responsive-p
@@ -282,7 +272,6 @@
                         (test-assert (null observed-value)
                                      "a cancelled command does not call the handler")))
                     (test-assert (= selector-calls 2) "each prompt path selects one restart"))
-               (ignore-errors (terminal-ui-stop (application-ui application)))
                (ignore-errors
                  (tool-registry-close-runtime-state
                   (application-tool-registry application)))

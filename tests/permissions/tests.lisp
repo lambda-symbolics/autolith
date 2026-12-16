@@ -134,7 +134,6 @@
            (application  (make-instance 'application
                                         :configuration    configuration
                                         :conversation     conversation
-                                        :ui               nil
                                         :permission-state (permissions-load configuration))))
       (application-set-channel-permission-mode application ':full-access)
       (test-assert (null (permissions-channel-mode configuration identity (1+ created-at)))
@@ -243,8 +242,6 @@
            (state          (permissions-load configuration))
            (application    (make-instance 'application :configuration configuration
                                           :permission-state           state
-                                          :ui                         (terminal-ui-create
-                                                                       :terminal (make-instance 'recording-terminal))
                                           :provider                   (make-instance 'rlm-inference-test-provider
                                                                                      :results nil)))
            (choice         ':once)
@@ -411,7 +408,7 @@
                           :description "Read one service record."))
           (arguments (json-object))
           (application
-           (make-instance 'application :configuration configuration :ui nil))
+           (make-instance 'application :configuration configuration))
           (key       (application--tool-permission-key tool arguments)))
      (test-assert
       (eq (application-authorize-tool application tool arguments) ':deny)

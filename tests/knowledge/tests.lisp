@@ -276,7 +276,7 @@
                           ':schema-in-use)
                        "archived positional claims prevent incompatible schema arguments")
           (let ((retention (application-retention
-                            (make-instance 'application :configuration configuration :ui nil))))
+                            (make-instance 'application :configuration configuration))))
             (test-assert (and (= (getf retention :knowledge-archived) 2)
                               (zerop (getf retention :knowledge-supports))
                               (zerop (getf retention :knowledge-evidence)))

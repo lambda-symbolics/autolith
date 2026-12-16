@@ -23,11 +23,9 @@
                                 :conversation  (application-conversation application)
                                 :configuration (application-configuration application)
                                 :tool-registry (application-tool-registry application)))
-           (terminal-ui-start (application-ui application))
            (funcall function application))
       (ignore-errors
         (tool-registry-close-runtime-state (application-tool-registry application)))
-      (ignore-errors (terminal-ui-stop (application-ui application)))
       (platform-delete-directory-tree *platform* root
                                       :validate t :if-does-not-exist ':ignore)))
   nil)
@@ -192,16 +190,17 @@
   (async-lisp-tests--call-with-application
    (lambda (application)
      (let ((controller (lisp-machine-tests--controller application))
+           (ui         (terminal-ui-create :terminal (make-instance 'recording-terminal)))
            (submitted  nil))
        (test-assert
-        (terminal-ui-defer-lisp-submission-p (application-ui application) "? (list 1")
+        (terminal-ui-defer-lisp-submission-p ui "? (list 1")
         "an incomplete async form continues editing")
        (test-assert
-        (string= (line-editor-text (terminal-ui-editor (application-ui application)))
+        (string= (line-editor-text (terminal-ui-editor ui))
                  (format nil "? (list 1~%"))
         "continuation preserves the async prefix")
        (test-assert
-        (not (terminal-ui-defer-lisp-submission-p (application-ui application) "? *package*"))
+        (not (terminal-ui-defer-lisp-submission-p ui "? *package*"))
         "a bare symbol is complete async input")
        (test-call-with-function-replacements
         (list (list 'application-run-async-lisp-input

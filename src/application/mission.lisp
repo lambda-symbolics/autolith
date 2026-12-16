@@ -207,11 +207,7 @@
          (style       (if (eq status ':blocked) ':notice ':failure)))
     (application-side-status-present
      application (format nil "mission ~A" (string-downcase status))
-     (if (application-ui application)
-         (application--transcript-entry application :style style :header header :body body)
-         ;; Startup can restore a terminal mission before a UI is attached.
-         (list (terminal-span style header)
-               (terminal-span ':dim (format nil "~%~A" body))))))
+     (application--transcript-entry application :style style :header header :body body)))
   nil)
 
 (-> mission--transition (mission-context keyword t &key (:cancel-p boolean)) null)

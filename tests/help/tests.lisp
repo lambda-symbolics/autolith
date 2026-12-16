@@ -10,7 +10,6 @@
          (application-operation-tests--application)
        (declare (ignore ,tool) (ignorable ,terminal))
        (unwind-protect (locally ,@body)
-         (terminal-ui-stop (application-ui ,application))
          (platform-delete-directory-tree *platform* ,root
                                          :validate t :if-does-not-exist ':ignore)))))
 
@@ -225,7 +224,7 @@
                      (equal command (application-operation-help application "COMMANDS")))
                 "reserved keyword topics take precedence over live commands"))
              (help-tests--registration-help application)
-             (let* ((ui     (application-ui application))
+             (let* ((ui     (terminal-ui-create :terminal terminal))
                     (editor (terminal-ui-editor ui)))
                (test-assert
                  (= 1 (count "(help \"commands\")"

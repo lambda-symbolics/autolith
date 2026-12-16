@@ -145,7 +145,7 @@ Collapse LF after a previous raw CR."
 
 (defstruct (terminal-channel-records (:constructor terminal-channel-records-create
                                          (ui &optional registry
-                                             &aux (presenter (make-instance 'transcript-presenter
+                                             &aux (presenter (make-instance 'terminal-transcript-presenter
                                                                             :ui            ui
                                                                             :tool-registry registry)))))
   "The transcript rendering state for one channel on a fullscreen UI.

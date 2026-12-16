@@ -417,16 +417,11 @@
   (compaction-owner-test--fixture
    (lambda (application provider)
      (declare (ignore provider))
-     (let* ((ui                                           (application-ui application))
-            (path                                         (namestring (compaction-report-save (application-configuration application) "Fixture report λ")))
+     (let* ((path                                         (namestring (compaction-report-save (application-configuration application) "Fixture report λ")))
             (*application-command-presentation-capture-p* t)
             (*application-command-presentation-pending-p* nil)
             (*application-command-presentation-text*      nil))
-       (unwind-protect
-            (progn
-              (setf (application-ui application) nil)
-              (application-present-compaction-report application (list :path path))
-              (test-assert (find-if (lambda (text) (search path text)) *application-command-presentation-text*)
-                           "Headless application-present includes the saved path."))
-         (setf (application-ui application) ui)))))
+       (application-present-compaction-report application (list :path path))
+       (test-assert (find-if (lambda (text) (search path text)) *application-command-presentation-text*)
+                    "Headless application-present includes the saved path."))))
   nil)

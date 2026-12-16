@@ -64,8 +64,7 @@
               "items" (json-object "type" "array")
               "odd key)" (tool-string-property "Escaped completion key."))
              '("text"))))
-         (terminal           (make-instance 'recording-terminal :columns 100))
-         (ui                 (terminal-ui-create :terminal terminal)))
+         (terminal           (make-instance 'recording-terminal :columns 100)))
     (tool-registry-register registry tool)
     (values
      (make-instance 'application
@@ -74,8 +73,7 @@
                     :provider      nil
                     :tool-registry registry
                     :worker        nil
-                    :agent         nil
-                    :ui            ui)
+                    :agent         nil)
      root
      terminal
      tool)))
@@ -263,12 +261,11 @@
     (unwind-protect
          (let ((terminal (make-instance 'recording-terminal :columns 100 :rows 12)))
            (with-terminal-ui (ui (terminal-ui-create :terminal terminal :prompt "> "))
-             (setf (application-ui application) ui)
              (terminal-ui-connect-transcript-actions ui)
              (terminal-ui-append-finalized
               ui ':call
               (conversation-record-entry
-               application
+                  (make-instance 'terminal-transcript-presenter :ui ui :tool-registry (application-tool-registry application))
                (list :tool-call :call-id "invocation-call" :name "test-operation.echo"
                      :arguments (json-decode "{\"text\":\"hello\",\"enabled\":false}"))))
              (terminal-ui-set-input ui "Why did ")
@@ -654,7 +651,7 @@
                               :namespace "lisp" :name "paren-check"
                               :arguments (list "path" #("operation-check.lisp" "operation checks/"))))
                    (entry    (application-tool-result-entry
-                              (tool-registry-find registry "lisp" "paren-check") application
+                              (tool-registry-find registry "lisp" "paren-check") (make-instance 'transcript-presenter :tool-registry registry)
                               (list :tool-result :tool "lisp.paren-check" :status ':ok
                                     :output  (tool-result-content result)
                                     :details (tool-result-details result)))))
@@ -758,7 +755,6 @@
                            (or (application-lisp-evaluation-condition evaluation) "")))
               "malformed local tool argument plists fail through the Lisp condition boundary"))
            t)
-      (ignore-errors (terminal-ui-stop (application-ui application)))
       (platform-delete-directory-tree *platform* root :validate t :if-does-not-exist ':ignore))))
 
 
@@ -782,7 +778,6 @@
                   :tool-registry (application-tool-registry application)
                   :worker        nil))
            (funcall function application))
-      (terminal-ui-stop (application-ui application))
       (platform-delete-directory-tree *platform* root :validate t :if-does-not-exist ':ignore)))
   nil)
 
@@ -827,10 +822,7 @@
             (string= (json-encode (coerce (conversation-input-items conversation) 'vector))
                      (json-encode (coerce (conversation-input-items reloaded) 'vector)))
             "the compacted projection is reproducible from durable history")
-           (test-assert
-            (and (not (terminal-ui-compacting-p (application-ui application)))
-                 (null (terminal-ui-status (application-ui application))))
-            "manual compaction clears its progress indicators"))))))
+            (test-assert (not (application-compacting-p application)) "Manual compaction ends."))))))
   nil)
 
 (-> test-fix-skipped-definitions-operation () null)
@@ -978,10 +970,7 @@
                                (test-conversation-records (conversation-pathname conversation))
                                :key #'first)))
                "a failed request preserves its projection and publishes no checkpoint")
-              (test-assert
-               (and (not (terminal-ui-compacting-p (application-ui application)))
-                    (null (terminal-ui-status (application-ui application))))
-               "failed compaction clears its progress indicators")))))))
+               (test-assert (not (application-compacting-p application)) "Failed compaction ends.")))))))
   nil)
 
 
@@ -1030,10 +1019,8 @@
                                  result)))
                    (lambda ()
                      (dolist (columns '(60 80 120))
-                       (setf (application-ui application)
-                             (terminal-ui-create
-                              :terminal (make-instance 'recording-terminal :columns columns)))
-                       (let* ((evaluation
+                   (let* ((*print-right-margin* columns)
+                          (evaluation
                                 (application-lisp-evaluate
                                  "(progn (format t \"captured~%\") (values (test-operation.echo :text \"native\") \"(:looks :like :lisp)\"))"
                                  :application application))
@@ -1135,7 +1122,6 @@
                                      (string= "printer fallback"
                                                (first (application-lisp-evaluation-values evaluation))))
                                 "Native printer failures fall back without changing evaluation success.")))))))
-      (ignore-errors (terminal-ui-stop (application-ui application)))
       (ignore-errors (tool-registry-close-runtime-state (application-tool-registry application)))
       (platform-delete-directory-tree *platform* root :validate t :if-does-not-exist ':ignore)))
   nil)
@@ -1173,7 +1159,6 @@
                      (test-assert (equal (mapcar #'read-from-string (application-lisp-evaluation-values evaluation))
                                          (list shared shared))
                                   "Both reused identities fall back to the original Lisp string."))))))))
-      (ignore-errors (terminal-ui-stop (application-ui application)))
       (ignore-errors (tool-registry-close-runtime-state (application-tool-registry application)))
       (platform-delete-directory-tree *platform* root :validate t :if-does-not-exist ':ignore)))
   nil)
@@ -1182,26 +1167,15 @@
 (defun test-application-lisp-terminal-widths ()
   "Exercise layout and result prefixes at actual terminal widths."
   (dolist (columns '(60 80 120))
-    (multiple-value-bind (application root)
-        (lisp-machine-tests--application
-         :terminal (make-instance 'recording-terminal :columns columns :styled-p t))
-      (unwind-protect
-           (let* ((evaluation
-                    (application-lisp-evaluate
-                     "'(:title \"Source inventory\" :status :ready :report (:path #P\"index.sexp\" :format :sexp) :roots (\"src\" \"tests\" \"docs\"))"
-                     :application application))
-                  (text  (terminal--spans-text (application-lisp--result-entry evaluation)))
-                  (lines (uiop:split-string text :separator '(#\Newline))))
-             (test-assert (every (lambda (line) (< (text-cell-width line) columns)) lines)
-                          "Breakable result rows and their prefix fit the terminal width.")
-             (test-assert (equal (read-from-string (subseq text 2))
-                                 '(:title "Source inventory" :status :ready
-                                   :report (:path #P"index.sexp" :format :sexp)
-                                   :roots ("src" "tests" "docs")))
-                          "Prefix-aware terminal layout preserves the displayed Lisp value."))
-        (ignore-errors (terminal-ui-stop (application-ui application)))
-        (ignore-errors (tool-registry-close-runtime-state (application-tool-registry application)))
-        (platform-delete-directory-tree *platform* root :validate t :if-does-not-exist ':ignore))))
+    (let* ((value '(:title "Source inventory" :status :ready :report (:path #P"index.sexp" :format :sexp)
+                    :roots ("src" "tests" "docs")))
+           (body  (application-lisp--render-value value :columns (- columns 3) :initial-column 2))
+           (text  (concatenate 'string "⇒ " body))
+           (lines (uiop:split-string text :separator '(#\Newline))))
+      (test-assert (every (lambda (line) (< (text-cell-width line) columns)) lines)
+                   "Breakable result rows and their prefix fit the terminal width.")
+      (test-assert (equal (read-from-string (subseq text 2)) value)
+                   "Prefix-aware terminal layout preserves the displayed Lisp value.")))
   nil)
 
 (-> test-application-lisp-report-text () null)
@@ -1259,7 +1233,6 @@
                                     (conversation-user-operation-snapshot
                                      (conversation-load (conversation-pathname conversation))))
                              "Report text survives conversation reload.")))))
-      (ignore-errors (terminal-ui-stop (application-ui application)))
       (ignore-errors (tool-registry-close-runtime-state (application-tool-registry application)))
       (platform-delete-directory-tree *platform* root :validate t :if-does-not-exist ':ignore)))
   nil)
@@ -1297,7 +1270,6 @@
                 (test-assert (and (search "running in background" text)
                                   (not (search "HANDED-OFF-P" text)))
                              "The handoff reads as job state, not as serialized data.")))))
-      (ignore-errors (terminal-ui-stop (application-ui application)))
       (ignore-errors (tool-registry-close-runtime-state (application-tool-registry application)))
       (platform-delete-directory-tree *platform* root :validate t :if-does-not-exist ':ignore)))
   nil)

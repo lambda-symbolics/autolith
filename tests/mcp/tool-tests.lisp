@@ -3531,8 +3531,9 @@
                                                tail)
                          "界" (json-object "nested" #(1 2))
                          long-key "complete value"))
-                      (entry    (application--tool-authorization-request-entry
-                                 mutating-tool arguments))
+                      (entry    (channel-view-interaction--approval-spans
+                                 (list :kind ':external-tool
+                                       :fields (application--tool-authorization-fields mutating-tool arguments))))
                       (text     (apply #'concatenate 'string
                                        (mapcar #'terminal-span-text entry))))
                  (test-assert
@@ -4023,7 +4024,7 @@
                                  (mcp-tool-registry-register-manager registry manager)
                                  registry))
                   (tool        (test-mcp--tool-with-raw-name registry "read/file"))
-                  (application (application-tests--ui-application :columns 120))
+                  (application (application-tests--presenter :columns 120))
                   (call        (json-object "type" "function_call"
                                             "namespace" (tool-namespace tool)
                                             "name" (tool-name tool)
@@ -4077,7 +4078,7 @@
            (let* ((registry     (make-instance 'tool-registry))
                   (conversation (conversation-create configuration))
                   (context      (test-mcp--context configuration conversation registry))
-                  (application  (application-tests--ui-application :columns 120)))
+                  (application  (application-tests--presenter :columns 120)))
              (mcp-tool-registry-register-manager registry manager)
              (setf (application-tool-registry application) registry)
              (dolist (raw-name '("read file" "read/file" "mutate"))
@@ -4124,7 +4125,7 @@
 (-> test-mcp-malformed-presentation-metadata () null)
 (defun test-mcp-malformed-presentation-metadata ()
   "Fall back to readable output when replayed MCP section metadata is invalid."
-  (let ((application (application-tests--ui-application :columns 80)))
+  (let ((application (application-tests--presenter :columns 80)))
     (dolist (details
               '((:mcp-content :sections ((:text -1 1)))
                 (:mcp-content :sections ((:text 3 2)))
@@ -4153,7 +4154,7 @@
       (unwind-protect
            (let* ((registry     (make-instance 'tool-registry))
                   (conversation (conversation-create configuration))
-                  (application  (application-tests--ui-application :columns 160)))
+                  (application  (application-tests--presenter :columns 160)))
              (mcp-tool-registry-register-manager registry manager)
              (let* ((tool      (test-mcp--tool-with-raw-name registry "read file"))
                     (label     (tool-display-name tool))

@@ -2031,6 +2031,14 @@ External tools cannot receive a local command sandbox grant. ASK owns the UI."
   "Return ARGUMENTS as structurally pretty JSON."
   (json-encode-pretty arguments :indentation 2))
 
+(-> application--tool-authorization-fields (tool json-object) list)
+(defun application--tool-authorization-fields (tool arguments)
+  "Return the identity of TOOL and its complete ARGUMENTS as named fields."
+  (append (loop for (name value) in (tool-authorization-identity-fields tool)
+                collect (list :name name :value value))
+          (loop for key being the hash-keys of arguments using (hash-value value)
+                collect (list :name key :value (application--pretty-tool-arguments value)))))
+
 (-> application--ask-tool-permission
     (application tool json-object)
     keyword)
@@ -2052,11 +2060,7 @@ External tools cannot receive a local command sandbox grant. ASK owns the UI."
                :entry (application--tool-authorization-request tool arguments)
                :tool-name (format nil "~{~A~^.~}" (mapcar #'second (tool-authorization-identity-fields tool)))
                :description (tool-description tool)
-               :fields (append (loop for (name value) in (tool-authorization-identity-fields tool)
-                                     collect (list :name name :value value))
-                               (loop for key being the hash-keys of arguments
-                                     using (hash-value value)
-                                     collect (list :name key :value (application--pretty-tool-arguments value))))
+               :fields (application--tool-authorization-fields tool arguments)
                :items (application--command-authorization-items
                        key directory :external-tool-p t))))))
     (application--apply-command-authorization-choice

@@ -909,8 +909,7 @@
          (conversation  (conversation-create configuration))
          (application   (make-instance 'application
                                        :configuration configuration
-                                       :conversation  conversation
-                                       :ui            nil)))
+                                       :conversation  conversation)))
     (unwind-protect
          (flet ((presented ()
                   "Return the last entry in the client transcript."

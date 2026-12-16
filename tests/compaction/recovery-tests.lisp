@@ -921,8 +921,7 @@
         (unwind-protect
              (funcall function application provider)
           (when owned-p (mission-detach application))
-          (remhash application *mission-schedule-services*)
-          (terminal-ui-stop (application-ui application))))))
+          (remhash application *mission-schedule-services*)))))
   nil)
 
 (-> compaction-owner-test--append-exchange (conversation string string) (values json-object json-object))
@@ -1147,7 +1146,6 @@
      (lambda (application provider)
        (let* ((controller                       (make-instance 'application-input-controller :application application :main-thread (current-thread)))
               (*idle-compaction-clock-function* (lambda () 1180)))
-         (change-class (terminal-ui-terminal (application-ui application)) 'waiting-recording-terminal)
          (setf (application-input-controller application) controller
                (config :prompt-cache-retention-seconds (application-configuration application)) 300)
          (idle-compaction-tests--prime application)
@@ -1198,7 +1196,6 @@
        (setf arrival (lambda ()
                        (conversation-append-user-message conversation (make-string 600000 :initial-element #\n))))))
     (setf (application-input-controller application) controller)
-    (change-class (terminal-ui-terminal (application-ui application)) 'waiting-recording-terminal)
     (when (eq entry :terminal)
       (setf (config :prompt-cache-retention-seconds (application-configuration application)) 300)
       (idle-compaction-tests--prime application))
@@ -1350,7 +1347,6 @@
                                              :application application :main-thread (current-thread))))
               (events nil) (summaries 0) (failure nil) (result nil)
               (ticket nil) (service nil) (reuse-failure nil) (reuse-result nil))
-         (change-class (terminal-ui-terminal (application-ui application)) 'waiting-recording-terminal)
          (when (or controller-p (eq entry :terminal-message))
            (setf (application-input-controller application) controller))
          (when (eq entry :wakeup)
@@ -1559,7 +1555,6 @@
            (events          (list nil))
            (queued-boundary nil)
            (publish         (symbol-function 'application-clients-publish)))
-       (change-class (terminal-ui-terminal (application-ui application)) 'waiting-recording-terminal)
        (setf (application-input-controller application) controller)
        (task-augment-tool-registry (agent-tool-registry (application-agent application)))
        (unwind-protect
@@ -1674,8 +1669,8 @@
                                :paid (getf goal :tokens-used 0) :outstanding (getf goal :requests-outstanding 0)
                                :reserved (getf goal :tokens-reserved 0) :unknown (getf goal :unknown-usage 0)
                                :mission-status          (getf goal :status)
-                               :ui-compacting-p         (terminal-ui-compacting-p (application-ui application))
-                               :controller-active-p     (application-input-controller-active-p controller)
+                               :compacting-p            (application-compacting-p application)
+                   :controller-active-p     (application-input-controller-active-p controller)
                                :paused-p                (application-input-controller-queued-work-paused-p controller)
                                :episode-p               (not (null (application-idle-compaction-episode application)))
                                :finished-count          (count :work-finished (first published-events) :key #'first)
@@ -1737,8 +1732,8 @@
   (test-assert (null (getf snapshot :failure)) "A local refusal does not escape as a channel crash.")
   (test-assert (not (getf snapshot :aborted-p)) "A local refusal is not recorded as a crashed model turn.")
   (test-assert (= 1 (getf snapshot :finished-count)) "Channel work finalizes exactly once.")
-  (dolist (key '(:controller-active-p :ui-compacting-p))
-    (test-assert (not (getf snapshot key)) (format nil "The owner releases ~A." key)))
+  (test-assert (not (getf snapshot :compacting-p)) "Compaction ends.")
+  (test-assert (not (getf snapshot :controller-active-p)) "The controller releases ownership.")
   (if (getf snapshot :arrival-size)
       (progn
         (compaction-owner-test--paid-snapshot-checks snapshot)

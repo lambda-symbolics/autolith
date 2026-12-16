@@ -19,7 +19,7 @@
          (ui           (terminal-ui-create :terminal (make-instance 'recording-terminal :columns 80))))
     (terminal-ui-start ui)
     (make-instance 'application :configuration configuration :conversation conversation
-                   :provider provider :tool-registry registry :worker worker :agent agent :ui ui)))
+                   :provider provider :tool-registry registry :worker worker :agent agent)))
 
 (-> mission-test--specification (&key (:gates list) (:turns integer) (:tokens integer)) list)
 (defun mission-test--specification (&key gates (turns 20) (tokens 1000))
@@ -74,8 +74,7 @@
     (let* ((application  (mission-test--application configuration))
            (conversation (application-conversation application)))
       (application-mission-start application (mission-test--specification))
-      (setf (getf (application-goal application) :deadline) (1- (get-universal-time))
-            (application-ui application) nil)
+      (setf (getf (application-goal application) :deadline) (1- (get-universal-time)))
       (mission-restore application)
       (test-assert (eq ':exhausted (getf (application-goal application) :status))
                    "startup detects the elapsed deadline")
@@ -374,7 +373,7 @@
                (record (first (conversation-records-newest loaded 1)))
                (kept   (getf (rest record) :details)))
           (test-assert (and (equal kept details)
-                            (null (conversation-record-entry application record)))
+                            (null (conversation-record-entry (application-tests--presenter :columns 100) record)))
                        "the durable successful result retains mission details without a transcript body"))))))
 
 (-> mission-test--hosted-child-admission () null)

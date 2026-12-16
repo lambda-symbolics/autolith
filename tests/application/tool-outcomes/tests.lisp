@@ -6,13 +6,11 @@
     (configuration &key (:identifier string)) application)
 (defun application-tool-outcome-tests--application
     (configuration &key (identifier "outcomes"))
-  "Construct an application with an isolated conversation and deterministic UI."
+  "Construct an application with an isolated conversation."
   (make-instance 'application
                  :configuration configuration
                  :conversation  (conversation-create configuration :identifier identifier)
-                 :tool-registry (make-default-tool-registry)
-                 :ui            (terminal-ui-create
-                                 :terminal (make-instance 'recording-terminal :columns 100 :rows 24))))
+                 :tool-registry (make-default-tool-registry)))
 
 (-> test-application-resource-edit-resolved-preview () null)
 (defun test-application-resource-edit-resolved-preview ()
@@ -43,7 +41,7 @@
         (let* ((arguments (json-object "uri" target "base-revision" (resource-observation-state-alias state)
                                        "operations" operations))
                (call      (list :name "resource.edit" :arguments arguments))
-               (spans     (application-tool-call-entry tool application call))
+               (spans     (application-tool-call-entry tool (make-instance 'terminal-transcript-presenter :ui (terminal-ui-create :terminal (make-instance 'recording-terminal :columns 100 :rows 24)) :tool-registry (application-tool-registry application)) call))
                (text      (uiop:split-string (terminal--spans-text spans) :separator '(#\Newline)))
                (inserted  (position-if (lambda (row) (search "inserted" row)) text))
                (removed   (position-if (lambda (row) (search "bravo" row)) text))

@@ -33,17 +33,17 @@ Clicking the rendered call's header inserts it into the composer.")
   "The application and tool registry to validate together with a restored command snapshot.")
 
 (defclass transcript-presenter ()
-  ((ui
-    :initarg       :ui
-    :accessor      application-ui
-    :type          (option terminal-ui)
-    :documentation "The terminal that displays the transcript.")
-   (tool-registry
+  ((tool-registry
     :initarg       :tool-registry
     :accessor      application-tool-registry
     :type          (option tool-registry)
     :documentation "An optional live registry for customized tool presentation."))
-  (:documentation "A terminal and the tools whose calls and results it can display."))
+  (:documentation "The tool registry used to describe transcript entries."))
+
+(defclass terminal-transcript-presenter (transcript-presenter)
+  ((ui :initarg :ui :reader application-ui :type terminal-ui
+       :documentation "The terminal that displays the transcript."))
+  (:documentation "The client context for terminal transcript layout."))
 
 (defclass application (transcript-presenter)
   ((configuration
@@ -437,31 +437,6 @@ Clicking the rendered call's header inserts it into the composer.")
 
 ;;;; -- Construction and Reconnection --
 
-
-(-> application-terminal-ui-create
-    (&key (:client-pane list) (:configuration (option configuration)) (:inbox-p boolean))
-    terminal-ui)
-(defun application-terminal-ui-create (&key client-pane configuration inbox-p)
-  "Create the standalone terminal UI or the hosted control UI.
-CLIENT-PANE marks a hosted session. The client owns the geometry. INBOX-P
-selects the inbox prompt and CONFIGURATION supplies local mention completion."
-  (let* ((placeholder (if inbox-p *terminal-inbox-placeholder* *terminal-placeholder*))
-         (hosted-p    (or client-pane *world-startup-record*))
-         (terminal    (if hosted-p
-                          (stream-terminal-create :input-stream          (make-string-input-stream "")
-                                                  :output-stream         (make-broadcast-stream)
-                                                  :input-file-descriptor -1)
-                          (multiple-value-bind (rows columns)
-                              (terminal-current-size)
-                            (stream-terminal-create
-                             :configuration configuration :rows rows :columns columns
-                             :input-file-descriptor (terminal-standard-input-file-descriptor))))))
-    (terminal-ui-create :terminal                terminal
-                        :prompt                  *terminal-prompt*
-                        :message-header-prefixes *terminal-message-header-prefixes*
-                        :placeholder             placeholder
-                        :mention-function        (and (not hosted-p) configuration
-                                                      (application-world-mention-function configuration)))))
 
 (-> application--configuration-for-conversation
     (configuration conversation)
@@ -1042,26 +1017,21 @@ Return NIL for the provider if no model is selected."
           (:permission-mode (member :ask :auto :sandboxed :full-access))
           (:pristine-p boolean) (:installation-provenance installation-provenance)
           (:update-availability (option update-availability))
-          (:client-pane list)
           (:agent (option agent)) (:mcp-pool (option mcp-manager-pool)))
     application)
 (defun application--make-connected-application
     (&key configuration conversation conversation-lease provider tool-registry worker
           permission-state (permission-mode ':ask) pristine-p installation-provenance
-          update-availability client-pane agent mcp-pool)
+          update-availability agent mcp-pool)
   "Construct an application around caller-owned resources without initializing history.
 The caller must retain the result before fallible connection initialization.
 AGENT, when supplied, retains its participant state and execution resources."
-  (let* ((agent (or agent
-                    (agent-create :configuration configuration
-                                  :provider      provider
-                                  :conversation  conversation
-                                  :tool-registry tool-registry
-                                  :worker        worker)))
-         (ui    (application-terminal-ui-create
-                 :client-pane   client-pane
-                 :configuration configuration
-                 :inbox-p       (conversation-inbox-p conversation))))
+  (let ((agent (or agent
+                   (agent-create :configuration configuration
+                                 :provider      provider
+                                 :conversation  conversation
+                                 :tool-registry tool-registry
+                                 :worker        worker))))
     (make-instance 'application
                    :configuration           configuration
                    :conversation            conversation
@@ -1071,7 +1041,6 @@ AGENT, when supplied, retains its participant state and execution resources."
                    :mcp-pool                mcp-pool
                    :worker                  worker
                    :agent                   agent
-                   :ui                      ui
                    :permission-state        permission-state
                    :permission-mode         permission-mode
                    :pristine-p              pristine-p
@@ -1091,14 +1060,13 @@ AGENT, when supplied, retains its participant state and execution resources."
                         (:explicit-permission-mode (option keyword))
                         (:pristine-p boolean)
                         (:mutation-replay-failures list)
-                        (:client-pane list)
                         (:mark function)
                         (:tool-registry-function (option function))
                         (:mcp-pool (option mcp-manager-pool)))
     application)
 (defun application--build
     (configuration &key conversation-id (permission-mode ':ask) pristine-p
-                        explicit-permission-mode mutation-replay-failures client-pane
+                        explicit-permission-mode mutation-replay-failures
                         tool-registry-function mcp-pool (mark (constantly nil)))
   "Build one connected application on bootstrapped CONFIGURATION.
 
@@ -1158,8 +1126,7 @@ MCP servers. Release acquired resources if construction fails."
                                                    permission-mode)
                       :pristine-p              pristine-p
                       :installation-provenance provenance
-                      :update-availability     update
-                      :client-pane             client-pane)
+                      :update-availability     update)
                      (application-mutation-replay-failures application)
                      mutation-replay-failures)
               (funcall mark :application-created-at)
@@ -1235,9 +1202,7 @@ the cache. External files are sampled at these boundaries."
 (-> application-refresh-context-meter (application) null)
 (defun application-refresh-context-meter (application)
   "Refresh the cached context estimate of APPLICATION."
-  (when (and (slot-boundp application 'ui)
-             (application-ui application)
-             (slot-boundp application 'configuration)
+  (when (and (slot-boundp application 'configuration)
              (slot-boundp application 'conversation)
              (not (conversation-inbox-p (application-conversation application)))
              (configuration-model-selected-p (application-configuration application)))
@@ -1569,13 +1534,15 @@ to the recent window. Signal WORLD-FRAME-ERROR if one adjacent entry cannot fit.
                       (sanitize-text text))
                      (application--transcript-width application))))
 
-(-> application--markdown-body (application string) list)
+(-> application--markdown-body (transcript-presenter string) list)
 (defun application--markdown-body (application text)
   "Return sanitized TEXT rendered as Markdown at the current effective pane width."
   (terminal-ui--markdown-render
    (list :source text :finished-p t)
    (application--transcript-columns application)
-   :base-directory (terminal-ui--completion-root (application-ui application))))
+   :base-directory (if (typep application 'application)
+                       (config :working-directory (application-configuration application))
+                       (terminal-ui--completion-root (application-ui application)))))
 
 (-> application--render-message (transcript-presenter string list &key (:footer list) (:mentions list)) list)
 (defun application--render-message (application text header &key footer mentions)
@@ -1585,7 +1552,9 @@ MENTIONS are the bindings of the mentions in TEXT."
   (terminal-ui--markdown-render
    (list :source text :header header :footer footer :mentions mentions :finished-p t)
    (application--transcript-columns application)
-   :base-directory (terminal-ui--completion-root (application-ui application))))
+   :base-directory (if (typep application 'application)
+                       (config :working-directory (application-configuration application))
+                       (terminal-ui--completion-root (application-ui application)))))
 
 (-> application--timestamp-text
     ((option timestamp))
@@ -2111,8 +2080,7 @@ A channel message shows its sender and channel instead of an operation."
 (-> application-present (application (or string list) &key (:group t) (:transcript-p boolean)) boolean)
 (defun application-present (application entry &key group (transcript-p t))
   "Publish ENTRY as a notice of APPLICATION. Does not publish it if TRANSCRIPT-P is false. Returns true."
-  (let* ((ui    (application-ui application))
-         (entry (if (stringp entry) (terminal-notice-line entry) entry))
+  (let* ((entry (if (stringp entry) (terminal-notice-line entry) entry))
          (invocation
            (and *application-command-presentation-pending-p*
                 (typep *application-command-presentation-invocation*
@@ -2122,13 +2090,9 @@ A channel message shows its sender and channel instead of an operation."
            (if invocation
                (application--command-presentation-entry invocation entry)
                entry)))
-    (flet ((entry-text ()
-             (if ui
-                 (nth-value 0 (terminal-ui--finalized-content ui entry :group group))
-                 (format nil "~A~%" (terminal--spans-text entry)))))
-      (when (and *application-command-presentation-capture-p*
-                 (not (null entry)))
-        (push (entry-text) *application-command-presentation-text*)))
+    (when (and *application-command-presentation-capture-p* entry)
+      (let ((text (terminal--spans-text entry)))
+        (push (format nil "~A~&~:[~%~;~]" text group) *application-command-presentation-text*)))
     (when (and entry transcript-p)
       (application-transcript-local application :kind ':notice :data (application-transcript--notice presented-entry)))
     (when invocation

@@ -442,13 +442,12 @@
   "Test local Lisp and interactive commands enter one bounded operation stream."
   (multiple-value-bind (application root)
       (lisp-machine-tests--application)
-    (let* ((ui           (application-ui application))
+    (let* (
            (conversation (application-conversation application))
            (provider-items-before
              (copy-tree (conversation-input-items conversation))))
       (unwind-protect
            (progn
-             (terminal-ui-start ui)
              (test-assert
               (eq
                (application-run-lisp-input
@@ -539,7 +538,6 @@
                 (equal provider-items-before
                        (conversation-input-items conversation))
                 "captured local operations never become ordinary provider input items")))
-        (ignore-errors (terminal-ui-stop ui))
         (ignore-errors
           (tool-registry-close-runtime-state
            (application-tool-registry application)))
@@ -589,11 +587,10 @@
            (register-application-command failure-command)
            (multiple-value-bind (application root)
                (lisp-machine-tests--application)
-             (let* ((ui         (application-ui application))
+             (let* (
                     (controller (lisp-machine-tests--controller application)))
                (unwind-protect
                     (progn
-                       (terminal-ui-start ui)
                        (test-call-with-function-replacements
                         (list (list 'application-lisp--select-restart
                                     (lambda (application condition restarts)
@@ -639,7 +636,6 @@
                            (subseq properties 0 2))
                           (search "synthetic command failure" (getf (third properties) :result)))
                          "terminal command outcomes retain bounded local diagnostics")))
-                 (ignore-errors (terminal-ui-stop ui))
                  (ignore-errors
                    (tool-registry-close-runtime-state
                     (application-tool-registry application)))
@@ -654,12 +650,11 @@
   "Test that a retention failure propagates after the side effects of the completed Lisp."
   (multiple-value-bind (application root)
       (lisp-machine-tests--application)
-    (let* ((ui           (application-ui application))
+    (let* (
            (conversation (application-conversation application))
            (propagated-p nil))
       (unwind-protect
            (progn
-             (terminal-ui-start ui)
              (setf *lisp-machine-test-value* ':completed
                    *lisp-machine-test-activity* nil)
              (test-call-with-function-replacements
@@ -687,7 +682,6 @@
               "a retention failure propagates after completed side effects"))
         (setf *lisp-machine-test-value* nil
               *lisp-machine-test-activity* nil)
-        (ignore-errors (terminal-ui-stop ui))
         (ignore-errors
           (tool-registry-close-runtime-state
            (application-tool-registry application)))

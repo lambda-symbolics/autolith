@@ -85,9 +85,8 @@
   "Test that recovered inputs are published inline."
   (with-test-configuration (configuration)
     (let* ((conversation (conversation-create configuration :identifier "c"))
-           (ui           (terminal-ui-create :terminal (make-instance 'waiting-recording-terminal :columns 60)))
            (application  (make-instance 'application :configuration configuration
-                                       :conversation conversation :ui ui))
+                                       :conversation conversation))
            (path         (configuration-pending-inputs-path configuration (conversation-pathname conversation)))
            (legacy       (configuration-legacy-pending-inputs-path configuration))
            (state        (if empty-p

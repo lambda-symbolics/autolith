@@ -9,7 +9,6 @@
     (let* ((terminal    (make-instance 'recording-terminal :columns 80 :styled-p t))
            (application (make-instance 'application
                                        :configuration configuration
-                                       :ui            (terminal-ui-create :terminal terminal)
                                        :conversation  (conversation-create configuration
                                                                            :identifier (make-identifier)))))
       (dolist (case (list (list ':related-facts '(:count 2 :facts 3) ':dim)

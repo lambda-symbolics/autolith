@@ -130,7 +130,7 @@
             (worker        (lisp-worker-create configuration))
             (application   (make-instance 'application :configuration configuration
                                           :conversation conversation :provider (provider-create configuration)
-                                          :tool-registry registry :worker worker :ui nil)))
+                                          :tool-registry registry :worker worker)))
        (unwind-protect
             (progn
               (application-operation-call application "model" "shared" :provider "selection-a")

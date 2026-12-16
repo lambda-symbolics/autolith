@@ -1086,7 +1086,7 @@
       (platform-delete-directory-tree *platform* root
                                       :validate          t
                                       :if-does-not-exist ':ignore)))
-  (let* ((application (application-tests--ui-application))
+  (let* ((application (application-tests--presenter))
          (terminal    (make-instance 'recording-terminal :columns 72))
          (ui          (terminal-ui-create
                        :terminal             terminal

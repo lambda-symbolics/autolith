@@ -1829,9 +1829,6 @@ forgotten again when no thread could start."
                                 (world-server--permission-mode server (getf launch :permission-mode)))
                               :mutation-replay-failures
                               (world-server-mutation-replay-failures server)
-                              :client-pane
-                              (list :rows    (getf arguments :rows)
-                                    :columns (getf arguments :columns))
                               :mark
                               (lambda (key)
                                 (setf (getf timings key) (get-internal-real-time)))

@@ -363,12 +363,7 @@
                                         :configuration configuration :conversation conversation
                                         :provider      (provider-create configuration)
                                         :tool-registry (make-instance 'tool-registry)
-                                        :worker        ':test-worker
-                                        :ui            (terminal-ui-create
-                                                        :terminal (make-instance 'stream-terminal
-                                                                                 :input-stream (make-string-input-stream "")
-                                                                                 :output-stream output :input-file-descriptor -1
-                                                                                :columns       80))))
+                                        :worker        ':test-worker))
                        (hub          (application-client-hub application))
                        (connection   (make-world-mux-connection))
                        (route        (make-world-mux-route :connection connection :principal "owner"

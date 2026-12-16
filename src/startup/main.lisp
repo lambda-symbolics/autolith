@@ -201,9 +201,8 @@ the terminal wraps the semantic spans."
 The world server owns process services and final resource cleanup. Call
 READY-FUNCTION once APPLICATION can admit subscriptions. Return the exit
 reason of the controller."
-  (let* ((ui               (application-ui application))
-         (input-controller nil)
-         (exit-reason      nil))
+  (let ((input-controller nil)
+        (exit-reason      nil))
     (labels ((close-runtime-resources ()
                "Leave final cleanup to the owning world server."
                ; mallet:suppress no-ignore-errors -- the owner retries mandatory cleanup
@@ -221,97 +220,94 @@ reason of the controller."
                      (setf input-controller nil))
                    (close-runtime-resources))))
       (unwind-protect
-           (with-terminal-ui (active-ui ui)
-             (unwind-protect
-                  (progn
-                    (when-let ((update-notice
-                                 (update-availability-notice
-                                  (application-update-availability application)
-                                  :world-server-p (not (null (application-world-server application))))))
-                      (application-present application (terminal-notice-line update-notice)))
-                    (when-let ((provenance
-                                 (application-installation-provenance application)))
-                      (setf (application-update-check-thread application)
-                            (update-check-start
-                             (application-configuration application)
-                             provenance)))
-                    (dolist (failure
-                             (application-mutation-replay-failures application))
-                      (application-present
-                       application
-                       (application--transcript-entry
-                        application
-                        :style  ':failure
-                        :header "! mutation replay skipped"
-                        :body   (format nil "~A~%~A"
-                                        (namestring (first failure))
-                                        (rest failure)))))
-                    (when-let ((skips (application-replay-skips-entry application)))
-                      (application-present application skips))
-                    (setf input-controller
-                          (application-input-controller-create
-                           application
-                           :initial-work-items
-                            (application--initial-work-items initial-command)
-                           :project-adaptation-offer-p adaptation-offer-p))
-                    (application-mission-schedules-recover application :startup-p t)
-                    (application-recovery-input-vault-present-startup-warning
-                     application)
-                    (world-terminal-start application)
-                    (application-start-keybinds-publication application)
-                    (when ready-function
-                      (funcall ready-function application))
-                    (let* ((configuration    (application-configuration application))
-                           (selection-notice (config :saved-model-selection-notice configuration)))
-                      (when (non-empty-string-p selection-notice)
-                        (configuration-unset configuration :saved-model-selection-notice)
-                        (application-present application (terminal-notice-line selection-notice))))
-                    (application-conversation-maintenance-start application)
-                    ;; A channel served for a message, or opened while
-                    ;; messages waited, reads them now.
-                    (handler-case (application-world-deliver application)
-                      (error (cause)
-                        (warn 'world-session-warning
-                              :pathname (configuration-world-path
-                                         (application-configuration application))
-                              :cause    cause)))
-                    ;; Entering the interactive debugger would hang the raw
-                    ;; terminal, so debugger entry becomes fatal recovery.
-                    (let ((sb-ext:*invoke-debugger-hook*
-                            (application--fatal-debugger-hook application)))
-                      (handler-case
-                          (loop
-                            for work =
-                              (application-input-controller--next-work
-                               input-controller)
-                            while work
-                            do (handler-case
-                                     (unwind-protect
-                                          (let ((*application-turn-cancellation-deliverable-p* t))
-                                            (application-world-note-child-turn application (first work))
-                                            (application-input-controller--deliver-turn-cancellation
-                                             input-controller)
-                                            (application-input-controller--run-work
-                                             input-controller work)
-                                            (application-input-controller--deliver-turn-cancellation
-                                             input-controller))
-                                        (unwind-protect
-                                             (application-input-controller--finish-work input-controller)
-                                          (application-world-note-child-turn application (first work))))
-                                 (application-turn-cancelled ()
-                                   (conversation--repair-incomplete-tool-calls
-                                    (application-conversation application))
-                                   nil)))
-                        (application-input-failed (condition)
-                          (application-raise-fatal
-                           application
-                           (application-input-failed-original-condition
-                            condition)
-                           (application-input-failed-backtrace condition)))))
-                    (setf exit-reason
-                          (application-input-controller-exit-reason input-controller))
-                    (world-terminal-finish-attachments application :status 0))
-               (finish-shutdown)))
+           (progn
+             (when-let ((update-notice
+                          (update-availability-notice
+                           (application-update-availability application)
+                           :world-server-p (not (null (application-world-server application))))))
+               (application-present application (terminal-notice-line update-notice)))
+             (when-let ((provenance
+                          (application-installation-provenance application)))
+               (setf (application-update-check-thread application)
+                     (update-check-start
+                      (application-configuration application)
+                      provenance)))
+             (dolist (failure
+                      (application-mutation-replay-failures application))
+               (application-present
+                application
+                (application--transcript-entry
+                 application
+                 :style  ':failure
+                 :header "! mutation replay skipped"
+                 :body   (format nil "~A~%~A"
+                                 (namestring (first failure))
+                                 (rest failure)))))
+             (when-let ((skips (application-replay-skips-entry application)))
+               (application-present application skips))
+             (setf input-controller
+                   (application-input-controller-create
+                    application
+                    :initial-work-items
+                     (application--initial-work-items initial-command)
+                    :project-adaptation-offer-p adaptation-offer-p))
+             (application-mission-schedules-recover application :startup-p t)
+             (application-recovery-input-vault-present-startup-warning
+              application)
+             (world-terminal-start application)
+             (application-start-keybinds-publication application)
+             (when ready-function
+               (funcall ready-function application))
+             (let* ((configuration    (application-configuration application))
+                    (selection-notice (config :saved-model-selection-notice configuration)))
+               (when (non-empty-string-p selection-notice)
+                 (configuration-unset configuration :saved-model-selection-notice)
+                 (application-present application (terminal-notice-line selection-notice))))
+             (application-conversation-maintenance-start application)
+             ;; A channel served for a message, or opened while
+             ;; messages waited, reads them now.
+             (handler-case (application-world-deliver application)
+               (error (cause)
+                 (warn 'world-session-warning
+                       :pathname (configuration-world-path
+                                  (application-configuration application))
+                       :cause    cause)))
+             ;; Entering the interactive debugger would hang the raw
+             ;; terminal, so debugger entry becomes fatal recovery.
+             (let ((sb-ext:*invoke-debugger-hook*
+                     (application--fatal-debugger-hook application)))
+               (handler-case
+                   (loop
+                     for work =
+                       (application-input-controller--next-work
+                        input-controller)
+                     while work
+                     do (handler-case
+                              (unwind-protect
+                                   (let ((*application-turn-cancellation-deliverable-p* t))
+                                     (application-world-note-child-turn application (first work))
+                                     (application-input-controller--deliver-turn-cancellation
+                                      input-controller)
+                                     (application-input-controller--run-work
+                                      input-controller work)
+                                     (application-input-controller--deliver-turn-cancellation
+                                      input-controller))
+                                 (unwind-protect
+                                      (application-input-controller--finish-work input-controller)
+                                   (application-world-note-child-turn application (first work))))
+                          (application-turn-cancelled ()
+                            (conversation--repair-incomplete-tool-calls
+                             (application-conversation application))
+                            nil)))
+                 (application-input-failed (condition)
+                   (application-raise-fatal
+                    application
+                    (application-input-failed-original-condition
+                     condition)
+                    (application-input-failed-backtrace condition)))))
+             (setf exit-reason
+                   (application-input-controller-exit-reason input-controller))
+             (world-terminal-finish-attachments application :status 0))
         (finish-shutdown)))
     exit-reason))
 
@@ -352,19 +348,10 @@ exit details for attached clients."))
 
 (-> main--launcher-exit-text (condition) (values integer string list))
 (defun main--launcher-exit-text (condition)
-  "Return CONDITION's launcher status, its message styled for the session terminal,
-and its exit details.
-
-The message is printed after the terminal UI is gone, so it is rendered for the
-active application's terminal, plain when that terminal is not styled."
+  "Return the launcher status, plain message and exit details for CONDITION."
   (multiple-value-bind (status message style details) (main--launcher-exit condition)
-    (values status
-            (if *active-application*
-                (terminal--render-spans
-                 (terminal-ui-terminal (application-ui *active-application*))
-                 (list (terminal-span style message)))
-                message)
-            details)))
+    (declare (ignore style))
+    (values status message details)))
 
 (-> main--authentication-provider (configuration (option string)) model-provider)
 (defun main--authentication-provider (configuration selection)

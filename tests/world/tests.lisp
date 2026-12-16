@@ -255,10 +255,7 @@
   (with-test-configuration (configuration)
     (world-tests--persisted-conversation configuration "b-hook" 1000)
     (let ((application (make-instance 'application
-                                      :configuration configuration
-                                      :ui            (terminal-ui-create
-                                                      :terminal (make-instance 'recording-terminal
-                                                                               :columns 80)))))
+                                      :configuration configuration)))
       (world-server--reconcile configuration)
       (test-assert (world-channel-find (world-load configuration) "b-hook")
                    "the server's start migrates persisted conversations")
@@ -268,10 +265,7 @@
       (let ((hosted (make-instance 'application
                                    :configuration configuration
                                    :conversation  (world-tests--persisted-conversation
-                                                   configuration "b-other" 2000)
-                                   :ui            (terminal-ui-create
-                                                   :terminal (make-instance 'recording-terminal
-                                                                            :columns 80)))))
+                                                   configuration "b-other" 2000))))
         (flet ((residence ()
                  "Return the channel the person lives in."
                  (participant-residence (world-human-participant (world-load configuration)))))
@@ -972,8 +966,7 @@
            (conversation (conversation-create configuration :identifier "bfresh4" :created-at 4000))
            (application  (make-instance 'application
                                         :configuration configuration
-                                        :conversation  conversation
-                                        :ui            (terminal-ui-create :terminal (make-instance 'recording-terminal :columns 80))))
+                                        :conversation  conversation))
            (text         (format nil "Ask @~A now" handle))
            (source       (test-conversation--write-tiny-png (merge-pathnames "send.png" root)))
            (submission   '(:id "submitted" :client "terminal" :source :queue))
@@ -1114,10 +1107,9 @@
     (world-tests--persisted-conversation configuration "bsecnd2" 2000)
     (multiple-value-bind (human first-agent) (world-tests--agents configuration)
       (declare (ignore human))
-      (let* ((terminal    (make-instance 'recording-terminal :columns 80))
+      (let* (
              (application (make-instance 'application
-                                         :configuration configuration
-                                         :ui            (terminal-ui-create :terminal terminal)))
+                                         :configuration configuration))
              (identifier  (participant-identifier first-agent))
              (folds       0))
         (flet ((name ()
@@ -1433,12 +1425,11 @@
   "Test that the inbox names itself where a channel names its model."
   (with-test-configuration (configuration)
     (world-tests--persisted-conversation configuration "bfirst1" 1000)
-    (let* ((ui          (terminal-ui-create :terminal (make-instance 'recording-terminal :columns 80)))
+    (let* (
            (application (make-instance 'application
                                        :configuration configuration
                                        :conversation  (conversation-load-by-id
-                                                       configuration (world-tests--inbox configuration))
-                                       :ui            ui)))
+                                                       configuration (world-tests--inbox configuration)))))
       (let ((text (test-terminal-row-text (terminal-status-details (application-status-state application)))))
         (test-assert (and (search "inbox" text)
                           (not (search (config :model configuration) text)))
@@ -1503,9 +1494,7 @@
     (world-tests--persisted-conversation configuration "bsame2" 2000)
     (let ((application (make-instance 'application
                                       :configuration configuration
-                                      :conversation  (conversation-load-by-id configuration "bsame1")
-                                      :ui            (terminal-ui-create
-                                                      :terminal (make-instance 'recording-terminal :columns 80))))
+                                      :conversation  (conversation-load-by-id configuration "bsame1")))
           (presented   nil))
       (setf (application-world-server application) (world-tests--resolver-server configuration))
       (test-call-with-function-replacements
@@ -1641,8 +1630,7 @@
         (dolist (address '(":/helper" ":/lead/help" ":/lead/helper/" ":/LEAD/helper" ":/lead/../helper"))
           (reject address))
         (let* ((world       (world-load configuration))
-               (application (make-instance 'application :configuration configuration :conversation root
-                              :ui (terminal-ui-create :terminal (make-instance 'recording-terminal :columns 80))))
+               (application (make-instance 'application :configuration configuration :conversation root))
                (sent        nil))
           (setf (application-world-server application) (world-tests--resolver-server configuration))
           (test-assert (eq (world-channel-designated world "@parent" :sender (world-participant-find world "bkid11"))
@@ -2106,8 +2094,7 @@ A parent that writes @parent to its own child reaches nobody but the child."
              (ui          (terminal-ui-create :terminal terminal))
              (application (make-instance 'application
                                          :configuration configuration
-                                         :conversation  (conversation-load-by-id configuration inbox)
-                                         :ui            ui))
+                                         :conversation  (conversation-load-by-id configuration inbox)))
              (controller  nil))
         (with-terminal-ui (active-ui ui)
           (setf controller (application-input-controller-create application

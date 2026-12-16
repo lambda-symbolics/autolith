@@ -183,9 +183,7 @@
                               #P"relative-skills/"))
            (application (make-instance 'application
                                        :configuration configuration
-                                       :conversation  (conversation-create configuration)
-                                       :ui            (terminal-ui-create
-                                                       :terminal (make-instance 'recording-terminal)))))
+                                       :conversation  (conversation-create configuration))))
       (test-assert (null (config :extra-skill-roots configuration))
                    "additional skill roots default to an empty list")
       (test-assert

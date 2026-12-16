@@ -13,7 +13,7 @@
           (terminal-notice-line (format nil "compaction bug report saved to ~A" path))
           (terminal-failure-line
            (format nil "could not save the compaction bug report: ~A" (getf details :save-error))))
-      (when (and path (application-ui application))
+      (when path
         (handler-case
             (list (terminal-span ':plain (format nil "~%  "))
                   (termdown:make-widget

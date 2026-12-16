@@ -476,16 +476,11 @@ local-user override."
               (or more-p (> (length paths) limit))))))
 
 (defmethod initialize-instance :after ((application application) &key)
-  "Register a newly initialized APPLICATION for operations and give its UI the working directory."
+  "Register APPLICATION for operations."
   (with-extension-registry-transaction
     (when-let ((registry (application-operation--registry application)))
       (application-operation--validate-registry registry *application-command-index*))
-    (setf (gethash application *application-operation-applications*) t))
-  (when (and (slot-boundp application 'ui)
-             (application-ui application)
-             (slot-boundp application 'configuration))
-    (setf (terminal-ui-completion-root (application-ui application))
-          (config :working-directory (application-configuration application)))))
+    (setf (gethash application *application-operation-applications*) t)))
 
 
 ;;;; -- Lisp Argument Boundary --
@@ -809,7 +804,7 @@ snapshot."
               (when present-p
                 (multiple-value-bind (text printed-p)
                     (application-lisp--render-value
-                     value :columns        (application-lisp--value-columns application)
+                     value :columns        78
                            :initial-column 2)
                   (when printed-p
                     (list text content ':lisp)))))

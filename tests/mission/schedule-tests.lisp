@@ -23,8 +23,7 @@
            (funcall function application service path
                     (lambda (&optional value) (when value (setf now value)) now)
                     (lambda () (copy-list commands)) (lambda () (copy-list executions)))
-        (remhash application *mission-schedule-services*)
-        (terminal-ui-stop (application-ui application)))))
+        (remhash application *mission-schedule-services*))))
   nil)
 
 (-> mission-schedule-tests--call-with-host (application function) null)
@@ -202,8 +201,7 @@
               (before (cl-jobpond:scheduler-snapshot (mission-schedule-scheduler service)))
               (caller (mission-test--application (application-configuration application))))
          (test-assert wakeup "observable event admits work")
-         (unwind-protect
-              (progn
+         (progn
                 (setf (application-agent caller) other
                       (application-conversation caller) (application-conversation application)
                       (application-tool-registry caller) registry)
@@ -219,8 +217,7 @@
                 (let ((evaluation (application-lisp-evaluate (first (funcall commands)) :application application)))
                   (test-assert (eq ':ok (application-lisp-evaluation-status evaluation))
                                "the generated queue form supplies a quoted native ticket, not serialized ticket text"))
-                (test-assert (= 1 (length (funcall executions))) "the owning primary consumes its queued native wakeup once"))
-           (terminal-ui-stop (application-ui caller))))
+                (test-assert (= 1 (length (funcall executions))) "the owning primary consumes its queued native wakeup once")))
        (test-assert (null (application-mission-schedule-event application "ci" "build-17")) "duplicate event has no second admission")
        (test-assert (null (application-mission-schedules-next-time application)) "event-only work has no heartbeat deadline")))))
 
@@ -301,8 +298,7 @@
                                                               (mission-schedule-scheduler (application-mission-schedules application))) :wakeups)) :state))
                           "ordinary command completion settles the durable occurrence"))
         (application-input-controller-stop controller)
-        (remhash application *mission-schedule-services*)
-        (terminal-ui-stop (application-ui application)))))
+        (remhash application *mission-schedule-services*))))
   nil)
 
 (-> test-mission-schedule-hosted-interval-awaits-next-occurrence () null)
@@ -339,8 +335,7 @@
                (test-assert (and (not (getf schedule :cancelled)) (getf schedule :next))
                             "the recurring schedule keeps its next deadline")))
         (application-input-controller-stop controller)
-        (remhash application *mission-schedule-services*)
-        (terminal-ui-stop (application-ui application)))))
+        (remhash application *mission-schedule-services*))))
   nil)
 
 (-> test-mission-schedule-continuation-wakeup-boundaries () null)
@@ -461,8 +456,7 @@
                                  (application-provider application)))
                           "the stale claim never reaches the provider"))
         (application-input-controller-stop controller)
-        (remhash application *mission-schedule-services*)
-        (terminal-ui-stop (application-ui application)))))
+        (remhash application *mission-schedule-services*))))
   nil)
 
 (-> test-mission-schedule-lisp-restart-policy () null)
@@ -495,8 +489,7 @@
                         (mission-schedule-test--run-finished-work controller (list kind source)))))
                    (test-assert (= count (if (and (eq kind ':lisp) (not (eq outcome ':ok))) 1 0))
                                 "only interactive failures select restarts"))
-              (remhash application *mission-schedule-services*)
-              (terminal-ui-stop (application-ui application))))))))
+              (remhash application *mission-schedule-services*)))))))
   nil)
 
 (-> test-vault-edit-accepts-native-lisp () null)
@@ -527,8 +520,7 @@
                (test-assert rejected "vault editing rejects an unknown kind as typed :edit failure")
                (test-assert (equal (vault-contents) before)
                             "rejected unknown-kind edit does not publish replacement work")))
-        (application-input-controller-stop controller)
-        (terminal-ui-stop (application-ui application)))))
+        (application-input-controller-stop controller))))
   nil)
 
 (-> mission-schedule-tests--suspend (application keyword) null)
@@ -800,8 +792,7 @@
                  (application-mission-schedules-recover application)
                  (test-assert (= 1 (length (notices id))) "reopening the scheduler deduplicates durable notices")))
           (application-input-controller-stop controller)
-          (remhash application *mission-schedule-services*)
-          (terminal-ui-stop (application-ui application))))))
+          (remhash application *mission-schedule-services*)))))
   nil)
 
 (-> mission-schedule-test--notices (application) list)

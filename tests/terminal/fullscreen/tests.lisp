@@ -926,7 +926,7 @@
 
 ;;;; -- Semantic Markdown Reflow --
 
-(-> fullscreen-test--markdown-presentation (application string integer) list)
+(-> fullscreen-test--markdown-presentation (transcript-presenter string integer) list)
 (defun fullscreen-test--markdown-presentation (application source sequence)
   "Return the presentation of a channel message with the Markdown SOURCE. SEQUENCE identifies the presentation."
   (application--record-presentation
@@ -1019,9 +1019,7 @@
   (with-test-configuration (configuration)
     (let* ((terminal     (make-instance 'recording-terminal :columns 32 :rows 12))
            (ui           (fullscreen-test--ui terminal))
-           (application  (make-instance 'application :configuration configuration
-                                        :conversation               (conversation-create configuration)
-                                        :ui                         ui))
+           (application  (make-instance 'terminal-transcript-presenter :ui ui :tool-registry nil))
            (source       (format nil "~{~A ~}~%~%Intentional first line~%Intentional second line~%~%- first list item with several words to wrap~%- second item~%~%```lisp~%(print :first)~%(print :second)~%```~%~%| Name | Description |~%| --- | --- |~%| alpha | a sufficiently long table cell to wrap |"
                                  (loop repeat 12 append '("alpha" "beta" "gamma" "delta"))))
            (presentation (fullscreen-test--markdown-presentation
@@ -1170,9 +1168,7 @@
     (let* ((*fullscreen-transcript-character-limit* 50000)
            (terminal                                (make-instance 'recording-terminal :columns 120 :rows 24))
            (ui                                      (fullscreen-test--ui terminal))
-           (application                             (make-instance 'application :configuration configuration
-                                                                               :tool-registry  (make-default-tool-registry)
-                                                                               :conversation (conversation-create configuration) :ui ui))
+           (application                             (make-instance 'terminal-transcript-presenter :ui ui :tool-registry (make-default-tool-registry)))
            (forms                                   (coerce (loop for index below 12
                                                                  collect (format nil "(let ((value ~D))~%  (list :value value :last-source ~D))"
                                                                                  index index))
@@ -1257,8 +1253,7 @@
   (with-test-configuration (configuration)
     (let* ((terminal    (make-instance 'recording-terminal :columns 120 :rows 16))
            (ui          (fullscreen-test--ui terminal))
-           (application (make-instance 'application :configuration configuration
-                                       :conversation (conversation-create configuration) :ui ui))
+           (application (make-instance 'terminal-transcript-presenter :ui ui :tool-registry nil))
            (call        (list :tool-call :call-id "source-call" :name "test.echo"
                               :arguments (json-decode "{\"value\":\"alpha beta gamma delta epsilon zeta eta theta\"}")))
            (result      (list :tool-result :seq 2 :call-id "source-call" :tool "test.echo"
@@ -1333,9 +1328,7 @@
   (with-test-configuration (configuration)
     (let* ((terminal    (make-instance 'recording-terminal :columns 100 :rows 48))
            (ui          (fullscreen-test--ui terminal))
-           (application (make-instance 'application :configuration configuration
-                                       :tool-registry              (make-default-tool-registry)
-                                       :conversation (conversation-create configuration) :ui ui))
+           (application (make-instance 'terminal-transcript-presenter :ui ui :tool-registry (make-default-tool-registry)))
            (forms       (concatenate 'vector
                                      (vector "(let ((x 1) (longer-name (+ 1 2))) (list x longer-name))"
                                              (format nil "(let ((short-name 20)~%      (longer-multiline-name 200)) (list short-name longer-multiline-name))"))

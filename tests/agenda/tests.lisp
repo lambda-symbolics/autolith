@@ -20,8 +20,7 @@
                          :status           ':doing
                          :fact-identifiers (list (node-identifier fact))))
            (application (make-instance 'application :configuration configuration
-                                                    :conversation (conversation-create configuration)
-                                                    :ui nil)))
+                                                    :conversation (conversation-create configuration))))
       (test-assert (eq ':ok (application-lisp-evaluation-status
                              (application-lisp-evaluate "(agenda)" :application application)))
                    "agenda runs from the Lisp prompt")

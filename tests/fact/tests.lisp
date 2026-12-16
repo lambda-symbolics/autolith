@@ -194,8 +194,7 @@
            (ui                            (terminal-ui-create :terminal terminal))
            (application                   (make-instance 'application
                                                          :configuration configuration
-                                                         :conversation  conversation
-                                                         :ui            ui))
+                                                         :conversation  conversation))
            (observer                      (application-agent-observer application))
            (callback                      (agent--provider-event-callback observer))
            (present                       (symbol-function 'application-present))

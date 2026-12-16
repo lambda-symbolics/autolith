@@ -436,12 +436,10 @@
   (with-test-configuration (configuration)
     (let* ((conversation  (conversation-create configuration))
            (registry      (make-instance 'tool-registry))
-           (ui            (terminal-ui-create
-                           :terminal (make-instance 'recording-terminal :columns 100)))
            (application   (make-instance 'application
                                          :configuration configuration
                                          :conversation  conversation
-                                         :provider nil :tool-registry registry :ui ui))
+                                         :provider nil :tool-registry registry))
            (prompt-calls  0)
            (session-calls 0)
            (schema-calls  0))

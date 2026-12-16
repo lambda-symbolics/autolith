@@ -81,8 +81,7 @@
          (application
            (make-instance 'application
                           :configuration configuration
-                          :conversation  conversation
-                          :ui            nil))
+                          :conversation  conversation))
          (image-pathname (merge-pathnames "queued-image.png" root))
          (image-input
             (user-message-input-create
@@ -184,8 +183,7 @@
          (application
            (make-instance 'application
                           :configuration configuration
-                          :conversation  conversation
-                          :ui            ui))
+                          :conversation  conversation))
          (vault-pathname
            (configuration-recovery-input-vault-path
             configuration (conversation-pathname conversation)))
@@ -308,8 +306,7 @@
          (application
            (make-instance 'application
                           :configuration configuration
-                          :conversation  conversation
-                          :ui            ui))
+                          :conversation  conversation))
          (vault-pathname
            (configuration-recovery-input-vault-path
             configuration (conversation-pathname conversation)))
@@ -403,8 +400,7 @@
          (application
            (make-instance 'application
                           :configuration configuration
-                          :conversation  conversation
-                          :ui            ui))
+                          :conversation  conversation))
          (vault-pathname
            (configuration-recovery-input-vault-path
             configuration (conversation-pathname conversation)))
@@ -494,8 +490,7 @@
          (application
            (make-instance 'application
                           :configuration configuration
-                          :conversation  conversation
-                          :ui            nil))
+                          :conversation  conversation))
          (current-vault
            (configuration-recovery-input-vault-path
             configuration (conversation-pathname conversation)))
@@ -599,8 +594,7 @@
          (application
            (make-instance 'application
                           :configuration configuration
-                          :conversation  conversation
-                          :ui            nil))
+                          :conversation  conversation))
          (controller    nil))
     (unwind-protect
          (progn
@@ -645,10 +639,10 @@
 ;;;; -- Startup Integration --
 
 (-> recovery-input-vault-tests--startup-application
-    (configuration string terminal)
+    (configuration string)
     application)
 (defun recovery-input-vault-tests--startup-application
-    (configuration identifier terminal)
+    (configuration identifier)
   "Return a complete minimal startup application for one test conversation."
   (let ((conversation
           (conversation-create configuration :identifier identifier)))
@@ -659,17 +653,13 @@
                    :provider      nil
                    :tool-registry (make-instance 'tool-registry)
                    :worker        nil
-                   :agent         nil
-                   :ui            (terminal-ui-create :terminal terminal))))
+                   :agent         nil)))
 
 (-> recovery-input-vault-tests--serve-startup
-    (application &key (:initial-input (option user-message-input)))
-    null)
+    (application) null)
 (defun recovery-input-vault-tests--serve-startup
-    (application &key initial-input)
+    (application)
   "Serve the prepared vault application as an owned world host through startup and shutdown."
-  (when initial-input
-    (terminal-ui-set-input (application-ui application) initial-input))
   (world-server-tests--call-with-server
    (application-configuration application)
    (lambda (server)
@@ -772,10 +762,9 @@
   "Test that ordinary startup dispatches unreceipted steering in the steering lane."
   (let* ((configuration           (test-configuration))
          (root                    (test-configuration-root configuration))
-         (terminal                (make-instance 'waiting-recording-terminal :columns 90))
          (application
            (recovery-input-vault-tests--startup-application
-            configuration "recovery-vault-ordinary-startup" terminal))
+            configuration "recovery-vault-ordinary-startup"))
          (conversation            (application-conversation application))
          (pending-pathname
            (configuration-pending-inputs-path
@@ -835,9 +824,7 @@
                    (application-input-controller-condition-variable controller)))
                 nil)))
             (lambda ()
-              (recovery-input-vault-tests--serve-startup
-               application
-               :initial-input (user-message-input-create :text "draft"))))
+                (recovery-input-vault-tests--serve-startup application)))
            (test-assert
             (and observed-load-pending-p
                  observed-persistence-p
@@ -862,8 +849,7 @@
          (application
            (make-instance 'application
                           :configuration configuration
-                          :conversation  conversation
-                          :ui            ui))
+                          :conversation  conversation))
          (pending-pathname
            (configuration-pending-inputs-path
             configuration (conversation-pathname conversation)))
@@ -959,8 +945,7 @@
          (application
            (make-instance 'application
                           :configuration configuration
-                          :conversation  conversation
-                          :ui            ui))
+                          :conversation  conversation))
          (vault-pathname
            (configuration-recovery-input-vault-path
             configuration (conversation-pathname conversation)))

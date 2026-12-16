@@ -217,11 +217,8 @@ completion dispatch. Both tool executions and child tasks use this job registry.
           (application-present
            application
            (append
-            (if (application-ui application)
-                (application--job-completion-entry
-                 application (getf (rest record) :job-completion) (getf (rest record) :time))
-                (terminal-notice-line
-                 (format nil "job ~A: ~(~A~)" (getf notice :job-id) (getf notice :outcome))))
+            (application--job-completion-entry
+             application (getf (rest record) :job-completion) (getf (rest record) :time))
             (list (terminal-span ':plain (string #\Newline))
                   (terminal-span ':notice (format nil "  ~A" reason)))))))))
   nil)

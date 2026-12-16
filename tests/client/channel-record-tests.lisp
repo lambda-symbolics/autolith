@@ -332,7 +332,7 @@
   "Test that a second view shows the same command heading, Lisp prompt and results as the first."
   (with-test-configuration (configuration)
     (let* ((conversation (conversation-create configuration))
-           (application  (make-instance 'application :configuration configuration :conversation conversation :ui nil))
+           (application  (make-instance 'application :configuration configuration :conversation conversation))
            (invocation   (application-operation--command-invocation (application-command-find "status") nil))
            (terminal     (make-instance 'recording-terminal :columns 80 :rows 24 :styled-p t)))
       (application-command--call-with-presentation
