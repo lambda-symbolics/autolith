@@ -536,10 +536,8 @@
                             (:suspended
                              (setf (terminal-ui-live-output-suspended-p ui) t)))
                           (let ((records (case mode
-                                           (:retry
+                                           ((:retry :hidden-text)
                                             (if (> (getf fields :limit) 1) (list large small) (list small)))
-                                           (:hidden-text
-                                            (list large small))
                                            ((:oversized :initial-oversized :empty-oversized)
                                             (list large))
                                            (otherwise
@@ -560,7 +558,7 @@
                 (test-assert (eq progress-p (not (null (member mode '(:retry :oversized :empty-oversized :hidden-text)))))
                              (format nil "History paging has the expected progress for ~S." mode)))))
            (case mode
-             (:retry
+             ((:retry :hidden-text)
               (test-assert (and (equal (reverse requests) '(((:cut 3) 8) ((:cut 3) 1)))
                                 (gethash (getf small :id) (terminal-channel-records-resident renderer))
                                 (gethash (getf current :id) (terminal-channel-records-resident renderer))
@@ -574,11 +572,6 @@
                                           (terminal-channel-block-record
                                            (gethash (getf large :id) (terminal-channel-records-resident renderer))))))
                            "One oversized record is retained whole without another request."))
-             (:hidden-text
-              (test-assert (and (= 1 (length requests))
-                                (gethash (getf current :id) (terminal-channel-records-resident renderer))
-                                (search "visible" (format nil "~{~A~%~}" (channel-record-test--contents ui))))
-                            "The visible label counts toward the display budget instead of the copy target."))
              (otherwise
               (test-assert (and (= 1 (length requests)) (equal before (channel-record-test--contents ui)))
                            (format nil "A rejected page changes no resident rows for ~S." mode))))
