@@ -112,6 +112,47 @@
                           "An observed main checkout supplies the separate-dir group's heading.")))))))
   nil)
 
+(-> test-world-catalogue-repository-refresh () null)
+(defun test-world-catalogue-repository-refresh ()
+  "Test that a catalogue page does not wait for the Git observation of the workspaces.
+Test that the observation invalidates the catalogue if it changes the groups."
+  (with-test-configuration (configuration root)
+    (let* ((main      (world-workspace-name (ensure-directories-exist (merge-pathnames "main/" root))))
+           (linked    (world-workspace-name (ensure-directories-exist (merge-pathnames "linked/" root))))
+           (common    (world-workspace-name (merge-pathnames "main/.git/" root)))
+           (private   (world-workspace-name (merge-pathnames "main/.git/worktrees/linked/" root)))
+           (reader    (current-thread))
+           (waited-p  nil)
+           (gate      (sb-thread:make-semaphore))
+           (catalogue (world-catalogue-create configuration))
+           (listener  (world-change-listen configuration
+                                           (lambda (domains) (world-catalogue-invalidate catalogue domains)))))
+      (world-channel-register configuration "bmain" :workspace main)
+      (world-channel-register configuration "blinked" :workspace linked)
+      (flet ((group-count ()
+               (count ':workspace (getf (world-catalogue-page catalogue) :records)
+                      :key (lambda (record) (getf record :kind)))))
+        (unwind-protect
+             (test-call-with-function-replacements
+              (list (list 'world-repository--git-output (constantly nil))
+                    (list 'world-repository--describe
+                          (lambda (directory)
+                            (if (eq (current-thread) reader)
+                                (setf waited-p t)
+                                (sb-thread:wait-on-semaphore gate))
+                            (list :common common :private (if (equal directory main) common private)
+                                  :root directory))))
+              (lambda ()
+                (let ((revision (world-catalogue-revision catalogue)))
+                  (test-assert (and (= 2 (group-count)) (not waited-p))
+                               "A page groups unobserved workspaces separately and does not wait for Git.")
+                  (sb-thread:signal-semaphore gate 2)
+                  (test-assert (task-tests--wait-until (lambda () (> (world-catalogue-revision catalogue) revision)) 10)
+                               "An observation that changes the groups invalidates the catalogue."))
+                (test-assert (= 1 (group-count)) "The next page groups both workspaces under the observed repository.")))
+          (world-change-unlisten listener)))))
+  nil)
+
 (-> world-repository-tests--metadata (configuration string &key (:path pathname) (:source pathname)) pathname)
 (defun world-repository-tests--metadata (configuration identifier &key path source)
   "Write exact historical task worktree evidence without creating the checkout."

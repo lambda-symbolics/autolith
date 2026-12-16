@@ -793,6 +793,7 @@
 (define-test-suite world-sidebar
   test-world-repository-groups
   test-world-repository-group-refresh
+  test-world-catalogue-repository-refresh
   test-world-sidebar-gathers-apart
   test-world-sidebar-rows
   test-world-sidebar-home

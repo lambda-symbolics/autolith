@@ -78,6 +78,25 @@ process-global environment change participates in presentation discovery."
   "Return an empty memo of Git metadata by workspace and of origins by repository."
   (list (make-hash-table :test #'equal) (make-hash-table :test #'equal)))
 
+(-> world-repository-memo-mark-unobserved (list list) null)
+(defun world-repository-memo-mark-unobserved (memo channels)
+  "Record in MEMO that the workspaces of CHANNELS that MEMO does not contain have no Git metadata.
+
+A gather with MEMO then does not ask Git about those workspaces. It groups
+their channels by the stored repository identities."
+  (dolist (channel channels)
+    (ensure-gethash (channel-workspace channel) (first memo) nil))
+  nil)
+
+(-> world-repository-memo-unchanged-p (list list) boolean)
+(defun world-repository-memo-unchanged-p (memo previous)
+  "Return true if PREVIOUS contains every observation of MEMO unchanged."
+  (loop for observed in memo
+        for kept in previous
+        always (loop for key being the hash-keys of observed using (hash-value value)
+                     always (multiple-value-bind (earlier present-p) (gethash key kept)
+                              (and present-p (equal value earlier))))))
+
 (-> world-repository-groups (list (option string) &key (:memo list)) list)
 (defun world-repository-groups (channels current &key (memo (world-repository-make-memo)))
   "Gather local repository presentation groups without changing channel workspaces.

@@ -12,7 +12,7 @@
   "The most completed revisions available for continuations.")
 
 (defparameter *world-catalogue-repository-seconds* 30
-  "How long to reuse Git observations on a catalogue rebuild.")
+  "The age in seconds after which a catalogue rebuild observes the Git repositories again.")
 
 (defstruct world-catalogue-snapshot
   "A snapshot of the catalogue topology and live observations for paging."
@@ -102,7 +102,12 @@
     :initform      nil
     :accessor      world-catalogue-repository-memo
     :type          list
-    :documentation "The time, durable identity inputs, and Git observations.")
+    :documentation "The time of the last Git observation or NIL, the durable identity inputs, and the Git observations. Protected by BUILD-LOCK.")
+   (repository-refresh
+    :initform      nil
+    :accessor      world-catalogue-repository-refresh
+    :type          t
+    :documentation "The thread that observes the Git repositories again, or NIL. Protected by BUILD-LOCK.")
    (pathnames
     :initform      (make-hash-table :test #'equal)
     :reader        world-catalogue-pathnames
@@ -567,19 +572,55 @@ alone if STATUS-ONLY-P is true. Add channel details if DETAILS-P is true."
 
 (-> world-catalogue--repository-memo (world-catalogue list) list)
 (defun world-catalogue--repository-memo (catalogue channels)
-  "Reuse Git observations until they age out or durable repository identities change."
+  "Return the kept Git observations used to group CHANNELS, without asking Git.
+
+If CATALOGUE has no observations, if they aged out, or if the durable
+repository identities of CHANNELS changed, observe the repositories on another
+thread. Until that observation is kept, workspaces that were not observed
+before are grouped by the stored repository identities. The build lock of
+CATALOGUE must be held."
   (let* ((now        (get-internal-real-time))
          (identities (sort (loop for channel in channels
                                  collect (list (channel-identifier channel) (channel-workspace channel)
                                                (channel-repository-key channel)
                                                (channel-repository-directory channel)))
                            #'string< :key #'first))
-         (kept       (world-catalogue-repository-memo catalogue)))
-    (if (and kept (equal identities (second kept))
-             (< (- now (first kept)) (* *world-catalogue-repository-seconds* internal-time-units-per-second)))
-        (third kept)
-        (third (setf (world-catalogue-repository-memo catalogue)
-                     (list now identities (world-repository-make-memo)))))))
+         (kept       (or (world-catalogue-repository-memo catalogue)
+                         (setf (world-catalogue-repository-memo catalogue)
+                               (list nil identities (world-repository-make-memo))))))
+    (unless (and (first kept) (equal identities (second kept))
+                 (< (- now (first kept)) (* *world-catalogue-repository-seconds* internal-time-units-per-second)))
+      (world-repository-memo-mark-unobserved (third kept) channels)
+      (world-catalogue--observe-repositories catalogue channels identities))
+    (third kept)))
+
+(-> world-catalogue--observe-repositories (world-catalogue list list) null)
+(defun world-catalogue--observe-repositories (catalogue channels identities)
+  "Observe the Git repositories of CHANNELS on another thread, unless an observation is in progress.
+
+Keep the new observations for IDENTITIES. Announce a catalogue change if they
+differ from the kept observations. The build lock of CATALOGUE must be held."
+  (unless (world-catalogue-repository-refresh catalogue)
+    (setf (world-catalogue-repository-refresh catalogue)
+          (make-thread
+           (lambda ()
+             (let ((started   (get-internal-real-time))
+                   (memo      (world-repository-make-memo))
+                   (changed-p nil))
+               (unwind-protect
+                    (progn
+                      (world-repository-groups channels nil :memo memo)
+                      (with-lock-held ((world-catalogue-build-lock catalogue))
+                        (setf changed-p (not (world-repository-memo-unchanged-p
+                                              memo (third (world-catalogue-repository-memo catalogue))))
+                              (world-catalogue-repository-memo catalogue) (list started identities memo))))
+                 (with-lock-held ((world-catalogue-build-lock catalogue))
+                   (setf (world-catalogue-repository-refresh catalogue) nil)))
+               (when changed-p
+                 (world-change-notify (world-catalogue-configuration catalogue) :relay-p nil
+                                                                                :domains '(:catalogue)))))
+           :name "Autolith catalogue repositories")))
+  nil)
 
 (-> world-catalogue--channels (world-catalogue world) list)
 (defun world-catalogue--channels (catalogue world)
