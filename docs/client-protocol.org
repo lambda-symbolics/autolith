@@ -1,8 +1,10 @@
-#+TITLE: Native client protocol, version 1
+#+TITLE: Native client protocol, version 2
 
 Use one loopback connection to the world server for all channels.
 The terminal and ACP adapter use the same service. The server stores durable
 channels and runs agents. Clients control navigation, editing and layout.
+Build settings, model selection, authentication, onboarding and fact editing
+from the data methods below. Remote prompts are approvals and debugger restarts.
 
 * Frames
 
@@ -61,27 +63,39 @@ In the client, read one frame from standard input, then expect EOF. For example:
 (:endpoint :host "127.0.0.1" :port 49152 :version 1 :server-id "w1")
 #+end_src
 
-The host and server identifier are strings. The port and protocol version
-are integers. Open a TCP connection to the loopback address and port in
-the frame. Send =:hello= first. Request only capabilities you support.
+The host and server identifier are strings. The port and endpoint format version
+are integers. The launcher endpoint frame uses version 1. Open a TCP connection
+to the loopback address and port in the frame. Send =:hello= first and offer
+protocol version 2. Request only capabilities you support.
 
 #+begin_src lisp
-(:hello :id 1 :versions (1) :capabilities (:interactions))
+(:hello :id 1 :versions (2) :capabilities (:approvals :debugger))
 #+end_src
 
 If you attach an interactive terminal, you can include =:client-pid= in
 =:hello=. Use the positive process ID of the terminal client. This value
 is for display in =autolith status=. It is not proof of process identity.
 
-The =:result= of the handshake contains =:server-id=, =:connection-id=, the
-selected =:version= and =:capabilities=, =:methods=, =:interaction-types=,
-=:operation-scope=, =:operation-counter= and =:limits=.
+The =:result= of the handshake contains:
+
+- =:server-id= and =:connection-id= for the server and connection identities.
+- =:version= for the selected protocol version and =:server-version= for the
+  Autolith release version.
+- =:capabilities=, =:methods= and =:interaction-types= for the negotiated
+  capabilities, implemented methods and prompt kinds.
+- =:operation-scope=, =:operation-counter= and =:limits= for recovery and limits.
+
 Verify that =:server-id= matches the identifier from the launcher.
-Check the returned capabilities before you subscribe.
-For approval requests alone, request =:approvals=. For general
-dialogs, request =:interactions=. Add =:protected-interactions= if you can
-handle secrets. Request =:evaluation= and =:evaluation-cancel= only if you
-intend to run Lisp on the client.
+Check the returned capabilities before you subscribe. The four capabilities are:
+
+| Capability | Use |
+|------------+-----|
+| =:approvals= | Answer approval prompts with =:approves-p t=. |
+| =:debugger= | Answer debugger restart prompts. |
+| =:evaluation= | Evaluate Lisp in the client process and receive cancellation events. |
+| =:transcript-sources= | Read saved transcript text in windows. |
+
+The interaction types are =:approval= and =:restart=.
 
 | Limit in the reply | Default |
 |--------------------+---------|
@@ -121,6 +135,98 @@ reply. A version mismatch ends the handshake.
 Use =:channel-id= to address a channel. Include =:operation-id= on the
 mutations described below. All paths refer to the server unless you are
 selecting a local file for upload.
+
+** Request fields
+
+The tables contain all implemented methods. Every request requires =:id=.
+For rows marked =yes= in the mutation column, also supply =:operation-id=.
+In the channel table, every request requires =:channel-id=. You can include
+=:subscription-id= on every channel method. It is listed as required where
+presence is required by the request schema.
+
+Most channel methods require an attached writable subscription even if
+=:subscription-id= is optional in the schema. Without an identifier, an
+unambiguous eligible route is required. The read methods =:state=, =:settings=,
+=:models=, =:interaction-detail=, =:facts=, =:fact-get=, =:operations=,
+=:complete=, =:jobs=, =:job=, =:job-transcript= and =:resource= do not require
+an input-capable subscription. Access to interaction detail still requires
+the exact eligible route. Use an explicit subscription identifier for
+route-private data and for mutations.
+
+*** World and connection requests
+
+| Method | Required fields | Optional fields | Mutation |
+|--------+-----------------+-----------------+----------|
+| =:hello= | =:versions=, =:capabilities= | =:operation-scope=, =:client-pid= | no |
+| =:subscribe= | =:subscription-id=, =:topics= | =:channel-id=, =:epoch=, =:cursor=, =:incarnation=, =:evaluates-p=, =:watches-p=, =:approves-p=, =:sources-p= | no |
+| =:unsubscribe= | =:subscription-id= | none | no |
+| =:operation-status= | =:operation-id= | none | no |
+| =:open= | none | =:directory=, =:channel=, =:permission-mode=, =:launch=, =:new-p=, =:mcp-servers=, =:inbox-p=, =:latest-p=, =:switch-p= | yes |
+| =:status= | none | none | no |
+| =:close= | =:channel-id= | none | yes |
+| =:pause= | =:channel-id= | none | yes |
+| =:resume= | =:channel-id= | none | yes |
+| =:park= | =:channel-id= | none | yes |
+| =:detach= | =:channel-id= | none | yes |
+| =:catalogue= | none | =:revision=, =:topology-revision=, =:offset=, =:limit=, =:status-only-p=, =:details-p=, =:runtime-p= | no |
+| =:resolve= | none | =:participant-id=, =:designator=, =:channel-id= | no |
+| =:quiesce= | none | =:channels= | yes |
+| =:changed= | =:domains= | =:channel-id= | no |
+| =:history= | =:channel-id= | =:before=, =:after=, =:through-record-sequence=, =:limit=, =:sources-p= | no |
+| =:source-read= | =:channel-id=, =:source-id=, =:record-cursor= | =:before=, =:after=, =:limit= | no |
+| =:wake-channel= | =:channel-id= | none | no |
+| =:person-unread= | none | none | no |
+| =:stop= | none | none | yes |
+
+*** Channel requests
+
+| Method | Required fields | Optional fields | Mutation |
+|--------+-----------------+-----------------+----------|
+| =:state= | none | none | no |
+| =:settings= | none | none | no |
+| =:models= | none | none | no |
+| =:interaction-detail= | =:interaction-id=, =:revision= | =:offset=, =:limit=, =:field-index=, =:entry-only-p= | no |
+| =:facts= | none | =:scope=, =:query=, =:offset=, =:limit= | no |
+| =:fact-get= | =:fact-id= | none | no |
+| =:fact-save= | none | =:fact-id=, =:revision=, =:scope=, =:title=, =:tags=, =:content= | yes |
+| =:fact-forget= | =:fact-id=, =:revision= | none | yes |
+| =:set-setting= | =:name=, =:value= | =:revision= | yes |
+| =:operations= | none | =:topic= | no |
+| =:complete= | =:kind=, =:query= | =:limit= | no |
+| =:invoke= | none | =:operation=, =:arguments=, =:input= | yes |
+| =:jobs= | none | =:cursor=, =:limit= | no |
+| =:job= | =:job-id= | none | no |
+| =:job-transcript= | =:job-id= | =:output=, =:offset=, =:before=, =:limit= | no |
+| =:job-cancel= | =:job-id= | none | yes |
+| =:resource= | =:uri= | =:start-line=, =:line-count=, =:byte-offset=, =:byte-count=, =:revision= | no |
+| =:upload= | =:content= | =:name=, =:mime=, =:resource-id=, =:offset=, =:more-p= | yes |
+| =:submit= | =:text= | =:uploads=, =:steer-p=, =:source=, =:cancel-on-disconnect-p= | yes |
+| =:cancel= | none | =:submission-id=, =:target-operation-id= | yes |
+| =:interrupt-turn= | =:turn-token=, =:subscription-id= | none | yes |
+| =:cancel-input= | =:submission-id= | =:return-draft-p= | yes |
+| =:input-history= | =:subscription-id= | =:start=, =:before=, =:limit= | no |
+| =:auth-providers= | =:subscription-id= | none | no |
+| =:auth-set-key= | =:subscription-id=, =:provider=, =:key= | none | yes |
+| =:auth-start= | =:subscription-id=, =:provider=, =:method= | none | yes |
+| =:auth-status= | =:subscription-id=, =:auth-id= | none | no |
+| =:auth-cancel= | =:subscription-id=, =:auth-id= | none | yes |
+| =:evaluate= | =:source= | none | yes |
+| =:evaluated= | =:evaluation=, =:succeeded-p=, =:text= | =:sections= | no |
+| =:onboarding-state= | none | none | no |
+| =:onboarding-record= | =:lessons=, =:status= | none | yes |
+| =:answer-interaction= | =:interaction-id=, =:revision=, =:action= | =:value= | yes |
+
+Identifiers are nonempty strings unless a different type is specified.
+Use booleans for fields ending in =-p=. Interaction revisions are positive
+integers. Setting, fact and resource revisions are strings or =nil=.
+The turn token is a string of 1 to 64 characters. Use proper lists for
+=:arguments=, =:tags= and structured history cursors. The format and bounds
+of offsets depend on the method, as described below.
+
+The =:invoke= alternatives are an operation name with =:arguments=, or source
+input in =:input=. Use =:operations= for the accepted command and tool schemas.
+Use =:changed= with =:domains= to notify the world of changes. Use =:wake-channel=
+to wake a channel and =:person-unread= to read the aggregate unread count.
 
 ** World
 
@@ -229,14 +335,11 @@ Request =:state= for a snapshot of the channel. The result includes:
   the time since it started and the accumulated work time.
 - =:compacting-p= to indicate whether context compaction is in progress.
 - =:live-job-count= and =:activities= for jobs and child agents.
-- =:pending-input= for the active submission and the input queue. Read
-  =:active-submission-id= for the current submission.
-- =:interactions= for the requests that you can answer.
-- =:terminal-theme= for the name of the configured terminal theme.
-- =:keybinds= for optional terminal shortcuts. Each row contains the action
-  name as a string, a list of key labels and an optional description.
-  Use local bindings for =:default= and no bindings for =nil=. Apply changes
-  to the current pane. Ignore actions that you do not support.
+- =:queue= for queue counts and short previews of owned submissions. Read
+  =:active-submission-id= inside that record for the current owned submission.
+- =:interactions= for the approval and restart requests that you can answer.
+- =:completion-revision= for changes to the operation catalogue.
+- =:annealing-progress= for the running annealing progress, or =nil=.
 
 The list in =:activities= contains up to 32 jobs and 32 child agents.
 The number of live jobs can exceed the number of job rows. Read =:kind=
@@ -321,6 +424,14 @@ confirms the request. Wait for =:work-finished= to find out whether the
 work was cancelled. If the server crashes before cancellation completes,
 it can recover the original queued input.
 
+If you submitted =(delete)=, check =:kind= in the matching event data.
+For =:channel-deletion=, read =:deletion= and =:destination= from =:result=.
+If the user accepted deletion (=:accepted=), leave the old subscription.
+The server waits for the submitting route to close before deleting the channel.
+In an interactive client, switch to the session named by =:destination=.
+In a one-shot client, close the connection. Ignore deletion results for
+other submissions.
+
 To interrupt the turn on screen, send =:interrupt-turn= on the same
 writable subscription. Include the opaque =:turn-token= from the last
 channel state that you applied. You can interrupt a turn even if another
@@ -331,35 +442,22 @@ If the turn or subscription has changed, expect =:conflict=. Do not retry
 on a new connection or use the token of the next turn. Interruption does
 not pause the channel or cancel queued work.
 
-To retrieve editable input, request =:state= with your writable subscription
-identifier. Read =:entries= in =:pending-input=. Your queued inputs appear
-before your steering inputs. Within each group, the oldest input comes
-first. Read the text in =:preview=.
+To inspect queued input, request =:state= with your writable subscription
+identifier and read =:queue=. The counts in =:queued=, =:steering= and =:applying=
+include input from other clients. The =:active-submission-id= and =:entries=
+are restricted to your operation scope.
 
-If the queue exceeds the frame limits, the reply includes a =:publication=
-identifier in =:pending-input=. You get the first three entries of each
-kind. Read your totals in =:entry-counts=. Check =:entries-more-p= for
-omitted entries. If =:preview-complete-p= is false, the preview contains
-only the first 128 characters.
+Each entry contains =:submission-id=, =:status=, =:preview= and
+=:preview-complete-p=. You receive at most three queued entries and three
+steering entries. Previews contain at most 128 characters. Read the owned
+lane totals from =:entry-counts=.
 
-To read more without removing an input, send =:pending-input= with
-=:subscription-id= and =:publication= on the same writable subscription.
-
-- To list your entries in queue order, omit =:input-id=. You get up to 64
-  entries per page. Each entry contains =:submission-id=, =:status= and
-  the number of characters in =:characters=.
-- To read the exact text, pass the submission identifier in =:input-id=.
-  Read =:text= from the inclusive =:offset= to the exclusive =:end=.
-  The default page size is 4096 characters.
-
-For either request, start at =:offset 0=. Set =:limit= to request a page
-size in entries or characters. Use =:next-offset= for the next page until
-it is =nil=. If you receive =:conflict=, discard the old pages and request
-=:state= again.
-
-To edit an entry, send =:recall-input= with the submission identifier in
-=:input-id=. Include =:publication= if you received it. The reply contains
-=:text= and =:uploads=.
+To withdraw a queued or steering entry, send =:cancel-input= with
+=:submission-id=. Include =:return-draft-p t= to retrieve the exact =:text=
+and =:uploads= for local editing. The result contains =:submission-id= and
+=:status :cancelled=. Reply size is checked before removal. If the entry
+has started or moved, expect =:conflict=. If durable delivery is still
+pending, expect =:busy=.
 
 To recall editable text from earlier submissions, send =:input-history=
 with =:channel-id= and the =:subscription-id= of a writable subscription.
@@ -378,11 +476,10 @@ the zero-based index of the first entry.
 Pages can be shorter than requested. If a single entry is too large for
 the reply, expect =:frame-limit=.
 
-Subscribe to =:pending-input= for the channel counts in =:queued=,
-=:steering= and =:applying=. These counts include input from other clients.
-In live events on writable subscriptions, read =:entries= for the editable
-inputs in your scope. Replayed events contain only counts. On resume,
-read the current entries from =:state= in the subscription reply.
+Subscribe to =:state= for live queue counts and owned previews in =:queue=.
+Apply the fields in state events as updates. A queue-only event changes
+=:queue=, not the rest of the channel state. On resume, read the current
+entries from =:queue= in the channel state.
 
 For jobs, use =:jobs= with =:cursor= and =:limit=. Supply =:job-id= to
 =:job=, =:job-transcript= or =:job-cancel=. For =:job-transcript=, choose
@@ -401,18 +498,17 @@ value, just as in channel transcripts. For example, an empty object is
 Read resources with =:resource= and =:uri=. Request lines with =:start-line=
 and =:line-count= or bytes with =:byte-offset= and =:byte-count=.
 
-Channel mutations include =:set-setting=, =:invoke=, =:submit=, =:cancel=,
-=:interrupt-turn=, =:recall-input=, =:job-cancel=, =:upload=,
-=:answer-interaction= and =:evaluate=.
+Use the mutation column in the request tables for the complete list of
+methods that require operation identifiers.
 
 ** Common Lisp evaluation
 
 To submit Lisp to the channel, send =:evaluate= with the source text in
 =:source=. Match the completion event as for =:submit=.
 
-To accept requests to evaluate Lisp in the client process, negotiate both
-evaluation capabilities. Include =:evaluates-p t= and the topics =:evaluation=
-and =:evaluation-cancelled= in the channel subscription.
+To accept requests to evaluate Lisp in the client process, negotiate
+=:evaluation=. Include =:evaluates-p t= and the topics =:evaluation= and
+=:evaluation-cancelled= in the channel subscription.
 
 1. On =:evaluation=, read =:id= and the list of source strings in =:forms=
    from the event data. Optional fields are =:restart= and =:restart-value=.
@@ -483,10 +579,12 @@ return the retained outcome. Changed arguments cause a conflict. After
 an outcome expires, an old counter cannot start another operation in the
 same scope.
 
-For =:open=, =:evaluate=, =:upload=, =:recall-input= and =:answer-interaction=,
-request the status instead of repeating the request. A repeated identifier
-causes a conflict while the operation is pending or the server has the
-receipt. The receipt contains the outcome without the original arguments.
+For =:open=, =:evaluate=, =:upload=, =:cancel-input=, =:answer-interaction=,
+=:auth-set-key=, =:auth-start= and =:auth-cancel=, request the status instead
+of repeating the mutation. A repeated identifier causes a conflict while
+the operation is pending or the server has the receipt. The receipt contains
+the outcome without the original arguments. The =:auth-status= and
+=:source-read= queries also contain private data. Keep their results out of logs.
 After a successful =:open=, read =:channel-id=, =:incarnation= and
 =:started-p= from =:result= in =:outcome=.
 
@@ -500,14 +598,15 @@ it for each new subscription on the connection. For channel events, supply
 #+begin_src lisp
 (:subscribe :id 5 :subscription-id "1" :channel-id "c23" :incarnation "h7"
             :approves-p t
-            :topics (:state :transcript :pending-input :work-started :work-finished :detach
+             :topics (:state :transcript :work-started :work-finished :detach
                      :activities :judgments
                      :interaction-opened :interaction-updated :interaction-settled))
 #+end_src
 
 To answer interactions, subscribe to all three interaction topics as in
-this example. For approvals, set =:approves-p t= and negotiate =:approvals=
-or =:interactions=. For a read-only view, use =:watches-p t= instead.
+this example. For approvals, set =:approves-p t= and negotiate =:approvals=.
+For restart prompts, negotiate =:debugger=. For a read-only view, use
+=:watches-p t= instead.
 
 To read the inbox and mark the messages as read, subscribe to both
 =:transcript= and =:detach= without =:watches-p t=. Use =:watches-p t=
@@ -555,11 +654,11 @@ repeat the last number you applied.
         :cursor 42 :topic :subscription-ready :data nil)
 #+end_src
 
-To display automatic permission checks, negotiate =:protected-interactions=.
-Include =:judgments= in the topics of the writable subscription you use
-for commands. Read the initial list from =:judgments= in the subscription
-reply. Replace it with =:data= on subsequent =:judgments= events. Each row
-contains an =:id=, a generic =:label= and the elapsed time in =:elapsed-ms=.
+To display automatic permission checks, include =:judgments= in the topics
+of the writable subscription you use for commands. Read the initial list
+from =:judgments= in the subscription reply. Replace it with =:data= on
+subsequent =:judgments= events. Each row contains an =:id=, a generic
+=:label= and the elapsed time in =:elapsed-ms=.
 Only the originating subscription receives these updates. Clear the list
 on disconnect.
 
@@ -573,34 +672,32 @@ identifier for the next subscription.
 - For =:stale-incarnation=, reopen the channel with a new operation identifier.
   Subscribe with the new incarnation.
 
-** Oversized streams and interactions
+** Read complete interaction detail
 
-In =:hello=, request =:payload-hydration= for subscription and state
-replies. Request =:payload-events= for live interactions. Check the
-negotiated capabilities in the reply.
+Approval and restart descriptors contain bounded previews. If
+=:detail-available-p= is true, use =:interaction-detail= on the same eligible
+subscription with =:interaction-id= and the exact integer =:revision=.
+Start at =:offset 0= and optionally request a positive =:limit= in characters.
 
-Look for =:payload-reference= in the result of a subscription or state
-request. For =:interaction-opened= and =:interaction-updated= events,
-look for the reference in =:data=. If you find a reference, finish the
-transfer before applying later events on the same subscription.
+Replies contain =:interaction-id=, =:revision=, =:length=, =:name-end=,
+=:start=, =:end=, =:text= and =:next=. Append adjacent windows from =:start=
+up to but excluding =:end=. Continue from =:next= until it is =nil=.
+The server can return a shorter window than requested.
 
-1. Check that =:channel-id= and =:subscription-id= match the subscription.
-   Send =:payload-read= with the same =:subscription-id= and =:payload-id=.
-   Start at =:offset 0=.
-2. Append =:content= and use =:next-offset= as the next =:offset=.
-   Offsets count characters. Stop at =:total=. Check that the payload ID,
-   total, byte count (=:octets=) and value count (=:values=) agree across
-   all pages.
-3. Decode the combined text as one protocol value without a frame header.
-   For fresh and reset snapshots, restore =:streams= in the snapshot and
-   =:interactions= in the snapshot state. For resumed subscriptions and
-   state replies, restore =:interactions= in the result.
-4. For live events, compare the decoded =:event= with the original event
-   before applying it. Check the subscription, channel, epoch, cursor,
-   topic and operation ID.
+Without a selector, the text is the complete plain report of the prompt.
+With =:field-index=, the text is the complete field name followed by the
+field value. The index is zero-based in =:content :fields=. Split the combined
+text at =:name-end=. If =:fields-cut-p= is true, read all =:field-count= fields
+this way before presenting the external tool permission request.
 
-The stored value expires after the last read or on subscription close.
-To abandon a transfer, include =:release-p t= in the next read.
+With =:entry-only-p t=, the text is the original =:entry= at full length.
+ACP clients use this value for =rawInput.request=. If both selectors are
+present, =:field-index= takes precedence. ACP clients use the named fields
+for the complete external tool permission content, as terminal clients do.
+
+Keep the interaction identifier and revision fixed across all windows.
+On =:conflict=, discard the partial text and refresh the descriptor from
+an event or =:state=.
 
 * Transcript
 
@@ -622,7 +719,7 @@ part of the record is visible.
 | =:message= | =:role=, =:text= and =:format= |
 | =:input=, =:output= | =:text= and =:format= |
 | =:thought=, =:compaction= | =:text= |
-| =:notice= | =:text= or =:format :spans= and =:spans= |
+| =:notice= | =:format :plain=, =:text= and optional =:level=, =:ranges=, =:links= |
 | =:tool-call= | =:name=, =:arguments= and =:call-id= |
 | =:tool-result= | =:call-id= of the matching call, =:status= and =:text= |
 
@@ -647,15 +744,36 @@ For =:notice= records, check =:name= in =:data=:
 - For ="idle-subscription"=, link =:author= to =:participant-id=.
 - For ="tool-schemas"=, display the tool namespaces in =:names=.
 
-For styled notices, read =:spans= in order. Interactions use the same span
-format. Display the =:text= of each span in the given =:style=. For plain
-output, concatenate the text without separators.
+Notices contain plain text and optional semantic ranges and links. If
+=:level= is present, use it as the default severity. The emitted levels
+are =:info=, =:success=, =:warning= and =:error=. Each range contains
+=:start=, =:end= and =:kind=. Offsets count characters in =:text= and the
+end is exclusive. Choose presentation locally.
 
-If the user clicks a span, check the optional =:action=:
+The current semantic range kinds are:
 
-- For =(:copy source)=, copy the source string to the local clipboard.
-- For =(:insert text)=, insert the string into the editor.
-- For =(:open-url url)=, open the URL in the browser.
+- =:product=, =:aside=, =:label=, =:snippet= and =:prompt=.
+- =:status=, =:status-note=, =:status-text=, =:branch= and =:time=.
+- =:key=, =:binding= and =:legend=.
+- =:comment=, =:keyword=, =:string=, =:escape=, =:number=, =:type=,
+  =:function=, =:property=, =:heading= and =:reference=.
+- =:delimiter-1= through =:delimiter-6=.
+- =:success=, =:failure=, =:notice=, =:annotation=, =:hint=, =:code=,
+  =:emphasis= and =:link=.
+- =:model=, =:effort=, =:status-model=, =:status-effort=, =:agent-name=,
+  =:child-name=, =:tool=, =:user=, =:command-id= and =:command-tool=.
+- =:compaction-label=, =:annealing-notice=, =:plan-active= and =:text=.
+
+Each link contains =:start= and =:end= plus one target field:
+
+| Target field | Local action |
+|--------------+--------------|
+| =:copy-text= | Copy the string to the clipboard. |
+| =:insert-text= | Insert the string into the editor. |
+| =:url= | Open the URL in the browser. |
+
+For plain output, display =:text= once. Ignore unfamiliar range kinds and
+preserve the text.
 
 You receive a =:compaction= record if there is a recovery notice.
 
@@ -699,7 +817,7 @@ If you submit =(status)= as Lisp with =:submit=, look for the source in an
 records have no operation ID. If you use =:invoke=, you receive the notice
 without an input record. Display the command heading from the first notice.
 
-Cache misses appear as =:notice= records with =:severity :warning= in =:data=.
+Display cache-miss notices from the plain text and semantic notice fields.
 For tool results, read =:details= in =:data= as a property list. Display
 =:text= if the field is missing or you do not recognize the format.
 
@@ -787,16 +905,11 @@ before joining adjacent parts. If you receive =:stale-source=, request
 the record again through =:history=. If the revision changed, discard the
 partial text and start over.
 
-* Interactions and rendering
+* Approval and restart prompts
 
-For a fresh subscription or reset, start with =:interactions= in the state
-of the snapshot. On resume, replace the ordinary dialogs with the top-level
-=:interactions= from the subscription reply when you receive
-=:subscription-ready=.
-
-To offer onboarding, send =:start-onboarding= with the channel and
-subscription identifiers. Read =:status= in the reply. If it is =:started=,
-follow the interaction events. Otherwise the status is =:unavailable=.
+For a fresh subscription or reset, start with =:interactions= in the snapshot
+state. On resume, replace the prompts from =:interactions= in the current
+channel state when you receive =:subscription-ready=.
 
 Display the descriptor from =:interaction-opened=. Replace it on
 =:interaction-updated=. Match =:interaction-settled= by =:id= and
@@ -804,57 +917,38 @@ Display the descriptor from =:interaction-opened=. Replace it on
 on the final settlement.
 
 Descriptors contain =:id=, =:revision=, =:kind=, =:title=, =:content=,
-=:actions= and =:answer-schema=. Use action identifiers from the descriptor.
-For choices, use the choice identifier rather than the index in the local list.
+=:actions= and =:answer-schema=. Public descriptors also contain
+=:detail-available-p=. Use the action identifiers from the descriptor.
+Use choice identifiers rather than indices in the local list.
 
-Keep track of the action you sent. A settlement with =:status :accepted=
-is intermediate in these cases:
+Approval content contains =:kind=, =:entry=, =:choices=, =:hint=,
+=:tool-name=, =:description= and =:fields=. Choice rows contain =:id=,
+=:label= and =:description=. Named fields contain =:name= and =:value=.
+The preview metadata is =:field-count= and =:fields-cut-p=.
 
-- In a picker, you sent =:search=, =:previous=, =:next= or =:remove=.
-- In the fact manager, you sent any action except =:cancel=.
-- In onboarding, you sent any action except =:cancel= or =:refuse=.
-- In the debugger, you sent =:choose=, =:diagnose=, =:cancel-diagnosis=
-  or =:back=.
+Restart content contains semantic condition and choice data. Display the
+condition =:type= and =:report=, named =:fields= and optional =:location=.
+Location fields can include =:pathname=, =:line=, =:column= and =:position=.
+Use the full detail method for text beyond the previews.
 
-In these cases, keep the current view visible and defer input to that view
-until you receive a new revision or a final settlement. Handle nested
-interactions above it. All other settlements are final.
+Keep track of the action you sent. In the debugger, a settlement with
+=:status :accepted= is intermediate after =:choose=, =:diagnose=,
+=:cancel-diagnosis= or =:back=. Keep the view visible until you receive
+a new revision or a final settlement. Handle nested prompts above it.
 
-Process interactions while you wait for a =:submit= reply. Commands such as
-=(settings)= can require a choice before you receive the reply.
-
-In pickers, display the entries in =:choices= in order. Select the entry
-with =:default-id= if present. On a new revision, restore the previous
-selection by =:id= if the entry is still visible. Use =:description-spans=
-and =:hint-spans= for styled text. The plain versions are =:description=
-and =:hint=.
-
-If =:search-p= is true, use Backspace to edit the query. If =:query= is
-=nil=, match the label, group, detail and description locally. If =:query=
-is a string, send the full edited string as the value of =:search=. Display
-the page as received. The number of matches across all pages is =:count=.
-Use Page Up and Page Down for =:previous= and =:next= if offered.
-
-If =:remove= is available, press Delete to request removal of the selected
-channel. Send the choice identifier as the value. Keep the picker open
-while you handle the confirmation. Update the list of channels when you
-receive the next revision.
-
-For =:restart= interactions, show the condition from =:description-spans=
-above the choices. Display it once per interaction. Use =:default-id= for
-the initial selection. Keep the selection by identifier when new recovery
-proposals arrive.
-
-If a row has an =:action=, send that action with =:value :null=. Otherwise,
-send =:choose= with the row identifier. To return to the restart list during
-a diagnosis, send =:cancel-diagnosis=. After the diagnosis, use =:back=.
+For restart choices, display the condition once per interaction.
+Use =:default-id= for the initial selection. Keep the selection by identifier
+as new recovery proposals arrive. If a row has an =:action=, send that
+action with =:value :null=. Otherwise send =:choose= with the row identifier.
+To return to the restart list during diagnosis, send =:cancel-diagnosis=.
+After diagnosis, use =:back=.
 
 If the selected restart takes arguments, wait for a revision that offers
 =:submit=. Save the draft and prompt for one Lisp form. Send the source as
 the value of =:submit=. On the server, the values of the form become the
 arguments to the restart. Restore the draft after submission or cancellation.
 
-For example, cancel an interaction that offers =:cancel= as follows:
+For example, cancel a prompt that offers =:cancel= as follows:
 
 #+begin_src lisp
 (:answer-interaction :id 7 :channel-id "c23" :subscription-id "1"
@@ -864,84 +958,82 @@ For example, cancel an interaction that offers =:cancel= as follows:
 
 Include =:value= according to the schema for the action. For actions with
 schema =(:type :null)=, use =:value :null= even without user input.
-
-If the descriptor includes =:protected-p t=, keep the prompt and the answer
-out of the transcript, history and logs. Only answer on the route where you
-received the prompt.
-
-For a protected =:form=, display =:body-spans= from =:content= as a styled
-notice. Keep the cursor at the end of the prompt. Hide the input and its
-length. Send the API key as the string value of =:submit=. Clear the input
-buffer after submission or cancellation and if the prompt is replaced or
-the connection closes.
-
-For a protected =:page=, display the plain text in =:content= under =:body=.
-Wrap long lines and allow scrolling. Wait for sign-in to finish or send
-=:cancel= with =:value :null= if the user cancels.
-
 At most one answer succeeds for each revision. On =:conflict=, check the
-latest event or request =:state= for ordinary interactions. Dismiss the
-dialog if the interaction has ended. Protected descriptors are only sent
-as live events. If the owner disconnects, the server cancels interactions
-owned by that connection. Another eligible client can answer a shared
-approval.
+latest event or request =:state=. Dismiss the prompt if the interaction
+has ended. Another eligible client can answer a shared approval.
 
-Handle key bindings, editing and layout locally. To display more history,
-request older pages until the transcript fills the pane or you reach the
-first record. Lay out the same records again after a resize.
+* Authentication
 
-** Onboarding
+Keep API keys, sign-in instructions and authorization codes in the local
+client UI. Exclude them from transcripts, input history and logs. Use the
+same writable subscription throughout a sign-in attempt.
 
-For =:kind :onboarding=, use the one-based =:index= and the page count
-=:count= in =:content= to show progress. Render =:spans= with the supplied
-styles and links. If =:exercise= is present, check the input locally and
-send the advertised action. For =:help=, send the topic as a string. Use
-the empty string for the overview.
+1. Request =:auth-providers=. The result contains =:current= and =:items=.
+   Provider rows contain =:name=, =:description=, =:methods=, =:label= and
+   =:note=. Build the provider and method choices locally.
+2. For =:api-key=, read the key locally and send =:auth-set-key= with
+   =:provider= and =:key=. Clear the local key buffer afterward.
+3. For other advertised methods, send =:auth-start= with =:provider= and
+   =:method=. The result can be immediate or =:status :pending= with
+   =:auth-id= and a private challenge. Challenge fields are =:title=,
+   =:instructions=, =:verification-url= and =:expires-in=. Device challenges
+   also contain =:user-code=.
+   Display the challenge locally.
+4. Poll =:auth-status= with =:auth-id= on the initiating subscription.
+   Pending replies contain =:status :pending=. To cancel, send =:auth-cancel=
+   with the same identifier.
+5. A completed attempt has =:status :authenticated=, =:failed= or =:cancelled=.
+   Successful results also contain =:provider= and =:model=. A completed
+   attempt is removed after the status is read. Disconnecting the owner
+   cancels the private sign-in attempt.
 
-After you send =:demo=, show progress locally. The server sends the result
-in =:interaction-updated= without a separate revision for the pending demo.
+* Onboarding
 
-After you send =:next= on the last page, expect two =:interaction-settled=
-events for the same revision. Keep the card on =:accepted= and dismiss it
-on =:closed=. If you send =:refuse=, dismiss it on =:accepted=. If you
-send =:cancel=, dismiss it on =:cancelled=. A =:disconnected= settlement
-also ends the tour.
+Keep lesson content, navigation and exercises in the client. Request
+=:onboarding-state= for =:enabled-p= and the lesson ID lists =:pending=,
+=:completed= and =:refused=.
 
-** Fact manager
+To acknowledge lessons, send =:onboarding-record= with a nonempty list of
+current, distinct lesson identifiers in =:lessons=. Set =:status= to
+=:completed= or =:refused=. The reply has the same fields as
+=:onboarding-state=. Use ordinary help, settings, authentication and
+evaluation methods for local exercises.
 
-For =:kind :fact-manager=, read =:mode= in =:content= on each revision.
-In =:browse= mode, display =:choices= from =:offset=. Select the choice
-whose =:id= matches =:default-id=. Use =:focus= to start in the list or the
-detail pane. The number of matches is =:count=. The number of facts before
-filtering is =:total=.
+* Facts
 
-To inspect a visible choice, send the ID as the value of =:inspect=. To
-scroll or resize, send =:window=. Count =index= and =top= from zero in the
-full list of matches. For example, to select the eighteenth match and show
-ten rows from the thirteenth match, send:
+Build the fact browser and editor locally from these methods:
 
-#+begin_src lisp
-(:answer-interaction :id 8 :channel-id "c23" :subscription-id "1"
-                     :operation-id "s7:4" :interaction-id "i9"
-                     :revision 3 :action :window
-                     :value (:object ("index" 17) ("top" 12) ("limit" 10)))
-#+end_src
+1. Request =:facts= with =:scope=, =:query=, =:offset= and optional =:limit=.
+   The default scope is =:all=, the query is empty and the offset is zero.
+   Other scopes are =:workspace=, =:global= and =:personal=. Query terms
+   are matched case-insensitively against searchable metadata.
+2. Read =:items=, =:total=, =:unfiltered-total= and =:next-offset=.
+   Without a limit, the reply includes as many matching summaries as fit
+   in one frame. Continue from =:next-offset= until it is =nil=.
+3. Each summary contains =:id=, =:uri=, =:revision=, =:scope=, =:title=,
+   =:tags=, =:updated-at=, =:status=, =:editable-p= and =:search-text=.
+   Pass the selected identifier or URI as =:fact-id= to =:fact-get=.
+4. The detail is a fact record with =:uri=, =:revision=, =:status=,
+   =:editable-p=, =:label=, =:proposition-text=, =:assessment=, =:proof=
+   and =:dependents=. Assessments contain =:status=, =:summary=,
+   =:sources= and =:premises=. Dependents contain =:id= and =:title=.
+   Proof bindings contain display =:name= and =:text= values.
+5. To create a prose fact, send =:fact-save= without =:fact-id=.
+   Supply =:scope=, =:title=, a list of strings in =:tags= and =:content=.
+   The default creation scope is =:workspace=. To edit, include =:fact-id=
+   and the observed =:revision=. Omitted editable fields are preserved.
+   The reply is the saved summary.
+6. To retract a fact, confirm locally, then send =:fact-forget= with
+   =:fact-id= and the observed =:revision=. Display the dependent impact
+   from the result. Only direct editable records can be changed.
 
-Use the returned =:offset= even if it differs from the requested top row.
-Send the full query for =:search=. To change scope, use the action for the
-new scope. To reload the facts, send =:refresh=.
+On =:conflict=, refresh the record before editing or retracting it again.
+Keep any local draft while you resolve the conflict.
 
-The =:detail= field contains the =:id= and styled =:spans= of the selected
-fact. If nothing is selected, the value is nil. Display the spans in order.
-A span can include =:action= for a widget. In browse and edit modes, display
-=:message= as a list of spans.
+* Local presentation
 
-- After =:new= or =:edit=, wait for =:mode :edit=. Populate the editor from
-  =:fields=. Send =:save= with an object that contains four strings: =title=,
-  =tags= (comma separated), =scope= and =content=. After a successful save,
-  return to the browser. On error, display the draft and the error message.
-- After =:forget=, wait for =:mode :forget=. Ask for confirmation using the
-  returned =:label=. Send =:confirm= to forget the selected fact. Display
-  the result in the browser.
-- Send =:back= to discard a draft or decline confirmation and return to the
-  browser. Send =:cancel= to close the fact manager from any mode.
+Handle key bindings, editing, search, scrolling and layout locally.
+Use semantic data for the content of dialogs and choose styles locally.
+To display more history, request older pages until the transcript fills
+the pane or you reach the first record. Lay out the same records again
+after a resize.
