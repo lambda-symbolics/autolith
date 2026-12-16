@@ -142,7 +142,7 @@
            (test-call-with-function-replacements
             (list
              (list
-              'dexador:post
+              'dexador:request
               (lambda (url &key headers content &allow-other-keys)
                 (declare (ignore content))
                 (setf captured-url url

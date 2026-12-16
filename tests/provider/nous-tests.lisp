@@ -187,7 +187,7 @@
          (root              (test-configuration-root configuration))
          (registration      (provider-registration-find "nous"))
          (original-get      (symbol-function 'dexador:get))
-         (original-post     (symbol-function 'dexador:post))
+         (original-request  (symbol-function 'dexador:request))
          (saved-base        (uiop:getenv "AUTOLITH_NOUS_INFERENCE_BASE_URL"))
          (saved-provider    (uiop:getenv "AUTOLITH_NOUS_PROVIDER_ENDPOINT"))
          (posts             nil))
@@ -234,7 +234,7 @@
                     (conversation-create
                      messages-configuration
                      :identifier "nous-messages-transport")))
-             (setf (symbol-function 'dexador:post)
+             (setf (symbol-function 'dexador:request)
                    (lambda (url &rest arguments)
                      (push (list :url     url
                                  :headers (getf arguments :headers)
@@ -284,7 +284,7 @@
                        messages-headers)))
                 "Nous Messages uses native Anthropic framing without x-api-key auth"))))
       (setf (symbol-function 'dexador:get) original-get
-            (symbol-function 'dexador:post) original-post)
+            (symbol-function 'dexador:request) original-request)
       (provider--registry-restore registry-snapshot)
       (nous-provider-test--restore-environment
        "AUTOLITH_NOUS_INFERENCE_BASE_URL"

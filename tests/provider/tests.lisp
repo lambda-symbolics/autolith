@@ -2468,7 +2468,7 @@ a Responses function-call output has."
     (test-call-with-function-replacements
      (list
       (list
-       'dexador:post
+       'dexador:request
        (lambda (&rest arguments)
          (declare (ignore arguments))
          (error 'http-request-failed
@@ -2840,7 +2840,7 @@ a Responses function-call output has."
                      (let ((*bounded-retry-sleep-function* (lambda (delay) (push delay delays))))
                        (test-call-with-function-replacements
                         (list
-                         (list 'dexador:post
+                         (list 'dexador:request
                                (lambda (url &rest arguments)
                                  (declare (ignore url arguments))
                                  (incf attempts)

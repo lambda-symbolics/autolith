@@ -2684,16 +2684,15 @@ output for one identifier, so it fails instead of poisoning replay."
     (conversation-note-response-record conversation (rest record))
     record))
 
-(-> conversation--model-selection-p (t t) boolean)
-(defun conversation--model-selection-p (model reasoning-effort)
-  "Return true when MODEL and REASONING-EFFORT form a restorable selection."
+(-> conversation--model-selection-p (t t &optional (option string)) boolean)
+(defun conversation--model-selection-p (model reasoning-effort &optional provider)
+  "Return true if MODEL and REASONING-EFFORT are restorable for PROVIDER."
   (and (non-empty-string-p model)
        (non-empty-string-p reasoning-effort)
-       (not
-        (null
-         (member reasoning-effort
-                 *supported-reasoning-efforts*
-                 :test #'string=)))))
+       (not (null (or (member reasoning-effort *supported-reasoning-efforts* :test #'string=)
+                      (member reasoning-effort
+                              (configuration--reasoning-efforts-for model provider)
+                              :test #'string=))))))
 
 (-> conversation--persisted-model-selection-p (t t) boolean)
 (defun conversation--persisted-model-selection-p (model reasoning-effort)
@@ -2708,8 +2707,8 @@ A stored selection can have no model. Such a selection can also have no reasonin
     (conversation string string &key (:provider (option string))) null)
 (defun conversation-set-model-selection (conversation model reasoning-effort &key provider)
   "Remember MODEL, PROVIDER and effort without persisting an empty conversation."
-  (unless (and (conversation--model-selection-p model reasoning-effort)
-               (or (null provider) (non-empty-string-p provider)))
+  (unless (and (or (null provider) (non-empty-string-p provider))
+               (conversation--model-selection-p model reasoning-effort provider))
     (error 'conversation-invariant-error
            :message  "A conversation model selection is invalid."
            :pathname (conversation-pathname conversation)

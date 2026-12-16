@@ -248,7 +248,7 @@ are normalized after executable init and cache loading establish their provider.
      (case (provider-registration-family registration)
        (:codex
         '(:browser :device-code))
-       ((:grok :nous :copilot)
+       ((:grok :nous :copilot :kimi-code)
         '(:device-code))
        (otherwise
         '(:api-key))))))

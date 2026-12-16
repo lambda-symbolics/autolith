@@ -25,8 +25,8 @@ git cl-jobpond https://github.com/lambda-symbolics/cl-jobpond.git :ref 6766f3ca1
 git clinker-transcript https://github.com/lambda-symbolics/clinker-transcript.git :ref 17da56c365bf911087f462ddfab40b18a49ce192
 git clockfree https://github.com/lambda-symbolics/clockfree.git :ref 17d3f804a599baa483a3c17f94ab91c1c4de89b2
 git cl-rfc8252 https://github.com/lambda-symbolics/cl-rfc8252.git :ref 50066ec1997720e44185069c31900b65812922bd
-git cl-rfc8628 https://github.com/lambda-symbolics/cl-rfc8628.git :ref ca2148593c783176c3ced2ac2fa7f5dfe8e6985b
-git cl-llm-provider-api https://github.com/lambda-symbolics/cl-llm-provider-api.git :ref 20bd2c9e96f1102ae6c0cc4d93e6ede031a1eedd
+git cl-rfc8628 https://github.com/lambda-symbolics/cl-rfc8628.git :ref 32647f3334ac034a8f0ea81de596e6f5bd565d8e
+git cl-llm-provider-api https://github.com/lambda-symbolics/cl-llm-provider-api.git :ref 56d3ed222464b0116857aea4398b2ab872d6bd55
 git cl-lsp https://github.com/lambda-symbolics/cl-lsp.git :ref a4e80f062312e49fed0211e213a3867ef91a129d
 git cl-resources https://github.com/lambda-symbolics/cl-resources.git :ref 04704fd830f6bc485d825e9569994cf39c85e26a
 git clasted https://github.com/lambda-symbolics/clasted.git :ref 18df0948f9726d49706c5c0892290a05d97ae54c

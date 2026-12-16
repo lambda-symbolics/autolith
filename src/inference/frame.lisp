@@ -163,8 +163,8 @@ Reply exactly in the requested shape with no preamble and no meta commentary."
 (defun rlm--child-route (configuration model effort)
   "Validate a child override and return its model, effort and pinned configuration.
 
-An omitted effort inherits the root's effort. Resolve both models within the
-root's effective registration, even when its provider setting is empty."
+An omitted effort inherits the root effort. A different effort must rank below
+it. Resolve both models within the effective registration of the root."
   (if (not (or model effort))
       (values nil nil configuration)
       (flet ((refuse (control &rest arguments)
@@ -184,15 +184,16 @@ root's effective registration, even when its provider setting is empty."
             (model-selection-error ()
               (refuse "Unsupported model ~S in the root provider ~A." effective-model provider)))
           (unless (and (stringp effective-effort)
-                       (member effective-effort efforts :test #'string=))
-            (refuse "A child effort must be one of ~{~A~^, ~}, not ~S." efforts effective-effort))
-          (when (> (position effective-effort efforts :test #'string=)
-                   (or (position root efforts :test #'string=) (length efforts)))
-            (refuse "A child frame's effort ~A may not exceed the root's ~A." effective-effort root))
-          (unless (member effective-effort
-                          (configuration--reasoning-efforts-for effective-model provider)
-                          :test #'string=)
-            (refuse "The model ~A does not support the effort ~A." effective-model effective-effort))
+                       (member effective-effort
+                               (configuration--reasoning-efforts-for effective-model provider)
+                               :test #'string=))
+            (refuse "The model ~A does not support the effort ~S." effective-model effective-effort))
+          (unless (equal effective-effort root)
+            (let ((child-rank (position effective-effort efforts :test #'equal))
+                  (root-rank  (position root efforts :test #'equal)))
+              (unless (and child-rank root-rank (< child-rank root-rank))
+                (refuse "The child effort ~S must equal or rank below the root effort ~S."
+                        effective-effort root))))
           (values model effort
                   (configuration-copy configuration :model-provider (or provider "")))))))
 

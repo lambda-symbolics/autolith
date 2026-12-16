@@ -366,7 +366,7 @@
     (test-call-with-function-replacements
      (list
       (list
-       'dexador:post
+       'dexador:request
        (lambda (url &key headers content want-stream force-string keep-alive
                     connect-timeout read-timeout &allow-other-keys)
          (setf captured-url url

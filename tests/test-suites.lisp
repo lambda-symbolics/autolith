@@ -1114,6 +1114,12 @@
   nous-provider-test--registration-and-discovery
   nous-provider-test--transport)
 
+(define-test-suite kimi-code-provider
+  kimi-code-provider-test--registration-and-discovery
+  kimi-code-provider-test--configured-endpoint
+  kimi-code-provider-test--redirects
+  kimi-code-provider-test--request-and-transport)
+
 (define-test-suite copilot-provider
   copilot-test--authentication
   copilot-test--failures
@@ -1293,6 +1299,12 @@
   nous-device-test--complete-flow
   nous-device-test--rejections
   nous-device-test--secret-redaction)
+
+(define-test-suite kimi-code-device-authentication
+  kimi-code-device-test--complete-flow
+  kimi-code-device-test--reject-incomplete-authorization
+  kimi-code-device-test--preserve-consistency-on-failure
+  kimi-code-device-test--region-change-requires-login)
 
 (define-test-suite agent
   test-agent-portable-value

@@ -105,7 +105,7 @@ A cache write costs 1.25 times input for five minutes and twice input for one ho
 (defmethod provider-request-object
     ((provider anthropic-product-provider-mixin) (conversation conversation)
      (tool-namespaces vector) &key goal-context compaction-p)
-  "Project product prompts and history into the shared Anthropic wire request.
+  "Project product prompts and history into the shared Messages wire request.
 Return the encoded request and the context delivery for ordinary requests.
 Compaction requests use the durable history followed by compaction instructions."
   (let* ((configuration   (provider-configuration provider))
@@ -140,18 +140,18 @@ Compaction requests use the durable history followed by compaction instructions.
                             (list goal-context (and delivery (context-delivery-rendered delivery)))))
               :options (list :shared-items          shared
                              :ephemeral-items       ephemeral-items
-                             ;; Forced tools reject thinking on current models and
-                             ;; change the ordinary message-prefix cache key.
+                             ;; Forced tools reject thinking on current Claude models.
                              :tool-choice           (unless compaction-p *provider-tool-choice*)
                              :maximum-output-tokens *provider-maximum-output-tokens*
-                             :cache-ttl             (provider-prompt-cache-ttl
-                                                     configuration)
+                             :reasoning-effort      (configuration-wire-effort configuration)
+                             :cache-ttl             (provider-prompt-cache-ttl configuration)
                              :failed-output-p       (partial #'conversation-item-failed-p
                                                              conversation))))))
     (let* ((request (provider-request-object provider projection effective-tools))
            (choice  (json-get request "tool_choice")))
-      ;; Anthropic does not allow adaptive thinking with a forced named tool.
-      (unless (and (json-object-p choice) (json-string= (json-get choice "type") "tool"))
+      ;; Claude does not allow adaptive thinking with a forced named tool.
+      (when (and (eq (provider-family provider) ':anthropic)
+                 (not (and (json-object-p choice) (json-string= (json-get choice "type") "tool"))))
         (anthropic--configure-effort request (config :reasoning-effort configuration))
         (anthropic--apply-binding-policy request conversation))
       (values request delivery))))

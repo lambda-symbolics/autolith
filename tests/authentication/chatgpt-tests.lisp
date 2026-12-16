@@ -38,7 +38,7 @@
     (test-call-with-function-replacements
      (list
       (list
-       'dexador:post
+       'dexador:request
        (lambda (&rest arguments)
          (declare (ignore arguments))
          (values (json-encode
