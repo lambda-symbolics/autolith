@@ -33,7 +33,10 @@
    :handler
    (lambda (command)
      (main--world-no-arguments command "status")
-     (let ((connection (world-startup-connect (main--world-configuration))))
+     (let ((connection (handler-case (world-startup-connect (main--world-configuration))
+                         (world-previous-server (condition)
+                           (format *error-output* "~&~A~%" (main--startup-error-text condition))
+                           (uiop:quit 64)))))
        (unwind-protect
              (main--world-print-status connection :channels-p t)
          (when connection (world-mux-close connection)))))))
