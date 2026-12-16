@@ -318,6 +318,7 @@
                                           (:file "terminal/syntax-highlighting")
                                           (:file "terminal/stream")
                                           (:file "terminal/api-key")
+                                          (:file "application/channel-loading")
                                           (:file "world/transport/screen")
                                           (:file "terminal/path-completion")
                                           (:file "application/input-work")
