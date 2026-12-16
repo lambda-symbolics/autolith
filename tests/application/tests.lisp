@@ -3309,11 +3309,7 @@ For each interaction, call SELECT with the offered choices and answer by label."
                                  :provider      provider
                                  :tool-registry registry
                                  :worker        worker-pool
-                                 :agent         agent
-                                 :ui
-                                 (terminal-ui-create
-                                  :terminal
-                                  (make-instance 'recording-terminal :columns 80))))
+                                 :agent         agent))
                 (worker        nil)
                 (publish-count 0))
            (conversation-append-user-message conversation "Move this channel to another workspace.")
@@ -4373,8 +4369,6 @@ For each interaction, call SELECT with the offered choices and answer by label."
                                             :conversation  conversation
                                             :tool-registry registry
                                             :worker        worker))
-                (terminal     (make-instance 'scripted-terminal :columns 60))
-                (ui           (terminal-ui-create :terminal terminal))
                 (application
                   (make-instance 'application
                                  :configuration configuration
@@ -4455,17 +4449,12 @@ For each interaction, call SELECT with the offered choices and answer by label."
              (test-assert
               (string= (getf preferences :reasoning-effort) "low")
               "switching models preserves the global effort default"))
-           (with-terminal-ui (active-ui ui)
-             (application-tests--call-with-choices
-              application
-              (lambda (choices)
-                (declare (ignore choices))
-                (test-assert (string= (config :model (application-configuration application)) "gpt-5.6-luna")
-                             "The selected model is active before the effort prompt.")
-                "medium")
-              (lambda ()
-                (test-assert (eq (application-run-lisp-input application "(model \"gpt-5.6-luna\")") ':continue)
-                             "An interactive model change continues after the effort selection."))))
+           (test-assert (eq (application-run-lisp-input application "(model \"gpt-5.6-luna\")") ':continue)
+                        "The model command completes before the client selects an effort.")
+           (test-assert (string= (config :model (application-configuration application)) "gpt-5.6-luna")
+                        "The selected model is active before the effort change.")
+           (test-assert (eq (application-run-lisp-input application "(effort \"medium\")") ':continue)
+                        "The effort command continues the session.")
            (test-assert
             (and (string= (config :model
                            (application-configuration application))
@@ -4473,7 +4462,7 @@ For each interaction, call SELECT with the offered choices and answer by label."
                  (string= (config :reasoning-effort
                            (application-configuration application))
                           "medium"))
-            "model commands apply the prompted effort after switching models")
+            "The effort command applies the selection to the new model.")
            (test-assert
             (and (string= (conversation-model conversation) "gpt-5.6-luna")
                  (string= (conversation-reasoning-effort conversation) "medium"))

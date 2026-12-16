@@ -542,8 +542,10 @@
                                                      :conversation  conversation)))
       (let ((*application-command-interactive-p* nil))
         (test-assert
-         (eq (application--builtin-open-command application) ':continue)
-         "noninteractive omission does not open a channel picker"))))
+         (handler-case (progn (application--builtin-open-command application) nil)
+           (configuration-error ()
+             t))
+         "The server rejects attempts to switch channels outside the client."))))
   nil)
 
 (-> test-rename-command () null)
