@@ -73,7 +73,9 @@
          (list "XDG_DATA_HOME" (namestring (merge-pathnames "data/" root)))
          (list "XDG_STATE_HOME" (namestring (merge-pathnames "state/" root)))
          (list "XDG_CACHE_HOME" (if reuse-cache-p
-                                    (uiop:getenv "XDG_CACHE_HOME")
+                                    (if (uiop:getenv "AUTOLITH_TEST_BUILD_CACHE")
+                                        (uiop:getenvp "AUTOLITH_TEST_BUILD_CACHE")
+                                        (uiop:getenv "XDG_CACHE_HOME"))
                                     (namestring (merge-pathnames "cache/" root))))
          (list "AUTOLITH_SITE_CONFIG_ROOT" nil)
          (list "AUTOLITH_SBCL" (sbcl-command)))

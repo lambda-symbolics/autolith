@@ -366,7 +366,9 @@ that start fresh Autolith processes. Private XDG roots isolate user preferences.
                                                                 (uiop:native-namestring
                                                                  (merge-pathnames child fixture-root))))
                                           (list (format nil "AUTOLITH_TEST_ACTIVE_CORE=~A"
-                                                        (uiop:native-namestring active-core)))
+                                                        (uiop:native-namestring active-core))
+                                                (format nil "AUTOLITH_TEST_BUILD_CACHE=~A"
+                                                        (or (uiop:getenv "XDG_CACHE_HOME") "")))
                                           #+darwin (list "TMPDIR=/private/tmp/")
                                           (when colorlisp-native-library
                                             (list (format nil "COLORLISP_NATIVE_LIBRARY=~A"
