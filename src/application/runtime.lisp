@@ -2097,6 +2097,30 @@ A channel message shows its sender and channel instead of an operation."
       (setf *application-command-presentation-pending-p* nil))
     t))
 
+(-> application-present-document (application list &key (:transcript-p boolean)) boolean)
+(defun application-present-document (application document &key (transcript-p t))
+  "Publish DOCUMENT as a notice of APPLICATION. Does not publish it if TRANSCRIPT-P is false. Returns true.
+
+If a command invocation waits for its first output, the notice contains the
+input of that command as :COMMAND."
+  (let ((invocation (and *application-command-presentation-pending-p*
+                         (typep *application-command-presentation-invocation*
+                                'application-command-invocation)
+                         *application-command-presentation-invocation*)))
+    (when *application-command-presentation-capture-p*
+      (push (format nil "~A~&~%" (document-text document)) *application-command-presentation-text*))
+    (when transcript-p
+      (application-transcript-local
+       application :kind ':notice
+                   :data (if invocation
+                             (append document
+                                     (list :command (serapeum:trim-whitespace
+                                                     (application-command-invocation-input invocation))))
+                             document)))
+    (when invocation
+      (setf *application-command-presentation-pending-p* nil))
+    t))
+
 (-> application--record-sequence (list) (option integer))
 (defun application--record-sequence (record)
   "Return RECORD's durable sequence when it is a nonnegative integer."

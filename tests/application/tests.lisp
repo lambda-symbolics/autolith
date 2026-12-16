@@ -15,7 +15,7 @@
   (when-let ((wire (application-transcript--durable
                     "scope" record (make-instance 'application :tool-registry (application-tool-registry application)))))
     (conversation-record-entry application (if (eq (getf wire :kind) ':notice)
-                                               (terminal-channel-records--notice wire)
+                                               (terminal-channel-records--notice application wire)
                                                (terminal-channel-records--tool wire)))))
 
 (-> application-tests--render-tool-result (transcript-presenter list) list)
