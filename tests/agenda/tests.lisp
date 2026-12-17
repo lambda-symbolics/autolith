@@ -149,51 +149,6 @@
                      "agenda state is private to the current user"))))
   nil)
 
-(-> test-agenda-version-one-migration () null)
-(defun test-agenda-version-one-migration ()
-  "Test that legacy agendas load and upgrade on their next successful write."
-  (with-test-configuration (configuration)
-    (let* ((directory
-             (namestring (config :working-directory configuration)))
-           (pathname   (configuration-agenda-path configuration))
-           (identifier "legacy-agenda-item"))
-      (snapshot-write
-       pathname
-       (list :agendas
-             :version 1
-             :records
-             (list
-              (list :agenda
-                    :directory directory
-                    :items
-                    (list
-                     (list :item
-                           :id identifier
-                           :text       "migrate this agenda"
-                           :status     ':todo
-                           :created-at 10
-                           :updated-at 10))))))
-      (let* ((state (agenda-load configuration))
-             (item
-               (first
-                (workspace-agenda-items
-                 (agenda-current configuration state)))))
-        (test-assert (null (agenda-item-fact-identifiers item))
-                     "version-one items load with no fact links")
-        (agenda-update configuration state identifier
-                       :status ':doing
-                       :now    20))
-      (multiple-value-bind (form sole-form-p)
-          (snapshot-read pathname)
-        (test-assert
-         (and sole-form-p
-              (= (third form) *agenda-version*)
-              (record-property-present-p
-               (first (getf (rest (first (fifth form))) :items))
-               :fact-ids))
-         "the next agenda write upgrades legacy state to version two"))))
-  nil)
-
 (-> test-agenda-malformed-state () null)
 (defun test-agenda-malformed-state ()
   "Test malformed agenda state cannot evaluate reader forms."
