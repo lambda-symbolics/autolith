@@ -56,6 +56,8 @@ jobs:
     name: Package Linux x86-64
     needs: publish-metadata
     runs-on: ubuntu-22.04
+    env:
+      AUTOLITH_PACKAGE_AUI: "1"
     container:
       image: ubuntu:20.04@sha256:c664f8f86ed5a386b0a340d981b8f81714e21a8b9c73f658c4bea56aa179d54a
     timeout-minutes: 75
@@ -65,7 +67,10 @@ jobs:
           apt-get update
           DEBIAN_FRONTEND=noninteractive apt-get install --yes \
             binutils bubblewrap build-essential ca-certificates cmake curl file git \
-            libicu-dev libssl-dev libz-dev libzstd-dev pkg-config sbcl
+            libicu-dev libssl-dev libz-dev libzstd-dev pkg-config sbcl patchelf \
+            libfontconfig1-dev libpango1.0-dev libx11-dev libxext-dev libxft-dev \
+            libxinerama-dev libxcursor-dev libxfixes-dev libxrender-dev \
+            libpng-dev libjpeg-dev
           mkdir -p -m 755 /etc/apt/keyrings
           curl -fsSL https://cli.github.com/packages/githubcli-archive-keyring.gpg |
             tee /etc/apt/keyrings/githubcli-archive-keyring.gpg > /dev/null
@@ -110,6 +115,8 @@ jobs:
     name: Package Linux aarch64
     needs: publish-metadata
     runs-on: ubuntu-24.04-arm
+    env:
+      AUTOLITH_PACKAGE_AUI: "1"
     container:
       image: ubuntu:20.04@sha256:722ea796ac2d57eeb3627c58a582fc1acc58be51faf815e1bce1682ae5c092f7
     timeout-minutes: 90
@@ -119,7 +126,10 @@ jobs:
           apt-get update
           DEBIAN_FRONTEND=noninteractive apt-get install --yes \
             binutils bubblewrap build-essential ca-certificates cmake curl file git \
-            libicu-dev libssl-dev libz-dev libzstd-dev pkg-config sbcl
+            libicu-dev libssl-dev libz-dev libzstd-dev pkg-config sbcl patchelf \
+            libfontconfig1-dev libpango1.0-dev libx11-dev libxext-dev libxft-dev \
+            libxinerama-dev libxcursor-dev libxfixes-dev libxrender-dev \
+            libpng-dev libjpeg-dev
           mkdir -p -m 755 /etc/apt/keyrings
           curl -fsSL https://cli.github.com/packages/githubcli-archive-keyring.gpg |
             tee /etc/apt/keyrings/githubcli-archive-keyring.gpg > /dev/null
@@ -254,6 +264,8 @@ jobs:
     needs: publish-metadata
     if: ${{ !cancelled() && ((github.event_name == 'workflow_dispatch' && inputs.platform == 'macos-arm64') || needs.publish-metadata.result == 'success') }}
     runs-on: macos-15
+    env:
+      AUTOLITH_PACKAGE_AUI: "1"
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v5
@@ -262,7 +274,7 @@ jobs:
 
       - name: Install dependencies
         run: |
-          brew install rust gnu-tar coreutils
+          brew install rust gnu-tar coreutils cmake pkgconf openssl@3
           echo "$(brew --prefix coreutils)/libexec/gnubin" >> "$GITHUB_PATH"
 
       - name: Package macOS release
@@ -284,6 +296,8 @@ jobs:
     needs: publish-metadata
     if: ${{ !cancelled() && ((github.event_name == 'workflow_dispatch' && inputs.platform == 'macos-x86_64') || needs.publish-metadata.result == 'success') }}
     runs-on: macos-15-intel
+    env:
+      AUTOLITH_PACKAGE_AUI: "1"
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v5
@@ -294,7 +308,7 @@ jobs:
         run: |
           # Homebrew upgrades require source builds on the Intel runner.
           # Use the installed tools and a pinned release runtime as the host compiler.
-          for tool in cargo rustc cc make cmake gtar shasum; do
+          for tool in cargo rustc cc make cmake gtar shasum pkg-config; do
             command -v "$tool"
           done
           test -r /usr/local/opt/openssl@3/lib/libssl.dylib
