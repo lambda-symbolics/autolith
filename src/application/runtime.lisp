@@ -1674,34 +1674,17 @@ input of that command as :COMMAND."
 
 (-> goal-record->goal ((option list)) (option list))
 (defun goal-record->goal (record)
-  "Decode a mission record or upgrade a pre-mission goal when its conversation is opened."
-  (let ((objective (getf (rest record) :objective))
-        (status    (getf (rest record) :status)))
-    (when (and (non-empty-string-p objective)
-               (member status '(:active :paused :complete :verified :blocked
-                                :exhausted :cancelled :failed)))
-      (if (mission-goal-p (rest record))
-          (let ((goal (copy-tree (rest record))))
-            (loop while (remf goal :seq))
-            (loop while (remf goal :time))
-            (loop while (remf goal :adoption-transition))
-            goal)
-          (let ((mission (mission--validate-specification (list :objective objective) :final-marker-p t)))
-            ;; Legacy active work had a continuation cap. Require a fresh resume before
-            ;; allowing it to continue under the unbudgeted mission policy.
-            (setf (getf mission :status)           (case status
-                                                    (:complete
-                                                     ':verified)
-                                                    (:active
-                                                     ':paused)
-                                                    (otherwise
-                                                     status))
-                  (getf mission :model-complete-p) (eq status ':complete)
-                  (getf mission :continuations)    (getf (rest record) :continuations 0)
-                  (getf mission :created-at)       (or (getf (rest record) :created-at)
-                                                       (getf (rest record) :time)
-                                                       (getf mission :created-at)))
-            mission)))))
+  "Decode the mission in goal RECORD, or return NIL if RECORD has none."
+  (when (and (non-empty-string-p (getf (rest record) :objective))
+             (member (getf (rest record) :status)
+                     '(:active :paused :complete :verified :blocked
+                       :exhausted :cancelled :failed))
+             (mission-goal-p (rest record)))
+    (let ((goal (copy-tree (rest record))))
+      (loop while (remf goal :seq))
+      (loop while (remf goal :time))
+      (loop while (remf goal :adoption-transition))
+      goal)))
 
 (-> application--load-goal (application) null)
 (defun application--load-goal (application)
