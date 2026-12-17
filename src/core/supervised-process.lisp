@@ -19,11 +19,13 @@ PATH is required when a saved core reopens native libraries by their basename."
 (-> git-process-environment (&key (:overrides list) (:absolute-xdg-p boolean)) list)
 (defun git-process-environment (&key overrides absolute-xdg-p)
   "Assemble process-local Git bindings, excluding inherited repository selectors.
-OVERRIDES take precedence. ABSOLUTE-XDG-P restricts forwarded XDG_CONFIG_HOME
-when the caller also uses it to grant sandbox read access."
+SSH_AUTH_SOCK lets Git use the caller's SSH agent. OVERRIDES take precedence.
+ABSOLUTE-XDG-P restricts forwarded XDG_CONFIG_HOME when the caller also uses it
+to grant sandbox read access."
   (append overrides
           (loop for name in '("PATH" "HOME" "USERPROFILE" "SYSTEMROOT" "WINDIR"
-                              "TMPDIR" "TMP" "TEMP" "LANG" "LC_ALL" "XDG_CONFIG_HOME")
+                              "TMPDIR" "TMP" "TEMP" "LANG" "LC_ALL" "XDG_CONFIG_HOME"
+                              "SSH_AUTH_SOCK")
                 for value = (uiop:getenv name)
                 for prefix = (concatenate 'string name "=")
                 when (and value
