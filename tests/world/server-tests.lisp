@@ -1083,7 +1083,7 @@ the version the client says it is, when it says one."
           (test-assert (and (getf opened :started-p) (string= workspace (world-host-workspace host)))
                        "the first open starts a channel in the requested workspace")
           (conversation-append-user-message conversation "keep this channel")
-          (world-register-conversation configuration conversation)
+          (world-register-conversation (application-configuration (world-host-application host)) conversation)
           (let ((joined (world-mux-call connection ':open :fields fields)))
             (test-assert (and (equal (getf joined :channel-id) identifier) (not (getf joined :started-p)))
                          "the next open reuses the unattended channel"))
