@@ -102,7 +102,7 @@ autolith auth grok
 autolith auth nous
 autolith auth kimi-code
 autolith auth anthropic
-autolith auth opencode
+autolith auth opencode-go
 autolith auth openrouter
 autolith auth mistral
 autolith auth vertex-gemini
