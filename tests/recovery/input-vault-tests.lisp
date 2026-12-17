@@ -500,9 +500,6 @@
          (pending-pathname
            (configuration-pending-inputs-path
             configuration (conversation-pathname conversation)))
-         (legacy-pathname
-           (configuration-legacy-pending-inputs-path configuration))
-         (legacy-octets nil)
          (controller    nil))
     (unwind-protect
          (progn
@@ -543,15 +540,6 @@
                   :vault-capture-identifiers       nil
                   :steering-promotion-prefix-count 0)
             :mode #o600)
-           (ensure-directories-exist legacy-pathname)
-           (with-open-file (stream legacy-pathname
-                                   :direction         ':output
-                                   :if-exists         ':supersede
-                                   :if-does-not-exist ':create
-                                   :external-format   ':utf-8)
-             (write-string "(:pending-inputs :version" stream))
-           (setf legacy-octets
-                 (read-file-into-byte-vector legacy-pathname))
            (setf controller
                  (application-input-controller-create
                   application
@@ -572,13 +560,10 @@
             (and (not (probe-file current-vault))
                  (not (probe-file pending-pathname))
                  (probe-file other-vault)
-                 (probe-file legacy-pathname)
-                 (equalp legacy-octets
-                         (read-file-into-byte-vector legacy-pathname))
                  (application-input-controller-pending-persistence-enabled-p
                   controller)
                  (null (application-recovery-input-vault-failure application)))
-            "/vault-discard removes only attributed state and preserves corrupt global legacy bytes"))
+            "/vault-discard removes only attributed state"))
       (when controller
         (ignore-errors (application-input-controller-stop controller)))
       (platform-delete-directory-tree *platform* root :validate t :if-does-not-exist ':ignore)))

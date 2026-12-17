@@ -631,16 +631,8 @@ true if the lock of CONTROLLER is also held."
       (let* ((pathname
                (configuration-pending-inputs-path
                 configuration (conversation-pathname conversation)))
-             (legacy-pathname
-               (configuration-legacy-pending-inputs-path configuration))
              (source-pathname
-               (cond
-                 ((probe-file pathname)
-                  pathname)
-                 ((probe-file legacy-pathname)
-                  legacy-pathname)
-                 (t
-                  nil))))
+               (and (probe-file pathname) pathname)))
         (when source-pathname
           (handler-case
               (multiple-value-bind (form complete-p)
@@ -689,10 +681,7 @@ true if the lock of CONTROLLER is also held."
                                nil)))
                       (when pending-publication
                         (application-input-controller--publish-pending-publication
-                         controller pending-publication nil))
-                      (when (equal source-pathname legacy-pathname)
-                        (when (probe-file pathname)
-                          (delete-file legacy-pathname)))))))
+                         controller pending-publication nil))))))
             (error ()
               nil)))))
    nil))

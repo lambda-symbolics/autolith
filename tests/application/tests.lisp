@@ -4465,7 +4465,6 @@ For each interaction, call SELECT with the offered choices and answer by label."
          (restored                nil)
          (restored-after-append   nil)
          (restored-after-shutdown nil)
-         (legacy-controller       nil)
          (active-receipt          nil)
          (steering-receipt        nil)
          (snapshot-identifier     nil))
@@ -4594,46 +4593,7 @@ For each interaction, call SELECT with the offered choices and answer by label."
               (and (= (length entries) 1)
                    (string= (agent-steering-input-identifier (first entries)) steering-receipt)
                    (string= (user-message-input-text (agent-steering-input-content (first entries))) "second steering"))
-              "The next primary turn receives the same reserved steer after maintenance and shutdown."))
-           (let* ((legacy-conversation
-                    (conversation-create configuration
-                                         :identifier "pending-legacy"))
-                  (legacy-application
-                    (make-instance 'application
-                                   :configuration configuration
-                                   :conversation  legacy-conversation))
-                  (legacy-pathname
-                    (configuration-legacy-pending-inputs-path configuration))
-                  (canonical-pathname
-                    (configuration-pending-inputs-path
-                     configuration
-                     (conversation-pathname legacy-conversation))))
-             (snapshot-write
-              legacy-pathname
-              (list :pending-inputs
-                    :version 1
-                    :conversation-id "pending-legacy"
-                    :steering        '("legacy steering")
-                    :work            '((:message "legacy follow-up"))))
-             (setf legacy-controller
-                   (application-input-controller-create legacy-application))
-             (test-assert
-              (and (equal (application-input-controller--state legacy-controller :work-items)
-                          '((:message "legacy follow-up")))
-                   (equal (application-input-controller--state legacy-controller :steering-items)
-                          '("legacy steering")))
-              "Migration preserves legacy steering and follow-up lanes.")
-             (test-assert
-              (and (probe-file canonical-pathname)
-                   (not (probe-file legacy-pathname)))
-              "legacy pending input migrates to its conversation-scoped path")
-             (multiple-value-bind (form complete-p)
-                 (snapshot-read canonical-pathname)
-               (test-assert
-                (and complete-p (= (getf (rest form) :version) 2))
-                "legacy migration publishes the current pending format"))))
-      (when legacy-controller
-        (application-input-controller-stop legacy-controller))
+              "The next primary turn receives the same reserved steer after maintenance and shutdown.")))
       (when restored-after-shutdown
         (application-input-controller-stop restored-after-shutdown))
       (when restored-after-append

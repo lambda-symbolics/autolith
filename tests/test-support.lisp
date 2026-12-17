@@ -712,8 +712,7 @@ Returns the identity pathname of the deleted conversation."
                  :steering-items                  nil
                  :work-items                      (list (list ':message (user-message-input-copy input)))
                  :vault-capture-identifiers       nil
-                 :steering-promotion-prefix-count 0
-                 :legacy-p                        nil)))
+                 :steering-promotion-prefix-count 0)))
     (application-recovery-input-vault--call-with-publication-lock
      application
      (lambda ()

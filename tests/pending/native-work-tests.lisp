@@ -5,13 +5,13 @@
 (-> test-pending-native--state (&key (:work list) (:active (option list)) (:prefix (integer 0))) list)
 (defun test-pending-native--state (&key work active (prefix 0))
   "Return identified pending state with steering and optional native WORK."
-  (list :snapshot-identifier       "native-snapshot"
+  (list :snapshot-identifier             "native-snapshot"
         :active-work active :active-work-identifier (and active "active-id")
         :steering-in-flight-items
         (list (agent-steering-input-create :identifier "flight-id" :content "flight"))
         :steering-items '("steer") :work-items work
-        :vault-capture-identifiers '("capture-id")
-        :steering-promotion-prefix-count prefix :legacy-p nil))
+        :vault-capture-identifiers       '("capture-id")
+        :steering-promotion-prefix-count prefix))
 
 (-> test-pending-native--projection (list) list)
 (defun test-pending-native--projection (state)
@@ -79,16 +79,15 @@
   nil)
 
 (-> test-pending-native--lifecycle
-    (&key (:legacy-p boolean) (:native-active-p boolean) (:empty-p boolean) (:extended-p boolean))
+    (&key (:native-active-p boolean) (:empty-p boolean) (:extended-p boolean))
     null)
-(defun test-pending-native--lifecycle (&key legacy-p native-active-p empty-p extended-p)
+(defun test-pending-native--lifecycle (&key native-active-p empty-p extended-p)
   "Test that recovered inputs are published inline."
   (with-test-configuration (configuration)
     (let* ((conversation (conversation-create configuration :identifier "c"))
            (application  (make-instance 'application :configuration configuration
                                        :conversation                conversation))
            (path         (configuration-pending-inputs-path configuration (conversation-pathname conversation)))
-           (legacy       (configuration-legacy-pending-inputs-path configuration))
            (state        (if empty-p
                              (list :snapshot-identifier "empty" :active-work nil :work-items '((:native-lisp "never"))
                                    :steering-promotion-prefix-count 1)
@@ -116,7 +115,7 @@
                             '((:native-lisp "head") (:message "active") (:message "keep") (:native-lisp "tail")))))
            (controller   nil))
       (conversation-append-user-message conversation "seed")
-      (snapshot-write (if legacy-p legacy path) form)
+      (snapshot-write path form)
       (unwind-protect
            (progn
              (setf controller (application-input-controller-create application))
@@ -137,21 +136,17 @@
                  (test-assert
                   (and (equal (mapcar #'agent-steering-input-content entries) '("flight" "steer"))
                        (equal (agent-steering-input-identifier (first entries)) "flight-id"))
-                  "The steering order and reserved receipt are preserved after recovery.")))
-             (when legacy-p
-               (test-assert (not (probe-file legacy))
-                            "The legacy file is removed after canonical publication.")))
+                  "The steering order and reserved receipt are preserved after recovery."))))
         (when controller (application-input-controller-stop controller)))))
   nil)
 
 (-> test-pending-native-work-lifecycle () null)
 (defun test-pending-native-work-lifecycle ()
   "Test that inputs from current and historical snapshots are recovered."
-  (dolist (legacy-p '(nil t))
-    (dolist (native-active-p '(nil t))
-      (test-pending-native--lifecycle :legacy-p legacy-p :native-active-p native-active-p))
-    (test-pending-native--lifecycle :legacy-p legacy-p :empty-p t)
-    (test-pending-native--lifecycle :legacy-p legacy-p :native-active-p t :extended-p t))
+  (dolist (native-active-p '(nil t))
+    (test-pending-native--lifecycle :native-active-p native-active-p))
+  (test-pending-native--lifecycle :empty-p t)
+  (test-pending-native--lifecycle :native-active-p t :extended-p t)
   nil)
 
 (-> test-pending-native-work-vault () null)
@@ -245,7 +240,7 @@
 
 (-> test-pending-native-work-identities () null)
 (defun test-pending-native-work-identities ()
-  "Test that omitted work, native receipts and foreign legacy identities are handled."
+  "Test that omitted work and native receipts are handled."
   (let* ((state   (test-pending-native--state
                    :work '((:ignored "omit") (:native-lisp "native") (:message "keep")) :prefix 2))
          (form    (input-state->form state "c"))
@@ -271,27 +266,19 @@
            (state        (test-pending-native--state :active '(:native-lisp "active")
                                                       :work '((:message "keep")) :prefix 1))
            (form         (input-state->form state "c"))
-           (legacy       (configuration-legacy-pending-inputs-path configuration)))
+           (path         (configuration-recovery-input-vault-path
+                          configuration (conversation-pathname conversation))))
       (conversation-append-user-message conversation "already committed"
                                         :pending-input-identifier "active-id")
       (let ((filtered (input-state-filter-persisted
                        (input-state-from-form form "c") conversation)))
         (test-assert (null (getf filtered :active-work))
                      "restored native active identity is filtered after durable acknowledgement"))
-      (setf (getf (rest form) :conversation-id) "foreign")
-      (snapshot-write legacy form)
-      (let ((before     (read-file-into-byte-vector legacy))
-            (controller (make-instance 'application-input-controller :application application :main-thread nil)))
-        (application-input-controller--load-pending controller)
-        (test-assert (null (application-input-controller--state controller :work-items))
-                     "legacy input belonging to another conversation is never adopted")
-        (test-assert (equalp before (read-file-into-byte-vector legacy))
-                     "failed legacy identity validation preserves the foreign bytes"))
       (let* ((capture  '(:id "native-only" :captured-at 1
                          :active-work (:native-lisp "only-active") :active-work-identifier "native-id"
                          :work-items nil :steering-promotion-prefix-count 0))
              (saved    (application-recovery-input-vault--capture-form capture))
-             (restored (application-recovery-input-vault--capture-from-form saved legacy)))
+             (restored (application-recovery-input-vault--capture-from-form saved path)))
         (test-assert (and (equal (getf restored :active-work) '(:native-lisp "only-active"))
                           (equal (getf restored :active-work-identifier) "native-id")
                           (null (getf restored :work-items)))
@@ -299,6 +286,6 @@
       (let ((capture '(:id "capture" :captured-at 1 :active-work nil
                        :steering-in-flight nil :steering nil :work ((:message "keep"))
                        :native-work nil)))
-        (test-assert (null (application-recovery-input-vault--capture-from-form capture legacy))
+        (test-assert (null (application-recovery-input-vault--capture-from-form capture path))
                      "capture reconstruction preserves present NIL metadata for rejection"))))
   nil)
