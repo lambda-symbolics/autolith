@@ -112,8 +112,8 @@
   :version "git-32647f3334ac034a8f0ea81de596e6f5bd565d8e"))
 ("cl-llm-provider-api" .
  (:class qlot/source/git:source-git
-  :initargs (:remote-url "https://github.com/lambda-symbolics/cl-llm-provider-api.git" :ref "56d3ed222464b0116857aea4398b2ab872d6bd55")
-  :version "git-56d3ed222464b0116857aea4398b2ab872d6bd55"))
+  :initargs (:remote-url "https://github.com/lambda-symbolics/cl-llm-provider-api.git" :ref "15eb1a6bd1a544856422c32b476c359211f72754")
+  :version "git-15eb1a6bd1a544856422c32b476c359211f72754"))
 ("cl-lsp" .
  (:class qlot/source/git:source-git
   :initargs (:remote-url "https://github.com/lambda-symbolics/cl-lsp.git" :ref "a4e80f062312e49fed0211e213a3867ef91a129d")
