@@ -897,11 +897,6 @@ selects its own registration, rather than inheriting the previous provider."
    (make-pathname :name workspace-identifier :type "sexp")
    (merge-pathnames "plans/" (config :state-root configuration))))
 
-(-> configuration-legacy-plan-path (configuration) pathname)
-(defun configuration-legacy-plan-path (configuration)
-  "Return the legacy process-global workspace plan pathname."
-  (merge-pathnames "plan.sexp" (config :state-root configuration)))
-
 (-> configuration-auth-path (configuration) pathname)
 (defun configuration-auth-path (configuration)
   "Return Autolith's private provider credential pathname."

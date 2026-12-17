@@ -260,9 +260,9 @@ earlier form."
              :pathname  pathname
              :operation ':write))))
 
-(-> plan--delete-path (pathname keyword) null)
-(defun plan--delete-path (pathname operation)
-  "Remove PATHNAME when present, reporting failures as OPERATION."
+(-> plan--delete-path (pathname) null)
+(defun plan--delete-path (pathname)
+  "Remove PATHNAME when present."
   (when (probe-file pathname)
     (handler-case
         (delete-file pathname)
@@ -271,55 +271,26 @@ earlier form."
                :message   (format nil "Could not remove the workspace plan: ~A"
                                   condition)
                :pathname  pathname
-               :operation operation))))
-  nil)
-
-(-> plan--retire-matching-legacy (configuration string) null)
-(defun plan--retire-matching-legacy (configuration directory)
-  "Remove the legacy global plan when it belongs to DIRECTORY."
-  (let* ((pathname (configuration-legacy-plan-path configuration))
-         (plan     (plan--read-path pathname)))
-    (when (and plan
-               (string= (workspace-plan-directory plan) directory))
-      (plan--delete-path pathname ':migrate)))
+               :operation ':clear))))
   nil)
 
 (-> plan--load-unlocked (configuration) (option workspace-plan))
 (defun plan--load-unlocked (configuration)
-  "Return CONFIGURATION's workspace plan, migrating legacy state when needed."
-  (let* ((directory (plan--directory-name configuration))
-         (pathname  (plan--pathname configuration))
-         (plan      (plan--read-path pathname)))
-    (cond
-      (plan
-       (and (string= (workspace-plan-directory plan) directory)
-            plan))
-      ((probe-file pathname)
-       nil)
-      (t
-       (let* ((legacy-pathname
-                (configuration-legacy-plan-path configuration))
-              (legacy-plan (plan--read-path legacy-pathname)))
-         (when (and legacy-plan
-                    (string= (workspace-plan-directory legacy-plan) directory))
-           (plan--write-path pathname legacy-plan)
-           (plan--delete-path legacy-pathname ':migrate)
-           legacy-plan))))))
+  "Return the workspace plan of CONFIGURATION, or NIL if there is none."
+  (let ((plan (plan--read-path (plan--pathname configuration))))
+    (and plan
+         (string= (workspace-plan-directory plan) (plan--directory-name configuration))
+         plan)))
 
 (-> plan--write-unlocked (configuration workspace-plan) workspace-plan)
 (defun plan--write-unlocked (configuration plan)
   "Atomically publish PLAN for CONFIGURATION without affecting other workspaces."
-  (let ((directory (plan--directory-name configuration)))
-    (plan--write-path (plan--pathname configuration) plan)
-    (plan--retire-matching-legacy configuration directory)
-    plan))
+  (plan--write-path (plan--pathname configuration) plan))
 
 (-> plan--clear-unlocked (configuration) null)
 (defun plan--clear-unlocked (configuration)
   "Remove only CONFIGURATION's workspace plan when present."
-  (let ((directory (plan--directory-name configuration)))
-    (plan--delete-path (plan--pathname configuration) ':clear)
-    (plan--retire-matching-legacy configuration directory))
+  (plan--delete-path (plan--pathname configuration))
   nil)
 
 (defvar *plan-lock* (make-recursive-lock "Autolith workspace plans")
@@ -334,7 +305,7 @@ earlier form."
 
 (-> plan-load (configuration) (option workspace-plan))
 (defun plan-load (configuration)
-  "Read or migrate a workspace plan under the shared publication lock."
+  "Read a workspace plan under the shared publication lock."
   (plan--call-with-lock configuration (lambda () (plan--load-unlocked configuration))))
 
 (-> plan-write (configuration workspace-plan) workspace-plan)

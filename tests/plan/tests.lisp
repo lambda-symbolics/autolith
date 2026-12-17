@@ -60,26 +60,6 @@
                   "keep workspace B")
          "clearing workspace A preserves workspace B's plan")
         (plan-clear configuration-b)
-        (plan-update
-         configuration-a
-         (list (list :text "migrate the legacy plan" :status "doing")))
-        (rename-file (plan--pathname configuration-a)
-                     (configuration-legacy-plan-path configuration-a))
-        (test-assert
-         (and (null (plan-load configuration-b))
-              (probe-file
-               (configuration-legacy-plan-path configuration-b)))
-         "another workspace cannot claim the legacy global plan")
-        (let ((migrated (plan-load configuration-a)))
-          (test-assert
-           (and migrated
-                (string= (plan-step-text
-                          (first (workspace-plan-steps migrated)))
-                         "migrate the legacy plan")
-                (probe-file (plan--pathname configuration-a))
-                (not (probe-file
-                      (configuration-legacy-plan-path configuration-a))))
-           "the owning workspace migrates legacy plan state atomically"))
         (let* ((registry (make-default-tool-registry))
                (conversation
                  (conversation-create configuration-a
