@@ -31,17 +31,6 @@ NAME is :NEW, :OPEN or :DELETE, and only :DELETE takes the channel ID."
 (defgeneric screen-panel-minimum-columns (panel)
   (:documentation "Return the minimum session-pane width beside PANEL; below it the panel is an explicit drawer."))
 
-(defgeneric screen-panel-refresh (panel)
-  (:documentation "Gather PANEL's current content and return whether it changed since the last call."))
-
-(defgeneric screen-panel-set-visible (panel visible-p)
-  (:documentation "Set whether the screen displays PANEL."))
-
-(defmethod screen-panel-set-visible ((panel t) visible-p)
-  "Leave PANEL unchanged if it has no visibility state."
-  (declare (ignore visible-p))
-  nil)
-
 (defgeneric screen-panel-rows (panel terminal &key height width focused-p)
   (:documentation "Return HEIGHT display rows of PANEL rendered for TERMINAL, each exactly WIDTH cells.
 

@@ -394,9 +394,19 @@
                                           (:file "startup/active-image"))))
   :in-order-to             ((asdf:test-op (asdf:test-op #:autolith/tests))))
 
+(asdf:defsystem #:autolith/client
+  :description             "The terminal-independent Autolith client model and panel lifecycle."
+  :depends-on              (#:autolith)
+  :default-component-class autolith-source-file
+  :serial                  t
+  :components              ((:module     "client/shared"
+                             :serial     t
+                             :components ((:file "panel-protocol")
+                                          (:file "sidebar")))))
+
 (asdf:defsystem #:autolith/tui
   :description             "The Autolith terminal client."
-  :depends-on              (#:autolith
+  :depends-on              (#:autolith/client
                             (:feature (:not :win32) #:clinedi/posix)
                             (:feature :win32 #:clinedi/win32)
                             #:sophisticated-clipboard)
@@ -447,7 +457,6 @@
                                           (:file "view-auth")
                                           (:file "tour")
                                           (:file "welcome")
-                                          (:file "sidebar")
                                           (:file "sidebar-panel")
                                           (:file "sidebar-subscription")
                                           (:file "script")

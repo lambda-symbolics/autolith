@@ -170,10 +170,19 @@ The world server runs agents. Clients connect to the world once and use
 channel identifiers for navigation and requests. See the [[file:client-protocol.org][native protocol]] for
 the message formats and recovery rules.
 
-The =autolith= system contains the server and shared code in =src/=. Both
-client systems depend on it. The terminal client is in =client/tui/= in
-=autolith/tui=. The ACP client is in =client/acp/= in =autolith/acp=.
-Neither client is a dependency of the server.
+The =autolith= system contains the server and shared code in =src/=. The
+=autolith/client= system contains the sidebar model and panel lifecycle in
+=client/shared/=. Graphical clients can load this system to gather catalogue
+pages and inspect sidebar entries without loading the terminal interface.
+The terminal client is in =client/tui/= in =autolith/tui=. It depends on
+=autolith/client=. The ACP client is in =client/acp/= in =autolith/acp=.
+Both client systems depend on =autolith=. Neither client is a dependency of
+the server.
+
+Use =world-sidebar-result= and =sidebar-item-entry= to inspect the visible
+entries. Use =world-sidebar-index= and =sidebar-index-roots= to inspect the
+projected tree. Call =screen-panel-refresh= to publish prepared observations.
+Use =screen-panel-set-visible= to suspend and resume gathering.
 
 The supervisor starts =bin/autolithd= on POSIX. On Windows it runs
 =bin/autolithd.lisp= with the selected Lisp runtime. The server claims the

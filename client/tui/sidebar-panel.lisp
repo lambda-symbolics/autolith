@@ -5,6 +5,15 @@
 ;;; The sidebar as a screen panel: its rows, its scrolling viewport, and what
 ;;; keys and clicks do while it has the focus.
 
+(defparameter *world-sidebar-share* 22/100
+  "The share of the terminal's columns the sidebar takes left of the channel.")
+
+(defparameter *world-sidebar-minimum-width* 24
+  "The fewest columns the sidebar takes beside the channel.")
+
+(defparameter *world-sidebar-minimum-columns* 90
+  "The minimum transcript width beside the sidebar; below it Ctrl-S opens a fullscreen drawer.")
+
 (defparameter *world-sidebar-scroll-lines* 3
   "The lines one wheel step moves the tree.")
 
@@ -23,36 +32,6 @@
 (defmethod screen-panel-minimum-columns ((panel world-sidebar))
   "The narrowest terminal with room for both channel and sidebar; below it the drawer is explicit."
   *world-sidebar-minimum-columns*)
-
-(defmethod screen-panel-set-visible ((panel world-sidebar) visible-p)
-  "Resume gathering while visible and request fresh rows after a failed observation."
-  (with-lock-held ((world-sidebar-lock panel))
-    (unless (eq visible-p (world-sidebar-visible-p panel))
-      (setf (world-sidebar-visible-p panel) visible-p)
-      (when visible-p
-        (when (and (world-sidebar-connected-p panel) (third (world-sidebar-observation panel)))
-          (setf (world-sidebar-dirty-p panel) t))
-        (sb-thread:condition-broadcast (world-sidebar-condition-variable panel)))))
-  nil)
-
-(defmethod screen-panel-refresh ((panel world-sidebar))
-  "Publish prepared rows without waiting for the worker."
-  (with-lock-held ((world-sidebar-lock panel))
-    (when (and (world-sidebar-visible-p panel) (not (world-sidebar-stopping-p panel)))
-      (when-let ((view (shiftf (world-sidebar-prepared panel) nil)))
-        (if (equal (sidebar-projection-current view) (world-sidebar-current panel))
-            (let* ((failure   (sidebar-projection-failure view))
-                   (changed-p (not (equal failure (world-sidebar-failure panel)))))
-              (setf (world-sidebar-failure panel) failure)
-              (unless failure
-                (setf (world-sidebar-last-success-at panel) (sidebar-projection-time view)))
-              (return-from screen-panel-refresh (or (world-sidebar--publish panel view) changed-p)))
-            (progn
-              (setf (world-sidebar-projection-pending-p panel) t)
-              (sb-thread:condition-broadcast (world-sidebar-condition-variable panel)))))
-      (when-let ((index (world-sidebar-index panel)))
-        (unless (equal (sidebar-index-current index) (world-sidebar-current panel))
-          (world-sidebar--take panel (world-sidebar-inputs panel)))))))
 
 (defmethod screen-panel-focus ((panel world-sidebar))
   "Start at the channel this terminal shows."
@@ -74,28 +53,6 @@
                 (list (terminal-span ':plain " "))
                 right))
       (termdown:fit-spans left width)))
-
-(defmethod sidebar-entry-current-p ((entry sidebar-workspace))
-  "A workspace is never the channel a terminal shows."
-  (declare (ignore entry))
-  nil)
-
-(defgeneric sidebar-entry-level (entry)
-  (:documentation "Return how deep ENTRY sits in the tree, the home channel at its root."))
-
-(defmethod sidebar-entry-level ((entry sidebar-home))
-  "The home channel is the root."
-  (declare (ignore entry))
-  0)
-
-(defmethod sidebar-entry-level ((entry sidebar-workspace))
-  "A workspace nests below the home channel."
-  (declare (ignore entry))
-  1)
-
-(defmethod sidebar-entry-level ((entry sidebar-channel))
-  "A channel nests below its workspace, deeper for each parent channel."
-  (+ 2 (sidebar-channel-depth entry)))
 
 (-> world-sidebar--current-span (sidebar-entry) cons)
 (defun world-sidebar--current-span (entry)
