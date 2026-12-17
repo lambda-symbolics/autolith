@@ -3580,16 +3580,6 @@ malformed current evidence returns NIL. Legacy format-one samples are unchanged.
     (setf (conversation-last-aborted-turn-start-sequence conversation)
           turn-start-sequence)))
 
-(-> conversation--repair-provider-item-arguments (json-object) json-object)
-(defun conversation--repair-provider-item-arguments (item)
-  "Repair malformed function-call arguments persisted by older Autolith releases."
-  ;; Compatibility reader for records written through v0.46.0. Remove only when
-  ;; upgrading from v0.46.x conversation histories is no longer supported.
-  (when (and (function-call-item-p item)
-             (not (json-object-source-p (json-get item "arguments"))))
-    (setf (gethash "arguments" item) "{}"))
-  item)
-
 (-> conversation--apply-record (conversation list) null)
 (defun conversation--apply-record (conversation record)
   "Project one persisted RECORD into CONVERSATION's in-memory state."
@@ -3636,8 +3626,6 @@ malformed current evidence returns NIL. Legacy format-one samples are unchanged.
           (conversation--record-error
            conversation properties
            "A persisted provider item is not a JSON object."))
-        (when (eq kind ':provider-item)
-          (conversation--repair-provider-item-arguments item))
         (conversation--append-record-item conversation item record)))
     (conversation--note-transcript-record conversation record)
     nil))
