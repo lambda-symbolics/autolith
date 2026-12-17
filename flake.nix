@@ -50,22 +50,34 @@
               ./flake.nix
               ./justfile
               ./nix
+              ./release/aui-commit
+              ./release/lightfast-commit
             ]);
           };
-          # Callers can override the package arguments, for example
-          # autolith.override { defingerprinterSupported = false; }.
-          autolith = pkgs.lib.makeOverridable (import ./nix/package.nix) {
+          packageArguments = {
             inherit pkgs;
             inherit (inputs) defingerprinter;
             src = source;
             metadataSource = ./.;
           };
+          basePackage = import ./nix/package.nix;
+          autolith = pkgs.lib.makeOverridable basePackage packageArguments;
+          # Apply overrides to the base before assembling the GUI package.
+          bundle = pkgs.lib.makeOverridable (args: import ./nix/aui.nix {
+            inherit (args) pkgs;
+            autolith = basePackage args;
+            directoryName = args.directoryName or null;
+            productName = args.productName or null;
+            commandName = args.commandName or null;
+            siteConfigRoot = args.siteConfigRoot or null;
+          }) packageArguments;
           cacheName = baseNameOf (toString autolith.autolithSystem);
         in
         {
           packages = {
-            default = autolith;
-            autolith = autolith;
+            default = bundle;
+            autolith = bundle;
+            autolith-headless = autolith;
           };
 
           apps.default = {
@@ -106,6 +118,7 @@
           };
 
           checks = {
+            aui = import ./nix/aui-check.nix { inherit pkgs autolith bundle; };
             startup = pkgs.runCommand "autolith-startup-check" {
               nativeBuildInputs = [
                 autolith
