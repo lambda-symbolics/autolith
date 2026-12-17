@@ -284,7 +284,7 @@
 (defun image-commit--entry-p (entry)
   "Return true when ENTRY is one complete portable replay entry."
   (and (listp entry)
-       (member (getf entry :kind) '(:definition :set :legacy) :test #'eq)
+       (member (getf entry :kind) '(:definition :set) :test #'eq)
        (non-empty-string-p (getf entry :id))
        (non-empty-string-p (getf entry :target))
        (stringp (getf entry :source))
@@ -490,17 +490,8 @@ The next commit leaves them out, so dropping them is a change worth committing."
 (-> image-commit--entry-definition-target (list) (option string))
 (defun image-commit--entry-definition-target (entry)
   "Return the definition target represented by replay ENTRY, when any."
-  (case (getf entry :kind)
-    (:definition
-     (getf entry :target))
-    (:legacy
-     (handler-case
-         (let ((definition
-                 (self-read-form (getf entry :source) :read-eval nil)))
-           (and (definition-form-p definition)
-                (definition-key definition)))
-       (error ()
-         nil)))))
+  (when (eq (getf entry :kind) ':definition)
+    (getf entry :target)))
 
 (-> image-commit--entry-matches-p (list keyword string) boolean)
 (defun image-commit--entry-matches-p (entry kind target)
@@ -763,10 +754,7 @@ Return NIL and true if no tracked definition was found."
      (format stream
              "(setf (symbol-value (quote ~A))~%~6T~A)~%"
              (getf entry :target)
-             (getf entry :source)))
-    (:legacy
-     (write-string (getf entry :source) stream)
-     (fresh-line stream)))
+             (getf entry :source))))
   (terpri stream)
   nil)
 

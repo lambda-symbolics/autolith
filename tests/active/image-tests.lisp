@@ -198,7 +198,7 @@
                    :id     (format nil "method~%(error \"Executed identifier.\")")
                    :target (format nil "(defmethod image-commit-test-operation nil~%  (integer))")
                    :source "(defmethod image-commit-test-operation ((value integer)) (+ value 7))")
-             (list :kind ':legacy :id "assertion" :target "result"
+             (list :kind ':set :id "assertion" :target "AUTOLITH::*IMAGE-COMMIT-TEST-RESULT*"
                    :source "(assert (= 42 (image-commit-test-operation 35)))")))
            (test-assert
             (null (image-commit-replay-probe configuration script identifier))
