@@ -196,10 +196,10 @@
             for remaining on widths
             do (write-string
                 (make-string width
-                             :initial-element #\Box_Drawings_Light_Horizontal)
+                             :initial-element (code-char #x2500))
                 stream)
                (when (rest remaining)
-                 (write-char #\Box_Drawings_Light_Vertical_And_Horizontal stream)))))))
+                 (write-char (code-char #x253C) stream)))))))
 
 (-> world-terminal--status-table-row
     (list list list &key (:header-p boolean))
@@ -220,7 +220,7 @@ HEADER-P renders field labels rather than status values."
               (world-terminal--status-field-text status field))
           width))
         when (rest remaining)
-          collect (terminal-span ':dim (string #\Box_Drawings_Light_Vertical))))
+          collect (terminal-span ':dim (string (code-char #x2502)))))
 
 (-> world-terminal--status-card-row (list integer) terminal-styled-text)
 (defun world-terminal--status-card-row (status columns)

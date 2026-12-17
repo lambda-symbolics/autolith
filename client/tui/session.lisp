@@ -123,31 +123,31 @@ request it conflicts with from one that says nothing."
          (watch     nil)
          (pump      nil))
     (labels ((cancelled-p ()
-               (sb-sys:without-interrupts
+               (without-interrupts
                  (with-lock-held (lock)
                    (typep failure 'world-terminal-client-cancelled))))
 
              (wake-owner (condition)
-               (when (sb-sys:without-interrupts
+               (when (without-interrupts
                        (with-lock-held (lock)
                          (when active-p
                            (setf failure condition))))
                  (interrupt-thread owner
                                    (lambda ()
-                                     (when (sb-sys:without-interrupts
+                                     (when (without-interrupts
                                              (with-lock-held (lock) active-p))
                                       (error condition))))
                  t))
 
              (notice-resize ()
-               (sb-sys:without-interrupts
+               (without-interrupts
                  (with-lock-held (lock)
                    (when active-p
                      (setf resized-p t)
                      (condition-notify changed)))))
 
              (wait-for-tick ()
-               (sb-sys:without-interrupts
+               (without-interrupts
                  (with-lock-held (lock)
                    ;; The terminal has no input wakeup. Keep the existing readiness and paint cadence.
                    (loop while (and active-p (not resized-p))
@@ -157,7 +157,7 @@ request it conflicts with from one that says nothing."
                (handler-case
                    (loop
                      (multiple-value-bind (active resize)
-                         (sb-sys:without-interrupts
+                         (without-interrupts
                            (with-lock-held (lock)
                              (values active-p (shiftf resized-p nil))))
                        (unless active (return))
@@ -188,7 +188,7 @@ request it conflicts with from one that says nothing."
                  failure)))
       ;; SIGWINCH can interrupt either thread. Mask local interrupts while the
       ;; lock is held, and retire before enabling any queued owner interrupt.
-      (sb-sys:without-interrupts
+      (without-interrupts
         (unwind-protect
              (let ((*world-terminal-client-cancelled-p* #'cancelled-p))
                (setf watch (platform-watch-terminal-resize *platform* #'notice-resize))
@@ -196,7 +196,7 @@ request it conflicts with from one that says nothing."
                  (notice-resize))
                (setf pump (make-thread #'serve-terminal :name "Autolith channel switch terminal"))
                (multiple-value-prog1
-                   (sb-sys:with-local-interrupts (funcall function))
+                   (with-local-interrupts (funcall function))
                  (when-let ((condition (retire)))
                    (error condition))))
           (retire)
