@@ -107,21 +107,19 @@
     (let* ((configuration
              (configuration-copy base :working-directory root :annealing-p t
                                       :model "gpt-5.6-luna" :reasoning-effort "xhigh"))
-           (main-provider (provider-create configuration))
-           (routes        nil)
-           (conversation  (conversation-create configuration))
-           (identifier    (conversation-identifier conversation))
-           (registry      (make-default-tool-registry :configuration configuration))
-           (message       "The incremental build finished in 18 seconds.")
-           (file-text     "The full build finished in 92 seconds.")
-           (record        (nth-value 1 (conversation-append-user-message conversation message)))
-           (sequence      (getf (rest record) :seq))
-           (uri           (format nil "channel:id/~A" identifier))
-           (reference     (continuation--reference ':message "Measured build time"
-                                                   (list :conversation identifier :sequence sequence)))
-           (trace         (experience-tests--record configuration "build/1" "Review the build timings."))
-           (now           (getf (rest trace) :time))
-           (arguments     "{\"decisions\":[]}"))
+           (routes       nil)
+           (conversation (conversation-create configuration))
+           (identifier   (conversation-identifier conversation))
+           (message      "The incremental build finished in 18 seconds.")
+           (file-text    "The full build finished in 92 seconds.")
+           (record       (nth-value 1 (conversation-append-user-message conversation message)))
+           (sequence     (getf (rest record) :seq))
+           (uri          (format nil "channel:id/~A" identifier))
+           (reference    (continuation--reference ':message "Measured build time"
+                                                  (list :conversation identifier :sequence sequence)))
+           (trace        (experience-tests--record configuration "build/1" "Review the build timings."))
+           (now          (getf (rest trace) :time))
+           (arguments    "{\"decisions\":[]}"))
       (setf (getf (rest trace) :sources)
             (list (list :kind ':conversation-range :conversation identifier :after 0 :through sequence)
                   (list :kind ':reference :reference reference)))
@@ -149,8 +147,12 @@
                      ;; Restricted frame requests still run the background scheduler hook.
                      (test-call-with-function-replacements
                       (list (list 'annealing-start (constantly nil))
-                            (list 'rlm--environment (lambda () (values main-provider configuration)))
-                            (list 'rlm--environment-registry (lambda () registry))
+                            (list 'rlm--environment
+                                  (lambda ()
+                                    (error 'rlm-inference-error :message "The review used an ambient provider.")))
+                            (list 'rlm--environment-registry
+                                  (lambda ()
+                                    (error 'rlm-inference-error :message "The review used an ambient tool registry.")))
                             (list 'provider-stream-turn
                                   (lambda (provider conversation &rest arguments)
                                     (let ((route (provider-configuration provider)))

@@ -250,17 +250,23 @@ Omitted guards and bindings default to empty arrays."
          (value
            (multiple-value-bind (model model-provider effort)
                (rlm--purpose-model-route configuration ':annealing-model)
-             (infer (annealing--review-task)
-                    :context             (annealing--review-context snapshot facts)
-                    :contract            *annealing-review-contract*
-                    :submission-tool     *annealing-review-submission-tool*
-                    :submission-envelope *annealing-review-envelope*
-                    :model               model
-                    :model-provider      model-provider
-                    :effort              effort
-                    :configuration       configuration
-                    :capabilities        ':read
-                    :budget              nil))))
+             ;; Create review resources from the workspace configuration instead of session state.
+             (let ((registry (make-default-tool-registry :configuration configuration)))
+               (unwind-protect
+                    (infer (annealing--review-task)
+                           :context             (annealing--review-context snapshot facts)
+                           :contract            *annealing-review-contract*
+                           :submission-tool     *annealing-review-submission-tool*
+                           :submission-envelope *annealing-review-envelope*
+                           :model               model
+                           :model-provider      model-provider
+                           :effort              effort
+                           :provider            (provider-create configuration)
+                           :configuration       configuration
+                           :source-registry     registry
+                           :capabilities        ':read
+                           :budget              nil)
+                 (tool-registry-close-runtime-state registry))))))
     (multiple-value-bind (decisions failure) (annealing--decisions value snapshot)
       (let ((procedures nil)
             (rules      nil))
