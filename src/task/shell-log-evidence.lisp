@@ -67,9 +67,8 @@ existing regular capture in the exact manifest, never another artifact's URI."
                                  "The managed capture is not a regular retained file."))))
           (values directory metadata))))))
 
-(-> shell-log-result-evidence-references
-    (configuration t &key (:require-present-p boolean)) list)
-(defun shell-log-result-evidence-references (configuration result &key (require-present-p t))
+(-> shell-log-result-evidence-references (configuration t) list)
+(defun shell-log-result-evidence-references (configuration result)
   "Extract exact identities from actual RESULT details, validating their manifests."
   (let* ((details    (tool-result-details result))
          (logs       (and (proper-list-p details) (evenp (length details))
@@ -94,7 +93,7 @@ existing regular capture in the exact manifest, never another artifact's URI."
                            (if (string= (fourth parts) "output") ':output ':error)))
             (knowledge--fail ':invalid-shell-reference reference
                              "Tool stream metadata and its reference disagree."))
-          (shell-log--validated-reference configuration reference :require-present-p require-present-p)
+          (shell-log--validated-reference configuration reference)
           (pushnew reference references :test #'equal))))
     (nreverse references)))
 
@@ -171,7 +170,7 @@ existing regular capture in the exact manifest, never another artifact's URI."
             (let ((item (knowledge-base-evidence-record base identifier)))
               (when (knowledge--legacy-tool-evidence-p item)
                 (knowledge--fail ':unresolved-legacy-shell-evidence identifier
-                                 "Run SHELL-LOG-MIGRATE-EVIDENCE before reusing this tool observation."))
+                                 "This tool observation has no recorded shell-log references. Record a fresh observation."))
               (shell-log--evidence-references configuration item :require-present-p t)))))))
   nil)
 

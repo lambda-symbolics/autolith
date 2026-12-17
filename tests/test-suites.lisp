@@ -279,10 +279,6 @@
   test-shell-log-closed-live-reservation
   test-shell-log-managed-file-write-validation)
 
-(define-test-suite shell-log-legacy-evidence
-  test-shell-log-migrate-evidence
-  test-shell-log-migrate-evidence-ambiguity)
-
 (define-test-suite shell-log-job
   test-shell-log-job-results
   test-shell-log-job-cancellation

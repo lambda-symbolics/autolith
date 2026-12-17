@@ -876,33 +876,27 @@ folding. A missing log has no records. NIL reads all complete records."
   nil)
 
 (-> knowledge--log-evidence
-    ((option pathname) (or list (eql :legacy)) &key (:revision (option integer))) hash-table)
+    ((option pathname) list &key (:revision (option integer))) hash-table)
 (defun knowledge--log-evidence (pathname identifiers &key revision)
-  "Return evidence in IDENTIFIERS at REVISION, indexed by identifier.
-
-Use :LEGACY to collect tool evidence that has no recorded shell-log provenance."
+  "Return evidence in IDENTIFIERS at REVISION, indexed by identifier."
   (let ((evidence (make-hash-table :test #'equal)))
     (knowledge--map-log-records
      pathname
      (lambda (record)
        (let* ((properties (rest record))
               (identifier (getf properties :id)))
-         (when (or (eq identifiers ':legacy) (member identifier identifiers :test #'equal))
+         (when (member identifier identifiers :test #'equal)
            (case (first record)
              (:evidence
-              (if (and (eq identifiers ':legacy) (not (knowledge--legacy-tool-evidence-p properties)))
-                  (remhash identifier evidence)
-                  (setf (gethash identifier evidence) (copy-list properties))))
+              (setf (gethash identifier evidence) (copy-list properties)))
              (:evidence-renewed
               (when-let ((renewed (gethash identifier evidence)))
                 (setf (getf renewed :observed-at) (getf properties :observed-at)
                       (getf renewed :valid-until) (getf properties :valid-until))))
              (:evidence-shell-logs-recorded
-              (if (eq identifiers ':legacy)
-                  (remhash identifier evidence)
-                  (when-let ((item (gethash identifier evidence)))
-                    (setf (gethash identifier evidence)
-                          (knowledge--evidence-with-shell-logs item (getf properties :shell-logs))))))))))
+              (when-let ((item (gethash identifier evidence)))
+                (setf (gethash identifier evidence)
+                      (knowledge--evidence-with-shell-logs item (getf properties :shell-logs)))))))))
      :revision revision)
     evidence))
 
