@@ -416,7 +416,7 @@
                    (values body 200 nil nil)))
            (test-assert
             (null (provider-refresh-models
-                   configuration :provider-name "opencode"))
+                   configuration :provider-name "opencode-go"))
             "OpenCode model discovery succeeds")
            (test-assert
             (and (string= observed-url "https://models.invalid/v1/models")
@@ -491,7 +491,7 @@
             :model-discovery-endpoint          *opencode-models-endpoint*
             :model-discovery-endpoint-resolver #'opencode-models-endpoint
             :source                            ':builtin)
-           (let ((registration (provider-registration-find "opencode")))
+           (let ((registration (provider-registration-find "opencode-go")))
              (test-assert
               (and (null (provider-registration-discovered-models registration))
                    (not (member "opencode/gpt-5.6-luna"
@@ -579,7 +579,7 @@
 (-> opencode-provider-test--builtin-registration () null)
 (defun opencode-provider-test--builtin-registration ()
   "Test the built-in OpenCode external-boundary registration."
-  (let ((registration (provider-registration-find "opencode")))
+  (let ((registration (provider-registration-find "opencode-go")))
     (test-assert
      (and registration
           (eq (provider-registration-family registration) ':opencode)

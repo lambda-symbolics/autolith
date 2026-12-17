@@ -19,12 +19,6 @@
 
 (setf *provider-registry-error-class* 'provider-registry-configuration-error)
 
-(defparameter *provider-name-aliases*
-  '(("codex" . "chatgpt")
-    ("openai" . "chatgpt")
-    ("opencode" . "opencode-go"))
-  "Legacy provider names mapped to registered provider names.")
-
 
 ;;;; -- Registration --
 
@@ -86,8 +80,7 @@ sources are shadowed."
 (-> provider--canonical-name (string) string)
 (defun provider--canonical-name (name)
   "Return NAME normalized for provider registry lookup."
-  (or (rest (assoc (string-downcase name) *provider-name-aliases* :test #'string=))
-      (string-downcase name)))
+  (string-downcase name))
 
 
 ;;;; -- Discovery and Cache --

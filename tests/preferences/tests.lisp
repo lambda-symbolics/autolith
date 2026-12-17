@@ -356,30 +356,3 @@ Source precedence, source recording, and value rejection belong to setinka."
                                   (string= (config :model-provider created) "selection-a"))
                              "explicit launch choices take precedence over environment")))))))))
   nil)
-
-(-> test-preferences-provider-aliases () null)
-(defun test-preferences-provider-aliases ()
-  "Accept legacy provider aliases from both durable and environment selections."
-  (preferences-tests--without-model-environment
-   (lambda ()
-     (dolist (alias '("codex" "openai"))
-       (dolist (source '(:durable :environment))
-         (with-test-configuration (configuration)
-           (snapshot-write (configuration-preferences-path configuration)
-                           (list :preferences :version 8 :model (config :model configuration)
-                                 :model-provider alias))
-           (with-test-environment (("AUTOLITH_MODEL_PROVIDER"
-                                    (and (eq source ':environment) alias)))
-             (let ((created (preferences-tests--create
-                             configuration :defer-provider-validation-p t)))
-               (test-assert
-                (handler-case (progn (provider-bootstrap-configuration created) t)
-                  (setting-invalid () nil))
-                "valid legacy aliases do not fail deferred validation")
-               (test-assert
-                (and (string= (config :model-provider created) alias)
-                     (configuration-model-registration created)
-                     (not (non-empty-string-p
-                           (config :saved-model-selection-notice created))))
-                "valid aliases retain their selection without a recovery notice"))))))))
-  nil)

@@ -30,7 +30,7 @@
   :environment-variable "OPENCODE_API_KEY"
   :source-class         autolith-credential-source
   :source-path          (configuration-opencode-auth-path configuration)
-  :login-hint           "run autolith auth opencode")
+  :login-hint           "run autolith auth opencode-go")
 
 (define-static-api-key-provider opencode-zen
   :display-name         "OpenCode Zen"
