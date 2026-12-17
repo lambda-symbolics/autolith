@@ -109,17 +109,19 @@
 
 ;;;; -- Usage Status --
 
-(-> application--conversation-usage (application) list)
+(-> application--conversation-usage (application) (option list))
 (defun application--conversation-usage (application)
-  "Return summed token and prompt-cache usage for the active conversation."
-  (destructuring-bind (input output total cached cache-created cache-seen-p)
-      (conversation-usage (application-conversation application))
-    (list :input         input
-          :output        output
-          :total         total
-          :cached        cached
-          :cache-created cache-created
-          :cache-seen-p  cache-seen-p)))
+  "Return summed token and prompt-cache usage for the active conversation.
+
+Return NIL if the usage of the conversation is unknown."
+  (when-let ((totals (conversation-usage (application-conversation application))))
+    (destructuring-bind (input output total cached cache-created cache-seen-p) totals
+      (list :input         input
+            :output        output
+            :total         total
+            :cached        cached
+            :cache-created cache-created
+            :cache-seen-p  cache-seen-p))))
 
 (-> application--token-count-description (integer) string)
 (defun application--token-count-description (count)
@@ -401,14 +403,15 @@ if notices are disabled."
                                (getf goal :status)
                                (getf goal :objective))
                        "none"))
-             (list "token usage"
-                   (format nil "~A total (~A input + ~A output)"
-                           (application--token-count-description
-                            (getf usage :total))
-                           (application--token-count-description
-                            (getf usage :input))
-                           (application--token-count-description
-                            (getf usage :output))))
+             (and usage
+                  (list "token usage"
+                        (format nil "~A total (~A input + ~A output)"
+                                (application--token-count-description
+                                 (getf usage :total))
+                                (application--token-count-description
+                                 (getf usage :input))
+                                (application--token-count-description
+                                 (getf usage :output)))))
              (and (getf usage :cache-seen-p)
                   (list "prompt cache"
                         (application--prompt-cache-description usage)))
