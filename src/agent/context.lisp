@@ -98,11 +98,6 @@ The caller may already hold the extension registry transaction lock."
     :documentation "Whether the request is a side-channel compaction."))
   (:documentation "A read-only snapshot supplied to context contributors."))
 
-(defclass anchored-context-contribution (context-contribution)
-  ()
-  (:documentation
-   "A compatibility class for contributions that are now sent after the history."))
-
 (defclass context-delivery ()
   ((conversation-identifier
     :initarg       :conversation-identifier
@@ -502,11 +497,6 @@ stays cached across midnight; this separate block carries the change instead."
    :conflict-group    (context-contribution-conflict-group contribution)
    :contributor       contributor
    :source            source))
-
-(defmethod context--copy-contribution
-    ((contribution anchored-context-contribution) contributor source)
-  "Preserve the compatibility class while adding contributor and source metadata."
-  (change-class (call-next-method) 'anchored-context-contribution))
 
 (defmethod context-contribution-provider-event ((contribution context-contribution))
   "Plain contributions are silent advice and present no event."
