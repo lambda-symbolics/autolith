@@ -97,6 +97,9 @@ jobs:
           release="$RUNNER_TEMP/relocated AUI release"
           mkdir -p "$release"
           tar -xzf "$archive" -C "$release" --strip-components=1
+          test -s "$RUNNER_TEMP/aui-qualification/sources"
+          mkdir -p "$RUNNER_TEMP/aui-pictures"
+          cp "$RUNNER_TEMP/aui-qualification/sources" "$RUNNER_TEMP/aui-pictures/sources"
           bash ./script/check-aui-release "$release" "$RUNNER_TEMP/aui-qualification" \
             "$RUNNER_TEMP/aui-pictures" "$GITHUB_WORKSPACE"
 
@@ -105,9 +108,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: aui-linux-${{ matrix.architecture }}
-          path: |
-            ${{ runner.temp }}/aui-pictures
-            ${{ runner.temp }}/aui-qualification/sources
+          path: ${{ runner.temp }}/aui-pictures
           if-no-files-found: warn
 
   darwin:
@@ -173,6 +174,9 @@ jobs:
           release="$RUNNER_TEMP/relocated AUI release"
           mkdir -p "$release"
           tar -xzf "$archive" -C "$release" --strip-components=1
+          test -s "$RUNNER_TEMP/aui-qualification/sources"
+          mkdir -p "$RUNNER_TEMP/aui-pictures"
+          cp "$RUNNER_TEMP/aui-qualification/sources" "$RUNNER_TEMP/aui-pictures/sources"
           bash ./script/check-aui-release "$release" "$RUNNER_TEMP/aui-qualification" \
             "$RUNNER_TEMP/aui-pictures" "$GITHUB_WORKSPACE"
 
@@ -181,7 +185,5 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: aui-darwin-${{ matrix.architecture }}
-          path: |
-            ${{ runner.temp }}/aui-pictures
-            ${{ runner.temp }}/aui-qualification/sources
+          path: ${{ runner.temp }}/aui-pictures
           if-no-files-found: warn
