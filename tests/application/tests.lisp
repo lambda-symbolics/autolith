@@ -4661,6 +4661,59 @@ For each interaction, call SELECT with the offered choices and answer by label."
       (platform-delete-directory-tree *platform* root :validate t :if-does-not-exist ':ignore)))
   nil)
 
+(-> test-turn-without-model-is-recoverable () null)
+(defun test-turn-without-model-is-recoverable ()
+  "Test that model selection permits another message after a missing-model failure."
+  (with-test-configuration (selected)
+    (let* ((configuration (configuration-copy selected :model nil :model-provider ""))
+           (conversation  (conversation-create configuration :identifier "turn-without-model"))
+           (registry      (make-instance 'tool-registry))
+           (agent         (agent-create :configuration configuration
+                                        :conversation  conversation
+                                        :tool-registry registry
+                                        :worker        ':unused))
+           (application   (make-instance 'application
+                                         :configuration configuration
+                                         :provider      nil
+                                         :conversation  conversation
+                                         :tool-registry registry
+                                         :agent         agent
+                                         :worker        ':unused))
+           (next          (conversation-next-sequence conversation))
+           (provider      (make-instance 'scripted-provider
+                                         :configuration selected
+                                         :results       (list (agent-test-result
+                                                               "selected-model"
+                                                               (list (agent-test-message "Ready."))
+                                                               :turn-completion ':end)))))
+      (test-assert (eq (application--run-message-input application "Hello before selection.") ':failed)
+                   "a message without a model returns the ordinary failed action")
+      (test-assert (test-client-notices application)
+                   "the expected configuration failure is presented to the client")
+      (test-assert (= next (conversation-next-sequence conversation))
+                   "the rejected turn has no durable input to replay on retry")
+      (test-call-with-function-replacements
+       (list (list 'provider-create
+                   (lambda (configuration &key reasoning-summaries-p registration)
+                     (declare (ignore configuration reasoning-summaries-p registration))
+                     provider)))
+       (lambda ()
+         (application-operation-call application "model" (config :model selected)
+                                     :provider (config :model-provider selected))
+         (test-assert (eq (application-provider application) provider)
+                      "the user can select a model after the rejected message")))
+      (test-assert
+       (eq (application--run-message-input application "Hello after selection." :tools-p nil) ':continue)
+       "a later message completes in the same application")
+      (test-assert
+       (and (= (length (scripted-provider-input-snapshots provider)) 1)
+            (equal (test-conversation-inputs conversation) '("Hello after selection."))
+            (some (lambda (item)
+                    (equal (response-item-assistant-text item) "Ready."))
+                  (conversation-input-items conversation)))
+       "the selected provider receives the retry and its answer is persisted")))
+  nil)
+
 (-> test-failed-turn-publishes-durable-wreckage () null)
 (defun test-failed-turn-publishes-durable-wreckage ()
   "Test a failed model turn repairs calls and publishes its recoverable prefix."

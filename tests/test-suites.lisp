@@ -1489,6 +1489,7 @@
   test-escape-submits-steering-together
   test-active-command-stop-key
   test-active-tool-stop-repairs-unknown-outcome
+  test-turn-without-model-is-recoverable
   test-failed-turn-publishes-durable-wreckage
   test-transcript-entries
   test-tool-call-inline-arguments
