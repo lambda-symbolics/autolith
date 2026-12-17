@@ -185,7 +185,7 @@
                 (typep (read-nonregular-source pathname)
                        'mcp-configuration-error)
                 "a FIFO mcp.sexp is rejected without blocking")
-               (sb-posix:unlink (namestring pathname)))
+               (delete-file pathname))
              (with-test-fixture (':device-nodes "device configuration sources")
                (test-assert
                 (handler-case
@@ -212,7 +212,7 @@
                    (ignore-errors
                      (test-fixture-remove-link *platform* (namestring pathname)))
                    (ignore-errors
-                     (sb-posix:unlink (namestring fifo)))))))
+                     (delete-file fifo))))))
            (with-test-fixture (':symbolic-links "symlinked configuration sources")
              (let ((target (merge-pathnames "managed-mcp.sexp" root)))
                (unwind-protect

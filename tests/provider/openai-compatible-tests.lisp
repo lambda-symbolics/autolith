@@ -783,7 +783,7 @@
         (built-in-models   (provider-model-identifiers))
         (configuration     nil)
         (root              nil)
-        (key               (make-string 12 :initial-element #\LATIN_SMALL_LETTER_K)))
+        (key               (make-string 12 :initial-element #\k)))
     (unwind-protect
         (progn
          (register-openai-compatible-provider :name "test-openai" :description

@@ -16,6 +16,8 @@
              (when (char= character #\') (write-char character stream)))
     (write-char #\' stream)))
 
+#+sbcl
+(progn
 (win32--define win32-fixture--create-symbolic-link "CreateSymbolicLinkW"
   (sb-alien:unsigned 8)
   (link win32-wide-string) (target win32-wide-string) (flags win32-dword))
@@ -26,6 +28,28 @@
 (win32--define win32-fixture--create-pipe "CreatePipe" win32-bool
   (read-handle (* win32-handle)) (write-handle (* win32-handle))
   (attributes (* t)) (size win32-dword))
+)
+
+#+miser
+(progn
+  (cffi:defcfun ("CreateSymbolicLinkW" %win32-fixture--create-symbolic-link) :uint8
+    (link :pointer) (target :pointer) (flags :uint32))
+  (defun win32-fixture--create-symbolic-link (link target flags)
+    (let ((lbuf (win32--utf16 link))
+          (tbuf (win32--utf16 target)))
+      (cffi:with-pointer-to-vector-data (lptr lbuf)
+        (cffi:with-pointer-to-vector-data (tptr tbuf)
+          (%win32-fixture--create-symbolic-link lptr tptr flags)))))
+  (cffi:defcfun ("RemoveDirectoryW" %win32-fixture--remove-directory) :int (path :pointer))
+  (defun win32-fixture--remove-directory (path)
+    (let ((buf (win32--utf16 path)))
+      (cffi:with-pointer-to-vector-data (ptr buf)
+        (%win32-fixture--remove-directory ptr))))
+  (cffi:defcfun ("DeleteFileW" %win32-fixture--delete-file) :int (path :pointer))
+  (defun win32-fixture--delete-file (path)
+    (let ((buf (win32--utf16 path)))
+      (cffi:with-pointer-to-vector-data (ptr buf)
+        (%win32-fixture--delete-file ptr)))))
 
 (defparameter *win32-symbolic-link-flag-directory* #x1
   "SYMBOLIC_LINK_FLAG_DIRECTORY.")
@@ -149,7 +173,9 @@
 
 ;;;; -- Descriptors and Processes --
 
+#+sbcl
 (-> win32-fixture--create-pipe-handles () (values integer integer))
+#+sbcl
 (defun win32-fixture--create-pipe-handles ()
   "Create an anonymous pipe and return its read and write handles."
   (sb-alien:with-alien ((read-handle win32-handle)
@@ -161,7 +187,9 @@
       (win32--fail ':pipe nil))
     (values read-handle write-handle)))
 
+#+sbcl
 (-> win32-fixture--handle-stream (integer (member :input :output)) stream)
+#+sbcl
 (defun win32-fixture--handle-stream (handle direction)
   "Return an unbuffered character stream over pipe HANDLE in DIRECTION."
   (sb-sys:make-fd-stream handle
@@ -176,6 +204,7 @@
                                                     content function)
   "Feed CONTENT through an anonymous pipe whose handles back the streams."
   (declare (ignore platform))
+  #+sbcl
   (multiple-value-bind (read-handle write-handle)
       (win32-fixture--create-pipe-handles)
     (let ((input  nil)
@@ -193,7 +222,18 @@
             (win32--close-handle read-handle))
         (if output
             (close output)
-            (win32--close-handle write-handle))))))
+            (win32--close-handle write-handle)))))
+  #+miser
+  (let* ((root (test-make-temporary-root))
+         (file (merge-pathnames "descriptor-input.txt" root)))
+    (unwind-protect
+         (progn
+           (with-open-file (out file :direction ':output :if-exists ':supersede
+                                     :external-format ':utf-8)
+             (write-string content out))
+           (with-open-file (in file :direction ':input :external-format ':utf-8)
+             (funcall function in)))
+      (platform-delete-directory-tree *platform* root :validate t :if-does-not-exist ':ignore))))
 
 (defmethod test-fixture-run-forked ((platform win32-platform) function)
   "Windows processes cannot fork."

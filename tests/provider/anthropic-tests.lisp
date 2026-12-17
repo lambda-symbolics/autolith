@@ -399,7 +399,7 @@
           (string=
            (json-get
             (json-decode
-             (sb-ext:octets-to-string captured-content :external-format ':utf-8))
+             (babel:octets-to-string captured-content :encoding ':utf-8))
             "model")
            "claude-haiku-4-5-20251001"))
      "Anthropic transport sends bounded streaming options and UTF-8 JSON")

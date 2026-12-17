@@ -243,20 +243,24 @@ Use SYMBOL-GLOBAL-VALUE so configuration fixtures in child threads share it.")
 TEMPORARY-ROOT transfers ownership of an existing directory to this scope.
 Otherwise create a fresh root, nested below any enclosing run. Restore the
 process-global fixture parent on exit; parallel runs need separate processes."
-  (let* ((previous (sb-ext:symbol-global-value '*test-temporary-root*))
+  (let* ((previous (#+sbcl sb-ext:symbol-global-value
+                    #+miser miser-ext:symbol-global-value '*test-temporary-root*))
          (root     (or temporary-root (test-make-temporary-root previous))))
     (unwind-protect
          (progn
-           (setf (sb-ext:symbol-global-value '*test-temporary-root*) root)
+           (setf (#+sbcl sb-ext:symbol-global-value
+                  #+miser miser-ext:symbol-global-value '*test-temporary-root*) root)
            (funcall function root))
-      (setf (sb-ext:symbol-global-value '*test-temporary-root*) previous)
+      (setf (#+sbcl sb-ext:symbol-global-value
+             #+miser miser-ext:symbol-global-value '*test-temporary-root*) previous)
       (platform-delete-directory-tree *platform* root :validate t :if-does-not-exist ':ignore))))
 
 (-> test-configuration (&key (:site-config-root (option pathname))
                            (:telemetry-defaults-p boolean)) configuration)
 (defun test-configuration (&key site-config-root telemetry-defaults-p)
   "Return an isolated configuration, disabling telemetry unless testing its defaults."
-  (let* ((parent      (sb-ext:symbol-global-value '*test-temporary-root*))
+  (let* ((parent      (#+sbcl sb-ext:symbol-global-value
+                       #+miser miser-ext:symbol-global-value '*test-temporary-root*))
          (root        (test-make-temporary-root parent))
          (source-root (asdf:system-source-directory :autolith)))
     (apply
@@ -376,16 +380,20 @@ output."
            (inherited (remove-if (lambda (entry)
                                    (member (variable-name entry) names
                                            :test #'string=))
-                                 (sb-ext:posix-environ)))
+                                 (#+sbcl sb-ext:posix-environ
+                                  #+miser miser-sys:environment)))
            (output    (make-string-output-stream))
-           (process   (sb-ext:run-program (first command) (rest command)
-                                          :search      t
-                                          :environment (append environment inherited)
-                                          :input       nil
-                                          :output      output
-                                          :error       ':output
-                                          :wait        t)))
-      (values (sb-ext:process-exit-code process)
+           (process   (#+sbcl sb-ext:run-program
+                       #+miser miser-sys:run-program
+                       (first command) (rest command)
+                       :search      t
+                       :environment (append environment inherited)
+                       :input       nil
+                       :output      output
+                       :error       ':output
+                       :wait        t)))
+      (values (#+sbcl sb-ext:process-exit-code
+               #+miser miser-sys:process-exit-code process)
               (get-output-stream-string output)))))
 
 

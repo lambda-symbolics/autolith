@@ -705,7 +705,7 @@ bytes, heap bytes, and the machine measured on."
                                                                '("event-1" "PT20M")
                                                                :quote "a later buffer statement"))))
                  (reevaluate (seconds (lambda () (setf view (knowledge-view-current configuration))))))
-            (sb-ext:gc :full t)
+            (#+sbcl sb-ext:gc #+miser miser-ext:gc :full t)
             (setf result
                   (list :claims     (hash-table-count
                                      (knowledge-base-claims (knowledge-base-read configuration)))
@@ -718,7 +718,8 @@ bytes, heap bytes, and the machine measured on."
                         :log-bytes  (with-open-file (stream (configuration-fact-path configuration)
                                                             :element-type '(unsigned-byte 8))
                                       (file-length stream))
-                        :heap-bytes (sb-kernel:dynamic-usage)
+                        :heap-bytes (#+sbcl sb-kernel:dynamic-usage
+                                     #+miser miser-ext:dynamic-usage)
                         :machine    (list (machine-type) (machine-version)
                                           (lisp-implementation-type)
                                           (lisp-implementation-version))))))))
