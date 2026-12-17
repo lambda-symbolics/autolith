@@ -149,3 +149,6 @@ try {
   [Environment]::SetEnvironmentVariable($dummy, [NullString]::value, 'User')
   if (Test-Path -LiteralPath $root) { Remove-Item -Recurse -Force -LiteralPath $root }
 }
+
+# The fixture programs return nonzero statuses by design.
+exit 0
