@@ -76,37 +76,23 @@ Tool closures are not serialized and cannot be replayed."
               (conversation-identifier (agent-conversation viewer)))
        t))
 
-(-> task-continuity--artifact-owners (agent) list)
-(defun task-continuity--artifact-owners (viewer)
-  "Return VIEWER's channel and its registered ancestors for legacy artifact lookup."
-  (let* ((configuration (agent-configuration viewer))
-         (world         (world-load configuration))
-         (identifier    (conversation-identifier (agent-conversation viewer)))
-         (seen          (make-hash-table :test #'equal))
-         (owners        nil))
-    (loop while (and identifier (not (gethash identifier seen)))
-          do (setf (gethash identifier seen) t)
-             (push identifier owners)
-             (let ((channel (world-channel-find world identifier)))
-               (setf identifier (and channel (channel-parent channel)))))
-    (nreverse owners)))
-
 (-> task-continuity-map-records (agent function &key (:execution-ids list)) null)
 (defun task-continuity-map-records (viewer function &key (execution-ids nil indexed-p))
-  "Call FUNCTION for owned records in this channel and registered legacy ancestors.
+  "Call FUNCTION for owned records in the channel of VIEWER.
 
 If EXECUTION-IDS is supplied, only the listed executions are scanned. Return NIL."
-  (dolist (owner (task-continuity--artifact-owners viewer))
-    (let* ((root        (task--artifact-group-root (agent-configuration viewer) owner))
-           (directories (if indexed-p
-                            (mapcar (lambda (identifier)
-                                      (merge-pathnames (format nil "~A/" identifier) root))
-                                    execution-ids)
-                            (when (uiop:directory-exists-p root)
-                              (uiop:subdirectories root)))))
-      (dolist (directory directories)
-        (dolist (entry (task-continuity-directory-entries viewer directory))
-          (funcall function entry)))))
+  (let* ((root        (task--artifact-group-root
+                       (agent-configuration viewer)
+                       (conversation-identifier (agent-conversation viewer))))
+         (directories (if indexed-p
+                          (mapcar (lambda (identifier)
+                                    (merge-pathnames (format nil "~A/" identifier) root))
+                                  execution-ids)
+                          (when (uiop:directory-exists-p root)
+                            (uiop:subdirectories root)))))
+    (dolist (directory directories)
+      (dolist (entry (task-continuity-directory-entries viewer directory))
+        (funcall function entry))))
   nil)
 
 (-> task-continuity-directory-entries (agent pathname) list)
