@@ -598,12 +598,12 @@ Return NIL if the source lock is busy."
          (lock     (and identity (conversation-storage-occupied-p identity)
                         (shell-log--safe-path configuration (conversation-picker-source-lock-pathname identity)))))
     (or (and lock
-             (sb-sys:without-interrupts
+             (without-interrupts
                (let ((lease (handler-case (lease-acquire lock)
                               (file-lock-error ()
                                 (return-from shell-log--delivery-cleared-p nil)))))
                  (unwind-protect
-                      (sb-sys:with-local-interrupts
+                      (with-local-interrupts
                         (shell-log--delivered-p configuration metadata :source-locked-p t))
                    (lease-release lease)))))
         (not (shell-log--publication-pending-p configuration metadata)))))
@@ -841,7 +841,7 @@ capture."
                    (setf lease (lease-acquire (merge-pathnames "owner.lock" directory)))
                    (platform-make-private *platform* (merge-pathnames "owner.lock" directory))
                    (shell-log--write-manifest artifact)
-                   (sb-sys:without-interrupts
+                   (without-interrupts
                      (with-lock-held (*shell-log-publication-lock*)
                        (setf (shell-log-artifact-publications artifact)
                              (remove-if-not #'shell-log--publication-live-p *shell-log-publications*))
@@ -861,7 +861,7 @@ capture."
           (when lease (lease-release lease))
           (remhash (namestring directory) *shell-log-active*)
           (when allocation-started-p
-            (sb-sys:without-interrupts
+            (without-interrupts
               ; mallet:suppress no-ignore-errors -- best-effort removal of an unpublished capture during unwinding
               (ignore-errors
                 (platform-delete-directory-tree *platform* directory :validate t))))))))))

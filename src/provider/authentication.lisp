@@ -189,7 +189,7 @@ The file belongs to another tool, so a symbolic link to it is followed."
                     (or (provider--error-body-text body) ""))
                 status
                 response-headers))
-    (sb-sys:deadline-timeout ()
+    (#+sbcl sb-sys:deadline-timeout #+miser miser-thread:timeout ()
       (error 'token-refresh-failed
              :message  (format nil "~A OAuth token refresh exceeded its response deadline."
                                (credential-manager-provider-label manager))

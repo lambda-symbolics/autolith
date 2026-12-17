@@ -151,11 +151,11 @@ Once assigned to a retention store, a proposal cannot change stores."
     (edit-proposal-store tool-context edit-proposal &key (:before (option function))) list)
 (defun edit-proposal-apply (store context proposal &key before)
   "Publish PROPOSAL successfully at most once; retain it for inspection and retry if validation or publication fails."
-  (sb-sys:without-interrupts
+  (without-interrupts
     (edit-proposal--reserve store context proposal)
     (unwind-protect
          (let ((results
-                 (sb-sys:with-local-interrupts
+                 (with-local-interrupts
                    (when before (funcall before))
                    (edit-proposal-call-with-observations
                     context proposal

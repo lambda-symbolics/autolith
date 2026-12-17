@@ -125,7 +125,7 @@ child UNKNOWN audit; unproven uncertainty requires conservative quarantine."
         (failure         nil))
     (unwind-protect
          (progn
-           (sb-sys:without-interrupts
+           (without-interrupts
              (setf reservation (mission--reserve-inference context :allowance allowance)
                    reserved-p  t))
            (handler-case
@@ -144,7 +144,7 @@ child UNKNOWN audit; unproven uncertainty requires conservative quarantine."
                                                                   (multiple-value-list (funcall function)))))))
                       (tokens                              (rlm-usage-billable-tokens
                                                             (provider-usage-normalize (funcall usage-function results)))))
-                 (sb-sys:without-interrupts
+                 (without-interrupts
                    (setf settled-p t)
                    (mission--settle-inference context reservation tokens
                                               :allowance allowance :originating-child originating-child))
@@ -165,7 +165,7 @@ child UNKNOWN audit; unproven uncertainty requires conservative quarantine."
                             refusal
                             condition))))))
       (when (and reserved-p (not settled-p))
-        (sb-sys:without-interrupts
+        (without-interrupts
           (setf settled-p t)
           (mission--settle-inference
            context reservation

@@ -88,7 +88,7 @@
   "Run an OpenAI token request under the provider response deadline."
   (handler-case
       (provider-call-with-response-deadline 60 thunk)
-    (sb-sys:deadline-timeout ()
+    (#+sbcl sb-sys:deadline-timeout #+miser miser-thread:timeout ()
       (error 'authentication-error :message "OpenAI OAuth exceeded its response deadline."))))
 
 (-> chatgpt-oauth--request (&key (:url string) (:content string)) t)

@@ -647,7 +647,7 @@ short output/flag pair, so interruption cannot lose or repeat successful output.
     (with-lock-held ((task-completion-service-delivery-lock service))
       (dolist (notice (copy-list (task-completion-service-cancellation-notices service)))
         (when (getf notice :presentation-pending-p)
-          (sb-sys:without-interrupts
+          (without-interrupts
             (when (funcall present notice)
               (setf (getf notice :presentation-pending-p) nil))))
         (when (and (not (getf notice :presentation-pending-p))

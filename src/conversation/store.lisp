@@ -1362,7 +1362,7 @@ this append's original EOF, including when publication failed after the write."
          (position    (if status (platform-file-status-size status) 0))
          (sequence    (conversation-next-sequence conversation))
          (completed-p nil))
-    (sb-sys:without-interrupts
+    (without-interrupts
       (unwind-protect
            (prog1 (funcall append-function)
              (setf completed-p t))
@@ -1509,7 +1509,7 @@ Run before post-publication adapters; callbacks must perform only local bookkeep
       (when picker-search-message
         (conversation-picker-search-invalidate conversation))
       (conversation-picker-metadata-invalidate conversation)
-      (sb-sys:without-interrupts
+      (without-interrupts
         (handler-case
             (if (conversation-persisted-p conversation)
                 (let ((pathname (conversation-log-pathname conversation)))
