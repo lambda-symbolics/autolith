@@ -540,32 +540,12 @@ returns a resource URI where the complete text can be read, or NIL if storage
 is unavailable. Without a URI, the result's tail is discarded.")
 
 (-> tool-success
-    (t &key (:image-attachments list) (:content-blocks list) (:details t)
+    (t &key (:content-blocks list) (:details t)
          (:native-value t) (:native-present-p boolean))
     tool-result)
-(defun tool-success (content &key image-attachments content-blocks details
-                                  native-value native-present-p)
-  "Return a successful bounded tool result with optional native data.
-
-Convert legacy IMAGE-ATTACHMENTS to ordered blocks after the text of CONTENT."
-  (when (and image-attachments content-blocks)
-    (error 'tool-error
-           :message
-           "Tool results cannot mix legacy image and ordered content arguments."
-           :tool-name "unknown"))
-  (unless (every (lambda (attachment)
-                   (typep attachment 'image-attachment))
-                 image-attachments)
-    (error 'tool-error
-           :message   "Tool image results must contain image attachments."
-           :tool-name "unknown"))
-  (let* ((raw-blocks
-           (or content-blocks
-               (when image-attachments
-                 (let ((text (format nil "~A" content)))
-                   (append (when (non-empty-string-p text) (list text))
-                           image-attachments)))))
-         (blocks (tool-result--normalize-content-blocks raw-blocks))
+(defun tool-success (content &key content-blocks details native-value native-present-p)
+  "Return a successful bounded tool result with optional native data."
+  (let* ((blocks (tool-result--normalize-content-blocks content-blocks))
          (bounded-content
            (bounded-string content
                            :overflow-uri-function *tool-result-overflow-function*))
