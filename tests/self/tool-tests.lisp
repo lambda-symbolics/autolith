@@ -1353,20 +1353,14 @@
                           :result      ':failed))
                    t)
                "v0.31.1 overlay journal paths remain valid after the upgrade")
-              (let* ((legacy-source
-                       "(defun test-self-target () \"Return the legacy private value.\" 9)")
-                     (current-source
+              (let* ((current-source
                        "(defun test-self-target () \"Return the v0.31.1 committed value.\" 10)")
                      (identifier        (make-identifier))
                      (directory         (image-commit--directory configuration identifier))
                      (script-pathname   (merge-pathnames "reconstruct.lisp" directory))
                      (manifest-pathname (merge-pathnames "manifest.sexp" directory))
                      (entries
-                       (list (list :kind   ':legacy
-                                   :id     "legacy-test-self-target"
-                                   :target "defun-test-self-target.lisp"
-                                   :source legacy-source)
-                             (list :kind    ':definition
+                       (list (list :kind    ':definition
                                    :id      "definition-test-self-target"
                                    :target  (definition-key
                                              '(defun test-self-target () 0))
@@ -1375,26 +1369,26 @@
                 (image-commit-write-script
                  script-pathname
                  :identifier identifier
-                 :title      "Selected v0.31.1 mixed private commit"
+                 :title      "Selected private commit"
                  :entries    entries)
                 (image-commit--write-form-atomically
                  manifest-pathname
                  (image-commit--manifest-form
                   :identifier        identifier
                   :parent-identifier nil
-                  :title             "Selected v0.31.1 mixed private commit"
+                  :title             "Selected private commit"
                   :source-commit     nil
                   :script-pathname   script-pathname
                   :entries           entries
                   :consumed-mutation-identifiers
-                  '("legacy-test-self-target" "definition-test-self-target")
+                  '("definition-test-self-target")
                   :journal-position  0
                   :created-at        (get-universal-time)))
                 (let ((history-commit
                         (image-history-commit
                          configuration
                          :identifier        identifier
-                         :title             "Selected v0.31.1 mixed private commit"
+                         :title             "Selected private commit"
                          :manifest-pathname manifest-pathname
                          :script-pathname   script-pathname)))
                   (image-commit--write-form-atomically
@@ -1410,25 +1404,25 @@
                       *active-image-history-commit* nil
                       *active-image-lineage-identifier* nil)
                 (test-assert (null (image-state-load configuration))
-                             "startup replays a selected v0.31.1 mixed commit")
+                             "startup replays a selected commit")
                 (test-assert (= (test-self-target) 10)
-                             "the newest historical definition wins replay")
+                             "the committed definition is replayed")
                 (test-assert
                  (string= (image-commit-definition-source
                            configuration
                            (definition-key '(defun test-self-target () 0)))
                           current-source)
-                 "rollback resolves the newest historical definition source")
+                 "rollback resolves the committed definition source")
                 (self-install-definition
                  configuration
                  "(defun test-self-target () \"Return a discarded value.\" 12)")
                 (let ((record (first (image-commit-pending-records configuration))))
                   (test-assert record
-                               "legacy upgrade stages a reversible mutation")
+                               "an installation over a commit stages a reversible mutation")
                   (self-discard-mutation configuration
                                          (getf (rest record) :id)))
                 (test-assert (= (test-self-target) 10)
-                             "discard restores the newest historical definition"))
+                             "discard restores the committed definition"))
              (let ((failed-result
                      (handler-case
                          (progn
@@ -1560,12 +1554,12 @@
               "self.commit refuses an empty private commit")
              (image-commit-publish
               configuration
-              :title            "Retain a failing v0.31.1 replay entry"
+              :title            "Retain a failing replay entry"
               :mutation-records nil
               :additional-entries
-              (list (list :kind   ':legacy
-                          :id     "legacy-broken-replay"
-                          :target "broken-replay.lisp"
+              (list (list :kind   ':set
+                          :id     "broken-replay"
+                          :target "AUTOLITH::*TEST-SELF-BROKEN-REPLAY*"
                           :source
                           "(error \"Injected private replay failure.\")")))
              (setf *image-state-initialized-p* nil

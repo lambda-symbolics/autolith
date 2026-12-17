@@ -812,8 +812,8 @@
           (image-commit-publish
            configuration :title "Exercise startup replay diagnostics"
            :additional-entries
-           (list (list :kind ':legacy :id (make-identifier)
-                       :target "startup-failure"
+           (list (list :kind ':set :id (make-identifier)
+                       :target "AUTOLITH::*STARTUP-FAILURE*"
                        :source "(error \"startup-replay-sentinel\")"))))
         (run '("models") :failure-p t)
         (run '("auth" "startup-private") :failure-p t))))
