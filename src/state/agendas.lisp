@@ -5,9 +5,6 @@
 (defparameter *agenda-version* 2
   "The readable workspace-agenda state format version.")
 
-(defparameter *agenda-legacy-version* 1
-  "The agenda format version without persistent-fact links.")
-
 (defparameter *agenda-item-text-limit* 500
   "The maximum character count of one agenda item.")
 
@@ -92,15 +89,14 @@
               identifiers)
        (alexandria:setp identifiers :test #'string=)))
 
-(-> agenda--item-form-p (t integer) boolean)
-(defun agenda--item-form-p (form version)
-  "Return true when FORM is one complete portable agenda item for VERSION."
+(-> agenda--item-form-p (t) boolean)
+(defun agenda--item-form-p (form)
+  "Return true when FORM is one complete portable agenda item."
   (handler-case
       (and (sexp-store:record-shape-p form)
            (eq (first form) ':item)
            (let ((properties (rest form)))
-             (and (= (length properties)
-                     (if (= version *agenda-legacy-version*) 10 12))
+             (and (= (length properties) 12)
                   (every (lambda (property)
                            (record-property-present-p form property))
                          '(:id :text :status :created-at :updated-at))
@@ -111,16 +107,14 @@
                   (typep (getf properties :status) 'agenda-status)
                   (typep (getf properties :created-at) 'timestamp)
                   (typep (getf properties :updated-at) 'timestamp)
-                  (or (= version *agenda-legacy-version*)
-                      (and (record-property-present-p form :fact-ids)
-                           (agenda--fact-identifiers-p
-                            (getf properties :fact-ids)))))))
+                  (record-property-present-p form :fact-ids)
+                  (agenda--fact-identifiers-p (getf properties :fact-ids)))))
     (error ()
       nil)))
 
-(-> agenda--record-form-p (t integer) boolean)
-(defun agenda--record-form-p (form version)
-  "Return true when FORM is one complete portable workspace agenda for VERSION."
+(-> agenda--record-form-p (t) boolean)
+(defun agenda--record-form-p (form)
+  "Return true when FORM is one complete portable workspace agenda."
   (handler-case
       (and (sexp-store:record-shape-p form)
            (eq (first form) ':agenda)
@@ -131,9 +125,7 @@
                   (record-property-present-p form :items)
                   (non-empty-string-p (getf properties :directory))
                   (listp items)
-                  (every (lambda (item)
-                           (agenda--item-form-p item version))
-                         items)
+                  (every #'agenda--item-form-p items)
                   (= (length (remove-duplicates
                               (mapcar (lambda (item)
                                         (getf (rest item) :id))
@@ -147,49 +139,42 @@
 (defun agenda--form-p (form)
   "Return true when FORM is one supported workspace-agenda state."
   (handler-case
-      (let ((version (and (sexp-store:record-shape-p form) (third form))))
-        (and version (= (length form) 5)
-             (eq (first form) ':agendas)
-             (eq (second form) ':version)
-             (member version (list *agenda-legacy-version* *agenda-version*))
-             (eq (fourth form) ':records)
-             (listp (fifth form))
-             (every (lambda (record)
-                      (agenda--record-form-p record version))
-                    (fifth form))
-             (= (length (remove-duplicates
-                         (mapcar (lambda (record)
-                                   (getf (rest record) :directory))
-                                 (fifth form))
-                         :test #'string=))
-                (length (fifth form)))))
+      (and (sexp-store:record-shape-p form)
+           (= (length form) 5)
+           (eq (first form) ':agendas)
+           (eq (second form) ':version)
+           (eql (third form) *agenda-version*)
+           (eq (fourth form) ':records)
+           (listp (fifth form))
+           (every #'agenda--record-form-p (fifth form))
+           (= (length (remove-duplicates
+                       (mapcar (lambda (record)
+                                 (getf (rest record) :directory))
+                               (fifth form))
+                       :test #'string=))
+              (length (fifth form))))
     (error ()
       nil)))
 
-(-> agenda--item-form->item (list integer) agenda-item)
-(defun agenda--item-form->item (form version)
-  "Return the agenda item represented by validated FORM and VERSION."
+(-> agenda--item-form->item (list) agenda-item)
+(defun agenda--item-form->item (form)
+  "Return the agenda item represented by validated FORM."
   (let ((properties (rest form)))
     (make-instance 'agenda-item
-                   :identifier (copy-seq (getf properties :id))
-                   :text       (copy-seq (getf properties :text))
-                   :status     (getf properties :status)
-                   :created-at (getf properties :created-at)
-                   :updated-at (getf properties :updated-at)
-                   :fact-identifiers
-                   (if (= version *agenda-legacy-version*)
-                       nil
-                       (copy-list (getf properties :fact-ids))))))
+                   :identifier       (copy-seq (getf properties :id))
+                   :text             (copy-seq (getf properties :text))
+                   :status           (getf properties :status)
+                   :created-at       (getf properties :created-at)
+                   :updated-at       (getf properties :updated-at)
+                   :fact-identifiers (copy-list (getf properties :fact-ids)))))
 
-(-> agenda--record-form->record (list integer) workspace-agenda)
-(defun agenda--record-form->record (form version)
-  "Return the workspace agenda represented by validated FORM and VERSION."
+(-> agenda--record-form->record (list) workspace-agenda)
+(defun agenda--record-form->record (form)
+  "Return the workspace agenda represented by validated FORM."
   (let ((properties (rest form)))
     (make-instance 'workspace-agenda
                    :directory (copy-seq (getf properties :directory))
-                   :items     (mapcar (lambda (item)
-                                        (agenda--item-form->item item version))
-                                      (getf properties :items)))))
+                   :items     (mapcar #'agenda--item-form->item (getf properties :items)))))
 
 (-> agenda--sort-records (list) list)
 (defun agenda--sort-records (records)
@@ -211,9 +196,7 @@
        (make-instance
         'agenda-state
         :records (agenda--sort-records
-                  (mapcar (lambda (record)
-                            (agenda--record-form->record record (third form)))
-                          (fifth form)))))
+                  (mapcar #'agenda--record-form->record (fifth form)))))
      :encoder       #'agenda--state-form)))
 
 (-> agenda--store-error (sexp-store:store-error) nil)

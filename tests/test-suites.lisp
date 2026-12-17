@@ -631,7 +631,6 @@
 (define-test-suite agenda
   test-agenda-persistence-and-transport
   test-agenda-command
-  test-agenda-version-one-migration
   test-agenda-malformed-state
   test-agenda-tools)
 

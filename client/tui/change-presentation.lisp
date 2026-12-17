@@ -84,8 +84,8 @@ observation. Otherwise return FUNCTION's values."
                           (cond
                             ((null form)
                              (values nil t))
-                            ((agenda--record-form-p form *agenda-version*)
-                             (values (agenda--record-form->record form *agenda-version*) t))
+                            ((agenda--record-form-p form)
+                             (values (agenda--record-form->record form) t))
                             (t
                              (values nil nil)))))))
 
