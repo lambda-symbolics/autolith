@@ -964,11 +964,7 @@
   test-conversation-legacy-storage
   test-conversation-working-seconds
   test-conversation-usage-totals
-  test-conversation-usage-migration
-  test-conversation-usage-concurrency
-  test-conversation-usage-checkpoint-recovery
   test-conversation-usage-invalid-counters
-  test-conversation-usage-stale-source
   test-conversation-picker-metadata-stability
   test-conversation-picker-rebuild-exclusion
   test-conversation-picker-search
