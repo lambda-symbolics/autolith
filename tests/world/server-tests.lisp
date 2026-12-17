@@ -1673,6 +1673,53 @@ the version the client says it is, when it says one."
                     "A running channel refuses launch-time MCP servers."))))
   nil)
 
+(-> test-world-client-removed-installation () null)
+(defun test-world-client-removed-installation ()
+  "Test that clients can open channels after the server installation is removed."
+  (with-test-configuration (configuration root)
+    (let* ((installation (merge-pathnames "installation/" root))
+           (workspace    (world-tests--workspace root "workspace"))
+           (helper       (merge-pathnames "bin/autolith-search-worker" installation)))
+      (ensure-directories-exist helper)
+      (uiop:copy-file (merge-pathnames "bin/autolith-search-worker"
+                                      (config :source-root configuration))
+                      helper)
+      (world-server-tests--call-with-server
+       (configuration-copy configuration :source-root installation)
+       (lambda (server)
+         (let ((identifier  nil)
+               (incarnation nil))
+           (world-server-tests--call-with-mux
+            server
+            (lambda (connection)
+              (multiple-value-bind (channel started-p identity)
+                  (world-client-open connection :directory workspace)
+                (test-assert started-p "The first client starts a channel.")
+                (setf identifier channel
+                      incarnation identity))))
+           (platform-delete-directory-tree *platform* installation :validate t)
+           (world-server-tests--call-with-mux
+            server
+            (lambda (connection)
+              (multiple-value-bind (channel started-p identity)
+                  (world-client-open connection :channel identifier)
+                (test-assert (and (equal channel identifier)
+                                  (not started-p)
+                                  (equal identity incarnation))
+                             "A new client attaches to the same running channel."))
+              (multiple-value-bind (channel started-p identity)
+                  (world-client-open connection :directory workspace :new-p t)
+                (test-assert (and started-p (not (equal channel identifier))
+                                  (non-empty-string-p identity))
+                             "A new client starts a channel after installation removal.")
+                (let ((output (make-string-output-stream)))
+                  (world-client-run-script connection :conversation-id channel
+                                                      :input           (make-string-input-stream "(+ 20 22)")
+                                                      :output          output)
+                  (test-assert (search "42" (get-output-stream-string output))
+                               "The new channel evaluates Lisp in the running server."))))))))))
+  nil)
+
 (-> test-world-client-script () null)
 (defun test-world-client-script ()
   "Test that a script echoes each submission once and distinguishes Lisp output from values."

@@ -699,6 +699,7 @@
  test-world-server-startup-inbox
  test-world-server-open-passes-damage
   test-world-server-open-constraints
+  test-world-client-removed-installation
  test-world-client-script test-world-server-starting-host
  test-world-independent-client-launch
  test-world-server-startup-reservations test-world-server-closing-reservation

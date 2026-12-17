@@ -15,17 +15,10 @@ which may no longer exist."
 
 (-> search-worker-create (&key (:configuration (option configuration))) worker)
 (defun search-worker-create (&key configuration)
-  "Create Autolith's lazy supervised clifff helper below CONFIGURATION's source root."
+  "Create a lazy supervised clifff helper for CONFIGURATION without starting it."
   (let* ((source-root  (search-worker--source-root configuration))
          (script       (merge-pathnames "bin/autolith-search-worker" source-root))
          (sbcl-command (sbcl-command)))
-    (unless (probe-file script)
-      (error 'search-error
-             :message   (format nil "The private fff helper is missing at ~A."
-                                script)
-             :operation ':worker
-             :pathname  script
-             :cause     nil))
     (make-worker
      :command (list sbcl-command "--noinform" "--script" (namestring script)))))
 
@@ -45,6 +38,17 @@ which may no longer exist."
 (defun search-worker-request (worker configuration &key operation arguments)
   "Execute one isolated clifff request for CONFIGURATION."
   (tool-path-blacklist-check (config :working-directory configuration) :tool-name "search")
+  ;; Channel construction does not require the installation. Existing helpers
+  ;; can also serve requests after the script has been removed.
+  (unless (worker-process worker)
+    (let ((script (merge-pathnames "bin/autolith-search-worker"
+                                   (search-worker--source-root configuration))))
+      (unless (probe-file script)
+        (error 'search-error
+               :message   (format nil "The private fff helper is missing at ~A." script)
+               :operation ':worker
+               :pathname  script
+               :cause     nil))))
   (handler-case
       (worker-request
        worker
