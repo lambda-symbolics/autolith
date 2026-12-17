@@ -102,10 +102,6 @@ The interaction types are =:approval= and =:restart=.
 | =:frame-octets= | 8388608 |
 | =:frame-values= | 262144 |
 | =:frame-depth= | 64 |
-| =:queued-octets= | 16777216 |
-| =:queued-frames= | 256 |
-| =:pending-requests= | 64 |
-| =:subscriptions= | 32 |
 
 Start each request with the method keyword followed by =:id= and a positive
 64-bit unsigned integer. Increase the identifier on every request on that
@@ -679,11 +675,13 @@ and the elapsed time in =:elapsed-ms=.
 Only the originating subscription receives these updates. Clear the list
 on disconnect.
 
+The terminal client prints the original server form in the transcript if an
+update is unsupported or a presentation callback fails. It then processes
+later updates in order and advances the applied cursor.
+
 If you receive =:subscription-closed=, check =:reason= in =:data=. Use a new
 identifier for the next subscription.
 
-- For =:slow-consumer=, resume from the last cursor you applied. The cursor
-  on the close event may include events you missed.
 - For =:resync-required=, subscribe again without a cursor. For world events,
   read the catalogue again after =:subscription-ready=.
 - For =:stale-incarnation=, reopen the channel with a new operation identifier.

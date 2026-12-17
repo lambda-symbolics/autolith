@@ -232,6 +232,14 @@ The caller must hold the presentation lock of UI."
    (terminal-failure-line (autolith-error-message condition)))
   nil)
 
+(-> channel-view--show-form (channel-view t) null)
+(defun channel-view--show-form (view form)
+  "Append the original server FORM as literal text in VIEW."
+  (terminal-ui-append-finalized
+   (channel-view-ui view) (list ':server-form (make-identifier))
+   (terminal-form-entry form))
+  nil)
+
 (-> channel-view--transcript-action (channel-view list) null)
 (defun channel-view--transcript-action (view action)
   "Resolve a clicked participant on the world service or handle ACTION locally."
@@ -481,6 +489,15 @@ Clear the notice if the cancelling turn ended. Hold the UI lock."
       (channel-view--show-pending-input view (getf state :queue))))
   nil)
 
+(defmethod channel-subscription-delivery-error ((view channel-view) packet condition)
+  "Display the original PACKET after a frontend callback signals CONDITION."
+  (declare (ignore condition))
+  (channel-view--show-form view packet))
+
+(defmethod channel-subscription-unhandled-event ((view channel-view) packet)
+  "Display the original PACKET for an unsupported server form."
+  (channel-view--show-form view packet))
+
 (defmethod channel-subscription-prepare-attachment ((view channel-view) cut &key replay-p)
   "Apply CUT. Keep the resident transcript if the route resumes."
   (declare (ignore replay-p))
@@ -547,10 +564,12 @@ Clear the notice if the cancelling turn ended. Hold the UI lock."
             (case topic
               (:transcript
                (terminal-ui-note-status-progress ui)
-               (unless (channel-view-resync-p view)
-                 (if (eq (terminal-channel-records-apply (channel-view-records view) data) ':resync)
-                     (setf (channel-view-resync-p view) t)
-                     (channel-view--refresh-history-bound view))))
+               (if (member (getf data :op) '(:insert :replace :append))
+                   (unless (channel-view-resync-p view)
+                     (if (eq (terminal-channel-records-apply (channel-view-records view) data) ':resync)
+                         (setf (channel-view-resync-p view) t)
+                         (channel-view--refresh-history-bound view)))
+                   (channel-view--show-form view event)))
               (:state
                (if (and (eq (first data) ':queue) (null (cddr data)))
                    (progn
@@ -574,7 +593,9 @@ Clear the notice if the cancelling turn ended. Hold the UI lock."
                             (non-empty-string-p (getf data :submission-id))
                             (listp result) (eq (getf result :deletion) ':accepted)
                             (non-empty-string-p (getf result :destination)))
-                   (channel-view--finish view (list ':switch :session-id (getf result :destination)))))))))))
+                   (channel-view--finish view (list ':switch :session-id (getf result :destination))))))
+              (otherwise
+               (channel-view--show-form view event)))))))
   nil)
 
 

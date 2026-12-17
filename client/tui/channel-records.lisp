@@ -334,7 +334,7 @@ TEXT contains the report of the job."
               :mentions mentions))))
       (:compaction
        (terminal-notice-line source))
-      (otherwise
+      (:notice
        (or (and (eq (getf data :format) ':lisp)
                 (syntax--highlight-spans source :language *application-common-lisp-language*))
            (list (terminal-span (case (getf data :severity)
@@ -343,7 +343,9 @@ TEXT contains the report of the job."
                                   (:warning
                                    ':notice)
                                   (otherwise
-                                   ':plain)) source)))))))
+                                   ':plain)) source))))
+      (otherwise
+       (terminal-form-entry record)))))
 
 (-> terminal-channel-records--notice (transcript-presenter list) (option list))
 (defun terminal-channel-records--notice (presenter record)

@@ -724,6 +724,7 @@
   test-channel-view-input-fairness
   test-channel-view-accepted-setup-failure
   test-channel-view-semantic-status
+  test-channel-view-form-recovery
   test-main-world-client-cleanup-cause)
 
 (define-test-suite portable-values
@@ -751,7 +752,7 @@
   test-client-subscription-closure-wakes-waiter
   test-client-protocol-frames
   test-client-protocol-mux
-  test-client-protocol-reserves
+  test-client-protocol-lanes
   test-client-protocol-skew
   test-independent-client-loopback)
 

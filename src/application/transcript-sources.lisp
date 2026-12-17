@@ -3,7 +3,7 @@
 ;;;; -- Scoped Transcript Sources --
 
 (defparameter *application-transcript-source-byte-limit* (* 64 1024 1024)
-  "The byte target for shared durable regions and legacy writer leases.")
+  "The byte target for cached durable regions.")
 
 (defstruct application-transcript-source
   "An immutable body or bounded region scoped to one transcript record."
@@ -64,7 +64,7 @@
 
 (-> application-transcript-source--claim (list) (values list (option keyword)))
 (defun application-transcript-source--claim (packet)
-  "Retain the bounded shared bodies needed to reconstruct PACKET for a legacy peer."
+  "Retain the shared bodies needed to reconstruct PACKET for a legacy peer."
   (with-lock-held (*application-transcript-source-lock*)
     (let ((sources nil) (charge 0))
       (dolist (record (application-transcript-source--packet-records packet))
@@ -84,8 +84,6 @@
                 (return-from application-transcript-source--claim (values nil ':stale-source)))
               (unless lease (incf charge (application-transcript-source--weight nil source)))
               (push source sources)))))
-      (when (> (+ *application-transcript-source-lease-weight* charge) *application-transcript-source-byte-limit*)
-        (return-from application-transcript-source--claim (values nil ':slow-consumer)))
       (dolist (source sources)
         (let* ((identifier (application-transcript-source-identifier source))
                (lease      (gethash identifier *application-transcript-source-leases*)))

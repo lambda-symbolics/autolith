@@ -229,7 +229,7 @@
 
 (-> client-protocol-tests--peer (stream) null)
 (defun client-protocol-tests--peer (stream)
-  "Serve reversed replies, ordered replay, and concurrent routes with a slow consumer."
+  "Serve reversed replies, ordered replay, and concurrent routes during blocked delivery."
   (let ((hello (world-frame-read stream)))
     (client-protocol-tests--write
      stream (format nil "(:reply :id ~D :wire-skew-field-71 t :result (:version 2 :server-id \"world\" :connection-id \"peer\" :operation-scope \"scope\" :operation-counter 0 :wire-skew-field-71 (:wire-kind-probe)))"
@@ -277,8 +277,8 @@
         (let ((status (world-frame-read stream)))
           (unless (eq (first status) ':status) (error "Expected a status request."))
           ;; Both routes are ready, and the first callback is still blocked.
-          (loop for cursor from 8 repeat 129 do
-            (client-protocol-tests--event stream route :cursor cursor))
+          (loop for cursor from 8 to 11 do
+            (client-protocol-tests--event stream route :cursor cursor :data cursor))
           (client-protocol-tests--event stream other :channel "other" :cursor 1 :data "other live")
           (client-protocol-tests--write stream (format nil "(:reply :id ~D :result 3)" (third status))))
         (retire route)
@@ -323,11 +323,13 @@
       (with-lock-held ((world-mux-connection-lock connection))
         (setf (gethash (world-mux-route-identifier route) (world-mux-connection-routes connection)) route)
         (autolith-protocol::world-mux--queue-delivery route '(:event :cursor 1 :topic :history :data "event") 0))
-      (autolith-protocol::world-mux--delivery-loop route)
-      (test-assert (and (eq closed ':callback-failed)
-                        (not (gethash (world-mux-route-identifier route) (world-mux-connection-routes connection)))
-                        (zerop (world-mux-route-cursor route)))
-                   "Retire the failed callback without advancing its cursor even if diagnostics fail.")
+      (autolith-protocol::world-mux--deliver
+       route (world-mux-item-payload (world-mux--queue-pop (autolith-protocol::world-mux-route-queue route))))
+      (test-assert (and (null closed)
+                        (eq route (gethash (world-mux-route-identifier route) (world-mux-connection-routes connection)))
+                        (= 1 (world-mux-route-cursor route)))
+                   "Advance the cursor after a failed callback even if diagnostics fail.")
+      (world-mux-close connection)
       (unless broken-output-p
         (let ((output (get-output-stream-string *error-output*)))
           (test-assert (and (search "request-probe" output) (search "callback-probe" output)
@@ -364,8 +366,10 @@ Test that one blocked subscription does not delay delivery to another."
                   (and (null (symbol-package code)) (string= (symbol-name code) "WIRE-ERROR-PROBE")))))
             "An unfamiliar error code settles its request without interrupting later calls.")
            (let ((delivered nil)
+                 (buffered  nil)
                  (blocked   (sb-thread:make-semaphore))
-                 (release   (sb-thread:make-semaphore)))
+                 (release   (sb-thread:make-semaphore))
+                 (drained   (sb-thread:make-semaphore)))
              (unwind-protect
                   (let ((route (world-mux-subscribe
                                 connection :channel-id "channel" :topics '(:history) :epoch "epoch" :cursor 3
@@ -374,11 +378,15 @@ Test that one blocked subscription does not delay delivery to another."
                                                                 (world-mux-call connection ':history :channel-id "channel"))
                                                           delivered))
                                 :event-function   (lambda (event)
-                                                    (if (= (getf (rest event) :cursor) 7)
-                                                        (progn
-                                                          (sb-thread:signal-semaphore blocked)
-                                                          (sb-thread:wait-on-semaphore release))
-                                                        (push (getf (rest event) :data) delivered)))
+                                                    (let ((cursor (getf (rest event) :cursor)))
+                                                      (when (= cursor 7)
+                                                        (sb-thread:signal-semaphore blocked)
+                                                        (sb-thread:wait-on-semaphore release))
+                                                      (if (< cursor 7)
+                                                          (push (getf (rest event) :data) delivered)
+                                                          (push cursor buffered))
+                                                      (when (= cursor 11)
+                                                        (sb-thread:signal-semaphore drained))))
                                 :ready-function   (lambda (route cut connection-id)
                                                     (test-assert (eq cut (world-mux-route-cut route))
                                                                  "The callback receives the route for this cut.")
@@ -393,15 +401,14 @@ Test that one blocked subscription does not delay delivery to another."
                                          connection :channel-id "other" :topics '(:history)
                                          :event-function (lambda (event)
                                                            (setf other-event (getf (rest event) :data))
-                                                           (sb-thread:signal-semaphore other-ready))
-                                         :close-function (lambda (reason)
-                                                           (declare (ignore reason))
                                                            (sb-thread:signal-semaphore other-ready)))))
                       (test-assert (= (world-mux-call connection ':status) 3) "Answer requests during blocked delivery.")
-                      (test-assert (eq (world-mux-route-close-reason route) ':slow-consumer)
-                                   "Retire the blocked route when its delivery queue fills.")
                       (sb-thread:wait-on-semaphore other-ready)
-                      (test-assert (equal other-event "other live") "Deliver live events to the second route after retirement.")
+                      (test-assert (equal other-event "other live") "Deliver to another route while the first callback is blocked.")
+                      (sb-thread:signal-semaphore release)
+                      (sb-thread:wait-on-semaphore drained)
+                      (test-assert (equal (reverse buffered) '(7 8 9 10 11)) "Deliver the buffered events in order after release.")
+                      (world-mux-unsubscribe route)
                       (world-mux-unsubscribe other)))
                (sb-thread:signal-semaphore release)))
            (test-assert (test-caught-error 'world-mux-interrupted
@@ -418,38 +425,39 @@ Test that one blocked subscription does not delay delivery to another."
   (client-protocol-tests--diagnostics t)
   nil)
 
-(-> test-client-protocol-reserves () null)
-(defun test-client-protocol-reserves ()
-  "Test that control requests have separate reserves at the client and server."
-  (let ((connection                (make-world-mux-connection))
-        (*world-mux-control-limit* 1))
-    (loop for identifier from 1 to 33
+(-> test-client-protocol-lanes () null)
+(defun test-client-protocol-lanes ()
+  "Test that server lanes preserve request order and client replies retain their ownership."
+  (let ((connection (make-world-mux-connection)))
+    (loop for packet in '((:operation-status :id 1 :operation-id "pending")
+                          (:status :id 2)
+                          (:onboarding-state :id 3 :channel-id "channel")
+                          (:unsubscribe :id 4 :subscription-id "route")
+                          (:status :id 5))
+          for identifier from 1
           do (autolith-protocol::world-mux--queue-server-request
-              connection (list :operation-status :id identifier :operation-id "pending")
-              :identifier identifier :size 128))
-    (autolith-protocol::world-mux--queue-server-request connection '(:unsubscribe :id 34 :subscription-id "route")
-                                    :identifier 34 :size 128)
-    (test-assert (= 33 (world-mux-queue-frames (world-mux-connection-control connection)))
-                 "Unsubscribe can use the server reserve after 32 operation-status queries fill the control queue.")
-    (let* ((item   (world-mux--queue-pop (world-mux-connection-output connection)))
-           (fields (when item (rest (world-frame-decode (world-mux-item-payload item))))))
-      (test-assert (and (eql (getf fields :id) 33) (eq (getf (getf fields :error) :code) ':busy)
-                        (zerop (world-mux-queue-frames (world-mux-connection-output connection))))
-                   "Operation-status uses the control queue without access to the server reserve.")))
-  (let ((connection                (make-world-mux-connection :physical-ready-p t))
-        (*world-mux-request-limit* 1)
-        (*world-mux-frame-limit*   1)
-        (*world-mux-control-limit* 1))
-    (world-mux-begin-call connection ':status)
-    (test-assert
-     (eq ':busy (handler-case
-                   (world-mux-begin-call connection ':onboarding-state :channel-id "channel")
-                 (world-mux-request-error (condition) (world-mux-request-error-code condition))))
-     "A request for onboarding state uses the ordinary client capacity.")
-    (world-mux-begin-call connection ':unsubscribe :fields '(:subscription-id "route"))
-    (test-assert (and (= 2 (hash-table-count (world-mux-connection-pending connection)))
-                      (= 2 (world-mux-queue-frames (world-mux-connection-output connection))))
-                 "Unsubscribe can use the pending-request and writer reserves at the client."))
+              connection packet :identifier identifier :size 128))
+    (dolist (entry (list (list (world-mux-connection-control connection) '(1 4))
+                        (list (world-mux-connection-queries connection) '(2 5))
+                        (list (world-mux-connection-work connection) '(3))))
+      (destructuring-bind (queue identifiers) entry
+        (test-assert (equal identifiers
+                            (loop for item = (world-mux--queue-pop queue)
+                                  while item collect (first (world-mux-item-payload item))))
+                     "Each server lane preserves the identities and order of its requests."))))
+  (let* ((connection (make-world-mux-connection :physical-ready-p t))
+         (query      (world-mux-begin-call connection ':status))
+         (control    (world-mux-begin-call connection ':unsubscribe :fields '(:subscription-id "route"))))
+    (with-lock-held ((world-mux-connection-lock connection))
+      (autolith-protocol::world-mux--client-reply
+       connection (list :reply :id (autolith-protocol::world-mux-ticket-identifier control) :result ':unsubscribed) 0)
+      (autolith-protocol::world-mux--client-reply
+       connection (list :reply :id (autolith-protocol::world-mux-ticket-identifier query) :result ':running) 0))
+    (test-assert (and (eq (world-mux-await-call connection query) ':running)
+                      (eq (world-mux-await-call connection control) ':unsubscribed)
+                      (zerop (hash-table-count (world-mux-connection-pending connection))))
+                 "Reversed query and control replies settle their own tickets.")
+    (world-mux-close connection))
   nil)
 
 (-> test-client-protocol-skew () null)

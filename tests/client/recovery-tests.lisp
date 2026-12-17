@@ -508,6 +508,59 @@
          (world-terminal-screen-close screen)))))
   nil)
 
+(-> test-channel-view-form-recovery () null)
+(defun test-channel-view-form-recovery ()
+  "Test that unsupported forms and failed callbacks appear before later transcript updates."
+  (client-recovery-tests--call
+   (lambda (connection identifier target)
+     (declare (ignore target))
+     (let* ((screen (world-terminal-screen-create :terminal (make-instance 'scripted-terminal :columns 90)))
+            (view   (channel-view-create connection identifier screen))
+            (ui     (channel-view-ui view)))
+       (unwind-protect
+            (progn
+              (channel-subscription-attach view)
+              (let* ((route     (channel-subscription-route view))
+                     (before    (length (channel-record-test--contents ui)))
+                     (extension (list :future-server-form
+                                      :data (json-object "payload" (vector "not-visible" nil (json-false)))))
+                     (record    '(:id (:record 1001) :order (1001 0) :kind :future-record :data (:payload "opaque")))
+                     (packets   (loop for (topic data) in
+                                     '((:future-topic (:payload "topic"))
+                                       (:transcript (:op :future-operation :payload "operation"))
+                                       (:state (:usage "invalid usage")))
+                                     for cursor from 1
+                                     collect (list :event
+                                                   :channel-id      identifier
+                                                   :subscription-id (world-mux-route-identifier route)
+                                                   :epoch           (autolith-protocol::world-mux-route-epoch route)
+                                                   :cursor          cursor :topic topic :data data))))
+                (autolith-protocol::world-mux--deliver route (list :unhandled extension))
+                (let ((*error-output* (make-string-output-stream)))
+                  (dolist (packet packets)
+                    (autolith-protocol::world-mux--deliver route packet)))
+                (channel-subscription-present-event view
+                                                    (list :event :topic ':transcript :data (list :op ':insert :records (list record))))
+                (channel-subscription-present-event
+                 view (list :event :topic ':transcript :data
+                            (list :op ':insert :records (list (channel-record-test--record 1002 "After recovery.")))))
+                (let* ((chunks    (nthcdr before (channel-record-test--contents ui)))
+                       (originals (append (list extension) packets (list record))))
+                  (test-assert (equalp originals
+                                       (mapcar (lambda (text)
+                                                 (world-frame-decode (client-protocol-tests--raw-frame text)))
+                                               (subseq chunks 0 (length originals))))
+                               "The transcript contains every original unsupported or failed form in delivery order.")
+                  (test-assert (and (search "After recovery." (first (last chunks)))
+                                    (null (channel-view-resync-p view))
+                                    (null (channel-view-exit view))
+                                    (null (world-mux-route-close-reason route))
+                                    (= 3 (world-mux-route-cursor route)))
+                               "Later supported updates apply on the same route after fallback."))))
+         (channel-subscription-close view)
+         (world-terminal-screen-close screen)))))
+  nil)
+
 (-> test-channel-view-semantic-status () null)
 (defun test-channel-view-semantic-status ()
   "Test that the view applies public status and clears private rows across route changes."

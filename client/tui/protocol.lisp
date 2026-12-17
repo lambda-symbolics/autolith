@@ -21,6 +21,50 @@ Older inputs page in from the conversation as history traversal reaches them.")
   "The maximum number of candidate rows painted at once.")
 
 
+;;;; -- Literal Server Forms --
+
+(-> terminal-form--readable-value (t) t)
+(defun terminal-form--readable-value (form)
+  "Return FORM with native objects and arrays in protocol notation."
+  (let ((seen (make-hash-table :test 'eq)))
+    (labels ((convert (value &optional structured-p)
+               "Convert VALUE and preserve shared or circular structure."
+               (cond
+                 ((and structured-p (null value))
+                  ':null)
+                 ((json-false-p value)
+                  nil)
+                 ((or (hash-table-p value) (and (vectorp value) (not (stringp value))))
+                  (or (gethash value seen)
+                      (let ((result (list (if (hash-table-p value) ':object ':array))))
+                        (setf (gethash value seen) result
+                              (rest result)
+                              (if (hash-table-p value)
+                                  (loop for key being the hash-keys of value using (hash-value member)
+                                        collect (list key (convert member t)))
+                                  (map 'list (lambda (member) (convert member t)) value)))
+                        result)))
+                 ((consp value)
+                  (or (gethash value seen)
+                      (let ((result (cons nil nil)))
+                        (setf (gethash value seen) result
+                              (first result) (convert (first value))
+                              (rest result) (convert (rest value)))
+                        result)))
+                 (t
+                  value))))
+      (convert form))))
+
+(-> terminal-form-entry (t) list)
+(defun terminal-form-entry (form)
+  "Return plain transcript spans for the complete printed FORM."
+  (list (terminal-span ':plain
+                       (with-standard-io-syntax
+                         (let ((*print-readably* nil)
+                               (*print-circle*   t))
+                           (write-to-string (terminal-form--readable-value form)))))))
+
+
 ;;;; -- Terminal Objects --
 
 (defclass terminal (clinedi:terminal)
