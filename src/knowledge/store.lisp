@@ -218,20 +218,6 @@ Without a configuration, as in standalone tool registries, knowledge is active."
               nil))))
        t))
 
-(-> knowledge--legacy-tool-evidence-p (list) boolean)
-(defun knowledge--legacy-tool-evidence-p (evidence)
-  "Return true if tool EVIDENCE does not declare its shell-log references."
-  (let ((source (getf evidence :source)))
-    (and (eq (first source) ':tool)
-         (not (get-properties (rest source) '(:shell-logs))))))
-
-(-> knowledge--evidence-with-shell-logs (list list) list)
-(defun knowledge--evidence-with-shell-logs (evidence references)
-  "Add REFERENCES to the source of a detached copy of EVIDENCE."
-  (let ((copy (copy-list evidence)))
-    (setf (getf copy :source) (append (getf evidence :source) (list :shell-logs references)))
-    copy))
-
 (-> knowledge--evidence-record-p (list) boolean)
 (defun knowledge--evidence-record-p (record)
   "Return true when RECORD is a complete evidence record."
@@ -328,11 +314,6 @@ Without a configuration, as in standalone tool registries, knowledge is active."
                  (typep (getf properties :observed-at) 'timestamp)
                  (or (null (getf properties :valid-until))
                      (typep (getf properties :valid-until) 'timestamp)))))
-         (:evidence-shell-logs-recorded
-          (let ((properties (rest record)))
-            (and (non-empty-string-p (getf properties :id))
-                 (get-properties properties '(:shell-logs))
-                 (shell-log-evidence-references-p (getf properties :shell-logs)))))
          (:claim-asserted
           (knowledge--support-record-p record))
          (:support-retracted
@@ -510,15 +491,6 @@ by a newer version stays readable after a downgrade."
            (setf (getf evidence :observed-at) (getf properties :observed-at)
                  (getf evidence :valid-until) (getf properties :valid-until)
                  (gethash (getf properties :id) (knowledge-base-evidence base)) evidence)))
-        (:evidence-shell-logs-recorded
-         (let* ((identifier (getf properties :id))
-                (evidence   (knowledge-base-evidence-record base identifier)))
-           ;; Archived evidence is projected from the journal when requested.
-           (when evidence
-             (unless (knowledge--legacy-tool-evidence-p evidence)
-               (fail (format nil "Shell-log provenance names nonlegacy evidence ~A." identifier)))
-             (setf (gethash identifier (knowledge-base-evidence base))
-                   (knowledge--evidence-with-shell-logs evidence (getf properties :shell-logs))))))
         (:claim-asserted
          (let* ((claim    (getf properties :claim))
                 (support  (getf properties :support))
@@ -892,11 +864,7 @@ folding. A missing log has no records. NIL reads all complete records."
              (:evidence-renewed
               (when-let ((renewed (gethash identifier evidence)))
                 (setf (getf renewed :observed-at) (getf properties :observed-at)
-                      (getf renewed :valid-until) (getf properties :valid-until))))
-             (:evidence-shell-logs-recorded
-              (when-let ((item (gethash identifier evidence)))
-                (setf (gethash identifier evidence)
-                      (knowledge--evidence-with-shell-logs item (getf properties :shell-logs)))))))))
+                      (getf renewed :valid-until) (getf properties :valid-until))))))))
      :revision revision)
     evidence))
 

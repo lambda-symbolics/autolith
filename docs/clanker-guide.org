@@ -2369,13 +2369,6 @@ Adjust =*shell-log-capture-byte-limit*=, =*shell-log-retention-byte-limit*=
 and =*shell-log-retention-age*= in trusted configuration. Session export
 collects task metadata independently of local log storage.
 
-** Old tool evidence
-
-Tool evidence recorded before 0.67.54 has no shell-log references. Such
-evidence cannot be reused. Retention protects all captures while a nonexpired
-support cites such evidence. To replace the support, record a fresh observation
-and retract the old support.
-
 * Goals and verified missions
 
 Use a *goal* for work that can continue between messages without a turn, token,

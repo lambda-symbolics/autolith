@@ -3,7 +3,7 @@
 ;;;; -- Structured Evidence Dependencies on Managed Captures --
 
 (defvar *shell-log-evidence-pins* nil
-  "Protected artifact directories, or :ALL when legacy dependencies are unresolved.")
+  "Protected artifact directories.")
 
 (-> shell-log--reference-parts (t) (option list))
 (defun shell-log--reference-parts (reference)
@@ -167,16 +167,13 @@ existing regular capture in the exact manifest, never another artifact's URI."
         (dolist (identifier identifiers)
           (unless (gethash identifier checked)
             (setf (gethash identifier checked) t)
-            (let ((item (knowledge-base-evidence-record base identifier)))
-              (when (knowledge--legacy-tool-evidence-p item)
-                (knowledge--fail ':unresolved-legacy-shell-evidence identifier
-                                 "This tool observation has no recorded shell-log references. Record a fresh observation."))
-              (shell-log--evidence-references configuration item :require-present-p t)))))))
+            (shell-log--evidence-references
+             configuration (knowledge-base-evidence-record base identifier) :require-present-p t))))))
   nil)
 
-(-> shell-log-evidence-pins (configuration knowledge-base) (or hash-table (eql :all)))
+(-> shell-log-evidence-pins (configuration knowledge-base) hash-table)
 (defun shell-log-evidence-pins (configuration base)
-  "Return the artifact pins of nonexpired, unretracted supports, or :ALL if unresolved."
+  "Return the artifact pins of nonexpired, unretracted supports."
   (let ((pins (make-hash-table :test #'equal))
         (seen (make-hash-table :test #'equal))
         (now  (knowledge-now)))
@@ -191,8 +188,6 @@ existing regular capture in the exact manifest, never another artifact's URI."
              (let* ((evidence (knowledge-base-evidence-record base id))
                     (expires  (getf evidence :valid-until)))
                (when (and evidence (or (null expires) (<= now expires)))
-                 (when (knowledge--legacy-tool-evidence-p evidence)
-                   (return-from shell-log-evidence-pins ':all))
                  (dolist (reference (shell-log--evidence-references configuration evidence))
                    (setf (gethash (namestring (shell-log--validated-reference
                                                configuration reference :require-present-p nil)) pins)
