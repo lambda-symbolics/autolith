@@ -54,41 +54,4 @@
                         :text "hello" :submission '(:id "id" :client "client" :source "steering")))
                       '(:id "id" :client "client" :source :steering))
                "a source an older client or record spelled as a string is read as its keyword")
-  (let* ((path       (merge-pathnames "legacy workspace/" (uiop:temporary-directory)))
-         (provenance '(:id "legacy" :client "editor" :source :steering))
-         (invocation '(:application-command-invocation :version 1 :command "cwd"
-                       :arguments ("relative/")))
-         (prepared   (list :command-message-input :version 1 :text "(cwd)"
-                           :invocation invocation :phase ':prepared :prepared-arguments (list path)
-                           :submission provenance))
-         (pending    (list :command-message-input :version 1 :text "(cwd)"
-                           :invocation invocation :phase ':pending))
-         (done       (list :command-message-input :version 1 :text "(cwd)"
-                           :invocation invocation :phase ':committed :notification "Workspace changed."))
-         (payload    (list :active-work                     nil
-                           :steering-in-flight              (list (list :identifier "in-flight" :input prepared))
-                           :steering                        (list pending "prose steering")
-                           :work                            (list (list ':message "queued prose") (list ':command done :submission provenance))
-                           :steering-promotion-prefix-count 1
-                           :native-work                     '(:active-work nil :items ((:position 1 :work (:native-lisp "(values)")))
-                                                              :steering-promotion-prefix-count 2)))
-         (snapshot   (input-state-from-form
-                      (list* :pending-inputs :version 2 :snapshot-identifier "snapshot"
-                             :conversation-id "conversation" payload)
-                      "conversation"))
-         (capture    (application-recovery-input-vault--capture-from-form
-                      (list* :id "capture" :captured-at 1 payload) path))
-         (work       (getf snapshot :work-items)))
-    (test-assert (and snapshot capture (equal work (getf capture :work-items)))
-                 "pending snapshots and vault captures upgrade the same mixed queue")
-    (test-assert (equal (getf snapshot :steering-items) '("prose steering"))
-                 "upgrading old commands keeps prose in the steering lane")
-    (test-assert (equal (subseq work 0 2) '((:message "queued prose") (:native-lisp "(values)")))
-                 "already promoted work keeps its order when legacy commands are restored")
-    (test-assert (equal (mapcar (lambda (entry) (self-read-form (second entry) :read-eval nil)) (nthcdr 2 work))
-                        (list (list 'cwd path) '(cwd "relative/") ''"Workspace changed."))
-                 "recovery uses stored arguments and does not replay committed work")
-    (test-assert (and (equal (getf (nthcdr 2 (third work)) :submission) provenance)
-                      (equal (getf (nthcdr 2 (fifth work)) :submission) provenance))
-                 "upgraded work retains provenance from both legacy record locations"))
   nil)

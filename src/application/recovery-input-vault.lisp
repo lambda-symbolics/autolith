@@ -69,67 +69,6 @@
      :fields (list (list :indicator ':conversation-id :required t :validate #'stringp)
                    (list :indicator ':captures :required t :validate #'proper-list-p)))))
 
-(-> application-recovery-input-vault--read-pending-path
-    (application pathname &key (:other-conversation-p boolean))
-    (values (option list) keyword))
-(defun application-recovery-input-vault--read-pending-path
-    (application pathname &key (other-conversation-p nil))
-  "Read and normalize PATHNAME for APPLICATION.
-
-The second value is :CURRENT or :OTHER.  :OTHER is returned only when
-OTHER-CONVERSATION-P permits a valid legacy record for another conversation."
-  (let* ((form
-           (application-recovery-input-vault--read-form pathname ':read-pending))
-         (conversation            (application-conversation application))
-         (conversation-identifier (conversation-identifier conversation)))
-    (unless (input-state-form-shape-p form)
-      (application-recovery-input-vault--signal
-       pathname ':validate-pending
-       :message
-       (format nil "Recovered pending input at ~A has an unsupported form."
-               (namestring pathname))))
-    (let ((recorded-identifier (getf (rest form) :conversation-id)))
-      (unless (non-empty-string-p recorded-identifier)
-        (application-recovery-input-vault--signal
-         pathname ':validate-pending
-         :message
-         (format nil "Recovered pending input at ~A has no conversation identity."
-                 (namestring pathname))))
-      (unless (string= recorded-identifier conversation-identifier)
-        (if other-conversation-p
-            (return-from application-recovery-input-vault--read-pending-path
-              (values nil ':other))
-            (application-recovery-input-vault--signal
-             pathname ':validate-pending
-             :message
-             (format nil "Recovered pending input at ~A belongs to conversation ~A, not ~A."
-                     (namestring pathname)
-                     recorded-identifier
-                     conversation-identifier))))
-      (handler-case
-          (let ((state
-                  (input-state-from-form
-                   form conversation-identifier)))
-            (unless state
-              (application-recovery-input-vault--signal
-               pathname ':validate-pending
-               :message
-               (format nil "Recovered pending input at ~A is invalid."
-                       (namestring pathname))))
-            (values
-             (input-state-filter-persisted
-              state conversation)
-             ':current))
-        (recovery-input-vault-error (condition)
-          (error condition))
-        (error (condition)
-          (application-recovery-input-vault--signal
-           pathname ':validate-pending
-           :message
-           (format nil "Recovered pending input at ~A is invalid."
-                   (namestring pathname))
-           :cause condition))))))
-
 
 ;;;; -- Vault Captures --
 
@@ -164,7 +103,7 @@ OTHER-CONVERSATION-P permits a valid legacy record for another conversation."
                     (getf state :steering-in-flight-items) :steering-items
                    (getf state :steering-items) :work-items (getf state :work-items)
                    :vault-capture-identifiers nil :steering-promotion-prefix-count
-                   (getf state :steering-promotion-prefix-count) :legacy-p nil)))
+                   (getf state :steering-promotion-prefix-count))))
          (error (condition)
                 (application-recovery-input-vault--signal pathname ':validate-vault
                                                           :message
@@ -368,8 +307,7 @@ The caller must hold the active controller's publication lock when one exists."
         :work-items                 (getf state :work-items)
         :vault-capture-identifiers  nil
         :steering-promotion-prefix-count
-        (getf state :steering-promotion-prefix-count)
-        :legacy-p                   nil))
+        (getf state :steering-promotion-prefix-count)))
 
 (-> application-recovery-input-vault--delete (pathname keyword) null)
 (defun application-recovery-input-vault--delete (pathname operation)
@@ -733,27 +671,6 @@ The caller must hold the active controller's publication lock when one exists."
                  :subject ':recovery-input-vault))))
   nil)
 
-(-> application-recovery-input-vault--discard-legacy (application) null)
-(defun application-recovery-input-vault--discard-legacy (application)
-  "Delete valid legacy pending input only when it belongs to APPLICATION."
-  (let* ((configuration (application-configuration application))
-         (legacy-pathname
-           (configuration-legacy-pending-inputs-path configuration)))
-    (when (probe-file legacy-pathname)
-      (handler-case
-          (multiple-value-bind (state status)
-              (application-recovery-input-vault--read-pending-path
-               application legacy-pathname :other-conversation-p t)
-            (declare (ignore state))
-            (when (eq status ':current)
-              (application-recovery-input-vault--delete
-               legacy-pathname ':discard-legacy-pending)))
-        (recovery-input-vault-error ()
-          ;; Explicit scoped discard cannot safely remove an unattributed
-          ;; process-global legacy file.  Preserve and ignore it.
-          nil))))
-  nil)
-
 (-> application-input-controller-vault-discard
     (application-input-controller)
     boolean)
@@ -777,7 +694,6 @@ The caller must hold the active controller's publication lock when one exists."
           (progn
             (application-recovery-input-vault--delete
              pending-pathname ':discard-pending)
-            (application-recovery-input-vault--discard-legacy application)
             (with-lock-held ((application-input-controller-lock controller))
               (setf
                (application-input-controller-pending-snapshot-identifier

@@ -25,65 +25,6 @@
        (t
         (error 'configuration-error :message "An input value must be readable native data."))))))
 
-;; Upgrade retired command steering only when reading pending-input v1/v2 or
-;; recovery-vault v1 data. Remove this reader when those formats are retired.
-(-> input-work--retired-command-p (t) boolean)
-(defun input-work--retired-command-p (form)
-  "Recognize a retired command input tag at the durable read boundary."
-  (and (consp form) (eq (first form) ':command-message-input)))
-
-(-> input-work--upgrade-command (t &optional list) (option list))
-(defun input-work--upgrade-command (form &optional work-submission)
-  "Convert a legacy cwd record to ordinary Lisp work without evaluating saved source."
-  (when (and (record-check form :tag ':command-message-input :versions '(1))
-             (stringp (getf (rest form) :text)))
-    (let* ((properties (rest form))
-           (invocation (getf properties :invocation))
-           (phase      (getf properties :phase))
-           (notice     (getf properties :notification))
-           (submission (getf properties :submission)))
-      (when (and (record-check invocation :tag ':application-command-invocation :versions '(1))
-                 (stringp (getf (rest invocation) :command))
-                 (member phase '(:pending :prepared :committed :failed))
-                 (typep notice '(or null string))
-                 (or (null submission) (user-message-submission-p submission)))
-        (let* ((cwd-p     (string= (getf (rest invocation) :command) "cwd"))
-               (arguments (case phase
-                            (:pending
-                             (getf (rest invocation) :arguments))
-                            (:prepared
-                             (getf properties :prepared-arguments))))
-               (location  (and (consp arguments) (first arguments)))
-               (source
-                 (with-standard-io-syntax
-                   (cond
-                     ((member phase '(:committed :failed))
-                      (format nil "(quote ~S)" (or notice (getf properties :text))))
-                     ((and cwd-p (consp arguments) (null (rest arguments))
-                           (if (eq phase ':prepared)
-                               (and (pathnamep location) (uiop:absolute-pathname-p location))
-                               (typep location '(or pathname string null))))
-                      (format nil "(cwd ~S)" location))
-                     ((and cwd-p (null arguments))
-                      "(cwd)")
-                     (t
-                      ;; A command from a removed extension is useful as data, not code.
-                      (format nil "(quote ~S)" (getf properties :text)))))))
-          (append (list ':lisp source)
-                  (when-let ((provenance (or work-submission submission)))
-                    (list :submission (copy-tree provenance)))))))))
-
-(-> input-state--work-from-form (t) (option list))
-(defun input-state--work-from-form (form)
-  "Decode normal work or upgrade a historical command work row."
-  (if (and (consp form) (eq (first form) ':command))
-      (when (and (proper-list-p form)
-                 (or (= (length form) 2)
-                     (and (= (length form) 4) (eq (third form) ':submission)
-                          (user-message-submission-p (fourth form)))))
-        (input-work--upgrade-command (second form) (fourth form)))
-      (input-work-from-form form)))
-
 (-> input-lisp-p (string) boolean)
 (defun input-lisp-p (text)
   "Return true when TEXT begins with explicit Common Lisp input."
@@ -296,9 +237,8 @@
            (proper-list-p work)
            (every
             (lambda (entry)
-              (or (and (input-work--form-shape-p entry)
-                       (member (first entry) '(:message :lisp)))
-                  (and (consp entry) (eq (first entry) ':command))))
+              (and (input-work--form-shape-p entry)
+                   (member (first entry) '(:message :lisp))))
             work)
            (or (null active)
                (and
@@ -308,9 +248,8 @@
                                 (:indicator :work :required t)
                                 (:indicator :promoted-steering-p)))
                 (let ((entry (getf active :work)))
-                  (or (and (input-work--form-shape-p entry)
-                           (member (first entry) '(:message :lisp)))
-                      (and (consp entry) (eq (first entry) ':command)))))))
+                  (and (input-work--form-shape-p entry)
+                       (member (first entry) '(:message :lisp)))))))
         (return-from restore nil))
       (let* ((native-active (getf native :active-work))
              (items         (getf native :items))
@@ -377,7 +316,6 @@
       (case version
         (1
          (when-let ((state (input-state-from-payload (rest form))))
-           (setf (getf state :legacy-p) t)
            (list* :snapshot-identifier (make-identifier) state)))
         (2
          (let ((snapshot-identifier (getf (rest form) :snapshot-identifier)))
@@ -497,45 +435,34 @@
   (when (record-property-present-p (cons :payload payload) ':native-work)
     (return-from input-state-from-payload (input-state--restore-native payload)))
   (let* ((active-form               (getf payload :active-work))
-         (active-work               (and active-form (input-state--work-from-form (getf active-form :work))))
+         (active-work               (and active-form (input-work-from-form (getf active-form :work))))
          (active-work-identifier    (and active-form (getf active-form :identifier)))
          (active-promoted-p         (and active-form (getf active-form :promoted-steering-p)))
          (in-flight-forms           (getf payload :steering-in-flight))
          (steering-forms            (getf payload :steering))
          (work-forms                (getf payload :work))
          (vault-capture-identifiers (getf payload :vault-capture-identifiers))
-         (prefix-count              (or (getf payload :steering-promotion-prefix-count) 0))
-         (upgraded-work             nil))
+         (prefix-count              (or (getf payload :steering-promotion-prefix-count) 0)))
     (when (and (proper-list-p in-flight-forms) (proper-list-p steering-forms)
                (proper-list-p work-forms) (proper-list-p vault-capture-identifiers)
                (typep prefix-count '(integer 0)) (<= prefix-count (length work-forms)))
-      (flet ((upgrade (form)
-               (push (input-work--upgrade-command form) upgraded-work)))
-        (let ((in-flight (loop for entry in in-flight-forms
-                              for form = (and (input-steering--form-shape-p entry) (getf entry :input))
-                              if (input-work--retired-command-p form) do (upgrade form)
-                               else collect (input-steering-from-form entry)))
-              (steering  (loop for form in steering-forms
-                               if (input-work--retired-command-p form) do (upgrade form)
-                               else collect (input-value-from-form form)))
-              (work      (mapcar #'input-state--work-from-form work-forms)))
-          (when (and (or (null active-form) (and (non-empty-string-p active-work-identifier) active-work))
-                     (or (null active-promoted-p)
-                         (and (eq active-promoted-p t) (eq (first active-work) ':message)))
-                     (every #'identity in-flight) (every #'identity steering)
-                     (every #'identity work) (every #'identity upgraded-work)
-                     (every #'non-empty-string-p vault-capture-identifiers)
-                     (= (length vault-capture-identifiers)
-                        (length (remove-duplicates vault-capture-identifiers :test #'string=))))
-            ;; Retired steering commands recover as queued Lisp, ahead of prose
-            ;; that has not yet been promoted. Do not change the prose lanes.
-            (list :active-work active-work :active-work-identifier
-                  (and active-work-identifier (copy-seq active-work-identifier))
-                  :active-promoted-steering-p active-promoted-p
-                  :steering-in-flight-items in-flight :steering-items steering :work-items
-                  (append (subseq work 0 prefix-count) (reverse upgraded-work) (nthcdr prefix-count work))
-                  :vault-capture-identifiers  (mapcar #'copy-seq vault-capture-identifiers)
-                  :steering-promotion-prefix-count (+ prefix-count (length upgraded-work)) :legacy-p nil)))))))
+      (let ((in-flight (mapcar #'input-steering-from-form in-flight-forms))
+            (steering  (mapcar #'input-value-from-form steering-forms))
+            (work      (mapcar #'input-work-from-form work-forms)))
+        (when (and (or (null active-form) (and (non-empty-string-p active-work-identifier) active-work))
+                   (or (null active-promoted-p)
+                       (and (eq active-promoted-p t) (eq (first active-work) ':message)))
+                   (every #'identity in-flight) (every #'identity steering)
+                   (every #'identity work)
+                   (every #'non-empty-string-p vault-capture-identifiers)
+                   (= (length vault-capture-identifiers)
+                      (length (remove-duplicates vault-capture-identifiers :test #'string=))))
+          (list :active-work active-work :active-work-identifier
+                (and active-work-identifier (copy-seq active-work-identifier))
+                :active-promoted-steering-p      active-promoted-p
+                :steering-in-flight-items in-flight :steering-items steering :work-items work
+                :vault-capture-identifiers       (mapcar #'copy-seq vault-capture-identifiers)
+                :steering-promotion-prefix-count prefix-count))))))
 
 (-> input-state-form-shape-p (t) boolean)
 (defun input-state-form-shape-p (form)

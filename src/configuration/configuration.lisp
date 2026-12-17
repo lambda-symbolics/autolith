@@ -890,12 +890,6 @@ selects its own registration, rather than inheriting the previous provider."
    (merge-pathnames "recovery-input-vault/"
                     (config :state-root configuration))))
 
-(-> configuration-legacy-pending-inputs-path (configuration) pathname)
-(defun configuration-legacy-pending-inputs-path (configuration)
-  "Return the legacy process-global unprocessed-input pathname."
-  (merge-pathnames "pending-inputs.sexp"
-                   (config :state-root configuration)))
-
 (-> configuration-plan-path (configuration string) pathname)
 (defun configuration-plan-path (configuration workspace-identifier)
   "Return one workspace's atomic plan pathname."
