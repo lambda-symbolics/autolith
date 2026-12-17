@@ -1379,7 +1379,7 @@
     (test-assert
      (and (not (terminal-write-window-title
                 terminal
-                (format nil "~C~C" #\Bel *terminal-escape-character*)))
+                (format nil "~C~C" (code-char 7) *terminal-escape-character*)))
           (null (recording-terminal-chunks terminal)))
      "a title made only of control characters writes nothing")
     (recording-terminal-reset terminal)

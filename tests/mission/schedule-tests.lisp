@@ -433,7 +433,7 @@
                             (incf count)
                             nil)))
               (lambda ()
-                (sb-ext:with-timeout 10
+                (#+sbcl sb-ext:with-timeout #+miser miser-thread:with-timeout 10
                   (mission-schedule-test--run-finished-work
                    controller (application-input-controller--next-work controller)))))
              (test-assert (zerop count) "stale wakeups never select an interactive restart")
@@ -444,7 +444,7 @@
                (test-assert (search "stale or requires explicit recovery" (getf record :result))
                             "the stale claim retains its recovery condition"))
              (application-input-controller--enqueue controller ':lisp "(+ 1 2)")
-             (sb-ext:with-timeout 10
+             (#+sbcl sb-ext:with-timeout #+miser miser-thread:with-timeout 10
                (mission-schedule-test--run-finished-work
                 controller (application-input-controller--next-work controller)))
              (test-assert (eq (getf (rest (first (last (conversation-user-operation-snapshot
@@ -485,7 +485,7 @@
                                   (incf count)
                                   nil)))
                     (lambda ()
-                      (sb-ext:with-timeout 10
+                      (#+sbcl sb-ext:with-timeout #+miser miser-thread:with-timeout 10
                         (mission-schedule-test--run-finished-work controller (list kind source)))))
                    (test-assert (= count (if (and (eq kind ':lisp) (not (eq outcome ':ok))) 1 0))
                                 "only interactive failures select restarts"))

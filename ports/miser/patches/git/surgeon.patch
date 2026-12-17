@@ -1,0 +1,176 @@
+diff --git a/src/source-forms.lisp b/src/source-forms.lisp
+index f69bd14..02a3aeb 100644
+--- a/src/source-forms.lisp
++++ b/src/source-forms.lisp
+@@ -40,6 +40,18 @@ covers just the form to replace. Read-time evaluation is off."
+         (push (make-instance 'source-form :form form :start position :end end) forms)
+         (setf position end)))))
+ 
++(defun surgeon--featurep (expression)
++  "Evaluate standard CL feature EXPRESSION against *FEATURES*."
++  (cond
++    ((symbolp expression)
++     (not (null (member expression *features*))))
++    ((consp expression)
++     (ecase (first expression)
++       (:and (every #'surgeon--featurep (rest expression)))
++       (:or  (some #'surgeon--featurep (rest expression)))
++       (:not (not (surgeon--featurep (second expression))))))
++    (t nil)))
++
+ (-> source--active-form-start (string stream (integer 0)) (integer 0))
+ (defun source--active-form-start (source stream start)
+   "Return the offset after top-level feature guards and suppressed forms."
+@@ -52,7 +64,8 @@ covers just the form to replace. Read-time evaluation is off."
+            (let ((feature  (let ((*package* (find-package '#:keyword)))
+                              (read-preserving-whitespace stream)))
+                  (positive (char= (char source (1+ position)) #\+)))
+-             (unless (eq positive (not (null (sb-int:featurep feature))))
++             (unless (eq positive #+sbcl (not (null (sb-int:featurep feature)))
++                                  #-sbcl (surgeon--featurep feature))
+                (let ((*read-suppress* t))
+                  (read-preserving-whitespace stream))))
+            (setf start (file-position stream))))
+diff --git a/src/symbols.lisp b/src/symbols.lisp
+index f480279..c68371f 100644
+--- a/src/symbols.lisp
++++ b/src/symbols.lisp
+@@ -13,14 +13,14 @@ A lowercase name such as \"cl-user\" therefore finds its package."
+ (-> call-with-package-unlocked (package function) t)
+ (defun call-with-package-unlocked (package thunk)
+   "Call THUNK with PACKAGE temporarily unlocked, restoring its lock afterward."
+-  (let ((locked-p (sb-ext:package-locked-p package)))
++  (let ((locked-p (#+sbcl sb-ext:package-locked-p #+miser miser-ext:package-locked-p package)))
+     (unwind-protect
+          (progn
+            (when locked-p
+-             (sb-ext:unlock-package package))
++             (#+sbcl sb-ext:unlock-package #+miser miser-ext:unlock-package package))
+            (funcall thunk))
+       (when (and locked-p (find-package (package-name package)))
+-        (sb-ext:lock-package package)))))
++        (#+sbcl sb-ext:lock-package #+miser miser-ext:lock-package package)))))
+ 
+ (-> read-one-form (string &key (:read-eval boolean) (:package package)) t)
+ (defun read-one-form (source &key (read-eval t) (package *package*))
+@@ -109,7 +109,8 @@ SBCL's type database rather than probed, so no undefined-type note is recorded."
+          (push (if (subtypep class 'condition) ':condition ':class) kinds))
+         ((and (not (member symbol '(t nil)))
+               (not (keywordp symbol))
+-              (member (sb-int:info :type :kind symbol) '(:defined :primitive :instance)))
++              #+sbcl (member (sb-int:info :type :kind symbol) '(:defined :primitive :instance))
++              #+miser (not (null (miser-internal/types/deftype:type-expander symbol))))
+          (push ':type kinds))))
+     (nreverse kinds)))
+ 
+@@ -130,7 +131,8 @@ expression, so SBCL's recorded lambda list is consulted before the expression."
+         (let ((function (symbol-function symbol)))
+           (if (typep function 'generic-function)
+               (closer-mop:generic-function-lambda-list function)
+-              (let ((recorded (sb-introspect:function-lambda-list function)))
++              (let ((recorded (#+sbcl sb-introspect:function-lambda-list
++                               #+miser miser-ext:function-lambda-list function)))
+                 (if (listp recorded)
+                     recorded
+                     (let ((expression (function-lambda-expression function)))
+@@ -142,12 +144,19 @@ expression, so SBCL's recorded lambda list is consulted before the expression."
+ 
+ (-> symbol-definition-pathname (symbol &optional list) (or null pathname))
+ (defun symbol-definition-pathname (symbol &optional (kinds (symbol-definition-kinds symbol)))
+-  "Return the first source file SBCL recorded for SYMBOL under one of KINDS."
++  "Return the first source file recorded for SYMBOL under one of KINDS."
++  #+sbcl
+   (dolist (kind kinds nil)
+     (dolist (source (sb-introspect:find-definition-sources-by-name symbol kind))
+       (let ((pathname (sb-introspect:definition-source-pathname source)))
+         (when pathname
+-          (return-from symbol-definition-pathname (pathname pathname)))))))
++          (return-from symbol-definition-pathname (pathname pathname))))))
++  #+miser
++  (declare (ignore kinds))
++  #+miser
++  (let ((file (miser-ext:definition-source symbol)))
++    (when file
++      (pathname file))))
+ 
+ (-> symbol-documentation-line (symbol list &key (:limit (integer 1))) (or null string))
+ (defun symbol-documentation-line (symbol kinds &key (limit 110))
+diff --git a/src/undo.lisp b/src/undo.lisp
+index 473d68f..c4748dd 100644
+--- a/src/undo.lisp
++++ b/src/undo.lisp
+@@ -96,13 +96,22 @@ DEFINITION-IRREVERSIBLE."))
+ (defmethod definition-undo-capture ((operator (eql 'deftype)) definition package &key previous-source)
+   "Restore SBCL's recorded type kind, expander and source location, then drop type caches."
+   (declare (ignore package previous-source))
++  #+sbcl
+   (let* ((name      (second definition))
+          (snapshots (loop for kind in '(:kind :expander :source-location)
+                           collect (cons kind (multiple-value-list (sb-int:info :type kind name))))))
+     (lambda ()
+       (loop for (kind . snapshot) in snapshots
+             do (undo--restore-info name :category ':type :kind kind :snapshot snapshot))
+-      (sb-kernel:%note-type-defined name))))
++      (sb-kernel:%note-type-defined name)))
++  #+miser
++  (let* ((name (second definition))
++         (old  (miser-internal/types/deftype:type-expander name)))
++    (lambda ()
++      (incf miser-internal/types/deftype:*deftype-epoch*)
++      (if old
++          (setf (get name 'miser-internal/types/deftype::%type-expander) old)
++          (remprop name 'miser-internal/types/deftype::%type-expander)))))
+ 
+ (defmethod definition-undo-capture ((operator (eql 'defclass)) definition package
+                                     &key previous-source)
+@@ -227,11 +236,16 @@ coordinate concurrent access to the affected global bindings."
+ (-> undo--variable (symbol) function)
+ (defun undo--variable (symbol)
+   "Return an undo function restoring SYMBOL's value and recorded variable kind."
++  #+sbcl
+   (let ((value (value-binding-snapshot symbol))
+         (kind  (multiple-value-list (sb-int:info :variable :kind symbol))))
+     (lambda ()
+       (value-binding-restore symbol value)
+-      (undo--restore-info symbol :category ':variable :kind ':kind :snapshot kind))))
++      (undo--restore-info symbol :category ':variable :kind ':kind :snapshot kind)))
++  #-sbcl
++  (let ((value (value-binding-snapshot symbol)))
++    (lambda ()
++      (value-binding-restore symbol value))))
+ 
+ (-> undo--class (list package (or null string)) function)
+ (defun undo--class (definition package previous-source)
+@@ -308,7 +322,9 @@ object cannot be reinstated in place; without it the installation is refused."
+                    unless (getf (cddr parts) :read-only)
+                      collect (list 'setf reader))))))
+ 
++#+sbcl
+ (-> undo--restore-info (symbol &key (:category keyword) (:kind keyword) (:snapshot list)) null)
++#+sbcl
+ (defun undo--restore-info (name &key category kind snapshot)
+   "Restore SBCL's global database entry CATEGORY and KIND for NAME from SNAPSHOT."
+   (if (second snapshot)
+@@ -330,7 +346,8 @@ object cannot be reinstated in place; without it the installation is refused."
+                    ((and (consp specializer) (eq (first specializer) 'eql)
+                          (constantp (second specializer)))
+                     (closer-mop:intern-eql-specializer
+-                     (sb-int:constant-form-value (second specializer))))
++                     #+sbcl (sb-int:constant-form-value (second specializer))
++                     #-sbcl (eval (second specializer))))
+                    (t
+                     (error 'definition-irreversible
+                            :definition definition
+diff --git a/surgeon.asd b/surgeon.asd
+index d991cd3..a81f1b2 100644
+--- a/surgeon.asd
++++ b/surgeon.asd
+@@ -6,7 +6,7 @@
+   :serial      t
+   :depends-on  (#:closer-mop
+                 #:ls-compat/files
+-                #:sb-introspect
++                (:feature :sbcl #:sb-introspect)
+                 #:serapeum)
+   :components  ((:module     "src"
+                  :serial     t

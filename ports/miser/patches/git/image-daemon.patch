@@ -1,0 +1,475 @@
+diff --git a/image-daemon.asd b/image-daemon.asd
+index 545dfaf..83fba8b 100644
+--- a/image-daemon.asd
++++ b/image-daemon.asd
+@@ -4,7 +4,12 @@
+   :license     "COLL-Attribution"
+   :version     "0.1.0"
+   :serial      t
+-  :depends-on  (#:idsmall #:ironclad #:sb-bsd-sockets #:serapeum)
++  :depends-on  (#:idsmall #:ironclad
++                (:feature :sbcl #:sb-bsd-sockets)
++                (:feature :miser #:miser-thread)
++                (:feature :miser #:miser-socket)
++                (:feature :miser #:miser-bsd-sockets)
++                #:serapeum)
+   :components  ((:module     "src"
+                  :serial     t
+                  :components ((:file "package") (:file "protocol"))))
+@@ -12,7 +17,11 @@
+ 
+ (asdf:defsystem #:image-daemon/runtime
+   :description "Persistent local services, discovery and terminal attachment."
+-  :depends-on  (#:image-daemon #:sb-posix #:sexp-config #:sexp-store #:ls-flock #:ls-compat/posix
++  :depends-on  (#:image-daemon
++                (:feature :sbcl #:sb-posix)
++                (:feature :miser #:cffi)
++                (:feature :miser #:babel)
++                #:sexp-config #:sexp-store #:ls-flock #:ls-compat/posix
+                 #:bordeaux-threads #:structlisp #:serapeum)
+   :serial      t
+   :components  ((:module     "src"
+@@ -30,7 +39,9 @@
+ 
+ (asdf:defsystem #:image-daemon/eval
+   :description "Authenticated evaluation endpoints for trusted local programs."
+-  :depends-on  (#:image-daemon #:sb-posix #:sexp-config #:sexp-store #:ls-compat/posix
++  :depends-on  (#:image-daemon
++                (:feature :sbcl #:sb-posix)
++                #:sexp-config #:sexp-store #:ls-compat/posix
+                 #:structlisp #:trivial-gray-streams)
+   :serial      t
+   :components  ((:module     "src"
+diff --git a/src/eval.lisp b/src/eval.lisp
+index 2a0e9a3..bc1c638 100644
+--- a/src/eval.lisp
++++ b/src/eval.lisp
+@@ -713,7 +713,7 @@ debugger hook runs."
+                                (condition-response condition nil)))))
+             (when (<= remaining 0)
+               (eval--fail ':evaluate ':expired "The evaluation expired before it started."))
+-            (sb-ext:with-timeout remaining
++            (#+sbcl sb-ext:with-timeout #+miser miser-thread:with-timeout remaining
+               (let* ((silent-input                  (make-string-input-stream ""))
+                      (*package*                     (eval-endpoint-package endpoint))
+                      (*standard-output*             output)
+@@ -723,12 +723,13 @@ debugger hook runs."
+                      (*query-io*                    (make-two-way-stream silent-input output))
+                      (*terminal-io*                 (make-two-way-stream silent-input output))
+                      (*debugger-hook*               hook)
+-                     (sb-ext:*invoke-debugger-hook* hook))
++                     (#+sbcl sb-ext:*invoke-debugger-hook*
++                      #+miser miser-ext:*invoke-debugger-hook* hook))
+                 (render-values
+                  (multiple-value-list
+                   (eval (eval--read-source-form (eval-request-source request)
+                                                 (eval-endpoint-package endpoint))))))))
+-        (sb-ext:timeout (condition)
++        (#+sbcl sb-ext:timeout #+miser miser-thread:timeout (condition)
+           (condition-response condition t))
+         (serious-condition (condition)
+           (condition-response condition nil))))))
+@@ -796,7 +797,7 @@ debugger hook runs."
+ (-> eval--native-namestring ((or pathname string)) string)
+ (defun eval--native-namestring (pathname)
+   "Return PATHNAME's native namestring."
+-  (sb-ext:native-namestring pathname))
++  (#+sbcl sb-ext:native-namestring #+miser miser-sys:native-namestring pathname))
+ 
+ #-win32
+ (-> eval--connect-unix ((or pathname string)) sb-bsd-sockets:socket)
+@@ -890,9 +891,10 @@ when the renamed object is still the socket that was inspected."
+                                        :type     nil
+                                        :defaults pathname)))
+         (handler-case
+-            (sb-posix:rename (eval--native-namestring pathname)
+-                             (eval--native-namestring quarantine))
+-          (sb-posix:syscall-error (condition)
++            #+sbcl (sb-posix:rename (eval--native-namestring pathname)
++                                    (eval--native-namestring quarantine))
++            #+miser (rename-file pathname quarantine)
++          (#+sbcl sb-posix:syscall-error #+miser file-error (condition)
+             (eval--fail ':listen ':socket-inspection
+                         "The stale evaluation socket could not be quarantined."
+                         :cause condition)))
+@@ -1012,7 +1014,8 @@ when the renamed object is still the socket that was inspected."
+                                     :element-type '(unsigned-byte 8)
+                                     :buffering    ':none
+                                     :timeout      (eval-endpoint-evaluation-timeout endpoint)))
+-               (sb-ext:with-timeout (eval-endpoint-authentication-timeout endpoint)
++               (#+sbcl sb-ext:with-timeout #+miser miser-thread:with-timeout
++                (eval-endpoint-authentication-timeout endpoint)
+                  (eval--authenticate stream (eval-endpoint-token-pathname endpoint) maximum))
+                (loop for request = (eval-read-frame stream maximum)
+                      until (eq request ':end-of-input)
+@@ -1025,7 +1028,7 @@ when the renamed object is still the socket that was inspected."
+            (eval-endpoint-error (condition)
+              (when (eq (daemon-error-operation condition) ':credentials)
+                (eval--report endpoint condition)))
+-           (sb-ext:timeout ()
++           (#+sbcl sb-ext:timeout #+miser miser-thread:timeout ()
+              nil)
+            (error ()
+              nil))
+diff --git a/src/handoff-win32.lisp b/src/handoff-win32.lisp
+index 37bc895..884cd52 100644
+--- a/src/handoff-win32.lisp
++++ b/src/handoff-win32.lisp
+@@ -1,5 +1,7 @@
+ (in-package #:image-daemon)
+ 
++#+sbcl
++(progn
+ (sb-alien:define-alien-type handoff-win32-wide-string
+                             (sb-alien:c-string :external-format :ucs-2le))
+ 
+@@ -386,3 +388,174 @@ ownership without terminating the detached session."
+         do (sleep 0.01))
+   (handoff-process-release process)
+   t)
++)
++
++#+miser
++(progn
++  (cffi:define-foreign-library handoff-kernel32
++    (:windows "kernel32.dll"))
++  (cffi:use-foreign-library handoff-kernel32)
++  (defun handoff-win32--reload-libraries ()
++    (cffi:use-foreign-library handoff-kernel32))
++  (pushnew 'handoff-win32--reload-libraries miser-sys:*init-hooks*)
++
++  (cffi:defcfun ("CloseHandle" handoff-win32--close-handle) :int (handle :int64))
++  (cffi:defcfun ("CreateJobObjectW" %handoff-win32--create-job-object) :int64
++    (security :pointer) (name :pointer))
++  (cffi:defcfun ("AssignProcessToJobObject" handoff-win32--assign-process-to-job-object) :int
++    (job :int64) (process :int64))
++  (cffi:defcfun ("TerminateJobObject" handoff-win32--terminate-job-object) :int
++    (job :int64) (code :uint32))
++  (cffi:defcfun ("ResumeThread" handoff-win32--resume-thread) :uint32 (thread :int64))
++  (cffi:defcfun ("QueryInformationJobObject" handoff-win32--query-job) :int
++    (job :int64) (class :int) (information :pointer) (size :uint32) (returned :pointer))
++  (cffi:defcfun ("SetInformationJobObject" handoff-win32--set-job) :int
++    (job :int64) (class :int) (information :pointer) (size :uint32))
++  (cffi:defcfun ("CreateProcessW" %handoff-win32--create-process) :int
++    (application-name :pointer) (command-line :pointer)
++    (process-security :pointer) (thread-security :pointer)
++    (inherit-handles :int) (creation-flags :uint32)
++    (environment :pointer) (directory :pointer)
++    (startup-info :pointer) (process-information :pointer))
++  (cffi:defcfun ("WaitForSingleObject" handoff-win32--wait-for-single-object) :uint32
++    (handle :int64) (milliseconds :uint32))
++  (cffi:defcfun ("TerminateProcess" handoff-win32--terminate-process) :int
++    (handle :int64) (code :uint32))
++
++  (defclass handoff-win32-process ()
++    ((handle     :initarg :handle     :reader handoff-win32-process-handle)
++     (job-handle :initarg :job-handle :reader handoff-win32-process-job-handle)
++     (process-id :initarg :process-id :reader handoff-win32-process-id)
++     (closed-p   :initform nil        :accessor handoff-win32-process-closed-p))
++    (:documentation "A native Windows process launched without a console attachment."))
++
++  (defun handoff-win32--fail (operation pathname)
++    (let ((code (miser-ffi:foreign-last-error)))
++      (error 'handoff-process-error
++             :operation operation :code code
++             :message (format nil "Windows error ~D during ~A on ~S." code operation pathname))))
++
++  (defun handoff-win32--utf16-buffer (string)
++    (let* ((encoded (babel:string-to-octets string :encoding ':utf-16le))
++           (buf (make-array (+ (length encoded) 2) :element-type '(unsigned-byte 8) :initial-element 0)))
++      (replace buf encoded)
++      buf))
++
++  (defun handoff-win32--command-line-argument (argument)
++    (if (and (> (length argument) 0)
++             (not (find-if (lambda (c) (find c '(#\Space #\Tab #\"))) argument)))
++        argument
++        (with-output-to-string (stream)
++          (write-char #\" stream)
++          (let ((slashes 0))
++            (loop for c across argument
++                  do (if (char= c #\\)
++                         (incf slashes)
++                         (progn
++                           (dotimes (i (if (char= c #\") (1+ (* 2 slashes)) slashes))
++                             (declare (ignore i))
++                             (write-char #\\ stream))
++                           (setf slashes 0)
++                           (write-char c stream))))
++            (dotimes (i (* 2 slashes))
++              (declare (ignore i))
++              (write-char #\\ stream)))
++          (write-char #\" stream))))
++
++  (defun handoff-win32--command-line (arguments)
++    (format nil "~{~A~^ ~}" (mapcar #'handoff-win32--command-line-argument arguments)))
++
++  (defun handoff-win32--job-kill-on-close (job enabled-p)
++    (cffi:with-foreign-object (limits ':uint8 144)
++      (dotimes (i 144) (setf (cffi:mem-ref limits ':uint8 i) 0))
++      (setf (cffi:mem-ref limits ':uint32 16) (if enabled-p 8192 0))
++      (unless (plusp (handoff-win32--set-job job 9 limits 144))
++        (handoff-win32--fail ':launch nil))))
++
++  (defun handoff-win32--launch (arguments ticket &key directory output)
++    (declare (ignore output))
++    (let ((launcher-pid-pathname (and ticket (handoff-ticket-sibling ticket ':launcher-pid)))
++          (process-handle 0)
++          (thread-handle 0)
++          (job-handle 0)
++          (completed-p nil))
++      (unwind-protect
++           (progn
++             (setf job-handle (%handoff-win32--create-job-object (cffi:null-pointer) (cffi:null-pointer)))
++             (when (zerop job-handle) (handoff-win32--fail ':launch nil))
++             (handoff-win32--job-kill-on-close job-handle t)
++             (let ((app-buf (handoff-win32--utf16-buffer (first arguments)))
++                   (cmd-buf (handoff-win32--utf16-buffer (handoff-win32--command-line arguments)))
++                   (dir-buf (when directory
++                              (handoff-win32--utf16-buffer (uiop:native-namestring directory)))))
++               (cffi:with-foreign-objects ((startup ':uint8 104)
++                                           (info ':uint8 24))
++                 (dotimes (i 104) (setf (cffi:mem-ref startup ':uint8 i) 0))
++                 (dotimes (i 24) (setf (cffi:mem-ref info ':uint8 i) 0))
++                 (setf (cffi:mem-ref startup ':uint32 0) 104)
++                 (cffi:with-pointer-to-vector-data (app-ptr app-buf)
++                   (cffi:with-pointer-to-vector-data (cmd-ptr cmd-buf)
++                     (let ((rc (if dir-buf
++                                   (cffi:with-pointer-to-vector-data (dir-ptr dir-buf)
++                                     (%handoff-win32--create-process
++                                      app-ptr cmd-ptr (cffi:null-pointer) (cffi:null-pointer)
++                                      0 (logior 4 8 512) (cffi:null-pointer) dir-ptr startup info))
++                                   (%handoff-win32--create-process
++                                    app-ptr cmd-ptr (cffi:null-pointer) (cffi:null-pointer)
++                                    0 (logior 4 8 512) (cffi:null-pointer) (cffi:null-pointer) startup info))))
++                       (unless (plusp rc) (handoff-win32--fail ':launch nil)))))
++                 (setf process-handle (cffi:mem-ref info ':int64 0)
++                       thread-handle  (cffi:mem-ref info ':int64 8))
++                 (unless (plusp (handoff-win32--assign-process-to-job-object job-handle process-handle))
++                   (handoff-win32--fail ':launch nil))
++                 (let* ((pid (cffi:mem-ref info ':uint32 16))
++                        (process (make-instance 'handoff-win32-process
++                                                :handle process-handle
++                                                :job-handle job-handle
++                                                :process-id pid)))
++                   (when launcher-pid-pathname
++                     (with-open-file (stream launcher-pid-pathname :direction ':output :if-exists ':supersede)
++                       (format stream "~D~%" pid)))
++                   (when (= (handoff-win32--resume-thread thread-handle) #xFFFFFFFF)
++                     (handoff-win32--fail ':launch nil))
++                   (setf completed-p t)
++                   process))))
++        (unless completed-p
++          (when (plusp job-handle) (handoff-win32--terminate-job-object job-handle 1))
++          (when (plusp process-handle)
++            (handoff-win32--terminate-process process-handle 1)
++            (handoff-win32--wait-for-single-object process-handle #xFFFFFFFF)
++            (handoff-win32--close-handle process-handle))
++          (when (plusp job-handle) (handoff-win32--close-handle job-handle)))
++        (when (plusp thread-handle) (handoff-win32--close-handle thread-handle)))))
++
++  (defmethod handoff-process-id ((process handoff-win32-process))
++    (handoff-win32-process-id process))
++
++  (defmethod handoff-process-alive-p ((process handoff-win32-process))
++    (and (not (handoff-win32-process-closed-p process))
++         (cffi:with-foreign-object (accounting ':uint8 48)
++           (unless (plusp (handoff-win32--query-job (handoff-win32-process-job-handle process)
++                                                    1 accounting 48 (cffi:null-pointer)))
++             (handoff-win32--fail ':process-state nil))
++           (plusp (cffi:mem-ref accounting ':uint32 40)))))
++
++  (defmethod handoff-process-terminate ((process handoff-win32-process) &key force)
++    (declare (ignore force))
++    (unless (handoff-win32-process-closed-p process)
++      (unless (plusp (handoff-win32--terminate-job-object (handoff-win32-process-job-handle process) 1))
++        (handoff-win32--fail ':terminate nil)))
++    nil)
++
++  (defmethod handoff-process-release ((process handoff-win32-process))
++    (unless (handoff-win32-process-closed-p process)
++      (handoff-win32--job-kill-on-close (handoff-win32-process-job-handle process) nil)
++      (handoff-win32--close-handle (handoff-win32-process-handle process))
++      (handoff-win32--close-handle (handoff-win32-process-job-handle process))
++      (setf (handoff-win32-process-closed-p process) t))
++    nil)
++
++  (defmethod handoff-process-wait ((process handoff-win32-process))
++    (loop while (handoff-process-alive-p process) do (sleep 0.01))
++    (handoff-process-release process)
++    t))
+diff --git a/src/handoff.lisp b/src/handoff.lisp
+index 0e43649..35b5cc2 100644
+--- a/src/handoff.lisp
++++ b/src/handoff.lisp
+@@ -112,7 +112,7 @@ HANDOFF-TICKET-OWNED-RECORD and HANDOFF-TICKET-REPLACEMENT-PID read."
+         (daemon-fail :message "The handoff ticket was cancelled before startup."
+                      :operation ':handoff :cause condition)))
+     (handoff-ticket-write (handoff-ticket-sibling pathname ':pid)
+-                          (list :handoff-pid :pid (sb-posix:getpid)))
++                          (list :handoff-pid :pid (#+sbcl sb-posix:getpid #+miser miser-sys:getpid)))
+     claimed))
+ 
+ (-> handoff-ticket--acknowledged-pid ((or pathname string)) (or null (integer 1)))
+@@ -138,7 +138,7 @@ handoff has renamed the ticket away."
+     (and record
+          (member (getf (rest record) :state) '(:pending :claimed))
+          (equal (getf (rest record) :token) token)
+-         (eql (handoff-ticket--acknowledged-pid pathname) (sb-posix:getpid))
++         (eql (handoff-ticket--acknowledged-pid pathname) (#+sbcl sb-posix:getpid #+miser miser-sys:getpid))
+          record)))
+ 
+ (-> handoff-ticket-cancel ((or pathname string) &key (:validate function)) pathname)
+diff --git a/src/messages.lisp b/src/messages.lisp
+index 5cca7bd..79bb9c0 100644
+--- a/src/messages.lisp
++++ b/src/messages.lisp
+@@ -94,7 +94,8 @@
+ (defmethod daemon-runtime-read-request ((runtime message-runtime) stream)
+   "Read one packet from STREAM within RUNTIME's character limit and request deadline."
+   (let ((*daemon-packet-character-limit* (message-runtime-character-limit runtime)))
+-    (sb-sys:with-deadline (:seconds (message-runtime-request-timeout runtime))
++    (#+sbcl sb-sys:with-deadline #+sbcl (:seconds (message-runtime-request-timeout runtime))
++     #+miser miser-thread:with-timeout #+miser (message-runtime-request-timeout runtime)
+       (daemon-read-packet stream))))
+ 
+ (-> daemon-message-handle-request
+@@ -123,7 +124,8 @@ When composing an existing endpoint, its pre-dispatch frame bound still applies.
+     (let* ((id (getf envelope :id))
+            (response
+              (handler-case
+-                 (sb-sys:with-deadline (:seconds request-timeout)
++                 (#+sbcl sb-sys:with-deadline #+sbcl (:seconds request-timeout)
++                  #+miser miser-thread:with-timeout #+miser request-timeout
+                    (let ((result
+                            (funcall dispatcher envelope
+                                     :cancelled-p
+@@ -140,11 +142,12 @@ When composing an existing endpoint, its pre-dispatch frame bound still applies.
+                  (list :message-result :id id :status :rejected
+                       :reason (let ((reason (daemon-message-error-reason condition)))
+                                 (if (keywordp reason) reason ':rejected))))
+-               (sb-sys:deadline-timeout ()
++               (#+sbcl sb-sys:deadline-timeout #+miser miser-thread:timeout ()
+                  (list :message-result :id id :status :unknown :reason :timeout))
+                (error ()
+                  (list :message-result :id id :status :unknown :reason :dispatch)))))
+-      (sb-sys:with-deadline (:seconds request-timeout)
++      (#+sbcl sb-sys:with-deadline #+sbcl (:seconds request-timeout)
++       #+miser miser-thread:with-timeout #+miser request-timeout
+         (daemon-write-packet stream response))
+       response)))
+ 
+@@ -218,7 +221,8 @@ Use REQUEST-TAG when the endpoint authenticates a different outer request tag."
+                                 (return))
+                               (sleep 0.01)))
+                           :name "Image daemon message cancellation")))
+-                 (sb-sys:with-deadline (:seconds timeout)
++                 (#+sbcl sb-sys:with-deadline #+sbcl (:seconds timeout)
++                  #+miser miser-thread:with-timeout #+miser timeout
+                    (daemon-write-packet stream request)
+                    (let ((response (daemon-read-response stream ':message)))
+                      (when (bordeaux-threads:with-lock-held (lock) cancelled)
+diff --git a/src/package.lisp b/src/package.lisp
+index 74050a2..d8cb349 100644
+--- a/src/package.lisp
++++ b/src/package.lisp
+@@ -3,6 +3,7 @@
+   (:documentation "Authenticated local endpoints, persistent services, terminal relays and
+ evaluation endpoints for Lisp image daemons.")
+   (:use #:cl)
++  #+miser (:local-nicknames (#:sb-thread #:miser-thread))
+   (:import-from #:serapeum #:-> #:partial)
+   (:export #:relay-create
+            #:*handoff-supervisor-script*
+diff --git a/src/protocol.lisp b/src/protocol.lisp
+index 9b600f1..0207a1f 100644
+--- a/src/protocol.lisp
++++ b/src/protocol.lisp
+@@ -277,6 +277,7 @@ If DEADLINE-P is NIL, add no response deadline and let any timeout propagate."
+                 :operation operation))))
+     (if deadline-p
+         (handler-case
++            #+sbcl
+             (sb-sys:with-deadline (:seconds *daemon-connect-timeout-seconds*)
+               #-win32 (read-response)
+               ;; Windows socket reads bypass SBCL's deadline-aware readiness wait.
+@@ -285,7 +286,10 @@ If DEADLINE-P is NIL, add no response deadline and let any timeout propagate."
+               (multiple-value-bind (seconds microseconds) (sb-sys:decode-timeout nil)
+                 (sb-ext:with-timeout (+ seconds (/ microseconds 1000000))
+                   (read-response))))
+-          (sb-ext:timeout (condition)
++            #+miser
++            (miser-thread:with-timeout *daemon-connect-timeout-seconds*
++              (read-response))
++          (#+sbcl sb-ext:timeout #+miser miser-thread:timeout (condition)
+             (daemon-fail
+              :message   "The daemon endpoint did not respond in time."
+              :operation operation
+@@ -316,7 +320,8 @@ If DEADLINE-P is NIL, add no response deadline and let any timeout propagate."
+     (handler-case
+         (progn
+           (setf (sb-bsd-sockets:sockopt-tcp-nodelay socket) t)
+-          (sb-sys:with-deadline (:seconds *daemon-connect-timeout-seconds*)
++          (#+sbcl sb-sys:with-deadline #+sbcl (:seconds *daemon-connect-timeout-seconds*)
++           #+miser miser-thread:with-timeout #+miser *daemon-connect-timeout-seconds*
+             (sb-bsd-sockets:socket-connect
+              socket
+              (sb-bsd-sockets:make-inet-address "127.0.0.1")
+diff --git a/src/registry.lisp b/src/registry.lisp
+index 161882c..b47f45c 100644
+--- a/src/registry.lisp
++++ b/src/registry.lisp
+@@ -18,7 +18,7 @@
+ (-> daemon-registry-record (&key (:identifier t) (:token t) (:port t) (:created-at t) (:pid t))
+     list)
+ (defun daemon-registry-record (&key identifier token port created-at
+-                                   (pid (sb-posix:getpid)))
++                                   (pid (#+sbcl sb-posix:getpid #+miser miser-sys:getpid)))
+   "Construct an endpoint discovery record using the deployed wire format."
+   (list :localgroup-endpoint :version *daemon-registry-version*
+         :session-id identifier :pid pid :address "127.0.0.1"
+diff --git a/src/runtime.lisp b/src/runtime.lisp
+index 9e08c99..8aa1196 100644
+--- a/src/runtime.lisp
++++ b/src/runtime.lisp
+@@ -293,12 +293,20 @@ start or update live; notification wakes a blocked listener after publication."
+                 (daemon-fail :message   "A timer callback did not advance its due deadline."
+                              :operation ':timer)))
+             nil)
+-          (let ((descriptor
+-                  (sb-bsd-sockets:socket-file-descriptor (daemon-runtime-listener runtime))))
+-            (unless (typep descriptor '(integer 0 *))
+-              (daemon-fail :message "The endpoint listener is closed." :operation ':listen))
+-            (sb-sys:wait-until-fd-usable
+-             descriptor ':input (and deadline (max 0 (- deadline (get-universal-time)))) nil))))))
++          (progn
++            #+sbcl
++            (let ((descriptor
++                    (sb-bsd-sockets:socket-file-descriptor (daemon-runtime-listener runtime))))
++              (unless (typep descriptor '(integer 0 *))
++                (daemon-fail :message "The endpoint listener is closed." :operation ':listen))
++              (sb-sys:wait-until-fd-usable
++               descriptor ':input (and deadline (max 0 (- deadline (get-universal-time)))) nil))
++            #+miser
++            (let ((raw (sb-bsd-sockets::socket--raw (daemon-runtime-listener runtime))))
++              (unless (and raw (miser-socket:socket-open-p raw))
++                (daemon-fail :message "The endpoint listener is closed." :operation ':listen))
++              (miser-socket:wait-for-input
++               (list raw) :timeout (and deadline (max 0 (- deadline (get-universal-time)))))))))))
+ 
+ (-> daemon-runtime--accept (sb-bsd-sockets:socket) (or null sb-bsd-sockets:socket))
+ (defun daemon-runtime--accept (listener)
+@@ -307,10 +315,12 @@ start or update live; notification wakes a blocked listener after publication."
+       (sb-bsd-sockets:socket-accept listener)
+     (sb-bsd-sockets:socket-error (condition)
+       (unless (member (sb-bsd-sockets::socket-error-errno condition)
+-                      #-win32
++                      #+(and sbcl (not win32))
+                       (list sb-posix:eintr sb-posix:eagain sb-posix:ewouldblock
+                             sb-posix:econnaborted sb-posix:emfile sb-posix:enfile
+                             sb-posix:enobufs sb-posix:enomem)
++                      #+(and miser (not win32))
++                      '(4 11 35 53 103 24 23 55 105 12)
+                       #+win32
+                       ;; WSAEINTR, WSAEMFILE, WSAEWOULDBLOCK, WSAECONNABORTED, WSAENOBUFS.
+                       '(10004 10024 10035 10053 10055))

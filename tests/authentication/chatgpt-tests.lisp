@@ -62,7 +62,7 @@
             'provider-call-with-response-deadline
             (lambda (seconds function)
               (declare (ignore seconds function))
-              (error 'sb-sys:deadline-timeout))))
+              (error '#+sbcl sb-sys:deadline-timeout #+miser miser-thread:timeout))))
           (lambda ()
             (credential-manager-refresh-exchange
              manager credentials "old-refresh")))

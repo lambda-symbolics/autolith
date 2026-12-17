@@ -39,7 +39,7 @@
        ;; Retain the persisted string contract for VT and NBSP.
        (or (not (serapeum:blankp value))
            (and (position-if (lambda (character)
-                              (or (char= character #\Vt)
+                              (or (char= character (code-char 11))
                                   (char= character (code-char #xa0))))
                             value)
                 t))))

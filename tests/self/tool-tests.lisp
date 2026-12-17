@@ -344,7 +344,8 @@
             (search "Return the installed test value."
                     (self-inspect-symbol 'test-self-target))
             "active-image inspection exposes function documentation")
-           (test-assert (sb-ext:package-locked-p implementation-package)
+           (test-assert (#+sbcl sb-ext:package-locked-p
+                         #+miser miser-ext:package-locked-p implementation-package)
                         "the selected SBCL implementation package begins locked")
            (self-install-definition configuration
                                     implementation-source
@@ -358,7 +359,8 @@
                                (fboundp symbol)
                                (= (funcall symbol) 4242))
                           "self definition installation can instrument an SBCL package"))
-           (test-assert (sb-ext:package-locked-p implementation-package)
+           (test-assert (#+sbcl sb-ext:package-locked-p
+                         #+miser miser-ext:package-locked-p implementation-package)
                         "active SBCL instrumentation restores the package lock")
            (setf implementation-record
                  (find-if
@@ -393,7 +395,8 @@
                (test-assert (and symbol
                                  (fboundp symbol)
                                  (= (funcall symbol) 4242)
-                                 (sb-ext:package-locked-p
+                                 (#+sbcl sb-ext:package-locked-p
+                                  #+miser miser-ext:package-locked-p
                                   implementation-package))
                             "private replay reconstructs a locked-package definition")))
            (let* ((source-root     (merge-pathnames "source/" root))
@@ -2051,7 +2054,8 @@
                         (self-install-definition configuration source)
                         (test-assert (eq (observe) ':replacement)
                                      "a foreign target is replaced from the Autolith reader package")
-                        (test-assert (sb-ext:package-locked-p package)
+                        (test-assert (#+sbcl sb-ext:package-locked-p
+                                      #+miser miser-ext:package-locked-p package)
                                      "installation restores the foreign package lock")
                         (let* ((record (first (image-commit-effective-pending-records configuration)))
                                (entry  (image-commit--record->entry record)))
@@ -2068,7 +2072,8 @@
                                      "the rendered script reinstalls the intentional foreign definition")
                         (test-assert (null *image-replay-skips*)
                                      "intentional foreign replacements are not skipped")
-                        (test-assert (sb-ext:package-locked-p package)
+                        (test-assert (#+sbcl sb-ext:package-locked-p
+                                      #+miser miser-ext:package-locked-p package)
                                      "discard and replay restore the foreign package lock")
                         (unless (eq kind ':method)
                           (let ((*image-replay-skips* nil))
@@ -2091,7 +2096,8 @@
                              (error () t))
                            "failed foreign installation propagates its condition")
                           (test-assert (and (eq (observe) ':replacement)
-                                            (sb-ext:package-locked-p package))
+                                            (#+sbcl sb-ext:package-locked-p
+                                             #+miser miser-ext:package-locked-p package))
                                        "failed installation restores value and lock")
                           (let* ((context (make-instance 'tool-context :configuration configuration))
                                  (tool    (tool-registry-find (make-default-tool-registry) "self" "set")))

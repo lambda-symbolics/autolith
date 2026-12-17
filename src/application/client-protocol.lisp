@@ -172,7 +172,7 @@
                               (:wait function) (:exit symbol)) t)
 (defun client-sign-in--wait (&key hub attempt challenge wait exit)
   "Publish CHALLENGE privately. Resolve cancellation before returning the values of WAIT."
-  (sb-sys:without-interrupts
+  (without-interrupts
     (let ((target    (current-thread))
           (waiting-p t))
       (unwind-protect
@@ -187,7 +187,7 @@
                                                   (when waiting-p
                                                     (throw exit (list :status ':cancelled)))))))
                (condition-notify (client-sign-in-ready attempt)))
-             (sb-sys:with-local-interrupts (funcall wait)))
+             (with-local-interrupts (funcall wait)))
         (setf waiting-p nil)
         (with-lock-held ((client-hub-lock hub))
           (setf (client-sign-in-cancel attempt) nil)

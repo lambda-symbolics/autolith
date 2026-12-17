@@ -366,7 +366,7 @@
                            (sb-thread:wait-on-semaphore release :timeout 20)))
                     (if quick-p
                         (wait)
-                        (sb-sys:without-interrupts
+                        (without-interrupts
                           (wait))))
                   (tool-success "released"))
 

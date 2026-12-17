@@ -110,7 +110,8 @@ A later successful close does not prove that earlier timed-out threads stopped."
 (-> task-tests--require-cleanup () null)
 (defun task-tests--require-cleanup ()
   "Refuse another case after any incomplete shutdown in this process."
-  (let ((failures (sb-ext:symbol-global-value '*task-tests--cleanup-failures*)))
+  (let ((failures (#+sbcl sb-ext:symbol-global-value
+                   #+miser miser-ext:symbol-global-value '*task-tests--cleanup-failures*)))
     (when failures
       (error 'test-cleanup-error :failures failures))))
 
@@ -134,7 +135,8 @@ failed handles: later close success cannot establish that old threads stopped."
     (dolist (orchestrator (remove-duplicates *task-tests--orchestrators* :test #'eq))
       (cond
         ((assoc orchestrator
-                (sb-ext:symbol-global-value '*task-tests--cleanup-failures*))
+                (#+sbcl sb-ext:symbol-global-value
+                 #+miser miser-ext:symbol-global-value '*task-tests--cleanup-failures*))
          (push orchestrator retained))
         (t
          (let ((outcome (handler-case (task-orchestrator-close orchestrator)
@@ -142,6 +144,8 @@ failed handles: later close success cannot establish that old threads stopped."
            (when (or (null outcome) (typep outcome 'error))
              (push orchestrator retained)
              (push (cons orchestrator outcome)
-                   (sb-ext:symbol-global-value '*task-tests--cleanup-failures*)))))))
+                   (#+sbcl sb-ext:symbol-global-value
+                    #+miser miser-ext:symbol-global-value '*task-tests--cleanup-failures*)))))))
     (setf *task-tests--orchestrators* (nreverse retained))
-    (null (sb-ext:symbol-global-value '*task-tests--cleanup-failures*))))
+    (null (#+sbcl sb-ext:symbol-global-value
+           #+miser miser-ext:symbol-global-value '*task-tests--cleanup-failures*))))

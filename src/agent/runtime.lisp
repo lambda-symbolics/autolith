@@ -1396,7 +1396,7 @@ worker results become explicit unknown outcomes so provider history stays valid.
 (-> agent--make-tool-wave-pool (integer) job-pool)
 (defun agent--make-tool-wave-pool (count)
   "Create and register a wave before cancellation can unwind its owner."
-  (sb-sys:without-interrupts
+  (without-interrupts
     (let ((pool (make-job-pool
                  :name                     "Autolith tool wave"
                  :maximum-concurrency      (min count *agent-maximum-concurrent-tool-workers*)
@@ -1410,7 +1410,7 @@ worker results become explicit unknown outcomes so provider history stays valid.
 (-> agent--close-tool-wave-pool (job-pool) null)
 (defun agent--close-tool-wave-pool (pool)
   "Bound shutdown while retaining every unfinished wave in the ownership registry."
-  (sb-sys:without-interrupts
+  (without-interrupts
     (with-lock-held (*agent-tool-wave-pool-lock*)
       (setf (getf (gethash pool *agent-tool-wave-pools*) :closing-p) t)))
   (when (job-pool-close pool)
@@ -1462,7 +1462,7 @@ worker results become explicit unknown outcomes so provider history stays valid.
                (completed-p nil))
           (unwind-protect
                (progn
-                 (sb-sys:without-interrupts
+                 (without-interrupts
                    (setf pool (agent--make-tool-wave-pool count)))
                  (setf jobs
                        (job-pool-submit-batch

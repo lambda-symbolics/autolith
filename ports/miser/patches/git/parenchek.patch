@@ -1,0 +1,105 @@
+diff --git a/parenchek.asd b/parenchek.asd
+index 125892e..566e591 100644
+--- a/parenchek.asd
++++ b/parenchek.asd
+@@ -5,7 +5,7 @@
+   :version     "0.1.0"
+   :serial      t
+   :depends-on  (#:ls-compat/posix
+-                #:sb-posix
++                (:feature :sbcl #:sb-posix)
+                 #:serapeum)
+   :components  ((:module     "src"
+                  :serial     t
+diff --git a/src/check.lisp b/src/check.lisp
+index 54db824..3a1183d 100644
+--- a/src/check.lisp
++++ b/src/check.lisp
+@@ -235,9 +235,9 @@ one names a request that never was inside them."
+ ;;; traversal below observes the directory by path before and after each
+ ;;; enumeration instead.
+ 
+-#-win32
++#+(and sbcl (not win32))
+ (-> lisp-paren-check--open-directory (pathname) (values t integer))
+-#-win32
++#+(and sbcl (not win32))
+ (defun lisp-paren-check--open-directory (directory)
+   "Open DIRECTORY for enumeration and return its handle and descriptor.
+ 
+@@ -280,9 +280,9 @@ directory through the descriptor."
+              :tool-name "lisp.paren-check")))
+   nil)
+ 
+-#-win32
++#+(and sbcl (not win32))
+ (-> lisp-paren-check--rewind-directory (t) null)
+-#-win32
++#+(and sbcl (not win32))
+ (defun lisp-paren-check--rewind-directory (directory)
+   "Rewind open DIRECTORY to its first entry."
+   (sb-alien:alien-funcall
+@@ -291,11 +291,11 @@ directory through the descriptor."
+    directory)
+   nil)
+ 
+-#-win32
++#+(and sbcl (not win32))
+ (-> lisp-paren-check--directory-entry-names
+     (t (integer 0))
+     (values list (integer 0) boolean))
+-#-win32
++#+(and sbcl (not win32))
+ (defun lisp-paren-check--directory-entry-names (directory entry-limit)
+   "Return sorted entry names from open DIRECTORY within ENTRY-LIMIT."
+   (let ((names       nil)
+@@ -355,9 +355,9 @@ directory through the descriptor."
+     (values (sort files #'lisp-paren-check--pathname<)
+             (sort subdirectories #'lisp-paren-check--pathname<))))
+ 
+-#-win32
++#+(and sbcl (not win32))
+ (-> lisp-paren-check--descriptor-observation (integer) t)
+-#-win32
++#+(and sbcl (not win32))
+ (defun lisp-paren-check--descriptor-observation (descriptor)
+   "Observe the object behind open DESCRIPTOR."
+   (let* ((stat (sb-posix:fstat descriptor))
+@@ -377,11 +377,11 @@ directory through the descriptor."
+      (sb-posix:stat-mtime stat)
+      (sb-posix:stat-ctime stat))))
+ 
+-#+win32
++#+(or win32 (not sbcl))
+ (-> lisp-paren-check--directory-entries
+     (pathname t (integer 0))
+     (values list list (integer 0) boolean))
+-#+win32
++#+(or win32 (not sbcl))
+ (defun lisp-paren-check--directory-entries
+     (directory expected-stat entry-limit)
+   "Return repeated stable classifications from verified DIRECTORY.
+@@ -437,11 +437,11 @@ directory is observed by path before and after each pass instead."
+                     (length names)
+                     nil)))))))
+ 
+-#-win32
++#+(and sbcl (not win32))
+ (-> lisp-paren-check--directory-entries
+     (pathname t (integer 0))
+     (values list list (integer 0) boolean))
+-#-win32
++#+(and sbcl (not win32))
+ (defun lisp-paren-check--directory-entries
+     (directory expected-stat entry-limit)
+   "Return repeated stable classifications from verified DIRECTORY.
+@@ -728,8 +728,7 @@ The content is NIL when the limit was exceeded."
+                             :tool-name "lisp.paren-check"))
+                    (let ((content
+                            (handler-case
+-                               (sb-ext:octets-to-string
+-                                octets :external-format :utf-8)
++                               (ls-compat:utf8-octets-to-string octets)
+                              (error ()
+                                (error 'lisp-paren-check-error
+                                       :message

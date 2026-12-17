@@ -275,9 +275,9 @@
                                       :if-exists    ':append
                                       :element-type '(unsigned-byte 8))
                             (write-sequence
-                             (sb-ext:string-to-octets
+                             (babel:string-to-octets
                               "after"
-                              :external-format ':utf-8)
+                              :encoding ':utf-8)
                              stream))))
                        nil)
                    (tool-error ()
@@ -651,7 +651,7 @@
                                         (tool-result-content result)))
                            "resource.read rejects special files before opening them")))
                    (when (probe-file fifo)
-                     (sb-posix:unlink (namestring fifo))))))
+                     (delete-file fifo)))))
              (let* ((path   (merge-pathnames "overlong-window.txt" workspace))
                     (states (conversation-resource-observations first-conversation))
                     (before (fifo-cache-count states)))
@@ -1485,7 +1485,7 @@
                                (search "[directory listing truncated]" content))
                           "directory snapshots bound enumeration and retained content")))
                   (when (probe-file fifo)
-                    (sb-posix:unlink (namestring fifo)))))
+                    (delete-file fifo))))
               (let ((path (merge-pathnames "created/nested.txt" workspace)))
                 (multiple-value-bind (result uri revision)
                     (read-resource first-context "workspace:created/nested.txt")
@@ -1533,7 +1533,7 @@
                                    (lambda (path)
                                      (test-fixture-make-fifo *platform* path))
                                    (lambda (path)
-                                     (sb-posix:unlink (namestring path)))))
+                                     (delete-file path))))
                             (test-withheld ':fifos "a missing resource racing with a FIFO"))))
                 (destructuring-bind (kind creator cleanup) race
                   (let* ((name (format nil "missing-race-~(~A~)" kind))

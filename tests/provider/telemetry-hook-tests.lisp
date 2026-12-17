@@ -130,7 +130,7 @@
                           (declare (ignore seconds))
                           (unless expired
                             (setf expired t)
-                            (error 'sb-sys:deadline-timeout))
+                            (error '#+sbcl sb-sys:deadline-timeout #+miser miser-thread:timeout))
                           (funcall function)))))
           (lambda ()
             (multiple-value-bind (bodies results)

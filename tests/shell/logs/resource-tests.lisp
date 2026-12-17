@@ -429,7 +429,9 @@
              (test-call-with-function-replacements
               (list (list 'shell-log-accounting--recover
                           (lambda (configuration)
-                            (push sb-sys:*interrupts-enabled* enabled)
+                            (push #+sbcl sb-sys:*interrupts-enabled*
+                                  #+miser miser-internal/threads/threads::*interrupts-enabled*
+                                  enabled)
                             (funcall original configuration))))
               (lambda ()
                 (shell-log-tests--run-pre-executor-failures configuration context)))

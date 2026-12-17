@@ -1,0 +1,65 @@
+diff --git a/cl-rfc8628.asd b/cl-rfc8628.asd
+index 88972e5..4c7a396 100644
+--- a/cl-rfc8628.asd
++++ b/cl-rfc8628.asd
+@@ -4,7 +4,8 @@
+   :license     "COLL-Attribution"
+   :version     "0.1.0"
+   :serial      t
+-  :depends-on  (#:bordeaux-threads
++  :depends-on  (#:babel
++                #:bordeaux-threads
+                 #:cl-base64
+                 #:dexador
+                 #:quri
+diff --git a/src/manager.lisp b/src/manager.lisp
+index ab7f0af..7a7aa9d 100644
+--- a/src/manager.lisp
++++ b/src/manager.lisp
+@@ -328,13 +328,13 @@ Only a fresh replacement for STALE may skip exchange, indicated by a NIL token."
+ 
+            (finish-generation (generation outcome-kind &key result failure)
+              "Publish GENERATION's immutable outcome and release every waiter."
+-             (sb-sys:without-interrupts
++             (#+sbcl sb-sys:without-interrupts #+miser miser-thread:without-interrupts #-(or sbcl miser) progn
+                (with-lock-held ((credential-manager-refresh-lock manager))
+                  (when (eq generation
+                            (credential-manager--refresh-generation manager))
+                    (setf (credential-manager--refresh-generation manager) nil
+                          (credential-manager--refresh-in-progress-p manager) nil)
+-                   (sb-thread:condition-broadcast
++                   (#+sbcl sb-thread:condition-broadcast #+miser miser-thread:condition-broadcast
+                     (credential-manager--refresh-completion manager))))
+                (with-lock-held ((credential-refresh-generation-lock generation))
+                  (unless (credential-refresh-generation-completed-p generation)
+@@ -343,7 +343,7 @@ Only a fresh replacement for STALE may skip exchange, indicated by a NIL token."
+                          (credential-refresh-generation-result generation) result
+                          (credential-refresh-generation-failure generation) failure
+                          (credential-refresh-generation-completed-p generation) t)
+-                   (sb-thread:condition-broadcast
++                   (#+sbcl sb-thread:condition-broadcast #+miser miser-thread:condition-broadcast
+                     (credential-refresh-generation-completion generation))))))
+ 
+            (select-action (record-leader)
+@@ -361,7 +361,7 @@ Only a fresh replacement for STALE may skip exchange, indicated by a NIL token."
+                          (make-instance
+                           'credential-refresh-generation
+                           :number (credential-manager--refresh-epoch manager))))
+-                   (sb-sys:without-interrupts
++                   (#+sbcl sb-sys:without-interrupts #+miser miser-thread:without-interrupts #-(or sbcl miser) progn
+                      (funcall record-leader generation)
+                      (setf (credential-manager--refresh-generation manager) generation
+                            (credential-manager--refresh-in-progress-p manager) t))
+diff --git a/src/store.lisp b/src/store.lisp
+index ad34e74..2d680e2 100644
+--- a/src/store.lisp
++++ b/src/store.lisp
+@@ -70,7 +70,7 @@
+           (let* ((encoded (subseq token (1+ first-dot) second-dot))
+                  (octets  (cl-base64:base64-string-to-usb8-array
+                            (padded-base64url encoded) :uri t))
+-                 (decoded (sb-ext:octets-to-string octets :external-format ':utf-8))
++                 (decoded (babel:octets-to-string octets :encoding ':utf-8))
+                  (payload (json-decode decoded)))
+             (and (json-object-p payload) payload))))
+     (error ()

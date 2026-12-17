@@ -83,6 +83,16 @@ takes a fraction of a second, and otherwise loads the system from source."
   (let* ((sbcl-command (sbcl-command))
          (source-root  (config :source-root configuration))
          (core         (active-image-current-core configuration)))
+    #+miser
+    (if core
+        (list* sbcl-command
+               (uiop:native-namestring core)
+               (namestring source-root)
+               arguments)
+        (list* sbcl-command
+               (uiop:native-namestring (merge-pathnames "script/run-miser.lisp" source-root))
+               arguments))
+    #-miser
     (if core
         (list* sbcl-command
                "--noinform"
@@ -144,6 +154,18 @@ cleared, UIOP reads TMPDIR again in the booted image."
         *active-application* nil)
   nil)
 
+#+miser
+(defun active-image--reload-tls-libraries ()
+  "Reload CL+SSL foreign libraries after restoring a saved Miser world."
+  (when (find-package "CL+SSL")
+    (let ((reload (find-symbol "RELOAD" "CL+SSL")))
+      (when (and reload (fboundp reload))
+        (funcall reload))))
+  nil)
+
+#+miser
+(pushnew 'active-image--reload-tls-libraries miser-sys:*init-hooks*)
+
 (-> active-image-save
     (pathname pathname &key (:runtime-policy (member :strict :os-version-independent)))
     null)
@@ -164,6 +186,15 @@ cleared, UIOP reads TMPDIR again in the booted image."
     list)
 (defun active-image--fresh-process-command (source-root temporary runtime-policy)
   "Return the argv for saving SOURCE-ROOT at TEMPORARY with RUNTIME-POLICY."
+  #+miser
+  (append (list (sbcl-command)
+                (uiop:native-namestring
+                 (merge-pathnames "script/build-miser.lisp" source-root))
+                "--child" (uiop:native-namestring temporary))
+          (if (eq runtime-policy ':os-version-independent)
+              (list "--runtime-policy" "os-version-independent")
+              nil))
+  #-miser
   (append (list (uiop:native-namestring sb-ext:*runtime-pathname*)
                 "--noinform"
                 "--script" (uiop:native-namestring
@@ -214,7 +245,8 @@ and saves the source in a new SBCL. RUNTIME-POLICY applies to both savers."
                       :inputs           #'active-image-source-paths
                       :toplevel         #'active-image--toplevel
                       :prepare          #'active-image--prepare-saver
-                      :saver            (if (platform-supports-p *platform* ':forked-image-saver)
+                      :saver            (if (or #+miser t
+                                                (platform-supports-p *platform* ':forked-image-saver))
                                             saver
                                             ':fresh-process)
                       :runtime-policy   runtime-policy

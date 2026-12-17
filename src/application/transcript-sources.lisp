@@ -199,7 +199,8 @@
                        (make-application-transcript-owned-source
                         :identifier (make-identifier) :scope scope :cursor cursor
                         :revision (make-identifier) :length (length text) :text text :lock lock
-                        :owners (sb-ext:make-weak-pointer owners)))))
+                        :owners (#+sbcl sb-ext:make-weak-pointer
+                                 #+miser miser-ext:make-weak-pointer owners)))))
       (setf (gethash key *application-transcript-owned-sources*) source
             (gethash cursor owners) source)
       (application-transcript-source--reference source))))
@@ -218,7 +219,9 @@
   "Release local source ownership at CURSOR."
   (with-lock-held (*application-transcript-source-lock*)
     (when-let ((source (gethash (list (second cursor) cursor) *application-transcript-owned-sources*)))
-      (when-let ((owners (sb-ext:weak-pointer-value (application-transcript-owned-source-owners source))))
+      (when-let ((owners (#+sbcl sb-ext:weak-pointer-value
+                          #+miser miser-ext:weak-pointer-value
+                          (application-transcript-owned-source-owners source))))
         (remhash cursor owners)))
     (remhash (list (second cursor) cursor) *application-transcript-owned-sources*))
   nil)
@@ -233,7 +236,9 @@
                         collect key)))
       (dolist (key keys)
         (when-let ((source (gethash key *application-transcript-owned-sources*)))
-          (when-let ((owners (sb-ext:weak-pointer-value (application-transcript-owned-source-owners source))))
+          (when-let ((owners (#+sbcl sb-ext:weak-pointer-value
+                              #+miser miser-ext:weak-pointer-value
+                              (application-transcript-owned-source-owners source))))
             (remhash (application-transcript-source-cursor source) owners)))
         (remhash key *application-transcript-owned-sources*))))
   nil)

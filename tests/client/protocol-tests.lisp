@@ -97,7 +97,8 @@
         (test-assert (test-caught-error 'world-frame-error
                                        (lambda () (funcall encode (list :state keyword))))
                      "Names that could inject tokens or change symbol identity are rejected.")))
-    (sb-int:with-float-traps-masked (:overflow)
+    (#+sbcl sb-int:with-float-traps-masked #+sbcl (:overflow)
+     #+miser progn
       (test-assert (test-caught-error 'world-frame-error
                                      (lambda ()
                                        (world-frame-decode (client-protocol-tests--raw-frame "(:state 1e400)"))))

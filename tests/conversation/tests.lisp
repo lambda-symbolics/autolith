@@ -1489,7 +1489,8 @@
 (defun test-conversation--sbcl-command ()
   "Return the SBCL command used to spawn isolated lease children."
   (or (uiop:getenv "AUTOLITH_SBCL")
-      (namestring sb-ext:*runtime-pathname*)
+      (namestring #+sbcl sb-ext:*runtime-pathname*
+                  #+miser (miser-sys:executable-pathname))
       "sbcl"))
 
 (-> test-conversation--child-configuration-form (configuration) string)

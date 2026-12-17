@@ -171,7 +171,7 @@
                          :type          (integer 0)
                          :documentation "Changes to schedule deadlines or the set of ready hosts.")
                         (change-feed
-                         :initform      (make-instance 'world-change-feed)
+                         :initform      (make-world-change-feed)
                          :reader        world-server-change-feed
                          :documentation "The world's reactive sidebar subscriptions and shared snapshots.")
                         (operation-ledger
