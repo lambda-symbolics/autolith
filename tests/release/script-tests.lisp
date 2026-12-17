@@ -4186,6 +4186,9 @@ esac
                        command)
                :environment         (list "AUTOLITH_RELEASE_DEPENDENCY_SETUP="
                                           (format nil "AUTOLITH_PROJECT_SETUP=~A" project-setup)
+                                          ;; Isolate the fixture system if the global setup leaves ASDF unchanged.
+                                          (format nil "CL_SOURCE_REGISTRY=(:source-registry (:directory ~S) :ignore-inherited-configuration)"
+                                                  (namestring fixture))
                                           (format nil "HOME=~A" (namestring home))
                                           (format nil "XDG_DATA_HOME=~A" (namestring fixture))
                                           (format nil "AUTOLITH_OPENSSL_CRYPTO_LIBRARY=~A" selected-crypto)
