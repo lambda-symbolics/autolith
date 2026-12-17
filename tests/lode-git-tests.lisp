@@ -78,6 +78,28 @@
           :tag     (lode-git-tests--run (list "rev-parse" "v1.0^{commit}")
                                         :directory directory))))
 
+(-> test-lode-git-process-environment () null)
+(defun test-lode-git-process-environment ()
+  "Test that lode git children use the SSH agent and cannot prompt."
+  (with-test-environment (("SSH_AUTH_SOCK" "/tmp/autolith-test-agent.sock"))
+    (test-assert (member "SSH_AUTH_SOCK=/tmp/autolith-test-agent.sock"
+                         (git-process-environment)
+                         :test #'equal)
+                 "git commands inherit SSH_AUTH_SOCK"))
+  (let ((environment nil))
+    (test-call-with-function-replacements
+     (list (list 'uiop:run-program
+                 (lambda (&rest arguments)
+                   (destructuring-bind (program &rest options) arguments
+                     (declare (ignore program))
+                     (setf environment (getf options :environment)))
+                   (values "ok" "" 0))))
+     (lambda ()
+       (lode-git--run (list "version") :operation :resolve)))
+    (test-assert (member "GIT_TERMINAL_PROMPT=0" environment :test #'equal)
+                 "lode git commands disable terminal prompts"))
+  nil)
+
 (-> test-lode-git-source-validation () null)
 (defun test-lode-git-source-validation ()
   "Test git source specification validation."
