@@ -1,28 +1,22 @@
 diff --git a/image-daemon.asd b/image-daemon.asd
-index 545dfaf..70f9f2f 100644
+index 545dfaf..83fba8b 100644
 --- a/image-daemon.asd
 +++ b/image-daemon.asd
-@@ -1,10 +1,18 @@
-+#+miser
-+(eval-when (:compile-toplevel :load-toplevel :execute)
-+  (require "miser-thread")
-+  (require "miser-socket"))
-+
- (asdf:defsystem #:image-daemon
-   :description "Authenticated loopback control endpoints for Lisp image daemons."
-   :author      "Lambda Symbolics OÜ"
+@@ -4,7 +4,12 @@
    :license     "COLL-Attribution"
    :version     "0.1.0"
    :serial      t
 -  :depends-on  (#:idsmall #:ironclad #:sb-bsd-sockets #:serapeum)
 +  :depends-on  (#:idsmall #:ironclad
 +                (:feature :sbcl #:sb-bsd-sockets)
++                (:feature :miser #:miser-thread)
++                (:feature :miser #:miser-socket)
 +                (:feature :miser #:miser-bsd-sockets)
 +                #:serapeum)
    :components  ((:module     "src"
                   :serial     t
                   :components ((:file "package") (:file "protocol"))))
-@@ -12,7 +20,11 @@
+@@ -12,7 +17,11 @@
  
  (asdf:defsystem #:image-daemon/runtime
    :description "Persistent local services, discovery and terminal attachment."
@@ -35,7 +29,7 @@ index 545dfaf..70f9f2f 100644
                  #:bordeaux-threads #:structlisp #:serapeum)
    :serial      t
    :components  ((:module     "src"
-@@ -30,7 +42,9 @@
+@@ -30,7 +39,9 @@
  
  (asdf:defsystem #:image-daemon/eval
    :description "Authenticated evaluation endpoints for trusted local programs."

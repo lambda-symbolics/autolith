@@ -1,19 +1,16 @@
 diff --git a/lisp-em.asd b/lisp-em.asd
-index b74643e..baf1e05 100644
+index b74643e..23e6356 100644
 --- a/lisp-em.asd
 +++ b/lisp-em.asd
-@@ -1,9 +1,13 @@
-+#+miser
-+(eval-when (:compile-toplevel :load-toplevel :execute)
-+  (require "miser-socket"))
-+
- (asdf:defsystem #:lisp-em
-   :description "A bounded Common Lisp client for the Emacs server socket protocol"
+@@ -3,7 +3,10 @@
    :author      "Lambda Symbolics OÜ"
    :license     "ISC"
    :version     "0.1.0"
 -  :depends-on  (#:uiop #:sb-bsd-sockets #:cl-base64 #:argo)
-+  :depends-on  (#:uiop #:babel (:feature :sbcl #:sb-bsd-sockets) #:cl-base64 #:argo)
++  :depends-on  (#:uiop #:babel
++                (:feature :sbcl #:sb-bsd-sockets)
++                (:feature :miser #:miser-socket)
++                #:cl-base64 #:argo)
    :serial      t
    :components  ((:file "src/package")
                  (:file "src/protocol")

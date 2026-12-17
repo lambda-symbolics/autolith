@@ -90,6 +90,7 @@
      `(:source-registry
        (:directory ,source-root)
        (:tree ,ports-dir)
+       ,@(mapcar (lambda (dir) (list ':directory dir)) miser-ext:*module-directories*)
        ,@(mapcar (lambda (dir) (list ':directory dir)) miser-patched)
        ,@(mapcar (lambda (dir) (list ':tree dir)) ql-dirs)
        ,@(mapcar (lambda (dir) (list ':tree dir)) git-dirs)

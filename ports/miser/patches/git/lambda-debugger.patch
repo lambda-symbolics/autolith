@@ -1,15 +1,17 @@
 diff --git a/lambda-debugger.asd b/lambda-debugger.asd
-index 7ffae5f..6fd17b0 100644
+index 7ffae5f..3d89d85 100644
 --- a/lambda-debugger.asd
 +++ b/lambda-debugger.asd
-@@ -1,3 +1,7 @@
-+#+miser
-+(eval-when (:compile-toplevel :load-toplevel :execute)
-+  (require "miser-thread"))
-+
- (asdf:defsystem #:lambda-debugger
-   :description "A small embeddable and controllable Lisp debugger that can be controlled programmatically and has colors, live restart selection, portable recoveries, and typed diagnostics."
+@@ -3,7 +3,8 @@
    :author      "Lambda Symbolics OÜ"
+   :version     "0.1.0"
+   :license     "COLL-Attribution"
+-  :depends-on  (#:trivial-gray-streams)
++  :depends-on  (#:trivial-gray-streams
++                (:feature :miser #:miser-thread))
+   :serial      t
+   :components  ((:file "src/package")
+                 (:file "src/metadata")
 diff --git a/src/debugger.lisp b/src/debugger.lisp
 index b5c258d..2af7ba7 100644
 --- a/src/debugger.lisp

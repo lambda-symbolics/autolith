@@ -1,8 +1,16 @@
 diff --git a/ls-compat.asd b/ls-compat.asd
-index a26a2e4..09f3808 100644
+index a26a2e4..fb0cc84 100644
 --- a/ls-compat.asd
 +++ b/ls-compat.asd
-@@ -11,12 +11,15 @@
+@@ -4,6 +4,7 @@
+   :license     "COLL-Attribution"
+   :version     "0.1.0"
+   :depends-on  (#:babel
++                (:feature :miser #:miser-thread)
+                 (:feature (:not :ecl) #:serapeum))
+   :serial      t
+   :components  ((:file "src/package")
+@@ -11,12 +12,15 @@
    :in-order-to ((asdf:test-op (asdf:test-op #:ls-compat/tests))))
  
  (asdf:defsystem #:ls-compat/posix
@@ -42,16 +50,13 @@ index 0fe350c..82122ed 100644
  (defmacro with-timeout (seconds &body body)
 diff --git a/src/miser.lisp b/src/miser.lisp
 new file mode 100644
-index 0000000..841c035
+index 0000000..5b9bd14
 --- /dev/null
 +++ b/src/miser.lisp
-@@ -0,0 +1,515 @@
+@@ -0,0 +1,512 @@
 +(in-package #:ls-compat.posix)
 +
 +;;;; -- Miser Backend for ls-compat.posix --
-+
-+(eval-when (:compile-toplevel :load-toplevel :execute)
-+  (require "miser-thread"))
 +
 +#+win32
 +(progn

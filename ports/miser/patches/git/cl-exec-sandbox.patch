@@ -1,21 +1,14 @@
 diff --git a/cl-exec-sandbox.asd b/cl-exec-sandbox.asd
-index 2f5e0f6..496ac28 100644
+index 2f5e0f6..28a747a 100644
 --- a/cl-exec-sandbox.asd
 +++ b/cl-exec-sandbox.asd
-@@ -1,3 +1,7 @@
-+#+miser
-+(eval-when (:compile-toplevel :load-toplevel :execute)
-+  (require "miser-thread"))
-+
- (asdf:defsystem #:cl-exec-sandbox
-   :description "Policy-driven external process sandboxing for Common Lisp."
-   :author      "Lukáš Hozda"
-@@ -5,7 +9,8 @@
+@@ -5,7 +5,9 @@
    :version     "0.1.0"
    :serial      t
    :encoding    :utf-8
 -  :depends-on  (#:sb-posix)
 +  :depends-on  ((:feature :sbcl #:sb-posix)
++                (:feature :miser #:miser-thread)
 +                (:feature :miser #:babel))
    :components  ((:module     "source"
                   :serial     t

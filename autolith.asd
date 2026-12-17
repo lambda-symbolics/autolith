@@ -1,12 +1,5 @@
 ;;;; -- Autolith Systems --
 
-#+miser
-(eval-when (:compile-toplevel :load-toplevel :execute)
-  (require "miser-thread")
-  (require "miser-socket")
-  (require "miser-ffi")
-  (require "miser-gray"))
-
 (defclass autolith-source-file (asdf:cl-source-file)
   ()
   (:documentation "An Autolith source file, loaded without SBCL's self-redeclaration reports."))
@@ -94,6 +87,10 @@
                             #:split-sequence
                             (:feature :sbcl #:sb-posix)
                             (:feature :sbcl #:sb-bsd-sockets)
+                            (:feature :miser #:miser-thread)
+                            (:feature :miser #:miser-socket)
+                            (:feature :miser #:miser-ffi)
+                            (:feature :miser #:miser-gray)
                             (:feature :miser #:miser-bsd-sockets)
                             (:feature :miser #:cffi)
                             #:sbcl-generations
