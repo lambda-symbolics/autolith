@@ -280,7 +280,7 @@
   (let* ((revision (application-transcript-source--revision text))
          (identity (when conversation (conversation-pathname conversation)))
          (pathname (when identity
-                     (find-if (lambda (path) (<= (or (conversation-chunk-start-sequence path) 1) (third cursor)))
+                     (find-if (lambda (path) (<= (conversation-chunk-start-sequence path) (third cursor)))
                               (reverse (conversation-storage-pathnames identity)))))
          (status   (when pathname (platform-path-status *platform* pathname :follow-links-p t)))
          (prior    (with-lock-held (*application-transcript-source-lock*)
@@ -383,7 +383,7 @@
                            (application-transcript-source-digest source)
                            (application-transcript-source--revision (application-transcript-source-text source))))
              (pathname (when identity
-                         (find-if (lambda (path) (<= (or (conversation-chunk-start-sequence path) 1) (third cursor)))
+                         (find-if (lambda (path) (<= (conversation-chunk-start-sequence path) (third cursor)))
                                   (reverse (conversation-storage-pathnames identity)))))
              (status   (when pathname (platform-path-status *platform* pathname :follow-links-p t)))
              (body     nil))

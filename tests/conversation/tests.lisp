@@ -693,55 +693,6 @@
       (platform-delete-directory-tree *platform* root :validate t :if-does-not-exist ':ignore)))
   nil)
 
-(-> test-conversation-legacy-storage () null)
-(defun test-conversation-legacy-storage ()
-  "Test legacy single-file replay and mixed legacy-plus-chunk rotation."
-  (let* ((configuration (test-configuration))
-         (root          (test-configuration-root configuration))
-         (identifier    "9Jt4qRs"))
-    (unwind-protect
-         (let* ((created  (conversation-create configuration :identifier identifier))
-                (identity (conversation-pathname created)))
-           (conversation-append-user-message created "legacy message")
-           (let* ((active (conversation-log-pathname created))
-                  (forms  (copy-tree (test-conversation-records active))))
-             (setf (getf (rest (first forms)) :version) 1)
-             (sexp-store:log-write identity forms)
-             (platform-delete-directory-tree
-              *platform*
-              (conversation-storage-directory-pathname identity)
-              :validate          t
-              :if-does-not-exist ':ignore))
-           (let ((legacy (conversation-load identity)))
-             (test-assert
-              (and (equal (conversation-log-pathname legacy) identity)
-                   (= (conversation-next-sequence legacy) 2)
-                   (= (length (conversation-input-items legacy)) 1))
-              "a legacy version-one single file remains directly resumable")
-             (let* ((summary
-                      (conversation-append-summary legacy (make-continuation :intent "legacy checkpoint")))
-                    (summary-sequence (getf (rest summary) :seq))
-                    (pathnames        (conversation-storage-pathnames identity)))
-               (test-assert
-                (and (= summary-sequence 2)
-                     (= (length pathnames) 2)
-                     (equal (first pathnames) identity)
-                     (= (conversation-chunk-start-sequence (second pathnames)) 2))
-                "compacting a legacy file retains it as the oldest storage segment")
-               (let* ((reloaded (conversation-load identity))
-                      (records  (test-conversation--all-records reloaded)))
-                 (test-assert
-                  (and (equal (conversation-log-pathname reloaded)
-                              (second pathnames))
-                       (= (length (conversation-input-items reloaded)) 1)
-                       (equal (mapcar #'first records) '(:message :summary))
-                       (equal
-                        (mapcar (lambda (record) (getf (rest record) :seq)) records)
-                        '(1 2)))
-                  "newest-chunk resume and full scans preserve mixed legacy history")))))
-      (platform-delete-directory-tree *platform* root :validate t :if-does-not-exist ':ignore)))
-  nil)
-
 (-> test-conversation-ephemeral-tool-projection () null)
 (defun test-conversation-ephemeral-tool-projection ()
   "Test request-local tool correlation stays out of durable history and replay."
@@ -939,15 +890,7 @@
                                                conversation)))
                                        :directory)
                                  expected)
-                        "peeking reads the origin directory cheaply")
-           (let ((legacy (conversation-pathname-for-id configuration "legacy")))
-             (snapshot-write
-              legacy
-              (list :conversation :version 1 :id "legacy" :created-at 1))
-             (test-assert (null (conversation-origin-directory
-                                 (conversation-load-by-id configuration
-                                                          "legacy")))
-                          "legacy conversations without an origin still load")))
+                        "peeking reads the origin directory cheaply"))
       (platform-delete-directory-tree *platform* root :validate t :if-does-not-exist ':ignore)))
   nil)
 
@@ -1006,15 +949,6 @@
                 (and (string= (conversation-model reloaded) "gpt-5.6-terra")
                      (string= (conversation-reasoning-effort reloaded) "low"))
                 "conversation replay accepts retired reasoning efforts")))
-           (let ((legacy (conversation-pathname-for-id configuration "legacy-model")))
-             (snapshot-write
-              legacy
-              (list :conversation :version 1 :id "legacy-model" :created-at 1))
-             (let ((loaded (conversation-load-by-id configuration "legacy-model")))
-               (test-assert (null (conversation-model loaded))
-                            "legacy conversations load without a model")
-               (test-assert (null (conversation-reasoning-effort loaded))
-                            "legacy conversations load without an effort")))
            (let* ((unselected-configuration
                     (configuration-copy configuration :model nil :model-provider ""))
                   (conversation
@@ -1028,10 +962,9 @@
                                  (equal (config :reasoning-effort unselected-configuration)
                                         (conversation-reasoning-effort loaded)))
                             "The reloaded conversation has an effort and no model.")))
-           (let ((pathname (conversation-pathname-for-id configuration "invalid-model-effort")))
-             (snapshot-write pathname
-                             '(:conversation :version 1 :id "invalid-model-effort" :created-at 1
-                               :model nil :reasoning-effort 42))
+           (let ((chunk (test-conversation--write-chunk-header configuration "invalid-model-effort"
+                                                               :model nil :reasoning-effort 42)))
+             (log-append chunk (list :message :seq 1 :time 1 :role ':user :content "hello"))
              (test-assert
               (handler-case
                   (progn
@@ -2109,20 +2042,32 @@ process without releasing the lease, exercising kernel cleanup."
        "normalized counters and known cache creation survive compaction and reload")))
   nil)
 
+(-> test-conversation--write-chunk-header (configuration string &rest t) pathname)
+(defun test-conversation--write-chunk-header (configuration identifier &rest properties)
+  "Write the header of chunk 1 of a new conversation IDENTIFIER with PROPERTIES replaced.
+
+Return the pathname of the chunk."
+  (let* ((conversation (conversation-create configuration :identifier identifier))
+         (chunk        (conversation-chunk-pathname (conversation-pathname conversation) 1))
+         (header       (conversation--header-record conversation :chunk-start-sequence 1)))
+    (loop for (key value) on properties by #'cddr
+          do (setf (getf (rest header) key) value))
+    (ensure-directories-exist chunk)
+    (snapshot-write chunk header)
+    chunk))
+
 (-> test-conversation-working-seconds () null)
 (defun test-conversation-working-seconds ()
   "Test working-time accumulation across durable records and replay."
   (let* ((configuration (test-configuration))
          (root          (test-configuration-root configuration)))
     (unwind-protect
-         (let ((pathname       (conversation-pathname-for-id configuration "worked"))
-               (message-json
-                 "{\"type\":\"message\",\"role\":\"user\",\"content\":[]}")
-               (reasoning-json "{\"type\":\"reasoning\",\"content\":[]}"))
-           (ensure-directories-exist pathname)
-           (snapshot-write
-            pathname
-            (list :conversation :version 1 :id "worked" :created-at 1000))
+         (let* ((pathname       (conversation-pathname-for-id configuration "worked"))
+                (chunk          (test-conversation--write-chunk-header configuration "worked"
+                                                                       :created-at 1000))
+                (message-json
+                  "{\"type\":\"message\",\"role\":\"user\",\"content\":[]}")
+                (reasoning-json "{\"type\":\"reasoning\",\"content\":[]}"))
            (dolist (record
                     (list
                      (list :message :seq 1 :time 1000 :role ':user
@@ -2137,7 +2082,7 @@ process without releasing the lease, exercising kernel cleanup."
                            :wire-json reasoning-json)
                      (list :provider-item :seq 6 :time 1501
                            :wire-json reasoning-json)))
-             (log-append pathname record))
+             (log-append chunk record))
            (let* ((metadata        (conversation-picker-metadata-find pathname))
                   (working-seconds (conversation-picker-metadata-working-seconds metadata))
                   (user-turn-count (conversation-picker-metadata-user-turn-count metadata)))
@@ -2267,12 +2212,9 @@ process without releasing the lease, exercising kernel cleanup."
          (root          (test-configuration-root configuration))
          (pathname      (conversation-pathname-for-id configuration "metadata-race")))
     (unwind-protect
-         (progn
-           (ensure-directories-exist pathname)
-           (snapshot-write
-            pathname
-            (list :conversation :version 1 :id "metadata-race" :created-at 1000))
-           (log-append pathname
+         (let ((chunk (test-conversation--write-chunk-header configuration "metadata-race"
+                                                             :created-at 1000)))
+           (log-append chunk
                        (list :message :seq 1 :time 1000 :role ':user
                              :content "first"))
            (let ((map-records-function (symbol-function 'conversation--map-storage-records-reverse)))
@@ -2285,7 +2227,7 @@ process without releasing the lease, exercising kernel cleanup."
                   (lambda (&rest arguments)
                     (multiple-value-prog1
                         (apply map-records-function arguments)
-                      (log-append pathname
+                      (log-append chunk
                                   (list :message :seq 2 :time 1010 :role ':user
                                         :content "second"))))))
                 (lambda ()

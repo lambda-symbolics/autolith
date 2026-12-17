@@ -78,8 +78,8 @@
 (defun conversation-storage-identity-pathname (pathname)
   "Return PATHNAME's stable top-level conversation identity pathname.
 
-Legacy logs already use this pathname. A chunk pathname maps to the sibling
-identity named by its containing conversation directory."
+A chunk pathname maps to the sibling identity named by its containing
+conversation directory."
   (if (conversation-chunk-start-sequence pathname)
       (let* ((directory  (pathname-directory pathname))
              (identifier (and directory (first (last directory)))))
@@ -114,23 +114,15 @@ identity named by its containing conversation directory."
 
 (-> conversation-storage-pathnames (pathname) list)
 (defun conversation-storage-pathnames (pathname)
-  "Return PATHNAME's durable log segments in chronological order.
-
-A legacy top-level file, when present, is the oldest segment. Deterministic
-chunk files follow in numeric start-sequence order."
-  (let* ((identity  (conversation-storage-identity-pathname pathname))
-         (directory (conversation-storage-directory-pathname identity))
-         (chunks
-           (if (uiop:directory-exists-p directory)
-               (sort
-                (remove-if-not #'conversation-chunk-start-sequence
-                               (uiop:directory-files directory "*.sexp"))
-                #'<
-                :key #'conversation-chunk-start-sequence)
-               nil)))
-    (if (probe-file identity)
-        (cons identity chunks)
-        chunks)))
+  "Return the chunk files of PATHNAME in numeric start-sequence order."
+  (let ((directory (conversation-storage-directory-pathname pathname)))
+    (if (uiop:directory-exists-p directory)
+        (sort
+         (remove-if-not #'conversation-chunk-start-sequence
+                        (uiop:directory-files directory "*.sexp"))
+         #'<
+         :key #'conversation-chunk-start-sequence)
+        nil)))
 
 (-> conversation-storage-active-pathname (pathname) (option pathname))
 (defun conversation-storage-active-pathname (pathname)
@@ -139,12 +131,8 @@ chunk files follow in numeric start-sequence order."
 
 (-> conversation-storage-occupied-p (pathname) boolean)
 (defun conversation-storage-occupied-p (pathname)
-  "Return true when PATHNAME's legacy file or chunk directory exists."
-  (let ((identity (conversation-storage-identity-pathname pathname)))
-    (or (not (null (probe-file identity)))
-        (not (null
-              (uiop:directory-exists-p
-               (conversation-storage-directory-pathname identity)))))))
+  "Return true when the chunk directory of PATHNAME exists."
+  (not (null (uiop:directory-exists-p (conversation-storage-directory-pathname pathname)))))
 
 (-> conversation-storage-write-date (pathname) (integer 0))
 (defun conversation-storage-write-date (pathname)
@@ -157,8 +145,6 @@ chunk files follow in numeric start-sequence order."
   "Return candidate stable conversation identities beneath ROOT without reading logs."
   (let ((identities nil))
     (when (uiop:directory-exists-p root)
-      (dolist (pathname (uiop:directory-files root "*.sexp"))
-        (pushnew pathname identities :test #'equal))
       (dolist (directory (uiop:subdirectories root))
         (let ((identifier (lastcar (pathname-directory directory))))
           (when (stringp identifier)
@@ -190,7 +176,7 @@ chunk files follow in numeric start-sequence order."
 
 (-> conversation-identifier--occupied-p (pathname string) boolean)
 (defun conversation-identifier--occupied-p (storage-root identifier)
-  "Return true when IDENTIFIER has a legacy file or chunk directory."
+  "Return true when IDENTIFIER has a chunk directory."
   (conversation-storage-occupied-p
    (conversation-identifier--pathname storage-root identifier)))
 
