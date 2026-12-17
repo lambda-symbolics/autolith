@@ -81,22 +81,6 @@
   "Return true when standard input is a terminal someone types at, not piped input."
   (not (null (interactive-stream-p *standard-input*))))
 
-(-> main--launch-options (clingon:command &key (:permission-mode (option keyword))) list)
-(defun main--launch-options (command &key permission-mode)
-  "Return the launch options COMMAND states explicitly, as a world server applies them to a channel.
-
-Only options given on the command line appear, PERMISSION-MODE among them
-when --permissions was, so a channel the server already serves can tell a
-request it conflicts with from one that says nothing."
-  (append (when-let ((model (getopt* command ':model)))
-            (list :model model))
-          (when-let ((provider (getopt* command ':provider)))
-            (list :provider provider))
-          (when (and permission-mode (getopt* command ':permissions))
-            (list :permission-mode permission-mode))
-          (when (getopt* command ':immutable)
-            (list :immutable-p t))))
-
 (-> main--channel-failure (string condition) string)
 (defun main--channel-failure (context condition)
   "Return sanitized CONTEXT with the public request message, if available."

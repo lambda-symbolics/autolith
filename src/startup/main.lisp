@@ -436,6 +436,22 @@ server loads every layer itself when it creates an application."
       (list :model model :model-provider (or provider "")
             :model-selection-override-p t))))
 
+(-> main--launch-options (clingon:command &key (:permission-mode (option keyword))) list)
+(defun main--launch-options (command &key permission-mode)
+  "Return the launch options COMMAND states explicitly, as a world server applies them to a channel.
+
+Only options given on the command line appear, PERMISSION-MODE among them
+when --permissions was, so a channel the server already serves can tell a
+request it conflicts with from one that says nothing."
+  (append (when-let ((model (getopt* command ':model)))
+            (list :model model))
+          (when-let ((provider (getopt* command ':provider)))
+            (list :provider provider))
+          (when (and permission-mode (getopt* command ':permissions))
+            (list :permission-mode permission-mode))
+          (when (getopt* command ':immutable)
+            (list :immutable-p t))))
+
 (-> main--session-configuration (clingon:command boolean (option pathname)) configuration)
 (defun main--session-configuration (command immutable-p directory)
   "Build the startup configuration for COMMAND before loading user settings."

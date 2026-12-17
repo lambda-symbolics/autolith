@@ -395,20 +395,25 @@
   :in-order-to             ((asdf:test-op (asdf:test-op #:autolith/tests))))
 
 (asdf:defsystem #:autolith/client
-  :description             "The terminal-independent Autolith client model and panel lifecycle."
-  :depends-on              (#:autolith)
+  :description             "The Autolith client model, command line and output formatting."
+  :depends-on              (#:autolith
+                            (:feature (:not :win32) #:clinedi/posix)
+                            (:feature :win32 #:clinedi/win32))
   :default-component-class autolith-source-file
   :serial                  t
   :components              ((:module     "client/shared"
                              :serial     t
                              :components ((:file "panel-protocol")
-                                          (:file "sidebar")))))
+                                          (:file "sidebar")
+                                          (:file "style")
+                                          (:file "output")
+                                          (:file "usage")
+                                          (:file "usage-command")
+                                          (:file "world-commands")))))
 
 (asdf:defsystem #:autolith/tui
   :description             "The Autolith terminal client."
   :depends-on              (#:autolith/client
-                            (:feature (:not :win32) #:clinedi/posix)
-                            (:feature :win32 #:clinedi/win32)
                             #:sophisticated-clipboard)
   :default-component-class autolith-source-file
   :serial                  t
@@ -444,8 +449,6 @@
                                           (:file "input-dispatch")
                                           (:file "external-editor")
                                           (:file "client")
-                                          (:file "usage")
-                                          (:file "usage-command")
                                           (:file "documents")
                                           (:file "lisp-records")
                                           (:file "channel-records")
@@ -462,7 +465,6 @@
                                           (:file "script")
                                           (:file "cli")
                                           (:file "client-init")
-                                          (:file "world-commands")
                                           (:file "session")))))
 
 (asdf:defsystem #:autolith/acp
