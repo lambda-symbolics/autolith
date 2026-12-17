@@ -1551,11 +1551,11 @@ Run before post-publication adapters; callbacks must perform only local bookkeep
 
 (-> conversation--title-transition-valid-p (t keyword) boolean)
 (defun conversation--title-transition-valid-p (current-source next-source)
-  "Return true when NEXT-SOURCE may durably follow CURRENT-SOURCE."
+  "Return true if NEXT-SOURCE may durably follow CURRENT-SOURCE."
   (or (and (null current-source)
            (member next-source '(:initial :generated))
            t)
-      (and (eq current-source ':initial)
+      (and (member current-source '(:initial :generated))
            (eq next-source ':generated)
            t)))
 

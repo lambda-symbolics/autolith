@@ -2853,7 +2853,7 @@ Return the pathname of the chunk."
 
 (-> test-conversation-titles () null)
 (defun test-conversation-titles ()
-  "Test initial prompt titles, generated replacements, picker caches, and replay."
+  "Test that titles persist through replacement, compaction, picker caches and replay."
   (let* ((configuration (test-configuration))
          (root          (test-configuration-root configuration)))
     (unwind-protect
@@ -2989,27 +2989,35 @@ Return the pathname of the chunk."
                    metadata
                    (string= (conversation-picker-metadata-title metadata) expected))
               "conversation reads normalize titles under current display policy"))
-           (let ((duplicate
-                   (conversation-create configuration
-                                        :identifier "duplicate-generated-title")))
-             (conversation-append-user-message duplicate "duplicate generated title")
-             (conversation-set-title duplicate
-                                     "first generated title"
-                                     :source ':generated)
-             (conversation-append-record
-              duplicate
-              (list :title
-                    :value "Second generated title"
-                    :source ':generated))
-             (test-assert
-              (handler-case
-                  (progn
-                    (conversation-load-by-id configuration
-                                             "duplicate-generated-title")
-                    nil)
-                (conversation-invariant-error ()
-                  t))
-              "replay rejects a second generated title record"))
+           (dolist (header-p '(nil t))
+             (let* ((identifier (if header-p "duplicate-header-title" "duplicate-record-title"))
+                    (duplicate  (conversation-create configuration :identifier identifier)))
+               (conversation-append-user-message duplicate "duplicate generated title")
+               (conversation-set-title duplicate "first generated title" :source ':generated)
+               (when header-p
+                 (conversation-append-summary duplicate (make-continuation :intent "title replay")))
+               ;; Live code can reset the source without changing the durable title.
+               (setf (conversation-title duplicate) "Second generated title"
+                     (conversation-title-source duplicate) ':initial)
+               (conversation-set-title duplicate "second generated title" :source ':generated)
+               (let* ((records  (test-conversation--all-records duplicate))
+                      (reloaded (conversation-load-by-id configuration identifier)))
+                 (test-assert
+                  (and (string= (conversation-title reloaded) "Second generated title")
+                       (eq (conversation-title-source reloaded) ':generated)
+                       (= (conversation-next-sequence reloaded)
+                          (conversation-next-sequence duplicate)))
+                  "replay accepts a generated title after a generated record or chunk header")
+                 (conversation-append-user-message reloaded "continue after title replacement")
+                 (let ((reopened (conversation-load-by-id configuration identifier)))
+                   (test-assert
+                    (and (string= (conversation-title reopened) "Second generated title")
+                         (= (conversation-next-sequence reopened)
+                            (1+ (conversation-next-sequence duplicate)))
+                         (equal records
+                                (subseq (test-conversation--all-records reopened)
+                                        0 (length records))))
+                    "a reopened conversation accepts new messages without rewriting its history")))))
            (let ((automatic
                    (conversation-create configuration
                                         :identifier "automatic-title-turn")))
