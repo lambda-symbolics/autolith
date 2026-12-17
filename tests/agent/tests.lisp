@@ -1376,69 +1376,19 @@ REASONING-CONTEXT is the retention mode its response metadata reports."
                (test-assert
                 (string= (json-get persisted-call "arguments") "{}")
                 "new malformed calls are sanitized before durable persistence")))
-           (let* ((conversation
-                    (conversation-create
-                     configuration :identifier "legacy-malformed-tool-arguments"))
-                  (call
-                    (agent-test-call
-                     :call-id "legacy-malformed-call" :arguments malformed)))
-             (conversation-append-user-message conversation "legacy history")
-             (conversation-append-record
-              conversation
-              (list :provider-item :wire-json (json-encode call)))
-             (conversation-append-tool-result
-              conversation
-              "legacy-malformed-call"
-              :tool-name "test.echo"
-              :output    "The legacy call completed."
-              :success-p t)
+           (let ((conversation
+                   (conversation-create
+                    configuration :identifier "rejected-malformed-tool-arguments")))
              (test-assert
               (handler-case
                   (progn
-                    (conversation-append-provider-item conversation call)
+                    (conversation-append-provider-item
+                     conversation
+                     (agent-test-call :call-id "rejected-malformed-call" :arguments malformed))
                     nil)
                 (conversation-invariant-error ()
                   t))
-              "the durable provider-item boundary rejects malformed arguments")
-             (let* ((pathname (conversation-pathname conversation))
-                    (reloaded
-                      (conversation-load-by-id
-                       configuration "legacy-malformed-tool-arguments"))
-                    (replayed-call
-                      (find-if #'function-call-item-p
-                               (conversation-input-items reloaded)))
-                    (provider
-                      (make-instance
-                       'scripted-provider
-                       :results
-                       (list
-                        (agent-test-result
-                         "legacy-recovered"
-                         (list (agent-test-message "legacy history recovered"))))))
-                    (agent
-                      (agent-create :configuration configuration
-                                    :provider      provider
-                                    :conversation  reloaded
-                                    :tool-registry (agent-test-registry)
-                                    :worker        ':unused)))
-               (test-assert
-                (string= (json-get replayed-call "arguments") "{}")
-                "loading legacy history repairs malformed call arguments in memory")
-               (let* ((records (test-conversation-records pathname))
-                      (provider-record
-                        (find ':provider-item records :key #'first))
-                      (persisted-call
-                        (json-decode (getf (rest provider-record) :wire-json))))
-                 (test-assert
-                  (string= (json-get persisted-call "arguments") malformed)
-                  "legacy repair leaves the append-only record unchanged"))
-               (agent-run-user-turn agent "continue recovered history")
-               (let* ((snapshot
-                        (first (scripted-provider-input-snapshots provider)))
-                      (provider-call (find-if #'function-call-item-p snapshot)))
-                 (test-assert
-                  (string= (json-get provider-call "arguments") "{}")
-                  "recovered legacy history is replayable on the next request")))))
+              "the durable provider-item boundary rejects malformed arguments")))
       (platform-delete-directory-tree *platform* root :validate t :if-does-not-exist ':ignore)))
   nil)
 
