@@ -110,7 +110,7 @@ OPERATION. The trimmed standard error becomes the condition detail."
                  :output              :string
                  :error-output        :string
                  :ignore-error-status t
-                 :environment         (git-process-environment)
+                 :environment         (git-process-environment :overrides (list "GIT_TERMINAL_PROMPT=0"))
                  (when directory (list :directory directory)))
         (error (condition)
           (error 'lode-git-error

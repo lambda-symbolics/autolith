@@ -413,6 +413,7 @@
   test-lode-status-without-discovery
   test-lode-status-shared-projection
   test-lode-read-surfaces
+  test-lode-git-process-environment
   test-lode-git-source-validation
   test-lode-git-resolve-refs
   test-lode-git-fetch-and-store
