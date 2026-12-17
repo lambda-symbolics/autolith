@@ -250,22 +250,15 @@ from zero."
                        (let* ((properties (rest record))
                               (turn-p     (and (eq (first record) ':provider)
                                                (getf (getf properties :metadata) :annealing-turn-p)))
-                              (compaction (and (eq (first record) ':summary)
-                                               (member :annealing-turns properties)))
                               (traces     (and (eq (first record) ':summary)
                                                (getf properties :experience-traces))))
-                         (when (or turn-p compaction traces)
+                         (when (or turn-p traces)
                            (with-recursive-lock-held (*knowledge-lock*)
                              (check-enabled)
                              (when turn-p
                                (annealing-note-turn configuration :conversation identifier
                                                                   :sequence     (getf properties :seq)
                                                                   :now          (getf properties :time)))
-                             (when compaction
-                               (annealing-note-compaction configuration :conversation identifier
-                                                                        :sequence     (getf properties :seq)
-                                                                        :turns        (getf properties :annealing-turns)
-                                                                        :now          (getf properties :time)))
                              (when traces
                                (incf count (experience--record configuration traces)))))))))
             (dolist (segment (conversation-storage-pathnames pathname))
@@ -284,21 +277,3 @@ from zero."
                       (check-enabled)
                       (setf (gethash key *experience-recovery-positions*) (list identity next)))))))))
         count))))
-
-(-> annealing-compaction-turns (conversation) (integer 0))
-(defun annealing-compaction-turns (conversation)
-  "Count legacy model responses since the previous durable compaction."
-  (let ((turns 0))
-    (catch 'previous-compaction
-      (conversation-map-records-reverse
-       conversation
-       (lambda (record)
-         (when (conversation--compaction-record-p record)
-           (throw 'previous-compaction nil))
-         (when (eq (first record) ':provider)
-           (let ((metadata (getf (rest record) :metadata)))
-             (when (and (member :response-id metadata)
-                        (not (member :annealing-turn-p metadata))
-                        (not (getf metadata :compaction)))
-               (incf turns)))))))
-    turns))

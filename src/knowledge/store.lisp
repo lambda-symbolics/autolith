@@ -329,16 +329,13 @@ Without a configuration, as in standalone tool registries, knowledge is active."
             (and (knowledge--scope-valid-p (getf properties :scope)
                                            (getf properties :workspace))
                  (rule-p (getf properties :rule))
-                 ;; Keep untagged definitions until the next applicable journal format migration.
-                 (member (getf properties :activation) '(nil :automatic))
+                 (eq (getf properties :activation) ':automatic)
                  (typep (getf properties :time) 'timestamp))))
-         ((:rule-admitted :rule-retired)
+         (:rule-retired
           (let ((properties (rest record)))
             (and (knowledge--scope-valid-p (getf properties :scope)
                                            (getf properties :workspace))
                  (rule-name-p (getf properties :id))
-                 (or (eq (first record) :rule-retired)
-                     (typep (getf properties :rule-version) '(integer 1)))
                  (typep (getf properties :time) 'timestamp))))
          (:contract-defined
           (let ((properties (rest record)))
@@ -364,11 +361,10 @@ Without a configuration, as in standalone tool registries, knowledge is active."
                  (typep (getf properties :time) 'timestamp))))
          (:experience-trace-recorded
           (experience-trace-record-valid-p record))
-         ((:annealing-compacted :annealing-turn :annealing-reviewed :annealing-signal :annealing-toggled
+         ((:annealing-turn :annealing-reviewed :annealing-signal :annealing-toggled
            :annealing-rules-reviewed :annealing-rule-signal)
           (annealing-record-valid-p record))
-         ((:lisp-procedure-defined :lisp-procedure-retired
-           :procedure-defined :procedure-admitted :procedure-retired :procedure-run)
+         ((:lisp-procedure-defined :lisp-procedure-retired)
           (procedure-record-valid-p record))
          (:diagnosis-defined
           (let ((properties (rest record)))
@@ -542,21 +538,15 @@ by a newer version stays readable after a downgrade."
                                      :source-conversation
                                      (getf properties :source-conversation))))
                  (gethash key (knowledge-base-rules base)) entry)
-           (when (eq (getf properties :activation) ':automatic)
-             (setf (getf entry :active) (length (getf entry :versions))))))
-        ;; :RULE-ADMITTED is replay-only. :RULE-RETIRED still deactivates rules.
-        ((:rule-admitted :rule-retired)
+           (setf (getf entry :active) (length (getf entry :versions)))))
+        (:rule-retired
          (let* ((key   (list (getf properties :scope) (getf properties :workspace)
                              (getf properties :id)))
                 (entry (copy-list (gethash key (knowledge-base-rules base)))))
-           (unless (and entry
-                        (or (eq (first record) :rule-retired)
-                            (<= 1 (getf properties :rule-version)
-                                (length (getf entry :versions)))))
+           (unless entry
              (fail (format nil "~A names unknown rule ~A." (first record)
                            (getf properties :id))))
-           (setf (getf entry :active) (and (eq (first record) :rule-admitted)
-                                           (getf properties :rule-version))
+           (setf (getf entry :active) nil
                  (gethash key (knowledge-base-rules base)) entry)))
         (:contract-defined
          (let* ((contract  (getf properties :contract))
@@ -584,11 +574,10 @@ by a newer version stays readable after a downgrade."
                        :time      (getf properties :time)))))
         (:experience-trace-recorded
          (experience-record-apply base record))
-        ((:annealing-compacted :annealing-turn :annealing-reviewed :annealing-signal :annealing-toggled
+        ((:annealing-turn :annealing-reviewed :annealing-signal :annealing-toggled
           :annealing-rules-reviewed :annealing-rule-signal)
          (annealing-record-apply base record))
-        ((:lisp-procedure-defined :lisp-procedure-retired
-          :procedure-defined :procedure-admitted :procedure-retired :procedure-run)
+        ((:lisp-procedure-defined :lisp-procedure-retired)
          (let ((key (list (getf properties :workspace) (getf properties :id))))
            (when-let ((entry (procedure-entry-reduce
                               (gethash key (knowledge-base-procedures-table base)) record)))
@@ -634,7 +623,7 @@ by a newer version stays readable after a downgrade."
         (otherwise
          ;; A record kind from a newer generation: skip it.
          nil)))
-    (unless (member (first record) '(:transaction :experience-trace-recorded :annealing-compacted :annealing-turn
+    (unless (member (first record) '(:transaction :experience-trace-recorded :annealing-turn
                                      :annealing-reviewed :annealing-signal :annealing-toggled
                                      :annealing-rules-reviewed :annealing-rule-signal))
       (setf (knowledge-base-graph-token base) (list nil)))

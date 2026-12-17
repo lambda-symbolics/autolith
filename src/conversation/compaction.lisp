@@ -180,7 +180,6 @@ adopted context brought from another conversation."
                   (nthcdr (length replacement-items) items)))
     ;; Publish flat traces with the summary before indexing the knowledge log.
     (when (and experience-p workspace)
-      (setf (getf (rest record) :annealing-turns) (annealing-compaction-turns conversation))
       (when-let ((traces (experience-checkpoint conversation (getf (rest record) :continuation)
                                                  :workspace workspace
                                                  :cutoff    (getf (rest record) :cutoff-seq))))

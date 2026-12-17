@@ -22,8 +22,8 @@
 
 (-> annealing--kind (list) keyword)
 (defun annealing--kind (object)
-  "Return the kind of OBJECT. Older records describe procedures."
-  (getf object :kind ':procedure))
+  "Return the kind of OBJECT."
+  (getf object :kind))
 
 (-> annealing--key (list) list)
 (defun annealing--key (object)
@@ -124,11 +124,9 @@
            (:annealing-toggled
             (and (member :enabled-p properties)
                  (typep (getf properties :enabled-p) 'boolean)))
-           ((:annealing-compacted :annealing-turn)
+           (:annealing-turn
             (and (non-empty-string-p (getf properties :conversation))
-                 (typep (getf properties :sequence) '(integer 1))
-                 (or (eq (first record) ':annealing-turn)
-                     (typep (getf properties :turns) '(integer 0)))))
+                 (typep (getf properties :sequence) '(integer 1))))
            ((:annealing-reviewed :annealing-rules-reviewed)
             (and (if (eq (first record) ':annealing-reviewed)
                      (let ((ids   (getf properties :traces ':missing))
@@ -245,10 +243,10 @@
                  (push key saved)))
 
              (eligible-p (kind entry response-time)
-               ;; The same entries qualify throughout [LOWER, UPPER). Compactions credit all.
+               ;; The same entries qualify throughout [LOWER, UPPER).
                (when (if (eq kind ':rule) (getf entry :active) (not (getf entry :retired-p)))
                  (let ((time (or (annealing--entry-time kind entry) 0)))
-                   (if (and response-time (> time response-time))
+                   (if (> time response-time)
                        (progn
                          (setf upper (if upper (min time upper) time))
                          nil)
@@ -256,16 +254,14 @@
                          (setf lower (max time lower))
                          t)))))
 
-             (credit (turns &optional response-time)
+             (credit (response-time)
                (when-let ((prior (and replay (gethash workspace replay))))
                  (destructuring-bind (token head count start end) prior
                    ;; Definitions change the graph token. Reviews replace the list head.
                    ;; Only the freshly saved prefix belongs to this unpublished fold.
                    (when (and (eq token (knowledge-base-graph-token base)) (eq head objects)
-                              (if response-time
-                                  (and (<= start response-time) (or (null end) (< response-time end)))
-                                  (null end)))
-                     (loop for object in objects repeat count do (incf (getf object :turns) turns))
+                              (<= start response-time) (or (null end) (< response-time end)))
+                     (loop for object in objects repeat count do (incf (getf object :turns)))
                      (return-from credit nil))))
                (loop for (kind . entry) in (annealing--entries base workspace)
                      when (eligible-p kind entry response-time)
@@ -279,7 +275,7 @@
                                                      :dependencies (and (eq kind ':rule)
                                                                         (annealing--dependencies base workspace entry))
                                                      :urgent-p     (and prior (eq kind ':rule))))))
-                            (incf (getf object :turns 0) turns)
+                            (incf (getf object :turns 0))
                             (save-object object key))))
 
              (advance (key conversation sequence)
@@ -292,13 +288,9 @@
         (:annealing-toggled
          (incf (getf state :toggle-count 0))
          (setf (getf state :enabled-p) (getf properties :enabled-p)))
-        ((:annealing-compacted :annealing-turn)
-         (let ((ordinary-p (eq (first record) ':annealing-turn)))
-           (when (advance (if ordinary-p ':completed-turns ':compactions)
-                          (getf properties :conversation) (getf properties :sequence))
-             (if ordinary-p
-                 (credit 1 (getf properties :time))
-                 (credit (getf properties :turns))))))
+        (:annealing-turn
+         (when (advance ':completed-turns (getf properties :conversation) (getf properties :sequence))
+           (credit (getf properties :time))))
         (:annealing-reviewed
          (incf (getf state :review-count 0))
          (dolist (id (getf properties :traces))
@@ -319,7 +311,7 @@
                              and do (remhash key index))
                      (when (plusp (hash-table-count index))
                        (remove-if-not (lambda (object) (gethash (annealing--key object) index)) objects))))
-        (when (and replay (member (first record) '(:annealing-turn :annealing-compacted)))
+        (when (and replay (eq (first record) ':annealing-turn))
           ;; Credit visits each (kind, id) once, so every saved key contributes one object.
           (setf (gethash workspace replay)
                 (list (knowledge-base-graph-token base) (getf state :objects) (length saved) lower upper))))
@@ -743,41 +735,23 @@ Return :PUBLISHED, :CONFLICT or :DISABLED. Failed publication consumes no eviden
                           (list (list :annealing-rules-reviewed :workspace workspace :time now :objects rules))))
                 ':published t)))))))))
 
-(-> annealing--note-credit
-    (configuration keyword &key (:conversation string) (:sequence (integer 1))
-                               (:turns (integer 0)) (:now timestamp)) null)
-(defun annealing--note-credit (configuration kind &key conversation sequence (turns 0) now)
-  "Record maturity credit of KIND once per CONVERSATION and SEQUENCE."
+(-> annealing-note-turn
+    (configuration &key (:conversation string) (:sequence (integer 1)) (:now timestamp)) null)
+(defun annealing-note-turn (configuration &key conversation sequence (now (get-universal-time)))
+  "Credit one durable model response in CONVERSATION at SEQUENCE once."
   (when (knowledge-capture-p configuration)
     (knowledge-transact
      configuration
      (lambda (base)
-       (let* ((workspace  (knowledge--workspace configuration))
-              (state      (annealing--state base workspace))
-              (ordinary-p (eq kind ':annealing-turn))
-              (positions  (getf state (if ordinary-p ':completed-turns ':compactions))))
+       (let* ((workspace (knowledge--workspace configuration))
+              (positions (getf (annealing--state base workspace) :completed-turns)))
          (if (or (not (annealing-enabled-p configuration base))
                  (<= sequence (or (rest (assoc conversation positions :test #'equal)) 0)))
              (values nil nil nil)
-             (values (list (list* kind :workspace workspace :time now :conversation conversation :sequence sequence
-                                  (unless ordinary-p (list :turns turns))))
+             (values (list (list :annealing-turn :workspace workspace :time now
+                                 :conversation conversation :sequence sequence))
                      nil t))))))
   nil)
-
-(-> annealing-note-compaction
-    (configuration &key (:conversation string) (:sequence (integer 1))
-                        (:turns (integer 0)) (:now timestamp)) null)
-(defun annealing-note-compaction
-    (configuration &key conversation sequence turns (now (get-universal-time)))
-  "Add legacy TURNS from a compaction, deduplicated by CONVERSATION and SEQUENCE."
-  (annealing--note-credit configuration ':annealing-compacted :conversation conversation
-                         :sequence sequence :turns turns :now now))
-
-(-> annealing-note-turn
-    (configuration &key (:conversation string) (:sequence (integer 1)) (:now timestamp)) null)
-(defun annealing-note-turn (configuration &key conversation sequence (now (get-universal-time)))
-  "Credit one durable model response in CONVERSATION at SEQUENCE."
-  (annealing--note-credit configuration ':annealing-turn :conversation conversation :sequence sequence :now now))
 
 (-> annealing--due-p (list) boolean)
 (defun annealing--due-p (object)
