@@ -1,0 +1,38 @@
+#!/usr/bin/env bash
+# Build the GUI in a private home with the release SBCL and locked Lisp sources.
+set -euo pipefail
+if [[ $# != 1 || -z ${1:-} ]]; then
+  echo 'Usage: script/stage-aui-release DESTINATION' >&2
+  exit 64
+fi
+root=$(CDPATH= cd -P "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
+version=$(tr -d '[:space:]' < "$root/sbcl.version")
+runtime=${XDG_DATA_HOME:-$HOME/.local/share}/autolith/runtimes/$version/installation
+sbcl=${AUTOLITH_SBCL:-$runtime/bin/sbcl}
+case $sbcl in
+  /*) ;;
+  */*) sbcl=$PWD/$sbcl ;;
+  *) sbcl=$(command -v "$sbcl") || { echo 'Cannot find the release SBCL.' >&2; exit 1; }
+     [[ $sbcl = /* ]] || sbcl=$PWD/$sbcl ;;
+esac
+if [[ ! -s $root/.qlot/setup.lisp ]]; then
+  echo 'Run script/bootstrap before staging AUI.' >&2
+  exit 1
+fi
+if [[ ! -x $sbcl || $("$sbcl" --version) != "SBCL $version" ]]; then
+  echo "AUI requires the release runtime SBCL $version." >&2
+  exit 1
+fi
+locale=C.UTF-8
+if [[ $(uname -s) == Darwin ]]; then locale=en_US.UTF-8; fi
+case $1 in
+  /*) destination=$1 ;;
+  *) destination=$PWD/$1 ;;
+esac
+work=$(mktemp -d "${TMPDIR:-/tmp}/aui-build.XXXXXXXX")
+trap 'rm -rf -- "$work"' EXIT
+cd -P "$work"
+env -i PATH="$PATH" HOME="$PWD" TMPDIR="$PWD" LANG="$locale" \
+  AUI_RELEASE_SBCL="$sbcl" \
+  AUTOLITH_AUI_QUALIFICATION_DIRECTORY="${AUTOLITH_AUI_QUALIFICATION_DIRECTORY:-}" \
+  "$sbcl" --noinform --no-userinit --no-sysinit --script "$root/script/stage-aui-release.lisp" "$destination"

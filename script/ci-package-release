@@ -106,6 +106,12 @@ if [[ $(uname -s) == Linux ]] && command -v ldd >/dev/null 2>&1 &&
   export AUTOLITH_BUILD_STATIC_NATIVE=1
 fi
 
+if [[ ${AUTOLITH_PACKAGE_AUI:-} == 1 ]]; then
+  case $(uname -s):$static_musl in
+    Linux:false|Darwin:false) ;;
+    *) echo 'Native AUI packaging requires a glibc Linux or macOS build.' >&2; exit 64 ;;
+  esac
+fi
 runtime_version=$(tr -d '[:space:]' < sbcl.version)
 data_home=$(xdg_base_directory "${XDG_DATA_HOME:-}" "$HOME/.local/share")
 runtime_root=$data_home/autolith/runtimes/$runtime_version
@@ -151,6 +157,12 @@ AUTOLITH_SBCL=$bootstrap_sbcl ./script/bootstrap
 if [[ $static_musl == true ]]; then
   printf 'Linking the static musl runtime and native helper.\n'
   ./script/build-static-release-runtime "$runtime_root/installation"
+fi
+if [[ ${AUTOLITH_PACKAGE_AUI:-} == 1 ]]; then
+  aui_root=$(mktemp -d)
+  trap 'rm -rf -- "$aui_root"' EXIT
+  export AUTOLITH_RELEASE_AUI_STAGE=$aui_root/stage
+  AUTOLITH_SBCL=$runtime_sbcl ./script/stage-aui-release "$AUTOLITH_RELEASE_AUI_STAGE"
 fi
 printf 'Building the release archive.\n'
 ./script/build-release "$output_directory"
