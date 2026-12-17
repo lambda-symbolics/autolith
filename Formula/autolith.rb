@@ -23,6 +23,8 @@ class Autolith < Formula
     (libexec/"payload").install Dir["#{payload}/*"]
     bin.install_symlink libexec/"payload/bin/autolith"
     bin.install_symlink libexec/"payload/bin/autolithd"
+    aui = libexec/"payload/bin/aui"
+    bin.install_symlink aui if aui.executable?
   end
 
   def caveats
@@ -35,5 +37,11 @@ class Autolith < Formula
 
   test do
     assert_match "version=#{version}\n", shell_output("#{bin}/autolith --autolith-release-probe")
+    if (bin/"aui").executable?
+      with_env("DISPLAY" => nil, "WAYLAND_DISPLAY" => nil) do
+        assert_match "USAGE:", shell_output("#{bin}/aui --help")
+        assert_match "aui version #{version}", shell_output("#{bin}/aui --version")
+      end
+    end
   end
 end
