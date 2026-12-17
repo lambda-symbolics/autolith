@@ -586,12 +586,23 @@ rather than failing, so existence needs the following stat first."
         "-cf" (namestring tar-file)
         "-C" (namestring working-dir) release-name))
 
+(-> release-archive--aui-commits (pathname string) list)
+(defun release-archive--aui-commits (source-root commit)
+  "Return the AUI, Autolith, and Lightfast commits for the archived source tree."
+  (list (cons "aui" (release-archive--git-output
+                     source-root (list "show" (format nil "~A:release/aui-commit" commit))))
+        (cons "autolith" commit)
+        (cons "lightfast" (release-archive--git-output
+                           source-root (list "show" (format nil "~A:release/lightfast-commit" commit))))))
+
 (-> release-archive-build
-    (&key (:source-root pathname) (:output-directory pathname))
+    (&key (:source-root pathname) (:output-directory pathname)
+          (:aui-stage (option (or string pathname))))
     (values pathname pathname))
-(defun release-archive-build (&key source-root output-directory)
+(defun release-archive-build (&key source-root output-directory aui-stage)
   "Build a deterministic release archive and checksum from SOURCE-ROOT.
 
+If AUI-STAGE names an absolute directory, include its validated GUI files.
 Return the published archive and checksum pathnames. Environment overrides name
 the managed runtime, matching SBCL source, native libraries, and sandbox helper."
   (handler-case
@@ -602,15 +613,23 @@ the managed runtime, matching SBCL source, native libraries, and sandbox helper.
                (uiop:ensure-directory-pathname
                 (or output-directory (merge-pathnames "dist/" source-root))))
              (platform         (release-archive--platform))
+             (commit           (release-archive--git-output source-root '("rev-parse" "HEAD")))
+             (runtime-version
+               (release-archive--trimmed-file
+                (merge-pathnames "sbcl.version" source-root)))
+             (stage-root       (and aui-stage (release-aui--root aui-stage)))
+             (aui-commits      (and stage-root (release-archive--aui-commits source-root commit)))
+             (aui-files        (and stage-root
+                                    (release-aui-validate stage-root
+                                                            :platform        platform
+                                                            :commits         aui-commits
+                                                            :runtime-version runtime-version)))
              (static-musl-p
                (not (null (search "-linux-musl" platform :from-end t))))
              (lib-extension    (release-archive--shared-library-extension))
              (fff-library-name (format nil "libfff_c.~A" lib-extension))
              (colorlisp-library-name
                (format nil "libcolorlisp-tree-sitter.~A" lib-extension))
-             (runtime-version
-               (release-archive--trimmed-file
-                (merge-pathnames "sbcl.version" source-root)))
              (home             (user-homedir-pathname))
              (data-home
                (environment-directory
@@ -646,10 +665,9 @@ the managed runtime, matching SBCL source, native libraries, and sandbox helper.
                (release-archive--process-group-helper source-root))
              (version          (release-archive--source-version source-root))
              (tag              (format nil "v~A" version))
-             (commit           (release-archive--git-output source-root '("rev-parse" "HEAD")))
              (commit-time
                (release-archive--git-output
-                source-root '("show" "-s" "--format=%ct" "HEAD"))))
+                source-root (list "show" "-s" "--format=%ct" commit))))
         (release-archive--require-commands
          '("chmod" "cp" "find" "git" "gzip" "tar"))
         (when static-musl-p
@@ -757,7 +775,7 @@ the managed runtime, matching SBCL source, native libraries, and sandbox helper.
                   (list "git" "-c" "safe.directory=*"
                         "-C" (namestring source-root)
                         "archive" "--format=tar"
-                        "--output" (namestring tracked-source) "HEAD"))
+                         "--output" (namestring tracked-source) commit))
                  (release-archive--run
                   (list "tar" "-xf" (namestring tracked-source)
                         "-C" (namestring packaged-source)))
@@ -828,6 +846,15 @@ the managed runtime, matching SBCL source, native libraries, and sandbox helper.
                            :cause
                            (format nil "The copied SBCL runtime reports ~A."
                                    actual-runtime-version))))
+                (when stage-root
+                  (release-aui-copy stage-root release-root aui-files)
+                  (unless (equal aui-files
+                                 (release-aui-validate release-root
+                                                        :platform        platform
+                                                        :commits         aui-commits
+                                                        :runtime-version runtime-version
+                                                        :projected-p     t))
+                    (release-aui--fail "The copied AUI files differ from the validated stage.")))
                 (release-archive--run
                  (list "find" (namestring release-root)
                        "-type" "d" "-exec" "chmod" "a-w" "{}" "+"))
@@ -857,5 +884,7 @@ the managed runtime, matching SBCL source, native libraries, and sandbox helper.
             (release-archive--cleanup temporary-root))))
     (release-archive-error (condition)
       (error condition))
+    (release-aui-error (condition)
+      (error 'release-archive-error :stage ':aui-stage :cause condition))
     (error (cause)
       (error 'release-archive-error :stage ':construction :cause cause))))

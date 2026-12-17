@@ -1475,6 +1475,12 @@
     test-release-scripts
     test-release-archive-system-registration))
 
+(when (test-fixture-available-p *platform* ':posix-shell)
+  (define-test-suite release-aui
+    test-aui-release-stage-validation
+    test-aui-release-archive
+    test-aui-release-qualification-lifecycle))
+
 (define-test-suite application
   test-provider-exhaustion-presentation
   test-operation-request-turn

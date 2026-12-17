@@ -1,0 +1,333 @@
+(in-package #:autolith)
+
+;;;; -- AUI Release Tests --
+
+(defparameter *release-aui-tests-commit* "0123456789abcdef0123456789abcdef01234567"
+  "The fixture commit for the upstream GUI and graphics bridge.")
+
+(defparameter *release-aui-tests-paths*
+  '("bin/aui" "lib/aui/liblightfast.so" "libexec/aui/aui" "share/aui/BUILD"
+    "share/aui/LICENSE.lisp" "share/aui/assets/fonts/cmu-typewriter-OFL.txt"
+    "share/aui/assets/fonts/cmu-typewriter-bold-italic.ttf"
+    "share/aui/assets/fonts/cmu-typewriter-bold.ttf"
+    "share/aui/assets/fonts/cmu-typewriter-italic.ttf"
+    "share/aui/assets/fonts/cmu-typewriter-regular.ttf"
+    "share/aui/assets/icon.png" "share/aui/assets/mascot.png" "share/aui/manifest")
+  "The Linux file inventory of the upstream AUI stage.")
+
+(-> release-aui-tests--commits (string) list)
+(defun release-aui-tests--commits (commit)
+  "Return the expected BUILD commits for fixture source COMMIT."
+  (list (cons "aui" *release-aui-tests-commit*) (cons "autolith" commit)
+        (cons "lightfast" *release-aui-tests-commit*)))
+
+(-> release-aui-tests--build-lines (string) list)
+(defun release-aui-tests--build-lines (commit)
+  "Return the lines of the Linux fixture BUILD record for COMMIT."
+  (append '("format=1" "sbcl=SBCL 2.6.10" "system=Linux" "architecture=x86_64"
+            "native_target=x86_64-pc-linux-gnu" "compiler=fixture cc" "build_os=fixture Linux"
+            "build_libc=glibc 2.39")
+          (loop for (key . value) in (release-aui-tests--commits commit)
+                collect (format nil "~A=~A" key value))))
+
+(-> release-aui-tests--write-lines (pathname list) pathname)
+(defun release-aui-tests--write-lines (path lines)
+  "Write LINES to fixture PATH and return PATH."
+  (test-write-text path (format nil "~{~A~%~}" lines)))
+
+(-> release-aui-tests--stage (pathname string &key (:native-p boolean)) list)
+(defun release-aui-tests--stage (stage commit &key native-p)
+  "Populate STAGE with the fixture for COMMIT and return the sorted paths.
+
+If NATIVE-P, include a packager-supplied native tool and its license."
+  (let ((paths (copy-list *release-aui-tests-paths*)))
+    (dolist (path paths)
+      (test-write-text (merge-pathnames path stage) path))
+    (release-aui-tests--write-lines (merge-pathnames "share/aui/BUILD" stage)
+                                    (release-aui-tests--build-lines commit))
+    (release-aui-tests--write-lines (merge-pathnames "share/aui/manifest" stage) paths)
+    (dolist (program '("bin/aui" "libexec/aui/aui"))
+      (test-fixture-set-file-mode *platform* (merge-pathnames program stage) #o751))
+    (when native-p
+      (let ((native '("lib/aui/tools/magick" "share/aui/licenses/ImageMagick.txt")))
+        (dolist (path native)
+          (test-write-text (merge-pathnames path stage) path))
+        (test-fixture-set-file-mode *platform* (merge-pathnames (first native) stage) #o751)
+        (release-aui-tests--write-lines (merge-pathnames "share/aui/native-manifest" stage)
+                                        (cons "format=1" native))
+        (setf paths (sort (append paths (cons "share/aui/native-manifest" native)) #'string<))))
+    (with-open-file (stream (merge-pathnames "share/aui/assets/icon.png" stage)
+                            :direction ':output :if-exists ':supersede
+                            :element-type '(unsigned-byte 8))
+      (write-sequence #(0 255 128 10) stream))
+    paths))
+
+(-> test-aui-release-stage-validation () null)
+(defun test-aui-release-stage-validation ()
+  "Test that only the pinned provenance, native target, and declared stage inventory are accepted."
+  (with-test-configuration (configuration root)
+    (declare (ignore configuration))
+    (let ((stage (merge-pathnames "stage/" root)))
+      (flet ((validate (&optional (platform "x86_64-linux"))
+               (release-aui-validate stage
+                                     :platform        platform
+                                     :commits         (release-aui-tests--commits *release-aui-tests-commit*)
+                                     :runtime-version "2.6.10")))
+        (let ((expected (release-aui-tests--stage stage *release-aui-tests-commit*)))
+          (test-assert (equal expected (validate)) "A stage without native extras is valid"))
+        (dolist (platform '("x86_64-linux-musl" "x86_64-freebsd"))
+          (test-assert (test-caught-error 'release-aui-error (lambda () (validate platform)))
+                       platform))
+        (let ((build (merge-pathnames "share/aui/BUILD" stage))
+              (lines (release-aui-tests--build-lines *release-aui-tests-commit*)))
+          (dolist (case '(("format" "2") ("aui" "1234") ("lightfast" "1234")
+                          ("autolith" "1234") ("sbcl" "SBCL 2.6.9")
+                          ("system" "Darwin") ("architecture" "aarch64")
+                          ("native_target" "aarch64-linux-gnu")
+                          ("native_target" "x86_64-linux-musl")
+                          ("build_libc" "musl 1.2.5") ("build_libc" "glibc bogus")
+                          ("compiler" "") ("build_os" nil)))
+            (destructuring-bind (key value) case
+              (let ((other (remove-if (lambda (line)
+                                        (uiop:string-prefix-p (concatenate 'string key "=") line))
+                                      lines)))
+                (release-aui-tests--write-lines
+                 build (if value (cons (format nil "~A=~A" key value) other) other))
+                (test-assert (test-caught-error 'release-aui-error #'validate)
+                             (format nil "Reject BUILD ~A=~S" key value)))))
+          (release-aui-tests--write-lines build (cons "format=1" lines))
+          (test-assert (test-caught-error 'release-aui-error #'validate) "Reject duplicate BUILD fields")
+          (release-aui-tests--write-lines build lines))
+        (dolist (relative '("runtime/bin/sbcl" "libexec/autolith/.qlot/setup.lisp"
+                            "bin/autolithd" "src/aui.lisp" ".qlot/setup.lisp"
+                            "lib/aui/unlisted.so" "share/aui/.hidden"))
+          (let ((extra (test-write-text (merge-pathnames relative stage) "extra")))
+            (test-assert (test-caught-error 'release-aui-error #'validate) relative)
+            (delete-file extra)
+            (loop for parent = (uiop:pathname-directory-pathname extra)
+                    then (uiop:pathname-parent-directory-pathname parent)
+                  while (and (not (equal parent stage))
+                             (null (platform-list-directory *platform* parent)))
+                  do (platform-delete-directory-tree *platform* parent :validate t))))
+        (let ((icon (merge-pathnames "share/aui/assets/icon.png" stage)))
+          (test-write-text icon "")
+          (test-assert (test-caught-error 'release-aui-error #'validate) "Reject empty required files")
+          (delete-file icon)
+          (test-assert (test-caught-error 'release-aui-error #'validate) "Reject missing required files")
+          (release-aui-tests--stage stage *release-aui-tests-commit*))
+        (let ((manifest (merge-pathnames "share/aui/manifest" stage)))
+          (release-aui-tests--write-lines manifest (reverse *release-aui-tests-paths*))
+          (test-assert (test-caught-error 'release-aui-error #'validate) "Reject an unsorted upstream manifest")
+          (release-aui-tests--write-lines manifest *release-aui-tests-paths*))
+        (let ((native-manifest (merge-pathnames "share/aui/native-manifest" stage)))
+          (dolist (paths '(nil ("lib/aui/../outside") ("lib/aui/liblightfast.so")
+                           ("libexec/aui/extra") ("lib/aui/tool" "lib/aui/tool")
+                           ("share/aui/licenses/license" "lib/aui/tool") ("lib/aui/absent")))
+            (release-aui-tests--write-lines native-manifest (cons "format=1" paths))
+            (test-assert (test-caught-error 'release-aui-error #'validate)
+                         (format nil "Reject native paths ~S" paths)))
+          (delete-file native-manifest))
+        (with-test-fixture (':symbolic-links "AUI stage links")
+          (let ((outside (test-write-text (merge-pathnames "outside" root) "outside")))
+            (dolist (target (list outside (merge-pathnames "missing" root)
+                                 (merge-pathnames "share/aui/LICENSE.lisp" stage)))
+              (let ((icon (merge-pathnames "share/aui/assets/icon.png" stage)))
+                (delete-file icon)
+                (test-fixture-make-symbolic-link *platform* (namestring target) (namestring icon))
+                (test-assert (test-caught-error 'release-aui-error #'validate) "Reject staged file links")
+                (test-fixture-remove-link *platform* (namestring icon))
+                (release-aui-tests--stage stage *release-aui-tests-commit*)))
+            (let ((fonts (merge-pathnames "share/aui/assets/fonts/" stage)))
+              (platform-delete-directory-tree *platform* fonts :validate t)
+              (test-fixture-make-symbolic-link *platform* (namestring root)
+                                               (string-right-trim "/" (namestring fonts)))
+              (test-assert (test-caught-error 'release-aui-error #'validate) "Reject staged directory links")
+              (test-fixture-remove-link *platform* (string-right-trim "/" (namestring fonts)))))))))
+  nil)
+
+(-> release-aui-tests--source (pathname) string)
+(defun release-aui-tests--source (source)
+  "Create a small release checkout at SOURCE and return its committed identity."
+  (flet ((git (&rest arguments)
+           (uiop:run-program (release-archive--identity-git-command source arguments)
+                             :output ':string :error-output ':output)))
+    (test-write-text (merge-pathnames "autolith.asd" source)
+                     "(asdf:defsystem \"autolith\" :version \"1.2.3\")")
+    (test-write-text (merge-pathnames "bin/autolith-release" source) "console launcher")
+    (release-aui-tests--write-lines (merge-pathnames "sbcl.version" source) '("2.6.10"))
+    (dolist (pin '("release/aui-commit" "release/lightfast-commit"))
+      (release-aui-tests--write-lines (merge-pathnames pin source) (list *release-aui-tests-commit*)))
+    (git "init" "--quiet" "--template=")
+    (git "add" "--all")
+    (git "-c" "user.name=Release Fixture" "-c" "user.email=fixture@localhost"
+         "-c" "commit.gpgsign=false" "commit" "--quiet" "-m" "release source fixture")
+    (test-write-text (merge-pathnames ".qlot/setup.lisp" source) "fixture dependency setup")
+    (test-write-text (merge-pathnames "release/aui-commit" source) "uncommitted pin")
+    (string-trim '(#\Newline #\Return) (git "rev-parse" "HEAD"))))
+
+(-> release-aui-tests--archive-paths (pathname) list)
+(defun release-aui-tests--archive-paths (archive)
+  "Return the sorted regular member names below the top directory in fixture ARCHIVE."
+  (sort (loop for line in (uiop:run-program (list "tar" "-tzf" (namestring archive))
+                                          :output ':lines)
+              unless (char= (char line (1- (length line))) #\/)
+                collect (subseq line (1+ (position #\/ line))))
+        #'string<))
+
+(-> test-aui-release-archive () null)
+(defun test-aui-release-archive ()
+  "Test optional GUI packaging, isolation from headless files, and rejection before publication."
+  (with-test-configuration (configuration root)
+    (declare (ignore configuration))
+    (let* ((source       (merge-pathnames "source/" root))
+           (stage        (merge-pathnames "stage/" root))
+           (runtime      (merge-pathnames "runtime/" root))
+           (sbcl-source  (merge-pathnames "sbcl-source/" root))
+           (headless     (merge-pathnames "headless/" root))
+           (gui          (merge-pathnames "gui/" root))
+           (invalid      (merge-pathnames "invalid/" root))
+           (damaged-copy (merge-pathnames "damaged-copy/" root))
+           (native       (test-write-text (merge-pathnames "native" root) "fixture native input"))
+           (commit       (release-aui-tests--source source))
+           (paths        (release-aui-tests--stage stage commit :native-p t))
+           (copy-stage   (symbol-function 'release-aui-copy)))
+      (test-fixture-set-file-mode
+       *platform*
+       (release-aui-tests--write-lines (merge-pathnames "bin/sbcl" runtime)
+                                       '("#!/bin/sh" "printf '2.6.10'"))
+       #o755)
+      (test-write-text (merge-pathnames "version.lisp-expr" sbcl-source) "fixture source")
+      (with-test-environment
+          (("AUTOLITH_RELEASE_RUNTIME" (namestring runtime))
+           ("AUTOLITH_RELEASE_SBCL_SOURCE" (namestring sbcl-source))
+           ("AUTOLITH_RELEASE_FFF_LIBRARY" (namestring native))
+           ("AUTOLITH_RELEASE_COLORLISP_LIBRARY" (namestring native))
+           ("AUTOLITH_RELEASE_SANDBOX_HELPER" (namestring native))
+           ("AUTOLITH_RELEASE_PROCESS_GROUP_HELPER" (namestring native)))
+        (test-call-with-function-replacements
+         (list (list 'release-archive--platform (lambda () "x86_64-linux")))
+         (lambda ()
+           (flet ((build (output &optional input)
+                    (release-archive-build :source-root source :output-directory output :aui-stage input)))
+             (let* ((headless-archive (build headless))
+                    (gui-archive      (build gui stage))
+                    (headless-paths   (release-aui-tests--archive-paths headless-archive))
+                    (gui-paths        (release-aui-tests--archive-paths gui-archive)))
+               (test-assert (equal gui-paths (sort (append paths (copy-list headless-paths)) #'string<))
+                            "Only declared GUI files were added to the archive")
+               (test-assert (member "bin/autolithd" headless-paths :test #'string=)
+                            "The server is packaged without an AUI stage")
+               (let* ((prefix   (format nil "~A/" (pathname-name (pathname (pathname-name gui-archive)))))
+                      (unpacked (merge-pathnames "unpacked/" root))
+                      (programs '("bin/aui" "libexec/aui/aui" "lib/aui/tools/magick"))
+                      (image    "share/aui/assets/icon.png"))
+                 (ensure-directories-exist (merge-pathnames "unused" unpacked))
+                 (uiop:run-program
+                  (append (list "tar" "-xzf" (namestring gui-archive) "-C" (namestring unpacked))
+                          (mapcar (lambda (path) (concatenate 'string prefix path))
+                                  (cons image programs))))
+                 (dolist (program programs)
+                   (test-assert (platform-executable-file-p *platform*
+                                                            (merge-pathnames program (merge-pathnames prefix unpacked)))
+                                program))
+                 (with-open-file (stream (merge-pathnames image (merge-pathnames prefix unpacked))
+                                         :element-type '(unsigned-byte 8))
+                   (test-assert (equal '(0 255 128 10) (loop for byte = (read-byte stream nil)
+                                                            while byte collect byte))
+                                "The archive contains the unchanged binary data"))))
+             (test-call-with-function-replacements
+              (list (list 'release-aui-copy
+                          (lambda (input target inventory)
+                            (funcall copy-stage input target inventory)
+                            (delete-file (merge-pathnames "share/aui/assets/icon.png" target))
+                            nil)))
+              (lambda ()
+                (let ((condition (test-caught-error 'release-archive-error
+                                                    (lambda () (build damaged-copy stage)))))
+                  (test-assert (and condition (eq (release-archive-error-stage condition) ':aui-stage))
+                               "Reject a damaged copied GUI tree")
+                  (test-assert (null (platform-list-directory *platform* damaged-copy))
+                               "Do not publish the archive or checksum after a failed copy"))))
+             (test-write-text (merge-pathnames "bin/autolithd" stage) "extra server")
+             (let ((condition (test-caught-error 'release-archive-error
+                                                 (lambda () (build invalid stage)))))
+               (test-assert (and condition (eq (release-archive-error-stage condition) ':aui-stage))
+                            "Reject an invalid AUI stage at the archive boundary")
+               (test-assert (not (uiop:directory-exists-p invalid))
+                            "Reject a bad stage before creating the output directory"))))))))
+  nil)
+
+(-> test-aui-release-qualification-lifecycle () null)
+(defun test-aui-release-qualification-lifecycle ()
+  "Test that qualification hides the fixture source and cleans up on success and failure."
+  (with-test-configuration (configuration root)
+    (declare (ignore configuration))
+    (let ((script        (asdf:system-relative-pathname :autolith "script/check-aui-release"))
+          (source        (merge-pathnames "build source/" root))
+          (release       (merge-pathnames "moved release/" root))
+          (qualification (merge-pathnames "qualification/" root))
+          (pictures      (merge-pathnames "pictures/" root))
+          (temporary     (merge-pathnames "temporary/" root))
+          (commands      (merge-pathnames "commands/" root))
+          (home-record   (merge-pathnames "observed-home" root)))
+      (test-write-text (merge-pathnames "marker" source) "build fixture")
+      (ensure-directories-exist (merge-pathnames "unused" temporary))
+      (dolist (program (list (merge-pathnames "bin/aui" release)
+                             (merge-pathnames "bin/autolith" release)
+                             (merge-pathnames "probe" qualification)))
+        (test-fixture-set-file-mode *platform* (test-write-text program "") #o755))
+      (release-script-tests--write-uname commands "Linux" "x86_64")
+      (test-fixture-set-file-mode
+       *platform*
+       (test-write-text (merge-pathnames "xvfb-run" commands)
+                        "#!/bin/sh
+[ \"$1\" = -a ] || exit 90
+shift
+export AUI_TEST_XVFB=1
+exec \"$@\"
+")
+       #o755)
+      (test-write-text
+       (merge-pathnames "check-stage" qualification)
+       "set -eu
+[ \"$AUI_TEST_XVFB\" = 1 ]
+[ ! -e \"$AUI_TEST_SOURCE\" ]
+[ \"$PWD/probe\" = \"$AUI_STAGE_PROBE\" ]
+[ \"$AUTOLITH_NO_UPDATE_CHECK\" = 1 ]
+[ -z \"${AUTOLITH_SBCL+x}${AUTOLITH_PROJECT_SETUP+x}${CL_SOURCE_REGISTRY+x}${ASDF_OUTPUT_TRANSLATIONS+x}${SBCL_HOME+x}\" ]
+[ -x \"$1/bin/aui\" ] && [ -x \"$1/bin/autolith\" ]
+case $HOME in \"${TMPDIR%/}/\"*) ;; *) exit 91 ;; esac
+printf '%s' \"$HOME\" > \"$AUI_TEST_HOME_RECORD\"
+touch \"$HOME/private\" \"$2/observed\"
+exit \"$AUI_TEST_STATUS\"
+")
+      (dolist (expected '(0 42))
+        (let ((screenshot (merge-pathnames "observed" pictures)))
+          (with-test-environment
+              (("PATH" (format nil "~A:~A" (namestring commands) (uiop:getenv "PATH")))
+               ("TMPDIR" (namestring temporary))
+               ("AUI_TEST_SOURCE" (namestring source))
+               ("AUI_TEST_HOME_RECORD" (namestring home-record))
+               ("AUI_TEST_STATUS" (write-to-string expected :base 10 :radix nil))
+               ("AUTOLITH_SBCL" "fixture") ("AUTOLITH_PROJECT_SETUP" "fixture")
+               ("CL_SOURCE_REGISTRY" "fixture") ("ASDF_OUTPUT_TRANSLATIONS" "fixture")
+               ("SBCL_HOME" "fixture"))
+            (multiple-value-bind (output ignored status)
+                (uiop:run-program (list "bash" (namestring script) (namestring release)
+                                        (namestring qualification) (namestring pictures)
+                                        (namestring source))
+                                  :output              ':string
+                                  :error-output        ':output
+                                  :ignore-error-status t)
+              (declare (ignore ignored))
+              (test-assert (eql expected status)
+                           (format nil "Qualification status ~D: ~A" expected output))))
+          (test-assert (probe-file screenshot) "The mock qualification ran with the moved release")
+          (test-assert (equal "build fixture" (uiop:read-file-string (merge-pathnames "marker" source)))
+                       "The original source was restored")
+          (let ((private-home (uiop:read-file-string home-record)))
+            (test-assert (not (uiop:directory-exists-p private-home))
+                         "The private home was removed"))
+          (delete-file screenshot)
+          (delete-file home-record)))))
+  nil)

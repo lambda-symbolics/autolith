@@ -1,0 +1,294 @@
+(in-package #:autolith)
+
+;;;; -- AUI Release Stage --
+
+(defparameter *release-aui-native-manifest* "share/aui/native-manifest"
+  "Name of the optional manifest of packager-supplied GUI files.")
+
+(-> release-aui--fail (string &rest t) nil)
+(defun release-aui--fail (control &rest arguments)
+  "Signal a stage error with the diagnostic formatted from CONTROL and ARGUMENTS."
+  (error 'release-aui-error :message (apply #'format nil control arguments)))
+
+(-> release-aui--root ((or string pathname)) pathname)
+(defun release-aui--root (stage)
+  "Return the absolute directory pathname of a standalone AUI STAGE."
+  (let* ((path      (uiop:ensure-directory-pathname
+                     (if (stringp stage) (uiop:parse-native-namestring stage) stage)))
+         (directory (pathname-directory path)))
+    (unless (and (uiop:absolute-pathname-p path) (not (wild-pathname-p path))
+                 (rest directory) (every #'stringp (rest directory)))
+      (release-aui--fail "The stage must be an absolute directory below the filesystem root: ~S."
+                         stage))
+    path))
+
+(-> release-aui--native-target (string) (values string string string))
+(defun release-aui--native-target (platform)
+  "Return the BUILD system, architecture, and bridge suffix for release PLATFORM."
+  (cond
+    ((string= platform "x86_64-linux")
+     (values "Linux" "x86_64" "so"))
+    ((string= platform "aarch64-linux")
+     (values "Linux" "aarch64" "so"))
+    ((string= platform "arm64-darwin")
+     (values "Darwin" "arm64" "dylib"))
+    ((string= platform "x86_64-darwin")
+     (values "Darwin" "x86_64" "dylib"))
+    (t
+     (release-aui--fail "AUI is not supported on ~A." platform))))
+
+(-> release-aui--required-paths (string) list)
+(defun release-aui--required-paths (suffix)
+  "Return the sorted set of paths from the pinned upstream stage for bridge SUFFIX."
+  (list "bin/aui"
+        (format nil "lib/aui/liblightfast.~A" suffix)
+        "libexec/aui/aui"
+        "share/aui/BUILD"
+        "share/aui/LICENSE.lisp"
+        "share/aui/assets/fonts/cmu-typewriter-OFL.txt"
+        "share/aui/assets/fonts/cmu-typewriter-bold-italic.ttf"
+        "share/aui/assets/fonts/cmu-typewriter-bold.ttf"
+        "share/aui/assets/fonts/cmu-typewriter-italic.ttf"
+        "share/aui/assets/fonts/cmu-typewriter-regular.ttf"
+        "share/aui/assets/icon.png"
+        "share/aui/assets/mascot.png"
+        "share/aui/manifest"))
+
+(-> release-aui--path-p (string) boolean)
+(defun release-aui--path-p (relative)
+  "Return true for a portable, literal relative filename with no hidden segments."
+  (every (lambda (segment)
+           (and (plusp (length segment))
+                (char/= (char segment 0) #\.)
+                (every (lambda (character)
+                         (not (null (find character
+                                          "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789._+-"))))
+                       segment)))
+         (uiop:split-string relative :separator "/")))
+
+(-> release-aui--path-prefix-p (string string) boolean)
+(defun release-aui--path-prefix-p (prefix relative)
+  "Return true if RELATIVE is below the directory named by PREFIX."
+  (and (< (length prefix) (length relative))
+       (string= prefix relative :end2 (length prefix))
+       (char= (char relative (length prefix)) #\/)))
+
+(-> release-aui--inventory (pathname boolean) list)
+(defun release-aui--inventory (root projected-p)
+  "List the sorted regular GUI files below ROOT without following staged links.
+
+If PROJECTED-P, ignore unrelated archive files outside the GUI prefixes."
+  (let ((shared '("bin" "lib" "libexec" "share"))
+        (owned  '("lib/aui" "libexec/aui" "share/aui"))
+        (files  nil))
+    (labels ((visible-p (relative)
+               (or (string= relative "bin/aui")
+                   (member relative shared :test #'string=)
+                   (member relative owned :test #'string=)
+                   (some (lambda (prefix) (release-aui--path-prefix-p prefix relative))
+                         owned)))
+
+             (walk (relative)
+               (let* ((path   (uiop:parse-native-namestring
+                               (if relative
+                                   (concatenate 'string (uiop:native-namestring root) relative)
+                                   (string-right-trim "/" (uiop:native-namestring root)))))
+                      (status (platform-path-status *platform* path))
+                      (kind   (and status (platform-file-status-kind status))))
+                 (cond
+                   ((eq kind ':directory)
+                    (when (equal relative "bin/aui")
+                      (release-aui--fail "Expected a regular file at ~A." relative))
+                    (let ((previous files))
+                      (dolist (name (platform-list-directory *platform* path))
+                        (let ((child (if relative
+                                         (concatenate 'string relative "/" name)
+                                         name)))
+                          (cond
+                            ((visible-p child)
+                             (unless (release-aui--path-p child)
+                               (release-aui--fail "Invalid stage path: ~S." child))
+                             (walk child))
+                            ((not projected-p)
+                             (release-aui--fail "Unexpected stage path: ~S." child)))))
+                      (when (and (eq previous files) relative
+                                 (not (and projected-p (member relative shared :test #'string=))))
+                        (release-aui--fail "Unexpected empty stage directory: ~A." relative))))
+                   ((and (eq kind ':file) relative
+                         (not (member relative shared :test #'string=))
+                         (not (member relative owned :test #'string=)))
+                    (push relative files))
+                   (t
+                    (release-aui--fail "Expected a real directory or regular file at ~A, found ~S."
+                                       (or relative root) kind))))))
+      (walk nil))
+    (sort files #'string<)))
+
+(-> release-aui--read-lines (pathname string) list)
+(defun release-aui--read-lines (root relative)
+  "Read the UTF-8 lines of the inventoried regular file RELATIVE below ROOT."
+  (handler-case
+      (uiop:read-file-lines (merge-pathnames relative root) :external-format ':utf-8)
+    (error (cause)
+      (release-aui--fail "Could not read ~A: ~A" relative cause))))
+
+(-> release-aui--build-fields (list) list)
+(defun release-aui--build-fields (lines)
+  "Parse exactly the printable key-value fields of format 1 BUILD LINES."
+  (let ((required '("format" "aui" "autolith" "lightfast" "sbcl" "system"
+                    "architecture" "native_target" "compiler" "build_os" "build_libc"))
+        (fields   nil))
+    (dolist (line lines)
+      (let* ((separator (position #\= line))
+             (key       (and separator (subseq line 0 separator))))
+        (unless (and key (member key required :test #'string=)
+                     (not (assoc key fields :test #'string=))
+                     (< (1+ separator) (length line))
+                     (every (lambda (character) (<= 32 (char-code character) 126)) line))
+          (release-aui--fail "Malformed or repeated BUILD field: ~S." line))
+        (push (cons key (subseq line (1+ separator))) fields)))
+    (unless (= (length required) (length fields))
+      (release-aui--fail "BUILD does not contain every format 1 field."))
+    fields))
+
+(-> release-aui--numeric-version-p (string) boolean)
+(defun release-aui--numeric-version-p (version)
+  "Return true if VERSION contains only nonempty dot-separated decimal numbers."
+  (every (lambda (piece)
+           (and (plusp (length piece))
+                (every (lambda (character) (char<= #\0 character #\9)) piece)))
+         (uiop:split-string version :separator ".")))
+
+(-> release-aui--compiler-target-p (string string string) boolean)
+(defun release-aui--compiler-target-p (target system architecture)
+  "Return true if compiler TARGET identifies SYSTEM and ARCHITECTURE."
+  (let ((parts (uiop:split-string target :separator "-")))
+    (and (or (string= (first parts) architecture)
+             (and (string= system "Darwin") (string= architecture "arm64")
+                  (string= (first parts) "aarch64")))
+         (cond
+           ((string= system "Linux")
+            (and (<= 3 (length parts) 4)
+                 (every #'plusp (mapcar #'length parts))
+                 (equal (last parts 2) '("linux" "gnu"))))
+           (t
+            (and (= (length parts) 3)
+                 (string= (second parts) "apple")
+                 (let ((os (third parts)))
+                   (some (lambda (prefix)
+                           (and (uiop:string-prefix-p prefix os)
+                                (or (string= prefix os)
+                                    (release-aui--numeric-version-p (subseq os (length prefix))))))
+                         '("darwin" "macosx")))))))))
+
+(-> release-aui--validate-build
+    (list &key (:system string) (:architecture string) (:commits list) (:runtime-version string)) null)
+(defun release-aui--validate-build (fields &key system architecture commits runtime-version)
+  "Require upstream BUILD FIELDS to match SYSTEM, ARCHITECTURE, COMMITS, and RUNTIME-VERSION."
+  (flet ((field (key)
+           (rest (assoc key fields :test #'string=))))
+    (dolist (entry (list* (cons "format" "1") (cons "system" system)
+                         (cons "sbcl" (format nil "SBCL ~A" runtime-version))
+                         (cons "architecture" architecture) commits))
+      (let* ((key      (first entry))
+             (expected (rest entry))
+             (actual   (field key)))
+        (unless (and (string= actual expected)
+                     (or (not (member key '("aui" "autolith" "lightfast") :test #'string=))
+                         (release-commit-valid-p actual)))
+          (release-aui--fail "BUILD ~A is ~S, expected ~S." key actual expected))))
+    (unless (release-aui--compiler-target-p (field "native_target") system architecture)
+      (release-aui--fail "BUILD native_target does not match ~A ~A: ~S."
+                         system architecture (field "native_target")))
+    (unless (let ((libc (field "build_libc")))
+              (if (string= system "Linux")
+                  (and (uiop:string-prefix-p "glibc " libc)
+                       (release-aui--numeric-version-p (subseq libc (length "glibc "))))
+                  (string= libc "libSystem")))
+      (release-aui--fail "BUILD build_libc does not match ~A: ~S." system (field "build_libc"))))
+  nil)
+
+(-> release-aui--native-paths (list list) list)
+(defun release-aui--native-paths (lines required)
+  "Return separately recorded native and license paths from format 1 LINES."
+  (let ((paths (rest lines)))
+    (unless (and (equal (first lines) "format=1") paths)
+      (release-aui--fail "The native manifest must contain format=1 and at least one path."))
+    (loop for tail on paths
+          for path = (first tail)
+          for next = (second tail)
+          unless (and (release-aui--path-p path)
+                      (not (member path required :test #'string=))
+                      (or (release-aui--path-prefix-p "lib/aui" path)
+                          (release-aui--path-prefix-p "share/aui/licenses" path))
+                      (or (null next) (string< path next)))
+            do (release-aui--fail "Invalid, duplicate, or unsorted native manifest path: ~S." path))
+    paths))
+
+(-> release-aui-validate
+    (pathname &key (:platform string) (:commits list) (:runtime-version string) (:projected-p boolean)) list)
+(defun release-aui-validate (root &key platform commits runtime-version projected-p)
+  "Validate the AUI stage at ROOT against PLATFORM, COMMITS, and RUNTIME-VERSION.
+
+If PROJECTED-P, validate only the GUI portion of a full archive tree. Return the
+sorted list of validated relative files, including both manifests when present."
+  (multiple-value-bind (system architecture suffix) (release-aui--native-target platform)
+    (let* ((required (release-aui--required-paths suffix))
+           (files    (release-aui--inventory root projected-p))
+           (record   (member *release-aui-native-manifest* files :test #'string=)))
+      (dolist (path required)
+        (unless (member path files :test #'string=)
+          (release-aui--fail "Required AUI file is missing: ~A." path))
+        (unless (plusp (platform-file-status-size
+                        (platform-path-status *platform* (merge-pathnames path root))))
+          (release-aui--fail "Required AUI file is empty: ~A." path)))
+      (unless (equal required (release-aui--read-lines root "share/aui/manifest"))
+        (release-aui--fail "The upstream AUI manifest does not match the sorted pinned paths."))
+      (release-aui--validate-build
+       (release-aui--build-fields (release-aui--read-lines root "share/aui/BUILD"))
+       :system system :architecture architecture :commits commits :runtime-version runtime-version)
+      (let ((expected (if record
+                          (sort (append required
+                                        (list *release-aui-native-manifest*)
+                                        (release-aui--native-paths
+                                         (release-aui--read-lines root *release-aui-native-manifest*)
+                                         required))
+                                #'string<)
+                          required)))
+        (unless (equal files expected)
+          (release-aui--fail "AUI inventory differs from the manifests. Missing: ~S. Extra: ~S."
+                             (set-difference expected files :test #'string=)
+                             (set-difference files expected :test #'string=))))
+      (dolist (path '("bin/aui" "libexec/aui/aui"))
+        (unless (platform-executable-file-p *platform* (merge-pathnames path root))
+          (release-aui--fail "AUI program is not executable: ~A." path)))
+      files)))
+
+(-> release-aui-copy (pathname pathname list) null)
+(defun release-aui-copy (stage release-root files)
+  "Copy the validated relative FILES from STAGE to RELEASE-ROOT.
+
+Preserve executability without copying special modes or links."
+  (handler-case
+      (dolist (path files)
+        (let* ((source (merge-pathnames path stage))
+               (target (merge-pathnames path release-root))
+               (mode   (if (platform-executable-file-p *platform* source) #o755 #o644)))
+          (ensure-directories-exist target)
+          (with-open-stream (input (platform-open-regular-file *platform* source))
+            (with-open-stream (output (platform-open-new-file *platform* target))
+              (uiop:copy-stream-to-stream input output :element-type '(unsigned-byte 8))))
+          (setf (platform-file-permissions *platform* target) mode)))
+    (error (cause)
+      (release-aui--fail "Could not copy the AUI stage: ~A" cause)))
+  nil)
+
+(define-condition release-aui-error (error)
+  ((message
+    :initarg       :message
+    :reader        release-aui-error-message
+    :type          string
+    :documentation "The stage defect that prevented packaging."))
+  (:report (lambda (condition stream)
+             (write-string (release-aui-error-message condition) stream)))
+  (:documentation "An invalid external AUI release stage."))

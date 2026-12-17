@@ -1,0 +1,72 @@
+#!/usr/bin/env bash
+# Qualify a moved release with private application data and hidden build source.
+
+set -euo pipefail
+
+if [[ $# -lt 3 || $# -gt 4 ]]; then
+  echo "Usage: check-aui-release RELEASE QUALIFICATION-DIRECTORY SCREENSHOT-DIRECTORY [SOURCE-TO-HIDE]" >&2
+  exit 64
+fi
+
+release=$(CDPATH= cd -P "$1" && pwd)
+qualification=$(CDPATH= cd -P "$2" && pwd)
+mkdir -p "$3"
+pictures=$(CDPATH= cd -P "$3" && pwd)
+source_to_hide=
+hidden_source=
+private_home=
+
+for program in "$release/bin/aui" "$release/bin/autolith" "$qualification/probe"; do
+  [[ -x $program ]] || { echo "Missing executable: $program" >&2; exit 1; }
+done
+[[ -f $qualification/check-stage ]] || { echo "Missing staged qualification script." >&2; exit 1; }
+
+if [[ -n ${4:-} ]]; then
+  source_to_hide=$(CDPATH= cd -P "$4" && pwd)
+  [[ $source_to_hide != / ]] || { echo "Cannot hide the filesystem root." >&2; exit 64; }
+  for directory in "$release" "$qualification" "$pictures"; do
+    case $directory/ in
+      "$source_to_hide/"*) echo "Qualification inputs must be outside the hidden source." >&2; exit 64 ;;
+    esac
+  done
+  hidden_source=$source_to_hide.aui-hidden.$$
+  [[ ! -e $hidden_source && ! -L $hidden_source ]] || { echo "The hidden-source destination already exists." >&2; exit 1; }
+fi
+
+cleanup()
+{
+  local status=$?
+  trap - EXIT
+  if [[ -n $hidden_source && -d $hidden_source ]]; then
+    if [[ -e $source_to_hide || -L $source_to_hide ]] ||
+       ! mv -- "$hidden_source" "$source_to_hide"; then
+      echo "Could not restore the build source from $hidden_source." >&2
+      status=1
+    fi
+  fi
+  [[ -z $private_home ]] || rm -rf -- "$private_home"
+  exit "$status"
+}
+trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+
+private_home=$(mktemp -d "${TMPDIR:-/tmp}/autolith-aui-home.XXXXXX")
+export HOME=$private_home
+export AUTOLITH_NO_UPDATE_CHECK=1
+export AUI_STAGE_PROBE=$qualification/probe
+unset AUTOLITH_SBCL AUTOLITH_PROJECT_SETUP CL_SOURCE_REGISTRY ASDF_OUTPUT_TRANSLATIONS SBCL_HOME
+cd "$qualification"
+if [[ -n $hidden_source ]]; then
+  mv -- "$source_to_hide" "$hidden_source"
+fi
+
+case $(uname -s) in
+  Linux)
+    xvfb-run -a bash "$qualification/check-stage" "$release" "$pictures"
+    ;;
+  Darwin)
+    bash "$qualification/check-stage" "$release" "$pictures"
+    ;;
+  *) echo "AUI release qualification supports Linux glibc and macOS." >&2; exit 64 ;;
+esac

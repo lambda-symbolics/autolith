@@ -491,7 +491,8 @@
   :serial                  t
   :components              ((:module     "release"
                              :serial     t
-                             :components ((:file "release-archive")
+                             :components ((:file "release-aui")
+                                          (:file "release-archive")
                                           (:file "release-main")))))
 
 ;; Load the shared dependencies of both clients in one ASDF plan.
@@ -658,6 +659,7 @@
                                           (:file "session/client-site-init-tests")
 
                                           (:file "release/script-tests":if-feature (:not :win32))
+                                          (:file "release/aui-tests" :if-feature (:not :win32))
                                           (:file "installer/checksum-tests":if-feature (:not :win32))
                                           (:file "application/tests")
                                           (:file "application/tool-outcomes/tests")
