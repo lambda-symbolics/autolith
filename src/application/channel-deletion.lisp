@@ -102,7 +102,7 @@ in use, and competing leases."
      :description       "delete a channel and its nested channels after confirmation"
      :tip               "deletes this channel by default, stopping its turn once confirmed; a channel ID or an agent's name selects another."
      :busy-behavior     :execute
-     :terminal-behavior :exclusive)
+     :terminal-behavior :shared)
     (application &optional (identifier nil identifier-p))
   (let* ((world   (application-world application))
          (current (conversation-identifier (application-conversation application)))
