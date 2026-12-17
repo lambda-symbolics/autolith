@@ -1789,10 +1789,9 @@ and [[https://platform.claude.com/docs/en/build-with-claude/effort][effort guide
 
 
 OpenCode Go and Zen have separate provider selections and catalogs. Use
-=(auth "opencode-go")= for Go and =(auth "opencode-zen")= for Zen. The old
-=opencode= provider name is an alias for Go; existing =opencode/...= model IDs,
-=OPENCODE_API_KEY=, and saved Go credentials keep their Go routing. Zen models
-use =opencode-zen/...= IDs and =OPENCODE_ZEN_API_KEY= or a separately saved key.
+=(auth "opencode-go")= for Go and =(auth "opencode-zen")= for Zen. Go models
+use =opencode/...= IDs and =OPENCODE_API_KEY= or a saved key. Zen models use
+=opencode-zen/...= IDs and =OPENCODE_ZEN_API_KEY= or a separately saved key.
 Refresh with =(models)= to load each tier's context windows and available models.
 
 Go uses =https://opencode.ai/inference/go/openai/v1= and Zen uses

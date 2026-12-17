@@ -233,10 +233,7 @@
       (unwind-protect
            (let ((*model-catalog-fetch-function*
                    (lambda (context source) (declare (ignore context source)) (json-encode body))))
-             (test-assert (eq (provider-registration-find "opencode")
-                              (provider-registration-find "opencode-go"))
-                          "Legacy provider selection resolves to Go, never Zen.")
-             (dolist (name '("opencode" "opencode-zen"))
+             (dolist (name '("opencode-go" "opencode-zen"))
                (test-assert (null (provider-refresh-models configuration :provider-name name))
                             "Each OpenCode tier refreshes its own public catalog."))
              (flet ((check-selections ()
@@ -275,9 +272,6 @@
                                        "Picker selection preserves its tier.")))))))
                (provider--registry-restore snapshot)
                (provider-load-model-cache configuration)
-               (check-selections)
-               (test-assert (null (provider-refresh-models configuration :provider-name "opencode"))
-                            "Refreshing the legacy Go selection keeps the Go catalog.")
                (check-selections)))
         (provider--registry-restore snapshot))))
   nil)
