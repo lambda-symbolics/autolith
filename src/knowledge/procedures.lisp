@@ -68,9 +68,7 @@ a documentation string and a body."
 
 (-> procedure-record-valid-p (t) boolean)
 (defun procedure-record-valid-p (record)
-  "Return true if RECORD is a well-formed procedure record.
-
-Step-procedure records are accepted until the next knowledge-log format migration."
+  "Return true if RECORD is a well-formed procedure record."
   (let ((properties (rest record)))
     (and (eq (getf properties :scope) ':workspace)
          (non-empty-string-p (getf properties :workspace))
@@ -80,10 +78,7 @@ Step-procedure records are accepted until the next knowledge-log format migratio
             (and (rule-name-p (getf properties :id))
                  (stringp (getf properties :source))))
            (:lisp-procedure-retired
-            (rule-name-p (getf properties :id)))
-           ((:procedure-defined :procedure-admitted :procedure-retired :procedure-run)
-            (or (getf properties :procedure)
-                (rule-name-p (getf properties :id)))))
+            (rule-name-p (getf properties :id))))
          t)))
 
 (-> procedure-entry-reduce ((option list) list) (option list))

@@ -89,6 +89,17 @@
                      "Supported range evidence increases procedure age."))))
   nil)
 
+(-> annealing-tests--credit-turns (configuration string (integer 0)) null)
+(defun annealing-tests--credit-turns (configuration conversation turns)
+  "Credit TURNS model responses in CONVERSATION after the responses credited before."
+  (let* ((state     (annealing--state (knowledge-base-read configuration)
+                                      (knowledge--workspace configuration)))
+         (positions (getf state :completed-turns))
+         (last      (or (rest (assoc conversation positions :test #'equal)) 0)))
+    (loop for sequence from (1+ last) repeat turns
+          do (annealing-note-turn configuration :conversation conversation :sequence sequence)))
+  nil)
+
 (-> test-annealing-forced-submission () null)
 (defun test-annealing-forced-submission ()
   "Test that a review can gather evidence but only a valid native submission publishes it."
@@ -119,7 +130,7 @@
         (write-line file-text stream))
       (experience--record configuration (list trace))
       (procedure-define configuration "timing" "(lambda nil \"Return a measured duration.\" 18)")
-      (annealing-note-compaction configuration :conversation identifier :sequence sequence :turns *annealing-base-turns*)
+      (annealing-tests--credit-turns configuration identifier *annealing-base-turns*)
       (let ((snapshot (annealing-snapshot configuration :force-p t :now now)))
         (labels ((submit (identifier source)
                    (agent-test-call :call-id identifier :namespace "annealing"
@@ -275,7 +286,9 @@
                      "the threshold and selection limit count individual traces")
         (test-assert (eq ':invalid-review
                          (knowledge-tests--error-code
-                           (lambda () (annealing-publish configuration snapshot '((:evidence ("trace-15")))))))
+                           (lambda () (annealing-publish configuration snapshot
+                                                 '((:id "amount" :kind :procedure :action "retain"
+                                                    :evidence ("trace-15")))))))
                      "a decision cannot cite a trace outside the selection")
         (test-assert (eq ':published (annealing-publish configuration snapshot nil :now now))
                      "a review with no decisions publishes successfully")
@@ -291,7 +304,7 @@
         (test-assert
          (eq ':conflict
              (annealing-publish configuration snapshot
-                                '((:id "amount" :action "retain" :reason "Keep the observed behavior."))
+                                '((:id "amount" :kind :procedure :action "retain" :reason "Keep the observed behavior."))
                                 :now now))
          "a concurrently changed source revision rejects the stale review")
         (test-assert (equal "trace-15" (getf (first (getf (annealing-snapshot configuration :force-p t :now now)
@@ -331,9 +344,7 @@
                 (getf review :reviewed-at) 22)
           (compare-batch (list :annealing-reviewed :workspace workspace :time 22
                                :traces nil :objects (list review))
-                         (turn 7 15) (turn 8 16)
-                         (list :annealing-compacted :workspace workspace :conversation "sample"
-                               :sequence 1 :turns 3 :time 23)))
+                         (turn 7 15) (turn 8 16)))
         (compare-batch (turn 9 23) (procedure--retirement-record workspace "later" 24)
                        (turn 10 24) (turn 11 25)))))
   (with-test-configuration (base root)
@@ -341,9 +352,9 @@
            (workspace              (knowledge--workspace configuration))
            (conversation           (conversation-identifier (conversation-create configuration)))
            (*annealing-base-turns* 7))
-      (flet ((compact (sequence turns)
-               "Credit one committed compaction for the fixture conversation."
-               (annealing-note-compaction configuration :conversation conversation :sequence sequence :turns turns))
+      (flet ((credit (turns)
+               "Credit TURNS model responses in the fixture conversation."
+               (annealing-tests--credit-turns configuration conversation turns))
 
              (metadata ()
                "Read the procedure review metadata from the durable log."
@@ -355,54 +366,54 @@
                (test-assert
                 (eq ':published
                     (annealing-publish configuration (annealing-snapshot configuration)
-                                       (list (list :id "amount" :action "retain" :supported-p t
+                                       (list (list :id "amount" :kind ':procedure :action "retain" :supported-p t
                                                    :reason "Observed successful behavior."))))
                 "Supported retention publishes the due procedure.")))
         (procedure-define configuration "amount" "(lambda nil \"Return an amount.\" 1)")
-        (compact 1 6)
+        (credit 6)
         (test-assert (null (annealing-snapshot configuration)) "six turns are not enough at age one")
-        (compact 2 1)
+        (credit 1)
         (let ((snapshot (annealing-snapshot configuration)))
           (test-assert (and (null (getf snapshot :traces)) (= 1 (length (getf snapshot :objects))))
-                       "seven compacted model turns make a procedure due without traces")
-          (compact 3 2)
+                       "seven model turns make a procedure due without traces")
+          (credit 2)
           (test-assert (eq ':published
                            (annealing-publish configuration snapshot
-                                              (list (list :id "amount" :action "retain" :supported-p t
+                                              (list (list :id "amount" :kind ':procedure :action "retain" :supported-p t
                                                           :reason "Observed successful behavior."))))
-                       "compaction during review does not invalidate the snapshot"))
+                       "turns during review do not invalidate the snapshot"))
         (let ((object (metadata)))
           (test-assert (and (= 2 (getf object :age)) (= 2 (getf object :turns)))
                        "supported retention increases age and preserves turns added after the snapshot"))
-        (compact 4 11)
+        (credit 11)
         (test-assert (null (annealing-snapshot configuration)) "thirteen turns are not enough at age two")
-        (compact 5 1)
+        (credit 1)
         (test-assert (= 1 (length (getf (annealing-snapshot configuration) :objects)))
                      "fourteen turns make the retained procedure due again")
         (retain)
-        (compact 6 21)
+        (credit 21)
         (let ((snapshot (annealing-snapshot configuration)))
-          (compact 7 2)
+          (credit 2)
           (test-assert
            (eq ':published
                (annealing-publish configuration snapshot
-                                  (list (list :id "amount" :action "define" :verified-p t
+                                  (list (list :id "amount" :kind ':procedure :action "define" :verified-p t
                                               :source "(lambda nil \"Return an amount.\" 2)"
                                               :reason "Revise the amount operation."))))
            "A verified redefinition publishes after more turns arrive."))
         (let ((object (metadata)))
           (test-assert (and (= 2 (getf object :age)) (zerop (getf object :turns)))
                        "Redefinition reduces age once and clears all old-revision credit."))
-        (compact 8 14)
+        (credit 14)
         (retain)
-        (compact 9 20)
+        (credit 20)
         (loop for value from 3
               for age in '(2 1 1)
               do (procedure-define configuration "amount" (format nil "(lambda nil ~S ~D)" "Return an amount." value))
                  (let ((object (metadata)))
                    (test-assert (and (= age (getf object :age)) (zerop (getf object :turns)))
                                 "Consecutive stored revisions reduce age to at least one and reset credit after replay.")))
-        (compact 10 7)
+        (credit 7)
         (let ((object   (first (getf (annealing-snapshot configuration) :objects)))
               (replayed (metadata)))
           (test-assert (and (equal "amount" (getf object :id))
@@ -424,7 +435,7 @@
            (safe-source   "(lambda nil \"Signal an error when called.\" (error \"Procedure called.\"))")
            (safe-p        nil))
       (procedure-define configuration "amount" old-source)
-      (annealing-note-compaction configuration :conversation conversation :sequence 1 :turns *annealing-base-turns*)
+      (annealing-tests--credit-turns configuration conversation *annealing-base-turns*)
       (experience--record configuration
                           (list (experience-tests--record configuration "worker/1" "Reuse an amount operation.")))
       (let ((snapshot (annealing-snapshot configuration)))
@@ -736,7 +747,7 @@
                           (null (holds 12)) (holds 16))
                      "Revising the rule replaces its old conclusions.")
         (annealing-tests--trace configuration 3 "Retire the rule; its computation is no longer needed.")
-        (annealing-note-compaction configuration :conversation conversation :sequence 1 :turns *annealing-base-turns*)
+        (annealing-tests--credit-turns configuration conversation *annealing-base-turns*)
         (test-assert (and (eq ':published
                               (annealing-tests--review configuration
                                                        (list (annealing-tests--rule-decision
