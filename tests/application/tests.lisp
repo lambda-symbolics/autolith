@@ -4212,7 +4212,7 @@ For each interaction, call SELECT with the offered choices and answer by label."
                                            (conversation-identifier conversation))))
             "moving an empty conversation does not create durable history or a channel")
            (application-world-send application
-                                   :text "Change this channel to the selected workspace."
+                                   :text      "Change this channel to the selected workspace."
                                    :deliver-p nil)
            (let ((channel (world-channel-find (world-load configuration)
                                              (conversation-identifier conversation))))
