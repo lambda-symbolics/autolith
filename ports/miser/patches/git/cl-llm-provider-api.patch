@@ -1,0 +1,194 @@
+diff --git a/src/chat-completions.lisp b/src/chat-completions.lisp
+index 3f1c645..9807330 100644
+--- a/src/chat-completions.lisp
++++ b/src/chat-completions.lisp
+@@ -357,7 +357,7 @@ reproduce the dotted canonical name from the prompt, sometimes with a
+ stray leading dot. A bare name without a namespace half is left for
+ the registry's unique-name dispatch."
+   (let* ((trimmed   (string-left-trim "." name))
+-         (separator (position #\FULL_STOP trimmed)))
++         (separator (position #\. trimmed)))
+     (if (and separator (plusp separator) (< (1+ separator) (length trimmed)))
+         (values (subseq trimmed 0 separator) (subseq trimmed (1+ separator)))
+         (values nil (and (plusp (length trimmed)) trimmed)))))
+diff --git a/src/dexador.lisp b/src/dexador.lisp
+index ccd13d1..d72eb1d 100644
+--- a/src/dexador.lisp
++++ b/src/dexador.lisp
+@@ -71,7 +71,7 @@ raw SIMPLE-ERROR failures at that boundary become terminal provider errors."
+ (defun provider--normalize-transport-operation (function &key terminal-errors-p)
+   "Normalize dependency conditions from one transport FUNCTION."
+   (handler-case (funcall function)
+-    (sb-sys:deadline-timeout (condition)
++    (#+sbcl sb-sys:deadline-timeout #+miser miser-thread:timeout (condition)
+       (provider--signal-transport-failure
+        (provider--transport-failure-message
+         "The provider response exceeded its deadline." condition)
+@@ -86,7 +86,8 @@ raw SIMPLE-ERROR failures at that boundary become terminal provider errors."
+        (provider--transport-failure-message
+         "The provider connection failed before the request completed." condition)
+        :retryable-p t))
+-    (sb-bsd-sockets:name-service-error (condition)
++    (#+sbcl sb-bsd-sockets:name-service-error
++     #+miser miser-socket:name-resolution-error (condition)
+       (provider--signal-transport-failure
+        (provider--transport-failure-message
+         "The provider address could not be resolved." condition)
+@@ -134,7 +135,7 @@ Install it as *SSE-READ-LINE-FUNCTION*."
+         (handler-case
+             (provider-call-with-response-deadline
+              seconds (lambda () (sse-read-line-characters stream)))
+-          (sb-sys:deadline-timeout ()
++          (#+sbcl sb-sys:deadline-timeout #+miser miser-thread:timeout ()
+             (error 'response-stream-error
+                    :message    (format nil "The provider stream delivered nothing for ~D seconds."
+                                        seconds)
+diff --git a/src/request.lisp b/src/request.lisp
+index e4ca617..4909311 100644
+--- a/src/request.lisp
++++ b/src/request.lisp
+@@ -253,7 +253,7 @@ before emitting detached wire values."
+                                 (provider-consume-stream
+                                  provider stream event-callback :headers headers))))
+                 (handler-case (funcall cleanup stream)
+-                  (sb-sys:deadline-timeout () nil)
++                  (#+sbcl sb-sys:deadline-timeout #+miser miser-thread:timeout () nil)
+                   (error () nil)))))
+         (when completion (funcall completion))
+         result))))
+diff --git a/src/responses.lisp b/src/responses.lisp
+index dbf0d9c..b27b8c8 100644
+--- a/src/responses.lisp
++++ b/src/responses.lisp
+@@ -7,11 +7,11 @@
+ (defun provider-wire-function-name--literal-character-p (character)
+   "Return true when CHARACTER can ride literally in one encoded component."
+   (or
+-   (and (char<= #\LATIN_SMALL_LETTER_A character)
+-        (char<= character #\LATIN_SMALL_LETTER_Z))
+-   (and (char<= #\LATIN_CAPITAL_LETTER_A character)
+-        (char<= character #\LATIN_CAPITAL_LETTER_Z))
+-   (and (char<= #\DIGIT_ZERO character) (char<= character #\DIGIT_NINE))
++   (and (char<= #\a character)
++        (char<= character #\z))
++   (and (char<= #\A character)
++        (char<= character #\Z))
++   (and (char<= #\0 character) (char<= character #\9))
+    (not (null (find character "_-")))))
+ 
+ (defun provider-wire-function-name--valid-p (name)
+@@ -22,11 +22,11 @@
+ 
+ (defun provider-wire-function-name--escape-sequence-p (text index)
+   "Return true when TEXT has one complete _xHHHHHH_ escape at INDEX."
+-  (and (<= (+ index 9) (length text)) (char= (char text index) #\LOW_LINE)
+-       (char= (char text (1+ index)) #\LATIN_SMALL_LETTER_X)
++  (and (<= (+ index 9) (length text)) (char= (char text index) #\_)
++       (char= (char text (1+ index)) #\x)
+        (loop for position from (+ index 2) below (+ index 8)
+              always (digit-char-p (char text position) 16))
+-       (char= (char text (+ index 8)) #\LOW_LINE) t))
++       (char= (char text (+ index 8)) #\_) t))
+ 
+ (defun provider-wire-function-name--encode-component (component)
+   "Escape non-grammar characters while retaining readable component text."
+@@ -93,7 +93,7 @@
+   (handler-case
+    (let* ((length-end
+            (and (uiop/utility:string-prefix-p "t_" wire-name)
+-                (position #\LOW_LINE wire-name :start 2)))
++                (position #\_ wire-name :start 2)))
+           (encoded-namespace-length
+            (and length-end (> length-end 2)
+                 (parse-integer wire-name :start 2 :end length-end :junk-allowed nil)))
+@@ -104,8 +104,8 @@
+      (unless
+          (and namespace-end (plusp encoded-namespace-length)
+               (< (+ namespace-end 2) (length wire-name))
+-              (char= (char wire-name namespace-end) #\LOW_LINE)
+-              (char= (char wire-name (1+ namespace-end)) #\LOW_LINE))
++              (char= (char wire-name namespace-end) #\_)
++              (char= (char wire-name (1+ namespace-end)) #\_))
+        (return-from provider-wire-function-name--decode-readable (values nil nil)))
+      (let ((namespace
+             (provider-wire-function-name--decode-component
+@@ -136,7 +136,7 @@
+       (cond
+        ((uiop/utility:string-prefix-p "t_" wire-name)
+         (provider-wire-function-name--decode-readable wire-name))
+-       ((char= (char wire-name 0) #\LATIN_SMALL_LETTER_A)
++       ((char= (char wire-name 0) #\a)
+         (provider-wire-function-name--decode-legacy wire-name))
+        (t
+         (values nil nil)))
+@@ -230,7 +230,7 @@
+   (when (and (clinker-transcript:function-call-item-p item)
+              (not (non-empty-string-p (json-get item "namespace"))))
+     (let* ((name (json-get item "name"))
+-           (dot  (and (stringp name) (position #\FULL_STOP name))))
++           (dot  (and (stringp name) (position #\. name))))
+       (when (and dot (plusp dot) (< (1+ dot) (length name)))
+         (setf (gethash "namespace" item) (subseq name 0 dot)
+               (gethash "name" item) (subseq name (1+ dot))))))
+diff --git a/src/wire-client.lisp b/src/wire-client.lisp
+index 2e9823d..fb8fece 100644
+--- a/src/wire-client.lisp
++++ b/src/wire-client.lisp
+@@ -230,7 +230,7 @@ abandon the looping stream; the default reaction ignores the report."))
+          (trimmed-detail  (string-trim '(#\Space #\Tab #\Newline #\Return) detail)))
+     (if (non-empty-string-p trimmed-detail)
+         (format nil "~A: ~A"
+-                (string-right-trim '(#\FULL_STOP #\Space #\Tab #\Newline #\Return)
++                (string-right-trim '(#\. #\Space #\Tab #\Newline #\Return)
+                                    message)
+                 trimmed-detail)
+         message)))
+diff --git a/src/wire-transport.lisp b/src/wire-transport.lisp
+index 557e56d..f7e15c2 100644
+--- a/src/wire-transport.lisp
++++ b/src/wire-transport.lisp
+@@ -10,15 +10,18 @@
+ SBCL deadlines interrupt the blocking reads that honour them, which Windows
+ socket reads do not, so a timer interrupts the thread there and reports the
+ same SB-SYS:DEADLINE-TIMEOUT condition."
+-  #-win32
++  #+(and sbcl (not win32))
+   (sb-sys:with-deadline (:seconds seconds)
+     (funcall function))
+-  #+win32
++  #+(and sbcl win32)
+   (handler-case
+       (sb-ext:with-timeout seconds
+         (funcall function))
+     (sb-ext:timeout ()
+-      (error 'sb-sys:deadline-timeout :seconds seconds))))
++      (error 'sb-sys:deadline-timeout :seconds seconds)))
++  #+miser
++  (miser-thread:with-timeout seconds
++    (funcall function)))
+ 
+ (defun provider--close-response-stream (stream)
+   "Abortively close STREAM without allowing cleanup failure to escape."
+@@ -42,9 +45,8 @@ failures are diagnostic-only, and STREAM is always abort-closed."
+               (let* ((buffer (make-array 4000 :element-type '(unsigned-byte 8)))
+                      (end    (read-sequence buffer stream)))
+                 (and (plusp end)
+-                     (sb-ext:octets-to-string (subseq buffer 0 end) :external-format
+-                                              ':utf-8))))))
+-       (sb-sys:deadline-timeout nil nil) (error nil nil))
++                     (babel:octets-to-string (subseq buffer 0 end) :encoding ':utf-8))))))
++       (#+sbcl sb-sys:deadline-timeout #+miser miser-thread:timeout nil nil) (error nil nil))
+     (provider--close-response-stream stream)))
+ 
+ (defun provider--error-body-text (content)
+@@ -58,8 +60,8 @@ deadline, and octet vectors are decoded as UTF-8."
+          ((streamp content)
+           (provider--drain-error-body content))
+          ((and (vectorp content) (plusp (length content)))
+-          (sb-ext:octets-to-string (coerce content '(vector (unsigned-byte 8)))
+-                                   :external-format ':utf-8))
++          (babel:octets-to-string (coerce content '(vector (unsigned-byte 8)))
++                                  :encoding ':utf-8))
+          (t
+           nil))
+    (error nil nil)))

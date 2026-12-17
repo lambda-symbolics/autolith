@@ -1,0 +1,120 @@
+diff --git a/cl-lsp.asd b/cl-lsp.asd
+index 79eb375..789ea71 100644
+--- a/cl-lsp.asd
++++ b/cl-lsp.asd
+@@ -3,7 +3,7 @@
+   :author      "Lukáš Hozda"
+   :version     "0.1.0"
+   :license     "COLL-Attribution"
+-  :depends-on  (#:argo #:bordeaux-threads #:quri #:serapeum #:sexp-config)
++  :depends-on  (#:argo #:babel #:bordeaux-threads #:quri #:serapeum #:sexp-config)
+   :serial      t
+   :components  ((:module     "src"
+                  :serial     t
+diff --git a/src/file-operation-filters.lisp b/src/file-operation-filters.lisp
+index 48fbd0d..4c5b7ed 100644
+--- a/src/file-operation-filters.lisp
++++ b/src/file-operation-filters.lisp
+@@ -17,7 +17,7 @@
+                        do (cond
+                             (escaped
+                              (setf escaped nil))
+-                            ((char= character #\Backslash)
++                            ((char= character #\\)
+                              (setf escaped t))
+                             ((char= character #\[)
+                              (setf in-class t))
+@@ -101,7 +101,7 @@
+                                   (if negated (not found) found)
+                                   (match (1+ end) (1+ text-index)))))))
+                       (t
+-                       (when (char= character #\Backslash)
++                       (when (char= character #\\)
+                          (incf pattern-index)
+                          (when (= pattern-index size)
+                            (lsp-edit--invalid "glob" "Dangling glob escape."))
+diff --git a/src/transport.lisp b/src/transport.lisp
+index 5bd6c40..043718e 100644
+--- a/src/transport.lisp
++++ b/src/transport.lisp
+@@ -35,13 +35,13 @@
+ (-> lsp--octets-to-string ((vector (unsigned-byte 8))) string)
+ (defun lsp--octets-to-string (octets)
+   "Decode strict UTF-8, reporting malformed bytes as a protocol error."
+-  (handler-case (sb-ext:octets-to-string octets :external-format ':utf-8)
++  (handler-case (babel:octets-to-string octets :encoding ':utf-8 :errorp t)
+     (error () (error 'lsp-error :message "Invalid UTF-8 in LSP message."))))
+ 
+ (-> lsp--string-to-octets (string) (vector (unsigned-byte 8)))
+ (defun lsp--string-to-octets (string)
+   "Encode one string as UTF-8 octets."
+-  (sb-ext:string-to-octets string :external-format ':utf-8))
++  (babel:string-to-octets string :encoding ':utf-8))
+ 
+ (defparameter *lsp-json-limits* (make-json-limits :maximum-depth 64)
+   "The structural bounds checked before any LSP message value is built.")
+@@ -156,16 +156,17 @@
+ (defun lsp-transport--send (transport message &key (timeout 5))
+   "Bound both writer-lock acquisition and pipe backpressure by TIMEOUT."
+   (handler-case
+-      (sb-ext:with-timeout timeout
++      (#+sbcl sb-ext:with-timeout #+miser miser-thread:with-timeout timeout
+         (with-lock-held ((lsp-transport-write-lock transport))
+           (unless (lsp-transport-live-p transport)
+             (error 'lsp-error :message "LSP transport is closed."))
+           (lsp-write-message (lsp-transport-output transport) message)))
++    #+sbcl
+     (sb-sys:deadline-timeout (condition)
+       ;; A shared edit deadline must escape the per-server error handling.
+       (lsp-transport--fail transport condition)
+       (error condition))
+-    (sb-ext:timeout ()
++    (#+sbcl sb-ext:timeout #+miser miser-thread:timeout ()
+       (let ((condition (make-condition 'lsp-timeout :message "LSP write timed out.")))
+         (lsp-transport--fail transport condition) (error condition)))
+     (error (condition)
+@@ -335,7 +336,7 @@
+ (defun lsp-transport-close (transport)
+   "Reap the process and stop its threads using cleanup bounds, not a caller's deadline."
+   ;; An expired edit deadline must not interrupt termination and leave a server orphaned.
+-  (sb-sys:with-deadline (:seconds nil :override t)
++  (#+sbcl sb-sys:with-deadline #+sbcl (:seconds nil :override t) #-sbcl progn
+     (lsp-transport--fail transport (make-condition 'lsp-error :message "LSP transport closed."))
+     (let ((process (lsp-transport-process transport)))
+       (when process
+@@ -354,18 +355,18 @@
+           (when (uiop:process-alive-p process)
+             ; mallet:suppress no-ignore-errors -- the reap below reports a server that survives
+             (ignore-errors (uiop:terminate-process process :urgent t))))
+-        (handler-case (sb-ext:with-timeout 1 (uiop:wait-process process))
+-          (sb-ext:timeout () (error 'lsp-error :message "Could not reap language server after termination.")))
++        (handler-case (#+sbcl sb-ext:with-timeout #+miser miser-thread:with-timeout 1 (uiop:wait-process process))
++          (#+sbcl sb-ext:timeout #+miser miser-thread:timeout () (error 'lsp-error :message "Could not reap language server after termination.")))
+         (setf (lsp-transport-process transport) nil)))
+     (dolist (stream (list (lsp-transport-input transport) (lsp-transport-error-output transport)))
+       (handler-case (close stream :abort t)
+         (stream-error () nil)))
+     (dolist (thread (lsp-transport-threads transport))
+       (unless (eq thread (current-thread))
+-        (sb-thread:join-thread thread :timeout 0.5 :default nil)
++        (#+sbcl sb-thread:join-thread #+miser miser-thread:join-thread thread :timeout 0.5 :default nil)
+         (when (thread-alive-p thread)
+           (destroy-thread thread)
+-          (sb-thread:join-thread thread :timeout 0.5 :default nil))))
++          (#+sbcl sb-thread:join-thread #+miser miser-thread:join-thread thread :timeout 0.5 :default nil))))
+     (setf (lsp-transport-threads transport) nil (lsp-transport-callbacks transport) nil))
+   nil)
+ 
+diff --git a/src/workspace-edits.lisp b/src/workspace-edits.lisp
+index 5a8451c..eb2381d 100644
+--- a/src/workspace-edits.lisp
++++ b/src/workspace-edits.lisp
+@@ -54,7 +54,7 @@
+                           (or (alphanumericp character) (find character "+-.")))
+                         (subseq value 0 colon))
+                  (notany (lambda (character) (or (<= (char-code character) 32)
+-                                                 (char= character #\Backslash))) value))
++                                                 (char= character #\\))) value))
+       (lsp-edit--invalid "uri" "Expected an absolute document URI.")))
+   value)
+ 

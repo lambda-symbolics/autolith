@@ -1,0 +1,412 @@
+diff --git a/sbcl-generations.asd b/sbcl-generations.asd
+index c6f6ff4..6a9661d 100644
+--- a/sbcl-generations.asd
++++ b/sbcl-generations.asd
+@@ -6,7 +6,7 @@
+   :serial      t
+   :depends-on  (#:bordeaux-threads
+                 #:ironclad
+-                #:sb-posix)
++                (:feature :sbcl #:sb-posix))
+   :components  ((:module     "source"
+                  :serial     t
+                  :components ((:file "package")
+@@ -18,7 +18,8 @@
+                               (:file "checkpoint-restart")
+                               (:file "source-provenance")
+                               (:file "image")
+-                              (:file "checkpoint-fork" :if-feature (:not :win32)))))
++                              (:file "checkpoint-fork" :if-feature (:and :sbcl (:not :win32)))
++                              (:file "checkpoint-miser" :if-feature :miser))))
+   :in-order-to ((asdf:test-op (asdf:test-op #:sbcl-generations/tests))))
+ 
+ (asdf:defsystem #:sbcl-generations/tests
+diff --git a/source/checkpoint-miser.lisp b/source/checkpoint-miser.lisp
+new file mode 100644
+index 0000000..be5a25f
+--- /dev/null
++++ b/source/checkpoint-miser.lisp
+@@ -0,0 +1,65 @@
++(in-package #:sbcl-generations)
++
++;;;; -- In-Place Miser World Checkpointing --
++
++;;; Miser's SAVE-THE-WORLD writes a compact .mir world without exiting and
++;;; without requiring fork(2). When the image is single-threaded, a checkpoint
++;;; saves directly in-place, probes the saved world, publishes it atomically,
++;;; and returns to the running image with zero process death or restart.
++
++(defmethod checkpoint-create ((backend fork-checkpoint-backend))
++  "Save, probe, and publish one generation in-place using Miser's SAVE-THE-WORLD."
++  (when *checkpoint-in-progress-p*
++    (generations--fail :precheck "Another checkpoint is already in progress."))
++  (let* ((store    (checkpoint-backend-store backend))
++         (precheck (checkpoint-backend-precheck-function backend))
++         (metadata-fn (checkpoint-backend-metadata-function backend))
++         (validate (checkpoint-backend-validate-function backend))
++         (prepare  (checkpoint-backend-prepare-function backend))
++         (resume   (checkpoint-backend-resume-function backend))
++         (around   (checkpoint-backend-around-function backend)))
++    (when precheck
++      (funcall precheck))
++    (flet ((run ()
++             (let* ((id         (funcall (checkpoint-backend-identifier-function backend)))
++                    (metadata   (when metadata-fn (funcall metadata-fn)))
++                    (generation (generation--create-record store id :metadata metadata))
++                    (state      nil))
++               (generation--claim generation :save)
++               (let ((*checkpoint-in-progress-p* t))
++                 (unwind-protect
++                      (progn
++                        (when validate
++                          (setf state (funcall validate generation)))
++                        (unless (checkpoint-single-threaded-p)
++                          (generations--fail :save
++                                             "In-place world saving requires one live Lisp thread."
++                                             :pathname (generation-temporary-core-pathname generation)))
++                        (let ((old-probe  *checkpoint-core-probe-record*)
++                              (old-arg    *checkpoint-core-probe-argument*)
++                              (old-top    *checkpoint-core-toplevel-function*))
++                          (unwind-protect
++                               (progn
++                                 (setf *checkpoint-core-probe-record* (generation-core-probe-record generation)
++                                       *checkpoint-core-probe-argument* (checkpoint--probe-argument backend)
++                                       *checkpoint-core-toplevel-function* (checkpoint-backend-toplevel-function backend))
++                                 (when prepare
++                                   (funcall prepare generation))
++                                 (finish-output *standard-output*)
++                                 (finish-output *error-output*)
++                                 (miser-ext:gc :full t)
++                                 (miser-exe:save-the-world
++                                  (generation-temporary-core-pathname generation)
++                                  :toplevel #'checkpoint-resume-toplevel
++                                  :exit     nil))
++                            (setf *checkpoint-core-probe-record* old-probe
++                                  *checkpoint-core-probe-argument* old-arg
++                                  *checkpoint-core-toplevel-function* old-top)))
++                        (generation-publish store generation
++                                            :probe-runner (checkpoint-backend-probe-runner backend))
++                        generation)
++                   (when resume
++                     (funcall resume state)))))))
++      (if around
++          (funcall around #'run)
++          (run)))))
+diff --git a/source/checkpoint-restart.lisp b/source/checkpoint-restart.lisp
+index 29de0ad..af06841 100644
+--- a/source/checkpoint-restart.lisp
++++ b/source/checkpoint-restart.lisp
+@@ -80,10 +80,10 @@ SBCL excludes ephemeral system threads from its save-time user-thread check and
+ stops Windows' timer watchdog during deinitialization. Forks require a stricter
+ preflight because the other threads cannot dispose their resources after fork."
+   (notany (lambda (thread)
+-            (and (not (eq thread sb-thread:*current-thread*))
+-                 (sb-thread:thread-alive-p thread)
+-                 (not (sb-thread::thread-ephemeral-p thread))))
+-          (sb-thread:list-all-threads)))
++            (and (not (eq thread #+sbcl sb-thread:*current-thread* #+miser miser-thread:*current-thread*))
++                 (#+sbcl sb-thread:thread-alive-p #+miser miser-thread:thread-alive-p thread)
++                 #+sbcl (not (sb-thread::thread-ephemeral-p thread))))
++          (#+sbcl sb-thread:list-all-threads #+miser miser-thread:list-all-threads)))
+ 
+ (defun checkpoint-restart-save-and-exit (backend generation &key ready-function)
+   "Save the exact heap as GENERATION and terminate this process.
+@@ -134,11 +134,17 @@ artifact, attempts the resume hook when validation completed, and exits one."
+                   (generations--fail :save "Other user threads survived checkpoint preparation."))
+                 (finish-output *standard-output*)
+                 (finish-output *error-output*)
+-                (sb-ext:gc :full t)
++                (#+sbcl sb-ext:gc #+miser miser-ext:gc :full t)
++                #+sbcl
+                 (sb-ext:save-lisp-and-die
+                  (namestring (generation-temporary-core-pathname generation))
+                  :toplevel #'checkpoint-resume-toplevel
+-                 :executable nil :purify nil :compression nil))))))
++                 :executable nil :purify nil :compression nil)
++                #+miser
++                (miser-exe:save-the-world
++                 (generation-temporary-core-pathname generation)
++                 :toplevel #'checkpoint-resume-toplevel
++                 :exit t))))))
+       (serious-condition (condition)
+         (setf (generation-status generation) :failed)
+         ; mallet:suppress no-ignore-errors -- the process must reach exit when recording fails
+@@ -152,5 +158,5 @@ artifact, attempts the resume hook when validation completed, and exits one."
+             (when resume
+               ; mallet:suppress no-ignore-errors -- the process must reach exit when the host's resume fails
+               (ignore-errors (funcall resume state)))))
+-        (sb-ext:exit :code 1))))
++        (#+sbcl sb-ext:exit #+miser miser-sys:exit :code 1))))
+   nil)
+diff --git a/source/checkpoint.lisp b/source/checkpoint.lisp
+index 9b8bb6c..e584407 100644
+--- a/source/checkpoint.lisp
++++ b/source/checkpoint.lisp
+@@ -18,7 +18,7 @@ This is the toplevel of every core this library saves. A core has to be able to
+ prove which generation it is before publication trusts it, and it can only do
+ that by being booted, so the probe answer lives in the same entry point as
+ ordinary startup."
+-  (sb-ext:disable-debugger)
++  (#+sbcl sb-ext:disable-debugger #+miser miser-ext:disable-debugger)
+   (let ((arguments (uiop:command-line-arguments)))
+     (if (and *checkpoint-core-probe-argument*
+              (equal arguments (list *checkpoint-core-probe-argument*)))
+@@ -185,9 +185,9 @@ between this check and fork. A forked child inherits only the forking thread, so
+ any other live thread would be saved into the core as a thread that no longer
+ exists."
+   (notany (lambda (thread)
+-            (and (not (eq thread sb-thread:*current-thread*))
+-                 (sb-thread:thread-alive-p thread)))
+-          (sb-thread:list-all-threads)))
++            (and (not (eq thread #+sbcl sb-thread:*current-thread* #+miser miser-thread:*current-thread*))
++                 (#+sbcl sb-thread:thread-alive-p #+miser miser-thread:thread-alive-p thread)))
++          (#+sbcl sb-thread:list-all-threads #+miser miser-thread:list-all-threads)))
+ 
+ (defun checkpoint--probe-argument (backend)
+   "Return the probe argument BACKEND's runner will pass to a saved core."
+diff --git a/source/generation.lisp b/source/generation.lisp
+index f76233b..1bef6bb 100644
+--- a/source/generation.lisp
++++ b/source/generation.lisp
+@@ -261,10 +261,13 @@ publish anything; call GENERATION-PUBLISH to probe and publish the saved core."
+ 
+ (defun generation--runtime-properties ()
+   "Return the runtime identity a saved core must be booted by to be usable."
+-  (list :sbcl-version             (lisp-implementation-version)
+-        :operating-system         (software-type)
+-        :operating-system-version (software-version)
+-        :architecture             (machine-type)))
++  (list :sbcl-version             #+miser (format nil "miser-~A-~(~8,'0X~)"
++                                                  (lisp-implementation-version)
++                                                  (ldb (byte 32 32) (miser-ext:abi-fingerprint)))
++                                  #-miser (lisp-implementation-version)
++        :operating-system         (or (software-type) "unknown")
++        :operating-system-version (or (software-version) "unknown")
++        :architecture             (or (machine-type) "unknown")))
+ 
+ (defun generations--plist-next (tail)
+   "Return plist TAIL without its first key and value."
+diff --git a/source/image.lisp b/source/image.lisp
+index 697954d..0668218 100644
+--- a/source/image.lisp
++++ b/source/image.lisp
+@@ -197,13 +197,18 @@ The manifest carries the record the core embeds, so the comparison needs no boot
+   *image-build-record*)
+ 
+ (defun image-save (pathname record
+-                   &key inputs toplevel prepare (probe-argument *image-probe-argument*))
+-  "Save this process as the image RECORD describes at PATHNAME and exit.
++                   &key inputs toplevel prepare (probe-argument *image-probe-argument*)
++                        (exit t))
++  "Save this process as the image RECORD describes at PATHNAME.
+ 
+ INPUTS answers later probes, which pass PROBE-ARGUMENT after the source root.
+ TOPLEVEL receives the command-line arguments when the image is booted normally,
+-and PREPARE runs first so the host can clear process-specific state. This never
+-returns; a failure exits with status 1."
++and PREPARE runs first so the host can clear process-specific state. On SBCL
++this never returns; on Miser, EXIT NIL saves the world in-place and returns
++PATHNAME without killing the running image."
++  #+sbcl
++  (declare (ignore exit))
++  #+sbcl
+   (handler-case
+       (progn
+         (unless (image-build-record-p record)
+@@ -224,11 +229,45 @@ returns; a failure exits with status 1."
+                                   :compression nil))
+     (error ()
+       (sb-ext:exit :code 1 :abort t)))
+-  nil)
++  #+miser
++  (let ((old-record   *image-build-record*)
++        (old-inputs   *image-inputs-function*)
++        (old-toplevel *image-toplevel-function*)
++        (old-probe    *image-saved-probe-argument*))
++    (handler-case
++        (unwind-protect
++             (progn
++               (unless (image-build-record-p record)
++                 (generations--fail :save "Invalid image build record."))
++               (setf *image-build-record* record
++                     *image-inputs-function* inputs
++                     *image-toplevel-function* toplevel
++                     *image-saved-probe-argument* probe-argument
++                     *checkpoint-in-progress-p* nil
++                     *checkpoint-core-probe-record* nil)
++               (when prepare
++                 (funcall prepare))
++               (miser-ext:gc :full t)
++               (miser-exe:save-the-world pathname
++                                         :toplevel #'image--toplevel
++                                         :exit     exit))
++          (unless exit
++            (setf *image-build-record* old-record
++                  *image-inputs-function* old-inputs
++                  *image-toplevel-function* old-toplevel
++                  *image-saved-probe-argument* old-probe)))
++      (error (condition)
++        (if exit
++            (miser-sys:exit :code 1 :abort t)
++            (generations--fail :save
++                               (format nil "Could not save Miser world: ~A" condition)
++                               :pathname pathname
++                               :cause    condition)))))
++  (if exit nil pathname))
+ 
+ (defun image--toplevel ()
+   "Answer a probe, or run the host entry point, in a booted image."
+-  (sb-ext:disable-debugger)
++  (#+sbcl sb-ext:disable-debugger #+miser miser-ext:disable-debugger)
+   (let ((arguments (uiop:command-line-arguments)))
+     (if (and (= (length arguments) 2)
+              (string= (second arguments) *image-saved-probe-argument*))
+@@ -242,7 +281,7 @@ returns; a failure exits with status 1."
+             (progn
+               (format *error-output* "This image does not match the source at ~A.~%"
+                       (first arguments))
+-              (sb-ext:exit :code 1 :abort t)))
++              (#+sbcl sb-ext:exit #+miser miser-sys:exit :code 1 :abort t)))
+         (funcall *image-toplevel-function* arguments)))
+   nil)
+ 
+@@ -254,29 +293,27 @@ returns; a failure exits with status 1."
+                            (write-function #'store--write-form))
+   "Build, probe, and atomically install an image of SOURCE-ROOT at CORE-PATHNAME.
+ 
+-With SAVER :AUTOMATIC, save by fork if the host supports fork. Saving by fork
+-requires one live Lisp thread. Otherwise, or with SAVER :FRESH-PROCESS, run
+-the argv returned by FRESH-PROCESS-COMMAND for the temporary core pathname.
+-That process must call IMAGE-SAVE with the same PROBE-ARGUMENT and a build
+-record made with the same RUNTIME-POLICY. The policy defaults to :STRICT.
+-Boot the saved core through PROBE-RUNNER and require the expected probe response.
+-If the inputs are unchanged, install the core with PUBLISH-FUNCTION and write
+-the manifest with WRITE-FUNCTION. INPUTS, TOPLEVEL and PREPARE are as for
+-IMAGE-SAVE. Failures signal CHECKPOINT-ERROR. Return CORE-PATHNAME."
++With SAVER :AUTOMATIC on Miser, save directly in-place with SAVE-THE-WORLD
++(:EXIT NIL) when single-threaded, avoiding both fork and process reload. On SBCL,
++save by fork if the host supports fork. Otherwise, or with SAVER :FRESH-PROCESS,
++run the argv returned by FRESH-PROCESS-COMMAND for the temporary core pathname.
++Return CORE-PATHNAME."
+   (let* ((source-root   (uiop:ensure-directory-pathname source-root))
+          (core-pathname (pathname core-pathname))
+          (temporary     (make-pathname :name     (format nil ".~A.~D" (pathname-name core-pathname)
+-                                                         (sb-posix:getpid))
+-                                       :type     "core"
++                                                         (#+sbcl sb-posix:getpid #+miser miser-sys:getpid))
++                                       :type     #+miser "mir" #-miser "core"
+                                        :defaults core-pathname))
+          (record        (image-build-record source-root :inputs         inputs
+                                                         :runtime-policy runtime-policy))
+-         (fork-p        (and (eq saver :automatic) (image--fork-available-p))))
++         (in-place-p    #+miser (and (eq saver :automatic) (checkpoint-single-threaded-p))
++                        #-miser nil)
++         (fork-p        (and (not in-place-p) (eq saver :automatic) (image--fork-available-p))))
+     (unless (functionp toplevel)
+       (generations--fail :validation "An image needs a TOPLEVEL function."))
+     (unless (member saver '(:automatic :fresh-process))
+       (generations--fail :validation (format nil "Unknown image saver ~S." saver)))
+-    (unless (or fork-p fresh-process-command)
++    (unless (or in-place-p fork-p fresh-process-command)
+       (generations--fail :validation "This host needs a fresh-process image saver command."))
+     (when (and fork-p (not (checkpoint-single-threaded-p)))
+       (generations--fail :fork     "Saving an image by fork requires one live Lisp thread."
+@@ -288,16 +325,26 @@ IMAGE-SAVE. Failures signal CHECKPOINT-ERROR. Return CORE-PATHNAME."
+     (finish-output *error-output*)
+     (unwind-protect
+          (progn
+-           (unless (and (if fork-p
+-                            (image--fork-save (lambda ()
+-                                                (image-save temporary record
+-                                                            :inputs         inputs
+-                                                            :toplevel       toplevel
+-                                                            :prepare        prepare
+-                                                            :probe-argument probe-argument))
+-                                              temporary)
+-                            (image--run-saver (funcall fresh-process-command temporary)
+-                                              temporary))
++           (unless (and (cond
++                          (in-place-p
++                           (image-save temporary record
++                                       :inputs         inputs
++                                       :toplevel       toplevel
++                                       :prepare        prepare
++                                       :probe-argument probe-argument
++                                       :exit           nil)
++                           t)
++                          (fork-p
++                           (image--fork-save (lambda ()
++                                               (image-save temporary record
++                                                           :inputs         inputs
++                                                           :toplevel       toplevel
++                                                           :prepare        prepare
++                                                           :probe-argument probe-argument))
++                                             temporary))
++                          (t
++                           (image--run-saver (funcall fresh-process-command temporary)
++                                             temporary)))
+                         (probe-file temporary))
+              (generations--fail :save "The image saver produced no core." :pathname temporary))
+            (image--probe temporary
+@@ -363,16 +410,16 @@ IMAGE-SAVE. Failures signal CHECKPOINT-ERROR. Return CORE-PATHNAME."
+ 
+ (defun image--fork-available-p ()
+   "Return true when this host can save an image from a forked child."
+-  #+win32 nil
+-  #-win32 t)
++  #+(or win32 (not sbcl)) nil
++  #+(and sbcl (not win32)) t)
+ 
+ (defun image--fork-save (child-function temporary)
+   "Run CHILD-FUNCTION in a forked child and return true when it exited successfully."
+-  #+win32
++  #+(or win32 (not sbcl))
+   (declare (ignore child-function))
+-  #+win32
++  #+(or win32 (not sbcl))
+   (generations--fail :fork "This host cannot fork an image saver." :pathname temporary)
+-  #-win32
++  #+(and sbcl (not win32))
+   (let ((pid (handler-case (sb-posix:fork)
+                (error (condition)
+                  (generations--fail :fork
+diff --git a/source/publish.lisp b/source/publish.lisp
+index 29b722b..feadf23 100644
+--- a/source/publish.lisp
++++ b/source/publish.lisp
+@@ -35,13 +35,17 @@ COMMAND defaults to the SBCL_GENERATIONS_SBCL environment variable when it is
+ set, and to \"sbcl\" otherwise. A host that ships its own runtime should pass
+ the runtime it will actually boot the core with, since a core is only usable by
+ the build that saved it."
+-  (let ((configured (uiop:getenv "SBCL_GENERATIONS_SBCL")))
++  (let ((configured (or (uiop:getenv "SBCL_GENERATIONS_SBCL")
++                        #+miser (uiop:getenv "AUTOLITH_MISER"))))
+     (make-instance 'sbcl-core-probe-runner
+                    :command        (or command
+                                        (and configured
+                                             (plusp (length configured))
+                                             configured)
+-                                       "sbcl")
++                                       #+miser (let ((exe (miser-sys:executable-pathname)))
++                                                 (and exe (uiop:native-namestring exe)))
++                                       #+miser "miser"
++                                       #-miser "sbcl")
+                    :probe-argument probe-argument)))
+ 
+ (defgeneric core-probe-run (runner core-pathname arguments)
+@@ -49,9 +53,14 @@ the build that saved it."
+    "Boot CORE-PATHNAME through RUNNER with command-line ARGUMENTS and return its output."))
+ 
+ (defmethod core-probe-run ((runner sbcl-core-probe-runner) core-pathname arguments)
+-  "Boot CORE-PATHNAME with RUNNER's SBCL and capture everything it prints."
++  "Boot CORE-PATHNAME with RUNNER's runtime and capture everything it prints."
+   (handler-case
+       (uiop:run-program
++       #+miser
++       (list* (generation-core-probe-runner-command runner)
++              (uiop:native-namestring core-pathname)
++              arguments)
++       #-miser
+        (list* (generation-core-probe-runner-command runner)
+               "--noinform"
+               "--core"

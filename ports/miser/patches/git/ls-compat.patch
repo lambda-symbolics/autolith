@@ -1,0 +1,563 @@
+diff --git a/ls-compat.asd b/ls-compat.asd
+index a26a2e4..09f3808 100644
+--- a/ls-compat.asd
++++ b/ls-compat.asd
+@@ -11,12 +11,15 @@
+   :in-order-to ((asdf:test-op (asdf:test-op #:ls-compat/tests))))
+ 
+ (asdf:defsystem #:ls-compat/posix
+-  :description "Process and file operations backed by SB-POSIX, with a Win32 backend, fuck windows cuhh."
+-  :depends-on  (#:ls-compat (:feature :sbcl #:sb-posix))
++  :description "Process and file operations backed by SB-POSIX, with a Win32 backend and Miser backend."
++  :depends-on  (#:ls-compat
++                (:feature :sbcl #:sb-posix)
++                (:feature :miser #:cffi))
+   :serial      t
+   :components  ((:file "src/win32" :if-feature (:and :sbcl :win32))
+                 (:file "src/posix")
+-                (:file "src/native-files")))
++                (:file "src/native-files")
++                (:file "src/miser" :if-feature :miser)))
+ 
+ (asdf:defsystem #:ls-compat/files
+   :description "Atomic file publication through temporary siblings."
+diff --git a/src/core.lisp b/src/core.lisp
+index 0fe350c..82122ed 100644
+--- a/src/core.lisp
++++ b/src/core.lisp
+@@ -246,7 +246,13 @@ deadline."
+               (progn
+                 (ccl:process-kill process)
+                 (error 'timeout-expired :seconds seconds)))))
+-      #-(or sbcl ccl)
++      #+miser
++      (handler-case
++          (miser-thread:with-timeout seconds
++            (funcall thunk))
++        (miser-thread:timeout ()
++          (error 'timeout-expired :seconds seconds)))
++      #-(or sbcl ccl miser)
+       (error 'unsupported-operation :name 'call-with-timeout)))
+ 
+ (defmacro with-timeout (seconds &body body)
+diff --git a/src/miser.lisp b/src/miser.lisp
+new file mode 100644
+index 0000000..841c035
+--- /dev/null
++++ b/src/miser.lisp
+@@ -0,0 +1,515 @@
++(in-package #:ls-compat.posix)
++
++;;;; -- Miser Backend for ls-compat.posix --
++
++(eval-when (:compile-toplevel :load-toplevel :execute)
++  (require "miser-thread"))
++
++#+win32
++(progn
++  (cffi:define-foreign-library ls-compat-kernel32
++    (:windows "kernel32.dll"))
++  (cffi:use-foreign-library ls-compat-kernel32)
++  (defun miser-win32--reload-libraries ()
++    (cffi:use-foreign-library ls-compat-kernel32))
++  (pushnew 'miser-win32--reload-libraries miser-sys:*init-hooks*)
++
++  (cffi:defcfun ("CloseHandle" miser-win32--close-handle) :int (handle :int64))
++  (cffi:defcfun ("OpenProcess" miser-win32--open-process) :int64
++    (access :uint32) (inherit :int) (pid :uint32))
++  (cffi:defcfun ("GetExitCodeProcess" miser-win32--get-exit-code) :int
++    (handle :int64) (code :pointer))
++  (cffi:defcfun ("CreateFileW" %miser-win32--create-file) :int64
++    (name :pointer) (access :uint32) (share :uint32) (security :pointer)
++    (disposition :uint32) (flags :uint32) (template :int64))
++  (cffi:defcfun ("GetFileInformationByHandle" miser-win32--file-info-by-handle) :int
++    (handle :int64) (info :pointer))
++  (cffi:defcfun ("GetFileAttributesW" %miser-win32--get-file-attributes) :uint32
++    (name :pointer))
++  (cffi:defcfun ("SetFileAttributesW" %miser-win32--set-file-attributes) :int
++    (name :pointer) (attributes :uint32))
++  (cffi:defcfun ("CreateDirectoryW" %miser-win32--create-directory) :int
++    (name :pointer) (security :pointer))
++  (cffi:defcfun ("CreateHardLinkW" %miser-win32--create-hard-link) :int
++    (new-name :pointer) (existing-name :pointer) (security :pointer))
++  (cffi:defcfun ("SetFileTime" miser-win32--set-file-time) :int
++    (handle :int64) (creation :pointer) (access :pointer) (write :pointer))
++  (cffi:defcfun ("K32GetProcessMemoryInfo" miser-win32--get-process-memory-info) :int
++    (handle :int64) (counters :pointer) (size :uint32))
++  (cffi:defcfun ("CreateToolhelp32Snapshot" miser-win32--create-snapshot) :int64
++    (flags :uint32) (pid :uint32))
++  (cffi:defcfun ("Process32FirstW" miser-win32--process-first) :int
++    (handle :int64) (entry :pointer))
++  (cffi:defcfun ("Process32NextW" miser-win32--process-next) :int
++    (handle :int64) (entry :pointer))
++
++  (defun miser-win32--utf16 (string)
++    (let* ((encoded (babel:string-to-octets string :encoding ':utf-16le))
++           (buf (make-array (+ (length encoded) 2) :element-type '(unsigned-byte 8) :initial-element 0)))
++      (replace buf encoded)
++      buf))
++
++  (defun miser-win32--native (pathname)
++    (let ((native (uiop:native-namestring (pathname pathname))))
++      (if (and (> (length native) 3) (char= (char native (1- (length native))) #\\))
++          (subseq native 0 (1- (length native)))
++          native)))
++
++  (defun miser-win32--failure-reason (code)
++    (cond
++      ((member code '(2 3)) ':missing)
++      ((member code '(80 183)) ':exists)
++      ((= code 267) ':not-directory)
++      (t ':failed)))
++
++  (defun miser-win32--fail (operation pathname code)
++    (error 'file-operation-failed
++           :operation operation
++           :pathname  (pathname pathname)
++           :message   (format nil "Windows error ~D" code)
++           :reason    (miser-win32--failure-reason code)
++           :code      code))
++
++  (defun miser-win32--get-attributes (native)
++    (let ((buf (miser-win32--utf16 native)))
++      (cffi:with-pointer-to-vector-data (ptr buf)
++        (%miser-win32--get-file-attributes ptr))))
++
++  (defun miser-win32--set-attributes (native attrs)
++    (let ((buf (miser-win32--utf16 native)))
++      (cffi:with-pointer-to-vector-data (ptr buf)
++        (%miser-win32--set-file-attributes ptr attrs))))
++
++  (defun miser-win32--clear-read-only (native)
++    (let ((attrs (miser-win32--get-attributes native)))
++      (when (and (/= attrs #xFFFFFFFF) (logtest attrs 1))
++        (miser-win32--set-attributes native (logandc2 attrs 1)))))
++
++  (defun miser-win32--open-handle (native access &key (disposition 3) (flags #x02000000))
++    (let ((buf (miser-win32--utf16 native)))
++      (cffi:with-pointer-to-vector-data (ptr buf)
++        (%miser-win32--create-file ptr access 7 (cffi:null-pointer) disposition flags 0))))
++
++  (defun miser-win32--inspect-handle (handle pathname)
++    (cffi:with-foreign-object (info ':uint32 13)
++      (when (zerop (miser-win32--file-info-by-handle handle info))
++        (miser-win32--fail ':inspect pathname (miser-ffi:foreign-last-error)))
++      (let* ((attrs     (cffi:mem-aref info ':uint32 0))
++             (mtime     (logior (cffi:mem-aref info ':uint32 5)
++                                (ash (cffi:mem-aref info ':uint32 6) 32)))
++             (vol       (cffi:mem-aref info ':uint32 7))
++             (size      (logior (cffi:mem-aref info ':uint32 9)
++                                (ash (cffi:mem-aref info ':uint32 8) 32)))
++             (index     (logior (cffi:mem-aref info ':uint32 12)
++                                (ash (cffi:mem-aref info ':uint32 11) 32)))
++             (kind      (cond
++                          ((logtest attrs #x400) ':symbolic-link)
++                          ((logtest attrs #x10) ':directory)
++                          (t ':file)))
++             (read-only (not (zerop (logand attrs 1)))))
++        (make-file-information kind (cons vol index) size mtime mtime t t read-only)))))
++
++#-win32
++(progn
++  (cffi:defcfun ("kill" miser-posix--kill) :int (pid :int) (sig :int))
++  (cffi:defcfun ("chmod" miser-posix--chmod) :int (path :string) (mode :uint32))
++  (cffi:defcfun ("access" miser-posix--access) :int (path :string) (mode :int))
++  (cffi:defcfun ("link" miser-posix--link) :int (oldpath :string) (newpath :string))
++  (cffi:defcfun ("mkdir" miser-posix--mkdir) :int (path :string) (mode :uint32))
++  (cffi:defcfun ("getpgid" miser-posix--getpgid) :int (pid :int)))
++
++;;;; -- Processes --
++
++(defun current-process-id ()
++  (miser-sys:getpid))
++
++(defun process-groups-supported-p ()
++  #-win32 t
++  #+win32 nil)
++
++(defun process-state (process-id)
++  #+win32
++  (let ((handle (miser-win32--open-process #x1000 0 process-id)))
++    (if (zerop handle)
++        (let ((code (miser-ffi:foreign-last-error)))
++          (cond ((= code 5) ':alive)
++                ((= code 87) ':dead)
++                (t ':unknown)))
++        (unwind-protect
++             (cffi:with-foreign-object (exit-code ':uint32)
++               (if (zerop (miser-win32--get-exit-code handle exit-code))
++                   ':unknown
++                   (if (= (cffi:mem-ref exit-code ':uint32) 259) ':alive ':dead)))
++          (miser-win32--close-handle handle))))
++  #-win32
++  (if (zerop (miser-posix--kill process-id 0))
++      ':alive
++      (let ((err (miser-ffi:foreign-last-error)))
++        (cond ((= err 3) ':dead)
++              ((= err 1) ':alive)
++              (t ':unknown)))))
++
++(defun process-alive-p (process-id)
++  (eq (process-state process-id) ':alive))
++
++(defun process-group-id (process-id)
++  #+win32 (declare (ignore process-id))
++  #+win32 (posix--unsupported 'process-group-id)
++  #-win32 (miser-posix--getpgid process-id))
++
++(defun process-group-alive-p (process-group-id)
++  #+win32 (declare (ignore process-group-id))
++  #+win32 (posix--unsupported 'process-group-alive-p)
++  #-win32 (or (zerop (miser-posix--kill (- process-group-id) 0))
++              (= (miser-ffi:foreign-last-error) 1)))
++
++(defun signal-process-group (process-group-id signal)
++  #+win32 (declare (ignore process-group-id signal))
++  #+win32 (posix--unsupported 'signal-process-group)
++  #-win32
++  (progn
++    (miser-posix--kill (- process-group-id) (ecase signal (:terminate 15) (:kill 9)))
++    process-group-id))
++
++(defun signal-process (process-id signal)
++  #+win32 (declare (ignore process-id signal))
++  #+win32 (posix--unsupported 'signal-process)
++  #-win32
++  (progn
++    (miser-posix--kill process-id (ecase signal (:terminate 15) (:kill 9)))
++    process-id))
++
++(defun process-resident-bytes (process-id)
++  #+win32
++  (when (typep process-id '(integer 1 #xffffffff))
++    (let ((handle (miser-win32--open-process #x1000 0 process-id)))
++      (unless (zerop handle)
++        (unwind-protect
++             (cffi:with-foreign-object (counters ':uint8 72)
++               (setf (cffi:mem-ref counters ':uint32 0) 72)
++               (unless (zerop (miser-win32--get-process-memory-info handle counters 72))
++                 (cffi:mem-ref counters ':uint64 16)))
++          (miser-win32--close-handle handle)))))
++  #-win32
++  (when (typep process-id '(integer 1 *))
++    (handler-case
++        (multiple-value-bind (output errors status)
++            (uiop:run-program (list "ps" "-o" "rss=" "-p" (format nil "~D" process-id))
++                              :output ':string :error-output ':string :ignore-error-status t)
++          (declare (ignore errors))
++          (when (eql status 0)
++            (let ((kb (ignore-errors (parse-integer (string-trim '(#\Space #\Tab #\Newline #\Return) output)))))
++              (when kb (* kb 1024)))))
++      (error () nil))))
++
++(defun process-parent-snapshot ()
++  #+win32
++  (let ((handle (miser-win32--create-snapshot 2 0)))
++    (if (= handle -1)
++        (values nil nil)
++        (unwind-protect
++             (cffi:with-foreign-object (entry ':uint8 568)
++               (setf (cffi:mem-ref entry ':uint32 0) 568)
++               (let ((parents nil))
++                 (if (zerop (miser-win32--process-first handle entry))
++                     (values nil (= (miser-ffi:foreign-last-error) 18))
++                     (loop
++                       (push (cons (cffi:mem-ref entry ':uint32 8)
++                                   (cffi:mem-ref entry ':uint32 32))
++                             parents)
++                       (when (zerop (miser-win32--process-next handle entry))
++                         (return (if (= (miser-ffi:foreign-last-error) 18)
++                                     (values (nreverse parents) t)
++                                     (values nil nil))))))))
++          (miser-win32--close-handle handle))))
++  #-win32
++  (values nil nil))
++
++;;;; -- Environment --
++
++(defun set-environment-variable (name value)
++  (setf (miser-sys:getenv name) value)
++  nil)
++
++;;;; -- Filesystem --
++
++(defun make-directory-exclusively (pathname &key (mode #o700))
++  (check-type mode (integer 0 #o777))
++  #+win32
++  (let* ((native (miser-win32--native pathname))
++         (buf    (miser-win32--utf16 native)))
++    (cffi:with-pointer-to-vector-data (ptr buf)
++      (when (zerop (%miser-win32--create-directory ptr (cffi:null-pointer)))
++        (miser-win32--fail ':create pathname (miser-ffi:foreign-last-error)))))
++  #-win32
++  (when (minusp (miser-posix--mkdir (posix--native-namestring pathname) mode))
++    (let ((err (miser-ffi:foreign-last-error)))
++      (error 'file-operation-failed
++             :operation ':create :pathname (pathname pathname)
++             :message (format nil "mkdir failed (errno ~D)" err)
++             :reason (if (= err 17) ':exists ':failed) :code err)))
++  (pathname pathname))
++
++(defun make-temporary-directory (parent prefix)
++  (let ((alphabet "abcdefghijklmnopqrstuvwxyz0123456789"))
++    (loop repeat 100
++          for bytes = (miser-sys:os-random-bytes 8)
++          for suffix = (coerce (loop for b across bytes collect (char alphabet (mod b 36))) 'string)
++          for dir = (uiop:ensure-directory-pathname
++                     (merge-pathnames (concatenate 'string prefix suffix) parent))
++          do (handler-case
++                 (progn
++                   (make-directory-exclusively dir :mode #o700)
++                   (return dir))
++               (file-operation-failed (c)
++                 (unless (eq (file-operation-failed-reason c) ':exists)
++                   (error c))))
++          finally (error 'file-operation-failed :operation ':create :pathname (pathname parent)
++                         :reason ':exists :message "Temporary directory collision limit reached."))))
++
++(defun open-new-file (pathname)
++  (let ((path (pathname pathname)))
++    (handler-case
++        (let ((stream (open path :direction ':output :element-type '(unsigned-byte 8)
++                                 :if-exists nil :if-does-not-exist ':create)))
++          (unless stream
++            (error 'file-operation-failed
++                   :operation ':open :pathname path :reason ':exists
++                   :message (format nil "File ~A already exists." path)))
++          stream)
++      (file-operation-failed (c) (error c))
++      (error (c)
++        (error 'file-operation-failed
++               :operation ':open :pathname path :reason ':failed
++               :message (princ-to-string c))))))
++
++(defun remove-file (pathname)
++  #+win32 (miser-win32--clear-read-only (miser-win32--native pathname))
++  (handler-case (delete-file pathname)
++    (file-error (c)
++      (error 'file-operation-failed
++             :operation ':delete :pathname (pathname pathname)
++             :reason (if (probe-file pathname) ':failed ':missing)
++             :message (princ-to-string c))))
++  nil)
++
++(defun replace-file (source target)
++  #+win32 (miser-win32--clear-read-only (miser-win32--native target))
++  (handler-case (uiop:rename-file-overwriting-target source target)
++    (file-error (c)
++      (error 'file-operation-failed
++             :operation ':replace :pathname (pathname target)
++             :reason ':failed :message (princ-to-string c))))
++  nil)
++
++(defun delete-directory-tree (pathname &key (validate nil validate-p) (if-does-not-exist ':error))
++  (check-type if-does-not-exist (member :error :ignore))
++  (setf pathname (uiop:ensure-pathname pathname :want-pathname t :want-non-wild t
++                                                :want-physical t :want-directory t))
++  (unless (and validate-p (uiop:call-function validate pathname))
++    (error 'file-operation-failed :operation ':delete :pathname pathname
++           :reason ':failed :message "Tree deletion requires successful explicit validation."))
++  (handler-case
++      (progn
++        (miser-sys:delete-directory pathname :recursive t)
++        t)
++    (file-error (c)
++      (if (and (eq if-does-not-exist ':ignore) (not (probe-file pathname)))
++          nil
++          (error 'file-operation-failed :operation ':delete :pathname pathname
++                 :reason (if (probe-file pathname) ':failed ':missing)
++                 :message (princ-to-string c))))))
++
++(defun file-mode (pathname)
++  (let ((info (file-information pathname :follow-links-p t)))
++    (cond
++      ((eq (file-information-kind info) ':directory)
++       (if (file-information-read-only-p info) #o500 #o700))
++      (t
++       (if (file-information-read-only-p info) #o400 #o600)))))
++
++(defun (setf file-mode) (mode pathname)
++  (check-type mode (integer 0 #o777))
++  #+win32
++  (let* ((native (miser-win32--native pathname))
++         (attrs  (miser-win32--get-attributes native)))
++    (when (= attrs #xFFFFFFFF)
++      (error 'mode-failed :pathname (pathname pathname)
++             :message (format nil "Windows error ~D" (miser-ffi:foreign-last-error))))
++    ;; Keep files writable so replacement works, matching ls-compat's Windows contract.
++    (when (logtest attrs 1)
++      (miser-win32--set-attributes native (logandc2 attrs 1))))
++  #-win32
++  (when (minusp (miser-posix--chmod (posix--native-namestring pathname) mode))
++    (error 'mode-failed :pathname (pathname pathname)
++           :message (format nil "chmod failed (errno ~D)" (miser-ffi:foreign-last-error))))
++  mode)
++
++(defun file-permissions (pathname)
++  #+win32 (list (file-mode pathname) (file-information-read-only-p (file-information pathname :follow-links-p t)))
++  #-win32 (logand #o7777 (file-mode pathname)))
++
++(defun (setf file-permissions) (permissions pathname)
++  #+win32
++  (progn
++    (setf (file-mode pathname) (first permissions))
++    permissions)
++  #-win32
++  (progn
++    (setf (file-mode pathname) (logand #o777 permissions))
++    permissions))
++
++(defun copy-file-permissions (source target)
++  (setf (file-permissions target) (file-permissions source))
++  nil)
++
++(defun set-file-times (pathname universal-time)
++  (check-type universal-time integer)
++  #+win32
++  (let* ((native (miser-win32--native pathname))
++         (unix   (max 0 (- universal-time 2208988800)))
++         (ticks  (* (+ unix 11644473600) 10000000))
++         (handle (miser-win32--open-handle native #x100 :disposition 3)))
++    (when (= handle -1)
++      (miser-win32--fail ':times pathname (miser-ffi:foreign-last-error)))
++    (unwind-protect
++         (cffi:with-foreign-object (ft ':uint32 2)
++           (setf (cffi:mem-aref ft ':uint32 0) (ldb (byte 32 0) ticks)
++                 (cffi:mem-aref ft ':uint32 1) (ldb (byte 32 32) ticks))
++           (when (zerop (miser-win32--set-file-time handle (cffi:null-pointer) ft ft))
++             (miser-win32--fail ':times pathname (miser-ffi:foreign-last-error))))
++      (miser-win32--close-handle handle)))
++  #-win32
++  (declare (ignore pathname universal-time))
++  nil)
++
++(defun link-file (source target)
++  #+win32
++  (let ((dst (miser-win32--utf16 (miser-win32--native target)))
++        (src (miser-win32--utf16 (miser-win32--native source))))
++    (cffi:with-pointer-to-vector-data (dptr dst)
++      (cffi:with-pointer-to-vector-data (sptr src)
++        (when (zerop (%miser-win32--create-hard-link dptr sptr (cffi:null-pointer)))
++          (let ((code (miser-ffi:foreign-last-error)))
++            (if (member code '(80 183))
++                (error 'link-target-exists :pathname (pathname target))
++                (error 'link-failed :pathname (pathname target)
++                       :message (format nil "Windows error ~D" code))))))))
++  #-win32
++  (when (minusp (miser-posix--link (posix--native-namestring source)
++                                   (posix--native-namestring target)))
++    (let ((err (miser-ffi:foreign-last-error)))
++      (if (= err 17)
++          (error 'link-target-exists :pathname (pathname target))
++          (error 'link-failed :pathname (pathname target)
++                 :message (format nil "link failed (errno ~D)" err)))))
++  (pathname target))
++
++(defun file-information (pathname &key follow-links-p)
++  #+win32
++  (let* ((native (miser-win32--native pathname))
++         (flags  (if follow-links-p #x02000000 (logior #x02000000 #x00200000)))
++         (handle (miser-win32--open-handle native 0 :disposition 3 :flags flags)))
++    (when (= handle -1)
++      (miser-win32--fail ':inspect pathname (miser-ffi:foreign-last-error)))
++    (unwind-protect (miser-win32--inspect-handle handle pathname)
++      (miser-win32--close-handle handle)))
++  #-win32
++  (let* ((path (pathname pathname))
++         (true (probe-file path)))
++    (unless true
++      (error 'file-operation-failed
++             :operation ':inspect :pathname path
++             :reason ':missing :message (format nil "Missing path ~A" path)))
++    (let* ((dir-p (uiop:directory-pathname-p true))
++           (kind  (if dir-p ':directory ':file))
++           (size  (if dir-p 0
++                      (handler-case
++                          (with-open-file (s true :element-type '(unsigned-byte 8))
++                            (file-length s))
++                        (error () 0))))
++           (mtime (or (file-write-date true) 0)))
++      (make-file-information kind (list (uiop:native-namestring true)) size mtime mtime t t nil))))
++
++(defun executable-path-p (pathname)
++  #+win32
++  (let ((info (handler-case (file-information pathname :follow-links-p t)
++                (file-operation-failed (c)
++                  (unless (eq (file-operation-failed-reason c) ':missing) (error c)))))
++        (low  (string-downcase (miser-win32--native pathname))))
++    (and info
++         (eq (file-information-kind info) ':file)
++         (some (lambda (ext) (uiop:string-suffix-p low ext))
++               (remove "" (mapcar #'string-downcase
++                                  (uiop:split-string
++                                   (or (miser-sys:getenv "PATHEXT") ".COM;.EXE;.BAT;.CMD")
++                                   :separator '(#\;)))
++                       :test #'string=))
++         t))
++  #-win32
++  (zerop (miser-posix--access (posix--native-namestring pathname) 1)))
++
++(defun stream-file-information (stream)
++  (let ((path (pathname stream)))
++    (unless path
++      (error 'file-operation-failed :operation ':inspect :pathname #P""
++             :reason ':failed :message "Stream has no associated pathname."))
++    (file-information path :follow-links-p t)))
++
++(defun open-regular-file (pathname &key follow-links-p (element-type '(unsigned-byte 8))
++                                        (external-format ':default))
++  (let* ((path (pathname pathname))
++         (info (file-information path :follow-links-p follow-links-p)))
++    (unless (eq (file-information-kind info) ':file)
++      (when (and (not follow-links-p) (eq (file-information-kind info) ':symbolic-link))
++        (error 'file-operation-failed :operation ':open :pathname path
++               :reason ':symbolic-link :message "Refused to follow symbolic link."))
++      (error 'not-regular-file :pathname path :kind (file-information-kind info)))
++    (handler-case
++        (let ((stream (open path :direction ':input :element-type element-type
++                                 :external-format external-format)))
++          (values stream info))
++      (error (c)
++        (error 'file-operation-failed :operation ':open :pathname path
++               :reason ':failed :message (princ-to-string c))))))
++
++(defun directory-names (pathname &key (limit most-positive-fixnum))
++  (let* ((dir (uiop:ensure-directory-pathname (pathname pathname))))
++    (unless (uiop:directory-exists-p dir)
++      (error 'file-operation-failed
++             :operation ':list :pathname dir
++             :reason (if (probe-file dir) ':not-directory ':missing)
++             :message (format nil "Could not list directory ~A" dir)))
++    (let* ((entries    (directory (make-pathname :name ':wild :type ':wild :defaults dir)
++                                  :resolve-symlinks nil))
++           (names      (loop for entry in entries
++                             for name = (if (uiop:directory-pathname-p entry)
++                                            (car (last (pathname-directory entry)))
++                                            (file-namestring entry))
++                             when (and (stringp name) (plusp (length name)))
++                               collect name))
++           (total      (length names))
++           (exceeded-p (> total limit)))
++      (values (if exceeded-p (subseq names 0 limit) names)
++              exceeded-p))))
++
++(defun directory-entries (pathname &key (limit most-positive-fixnum))
++  (let ((dir (uiop:ensure-directory-pathname (pathname pathname))))
++    (multiple-value-bind (names exceeded-p) (directory-names dir :limit limit)
++      (values (loop for name in names
++                    for child = (miser-sys:parse-native-namestring
++                                 (concatenate 'string (miser-sys:native-namestring dir) name))
++                    collect (cons name (handler-case (file-information-kind (file-information child))
++                                         (file-operation-failed () ':other))))
++              exceeded-p))))
++
++(defun resolve-pathname (pathname)
++  (handler-case
++      (truename pathname)
++    (file-error (c)
++      (let ((missing-p (not (probe-file pathname))))
++        (error 'file-operation-failed
++               :operation ':resolve
++               :pathname  (pathname pathname)
++               :message   (princ-to-string c)
++               :reason    (if missing-p ':missing ':failed))))))

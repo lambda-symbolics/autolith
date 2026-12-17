@@ -1,0 +1,49 @@
+diff --git a/src/prng/os-prng.lisp b/src/prng/os-prng.lisp
+index df80d3d..a061f9a 100644
+--- a/src/prng/os-prng.lisp
++++ b/src/prng/os-prng.lisp
+@@ -12,7 +12,10 @@
+   ())
+ 
+ (defmethod prng-random-data (num-bytes (prng os-prng))
+-  #+unix
++  #+miser
++  (miser-sys:os-random-bytes num-bytes)
++
++  #+(and unix (not miser))
+   (let* ((seq (make-array num-bytes :element-type '(unsigned-byte 8)))
+          (n (bt2:with-lock-held (*os-prng-stream-lock*)
+               (unless (and *os-prng-stream* (open-stream-p *os-prng-stream*))
+@@ -53,7 +56,8 @@
+       (error 'ironclad-error :format-control "RtlGenRandom failed"))
+     (copy-seq buff))
+ 
+-  #-(or unix
++  #-(or miser
++        unix
+         (and win32 sbcl)
+         (and os-windows ccl)
+         (and os-windows allegro)
+diff --git a/src/prng/prng.lisp b/src/prng/prng.lisp
+index dbb4cf7..b56fab9 100644
+--- a/src/prng/prng.lisp
++++ b/src/prng/prng.lisp
+@@ -63,7 +63,8 @@ replacement for COMMON-LISP:RANDOM."
+ #+(and mswindows lispworks)(fli:define-foreign-function (rtl-gen-random "SystemFunction036") ((buff :pointer) (num-bytes (:unsigned :long))) :result-type :boolean)
+ 
+ (defun os-random-seed (source num-bytes)
+-  #+unix(let ((path (cond
++  #+miser (locally (declare (ignore source)) (miser-sys:os-random-bytes num-bytes))
++  #+(and unix (not miser))(let ((path (cond
+                       ((eq source :random) #P"/dev/random")
+                       ((eq source :urandom) #P"/dev/urandom")
+                       (t (error 'ironclad-error :format-control "Source must be either :random or :urandom"))))
+@@ -87,7 +88,7 @@ replacement for COMMON-LISP:RANDOM."
+   #+(and mswindows lispworks)(let ((buff (sys:in-static-area (make-array num-bytes :element-type '(unsigned-byte 8)))))
+                                 (unless (fli:with-dynamic-lisp-array-pointer (buff buff) (rtl-gen-random buff num-bytes)) (error 'ironclad-error :format-control "RtlGenRandom failed"))
+                                 (copy-seq buff))
+-  #-(or unix (and win32 sbcl) (and os-windows ccl) (and os-windows allegro) (and mswindows lispworks))(error 'ironclad-error :format-control "OS-RANDOM-SEED is not supported on your platform."))
++  #-(or miser unix (and win32 sbcl) (and os-windows ccl) (and os-windows allegro) (and mswindows lispworks))(error 'ironclad-error :format-control "OS-RANDOM-SEED is not supported on your platform."))
+ 
+ (defun read-seed (path &optional (prng *prng*))
+   "Reseed PRNG from PATH.  If PATH doesn't

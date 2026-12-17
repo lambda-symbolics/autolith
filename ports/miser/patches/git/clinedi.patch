@@ -1,0 +1,244 @@
+diff --git a/clinedi.asd b/clinedi.asd
+index 4d27b1a..a46a07b 100644
+--- a/clinedi.asd
++++ b/clinedi.asd
+@@ -68,13 +68,13 @@
+                 (uiop:symbol-call '#:clinedi/tests '#:run-tests)))
+ 
+ (asdf:defsystem "clinedi/posix"
+-  :description "Optional SBCL POSIX terminal input-mode and geometry adapter"
+-  :depends-on  ("clinedi" "sb-posix")
++  :description "Optional POSIX terminal input-mode and geometry adapter"
++  :depends-on  ("clinedi" (:feature :sbcl "sb-posix") (:feature :miser "cffi"))
+   :components  ((:file "source/posix" :if-feature (:not :win32))))
+ 
+ (asdf:defsystem "clinedi/win32"
+-  :description "Optional SBCL Windows console input-mode and geometry adapter"
+-  :depends-on  ("clinedi")
++  :description "Optional Windows console input-mode and geometry adapter"
++  :depends-on  ("clinedi" (:feature :miser "cffi"))
+   :components  ((:file "source/win32" :if-feature :win32)))
+ 
+ (asdf:defsystem "clinedi/lisp-layout"
+diff --git a/source/win32.lisp b/source/win32.lisp
+index 86b43da..f672639 100644
+--- a/source/win32.lisp
++++ b/source/win32.lisp
+@@ -7,6 +7,8 @@
+ ;;; report through SB-SYS:FD-STREAM-FD. Only wide kernel32 entry points are
+ ;;; bound, and nothing here depends on SBCL's internal SB-WIN32 package.
+ 
++#+sbcl
++(progn
+ (sb-alien:define-alien-routine ("GetStdHandle" terminal--get-std-handle)
+     (sb-alien:signed 64)
+   (which (sb-alien:unsigned 32)))
+@@ -62,6 +64,49 @@
+ (sb-alien:define-alien-routine ("FlushConsoleInputBuffer" terminal--flush-console-input)
+     sb-alien:int
+   (handle (sb-alien:signed 64)))
++)
++
++#+miser
++(progn
++  (cffi:define-foreign-library clinedi-kernel32
++    (:windows "kernel32.dll"))
++  (cffi:use-foreign-library clinedi-kernel32)
++  (defun clinedi--reload-libraries ()
++    (cffi:use-foreign-library clinedi-kernel32))
++  (pushnew 'clinedi--reload-libraries miser-sys:*init-hooks*)
++
++  (cffi:defcfun ("GetStdHandle" terminal--get-std-handle) :int64
++    (which :uint32))
++  (cffi:defcfun ("GetConsoleMode" terminal--get-console-mode) :int
++    (handle :int64)
++    (mode :pointer))
++  (cffi:defcfun ("SetConsoleMode" terminal--set-console-mode) :int
++    (handle :int64)
++    (mode :uint32))
++  (cffi:defcfun ("GetConsoleCP" terminal--get-console-cp) :uint32)
++  (cffi:defcfun ("SetConsoleCP" terminal--set-console-cp) :int
++    (code-page :uint32))
++  (cffi:defcfun ("GetConsoleOutputCP" terminal--get-console-output-cp) :uint32)
++  (cffi:defcfun ("SetConsoleOutputCP" terminal--set-console-output-cp) :int
++    (code-page :uint32))
++  (cffi:defcfun ("GetConsoleScreenBufferInfo" terminal--get-console-screen-buffer-info) :int
++    (handle :int64)
++    (info :pointer))
++  (defun terminal--get-last-error ()
++    (miser-ffi:foreign-last-error))
++  (cffi:defcfun ("ReadConsoleW" terminal--read-console) :int
++    (handle :int64)
++    (buffer :pointer)
++    (count :uint32)
++    (read :pointer)
++    (control :pointer))
++  (cffi:defcfun ("PeekConsoleInputW" terminal--peek-console-input) :int
++    (handle :int64)
++    (records :pointer)
++    (count :uint32)
++    (read :pointer))
++  (cffi:defcfun ("FlushConsoleInputBuffer" terminal--flush-console-input) :int
++    (handle :int64)))
+ 
+ (defparameter *terminal-standard-input-handle* #xFFFFFFF6
+   "STD_INPUT_HANDLE as the unsigned argument GetStdHandle takes.")
+@@ -109,10 +154,16 @@ output post-processing.")
+ 
+ (defun terminal--console-mode (handle)
+   "Return HANDLE's console mode, or NIL when HANDLE is not a console."
++  #+sbcl
+   (sb-alien:with-alien ((mode (sb-alien:unsigned 32)))
+     (if (zerop (terminal--get-console-mode handle (sb-alien:addr mode)))
+         nil
+-        mode)))
++        mode))
++  #+miser
++  (cffi:with-foreign-object (mode ':uint32)
++    (if (zerop (terminal--get-console-mode handle mode))
++        nil
++        (cffi:mem-ref mode ':uint32))))
+ 
+ (defun terminal--interactive-file-descriptor-p (file-descriptor)
+   "Return true when FILE-DESCRIPTOR is a console handle."
+@@ -122,6 +173,7 @@ output post-processing.")
+ 
+ (defun terminal--screen-buffer-size (handle)
+   "Return positive window rows and columns of screen buffer HANDLE, or NIL values."
++  #+sbcl
+   (sb-alien:with-alien ((info (sb-alien:array (sb-alien:unsigned 8) 24)))
+     (let ((sap (sb-alien:alien-sap info)))
+       (if (zerop (terminal--get-console-screen-buffer-info handle sap))
+@@ -131,7 +183,17 @@ output post-processing.")
+                 (columns (1+ (- (sb-sys:signed-sap-ref-16 sap 14)
+                                 (sb-sys:signed-sap-ref-16 sap 10)))))
+             (values (and (plusp rows) rows)
+-                    (and (plusp columns) columns)))))))
++                    (and (plusp columns) columns))))))
++  #+miser
++  (cffi:with-foreign-object (info ':uint8 24)
++    (if (zerop (terminal--get-console-screen-buffer-info handle info))
++        (values nil nil)
++        (let ((rows    (1+ (- (cffi:mem-ref info ':int16 16)
++                              (cffi:mem-ref info ':int16 12))))
++              (columns (1+ (- (cffi:mem-ref info ':int16 14)
++                              (cffi:mem-ref info ':int16 10)))))
++          (values (and (plusp rows) rows)
++                  (and (plusp columns) columns))))))
+ 
+ (defun terminal-file-descriptor-size (file-descriptor)
+   "Return positive terminal rows and columns for FILE-DESCRIPTOR, or NIL values.
+@@ -231,7 +293,7 @@ through the standard output or error handle of the same console."
+ ;;; carry a character, since a key-up or a bare modifier would make
+ ;;; ReadConsoleW block.
+ 
+-(defclass console-input-stream (sb-gray:fundamental-character-input-stream)
++(defclass console-input-stream (trivial-gray-streams:fundamental-character-input-stream)
+   ((handle
+     :initarg       :handle
+     :reader        console-input-stream-handle
+@@ -266,6 +328,7 @@ through the standard output or error handle of the same console."
+ 
+ (defun console-input-stream--fill (stream)
+   "Read waiting console characters into STREAM's buffer; return false at its end."
++  #+sbcl
+   (sb-alien:with-alien ((units (sb-alien:array (sb-alien:unsigned 16) 512))
+                         (count (sb-alien:unsigned 32)))
+     (setf count 0)
+@@ -294,10 +357,42 @@ through the standard output or error handle of the same console."
+                    (setf pending nil)
+                    (vector-push-extend (code-char unit) buffer)))))
+         (setf (console-input-stream-high-surrogate stream) pending)
++        (plusp (fill-pointer buffer)))))
++  #+miser
++  (cffi:with-foreign-objects ((units ':uint16 512)
++                              (count-ptr ':uint32))
++    (setf (cffi:mem-ref count-ptr ':uint32) 0)
++    (let* ((status (terminal--read-console (console-input-stream-handle stream)
++                                           units
++                                           *terminal-console-read-units*
++                                           count-ptr
++                                           (cffi:null-pointer)))
++           (count  (cffi:mem-ref count-ptr ':uint32)))
++      (when (or (zerop status) (zerop count))
++        (setf (console-input-stream-end-p stream) t)
++        (return-from console-input-stream--fill nil))
++      (let ((buffer  (console-input-stream-buffer stream))
++            (pending (console-input-stream-high-surrogate stream)))
++        (setf (fill-pointer buffer) 0
++              (console-input-stream-position stream) 0)
++        (dotimes (index count)
++          (let ((unit (cffi:mem-aref units ':uint16 index)))
++            (cond ((<= #xD800 unit #xDBFF)
++                   (setf pending unit))
++                  ((and pending (<= #xDC00 unit #xDFFF))
++                   (vector-push-extend
++                    (code-char (+ #x10000 (ash (- pending #xD800) 10) (- unit #xDC00)))
++                    buffer)
++                   (setf pending nil))
++                  (t
++                   (setf pending nil)
++                   (vector-push-extend (code-char unit) buffer)))))
++        (setf (console-input-stream-high-surrogate stream) pending)
+         (plusp (fill-pointer buffer))))))
+ 
+ (defun console-input-stream--key-pending-p (stream)
+   "Return true when a key-down record carrying a character waits on STREAM's console."
++  #+sbcl
+   (sb-alien:with-alien ((records (sb-alien:array (sb-alien:unsigned 8) 640))
+                         (count (sb-alien:unsigned 32)))
+     (setf count 0)
+@@ -310,7 +405,20 @@ through the standard output or error handle of the same console."
+                  for base = (* index *terminal-input-record-size*)
+                  thereis (and (= (sb-sys:sap-ref-16 sap base) *terminal-key-event*)
+                               (not (zerop (sb-sys:sap-ref-32 sap (+ base 4))))
+-                              (not (zerop (sb-sys:sap-ref-16 sap (+ base 14))))))))))
++                              (not (zerop (sb-sys:sap-ref-16 sap (+ base 14)))))))))
++  #+miser
++  (cffi:with-foreign-objects ((records ':uint8 640)
++                              (count-ptr ':uint32))
++    (setf (cffi:mem-ref count-ptr ':uint32) 0)
++    (and (not (zerop (terminal--peek-console-input (console-input-stream-handle stream)
++                                                   records
++                                                   *terminal-console-peek-records*
++                                                   count-ptr)))
++         (loop for index below (cffi:mem-ref count-ptr ':uint32)
++               for base = (* index *terminal-input-record-size*)
++               thereis (and (= (cffi:mem-ref records ':uint16 base) *terminal-key-event*)
++                            (not (zerop (cffi:mem-ref records ':uint32 (+ base 4))))
++                            (not (zerop (cffi:mem-ref records ':uint16 (+ base 14)))))))))
+ 
+ (defun console-input-stream--next (stream wait-p)
+   "Return STREAM's next character, :EOF at its end, or NIL without WAIT-P when none waits."
+@@ -332,26 +440,26 @@ through the standard output or error handle of the same console."
+         (t
+          :eof)))
+ 
+-(defmethod sb-gray:stream-read-char ((stream console-input-stream))
++(defmethod trivial-gray-streams:stream-read-char ((stream console-input-stream))
+   "Return the next character from STREAM, waiting for console input."
+   (console-input-stream--next stream t))
+ 
+-(defmethod sb-gray:stream-read-char-no-hang ((stream console-input-stream))
++(defmethod trivial-gray-streams:stream-read-char-no-hang ((stream console-input-stream))
+   "Return the next character from STREAM, or NIL when no console input is ready."
+   (console-input-stream--next stream nil))
+ 
+-(defmethod sb-gray:stream-unread-char ((stream console-input-stream) character)
++(defmethod trivial-gray-streams:stream-unread-char ((stream console-input-stream) character)
+   "Make CHARACTER the next character STREAM returns."
+   (setf (console-input-stream-unread stream) character)
+   nil)
+ 
+-(defmethod sb-gray:stream-listen ((stream console-input-stream))
++(defmethod trivial-gray-streams:stream-listen ((stream console-input-stream))
+   "Return true when STREAM has a buffered character or a pending console key."
+   (and (not (console-input-stream-end-p stream))
+        (or (console-input-stream--buffered-p stream)
+            (console-input-stream--key-pending-p stream))))
+ 
+-(defmethod sb-gray:stream-clear-input ((stream console-input-stream))
++(defmethod trivial-gray-streams:stream-clear-input ((stream console-input-stream))
+   "Discard STREAM's buffered characters and the console's pending input."
+   (setf (fill-pointer (console-input-stream-buffer stream)) 0
+         (console-input-stream-position stream) 0

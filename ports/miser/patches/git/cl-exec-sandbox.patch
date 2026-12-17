@@ -1,0 +1,223 @@
+diff --git a/cl-exec-sandbox.asd b/cl-exec-sandbox.asd
+index 2f5e0f6..496ac28 100644
+--- a/cl-exec-sandbox.asd
++++ b/cl-exec-sandbox.asd
+@@ -1,3 +1,7 @@
++#+miser
++(eval-when (:compile-toplevel :load-toplevel :execute)
++  (require "miser-thread"))
++
+ (asdf:defsystem #:cl-exec-sandbox
+   :description "Policy-driven external process sandboxing for Common Lisp."
+   :author      "Lukáš Hozda"
+@@ -5,7 +9,8 @@
+   :version     "0.1.0"
+   :serial      t
+   :encoding    :utf-8
+-  :depends-on  (#:sb-posix)
++  :depends-on  ((:feature :sbcl #:sb-posix)
++                (:feature :miser #:babel))
+   :components  ((:module     "source"
+                  :serial     t
+                  :components ((:file "package")
+diff --git a/source/capture.lisp b/source/capture.lisp
+index 89c1ef8..695fb0d 100644
+--- a/source/capture.lisp
++++ b/source/capture.lisp
+@@ -21,7 +21,7 @@
+ 
+ (defun capture--allocate (directory &key retained-p)
+   "Allocate a private capture file in DIRECTORY or the temporary directory."
+-  #-win32
++  #+(and sbcl (not win32))
+   (multiple-value-bind (descriptor name)
+       (sb-posix:mkstemp
+        (uiop:native-namestring
+@@ -34,7 +34,7 @@
+              (setf transferred-p t))
+         (sb-posix:close descriptor)
+         (unless transferred-p (ignore-errors (delete-file name))))))
+-  #+win32
++  #+(or win32 (not sbcl))
+   (uiop:with-temporary-file (:pathname path :directory directory
+                              :prefix "cl-exec-sandbox-capture-"
+                              :element-type '(unsigned-byte 8) :keep t)
+@@ -49,7 +49,7 @@
+   "Read up to the remaining capacity of BUFFER, returning zero at EOF.
+ STREAM is a fresh, exclusively owned pipe. READ-SEQUENCE could wait for a
+ full buffer and lose a short final write when reader shutdown interrupts it."
+-  #-win32
++  #+(and sbcl (not win32))
+   (let ((fd (sb-sys:fd-stream-fd stream)))
+     (loop
+       (handler-case
+@@ -63,7 +63,7 @@ full buffer and lose a short final write when reader shutdown interrupts it."
+                (sb-sys:wait-until-fd-usable fd :input))
+               ((/= errno sb-posix:eintr)
+                (error condition))))))))
+-  #+win32
++  #+(or win32 (not sbcl))
+   (let ((byte (read-byte stream nil nil)))
+     (if byte
+         (progn (setf (aref buffer start) byte) 1)
+@@ -102,7 +102,7 @@ full buffer and lose a short final write when reader shutdown interrupts it."
+                      (setf (sandbox-capture-status capture) ':write-error)))
+                  (loop for size = (capture--read-chunk stream buffer count)
+                        while (plusp size)
+-                       do (sb-sys:without-interrupts
++                       do (#+sbcl sb-sys:without-interrupts #+miser miser-thread:without-interrupts
+                             (incf count size)
+                             (incf (sandbox-capture-observed-byte-count capture) size)
+                             (when (= count (length buffer)) (flush-buffer))))
+@@ -161,8 +161,11 @@ full buffer and lose a short final write when reader shutdown interrupts it."
+ 
+ (defun capture--decode-prefix (octets end)
+   "Decode the initialized prefix of OCTETS without copying the input buffer."
++  #+sbcl
+   (sb-ext:octets-to-string octets :end end
+-                           :external-format '(:utf-8 :replacement #\Replacement_Character)))
++                           :external-format '(:utf-8 :replacement #\Replacement_Character))
++  #+miser
++  (babel:octets-to-string octets :end end :encoding ':utf-8 :errorp nil))
+ 
+ (defun decode-capture-bytes (octets)
+   "Decode raw OCTETS as UTF-8, replacing malformed sequences only for display."
+diff --git a/source/conditions.lisp b/source/conditions.lisp
+index daa8bc4..b01769f 100644
+--- a/source/conditions.lisp
++++ b/source/conditions.lisp
+@@ -76,7 +76,7 @@
+ (defun sandbox-process-cleanup-error-owner (condition)
+   "Return the condition's one opaque owner, adapting legacy inputs only once."
+   (or (slot-value condition 'owner)
+-      (sb-sys:without-interrupts
++      (#+sbcl sb-sys:without-interrupts #+miser miser-thread:without-interrupts
+         (sb-thread:with-mutex (*cleanup-adoption-lock*)
+           (or (slot-value condition 'owner)
+               (setf (slot-value condition 'owner)
+diff --git a/source/execute.lisp b/source/execute.lisp
+index f3bab60..f2afd24 100644
+--- a/source/execute.lisp
++++ b/source/execute.lisp
+@@ -98,7 +98,7 @@
+                           (sandbox-plan-arguments plan))
+                     arguments)))
+       #+sbcl
+-      (sb-sys:without-interrupts
++      (#+sbcl sb-sys:without-interrupts #+miser miser-thread:without-interrupts
+         (funcall ownership-function (launch)))
+       #-sbcl
+       (funcall ownership-function (launch)))))
+@@ -208,7 +208,7 @@ must never be turned into a claim that native cleanup completed."
+ 
+ (defun sandbox-cleanup-poll (owner)
+   "Advance OWNER once without waiting for a live worker. Return :PENDING or :SETTLED."
+-  (sb-sys:without-interrupts
++  (#+sbcl sb-sys:without-interrupts #+miser miser-thread:without-interrupts
+     (sb-thread:with-mutex ((cleanup--owner-lock owner))
+       (let ((thread (cleanup--owner-thread owner)))
+         (when (and thread (not (cleanup--owner-reaped-p owner))
+@@ -255,7 +255,7 @@ must never be turned into a claim that native cleanup completed."
+   (let ((owner (sandbox-process-cleanup-error-owner condition)))
+     (when (cleanup--owner-starter owner)
+       (lambda ()
+-        (sb-sys:without-interrupts
++        (#+sbcl sb-sys:without-interrupts #+miser miser-thread:without-interrupts
+           (sb-thread:with-mutex ((cleanup--owner-lock owner))
+             (cleanup--start-native owner)))))))
+ 
+@@ -363,7 +363,7 @@ must never be turned into a claim that native cleanup completed."
+          (progn
+            (handler-case
+                (progn
+-                 (sb-sys:without-interrupts
++                 (#+sbcl sb-sys:without-interrupts #+miser miser-thread:without-interrupts
+                    (setf output-capture
+                          (capture--allocate capture-directory
+                                             :retained-p (not (null (or retain-output-p capture-directory)))))
+@@ -388,7 +388,7 @@ must never be turned into a claim that native cleanup completed."
+                (setf launch-error condition status ':launch-failed)))
+            (when process
+              ;; Publish each reader before interrupts can leave its stream unowned.
+-              (sb-sys:without-interrupts
++              (#+sbcl sb-sys:without-interrupts #+miser miser-thread:without-interrupts
+                 (push (cons (cleanup--start-reader (uiop:process-info-output process)
+                                                    output-capture capture-byte-limit)
+                             output-capture)
+@@ -414,7 +414,7 @@ must never be turned into a claim that native cleanup completed."
+                (when (eq status ':interrupted) (setf status ':exited)))))
+         ;; Defer repeated asynchronous cancellation until native ownership, files,
+         ;; metadata callbacks and transient cleanup have all been discharged.
+-        (sb-sys:without-interrupts
++        (#+sbcl sb-sys:without-interrupts #+miser miser-thread:without-interrupts
+           (when process
+             (setf cleanup-owner
+                   (cleanup--make-owner
+@@ -533,7 +533,7 @@ caller. Wait for SANDBOX-CLEANUP-WAIT to settle before removing those captures."
+                             :cancel-function          cancel-function
+                             :capture-created-function capture-created-function
+                             :capture-function         capture-function)
+-      (sb-sys:without-interrupts
++      (#+sbcl sb-sys:without-interrupts #+miser miser-thread:without-interrupts
+         (unwind-protect
+              (sandbox-plan-cleanup plan)
+           (dolist (path (reverse (sandbox-plan-cleanup-paths plan)))
+diff --git a/source/package.lisp b/source/package.lisp
+index c3090a4..f905daf 100644
+--- a/source/package.lisp
++++ b/source/package.lisp
+@@ -3,6 +3,7 @@
+ Bubblewrap enforces the policy on Linux, Seatbelt on macOS, and AppContainer on
+ Windows.")
+   (:use #:cl)
++  #+miser (:local-nicknames (#:sb-thread #:miser-thread))
+   (:export
+    #:sandbox-error
+    #:sandbox-error-message
+diff --git a/source/paths.lisp b/source/paths.lisp
+index b2c8ef5..8086018 100644
+--- a/source/paths.lisp
++++ b/source/paths.lisp
+@@ -49,6 +49,7 @@
+ POSIX consults the execute permission. Windows has no such bit, so a regular
+ file whose name carries one of the PATHEXT extensions counts as executable."
+   (let ((native-path (uiop:native-namestring path)))
++    #+sbcl
+     (handler-case
+         (let ((mode (sb-posix:stat-mode (sb-posix:stat native-path))))
+           (and (sb-posix:s-isreg mode)
+@@ -61,7 +62,16 @@ file whose name carries one of the PATHEXT extensions counts as executable."
+                             (path--executable-extensions))
+                       t))))
+       (sb-posix:syscall-error ()
+-        nil))))
++        nil))
++    #+miser
++    (and (uiop:file-exists-p path)
++         #+win32
++         (let ((lowercase (string-downcase native-path)))
++           (and (some (lambda (extension)
++                        (uiop:string-suffix-p lowercase extension))
++                      (path--executable-extensions))
++                t))
++         #-win32 t)))
+ 
+ (defun path--executable-candidates (pathname directory)
+   "Return the pathnames under DIRECTORY that may satisfy program PATHNAME.
+diff --git a/source/posix.lisp b/source/posix.lisp
+index c6e4cd9..07c723d 100644
+--- a/source/posix.lisp
++++ b/source/posix.lisp
+@@ -52,10 +52,10 @@ or helper binary."
+ 
+ Windows has no process groups, so there only the launched process itself is
+ terminated."
+-  #-win32
++  #+(and sbcl (not win32))
+   (let ((process-id (uiop:process-info-pid process)))
+     (when process-id
+       (sb-posix:kill (- process-id) sb-posix:sigkill)))
+-  #+win32
++  #+(or win32 (not sbcl))
+   (uiop:terminate-process process :urgent t)
+   nil)

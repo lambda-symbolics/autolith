@@ -1,0 +1,151 @@
+diff --git a/lambda-debugger.asd b/lambda-debugger.asd
+index 7ffae5f..6fd17b0 100644
+--- a/lambda-debugger.asd
++++ b/lambda-debugger.asd
+@@ -1,3 +1,7 @@
++#+miser
++(eval-when (:compile-toplevel :load-toplevel :execute)
++  (require "miser-thread"))
++
+ (asdf:defsystem #:lambda-debugger
+   :description "A small embeddable and controllable Lisp debugger that can be controlled programmatically and has colors, live restart selection, portable recoveries, and typed diagnostics."
+   :author      "Lambda Symbolics OÜ"
+diff --git a/src/debugger.lisp b/src/debugger.lisp
+index b5c258d..2af7ba7 100644
+--- a/src/debugger.lisp
++++ b/src/debugger.lisp
+@@ -27,7 +27,8 @@
+              :documentation "The selectable live restart objects.")
+    (snapshot :initarg :snapshot :reader debugger--session-snapshot
+              :documentation "Detached portable diagnostic data.")
+-   (owner :initform sb-thread:*current-thread* :reader debugger--session-owner
++   (owner :initform #+sbcl sb-thread:*current-thread* #+miser miser-thread:*current-thread*
++          :reader debugger--session-owner
+           :documentation "The only thread allowed to access live objects.")
+    (live-p :initform t :accessor debugger--session-live-p
+            :documentation "Whether the failure still has its dynamic extent."))
+@@ -35,7 +36,8 @@
+ 
+ (defun debugger--require-live-session (session)
+   "Require SESSION's owner thread and dynamic failure extent."
+-  (unless (eq (debugger--session-owner session) sb-thread:*current-thread*)
++  (unless (eq (debugger--session-owner session)
++              #+sbcl sb-thread:*current-thread* #+miser miser-thread:*current-thread*)
+     (error 'session-error :session session :reason ':wrong-thread))
+   (unless (debugger--session-live-p session)
+     (error 'session-error :session session :reason ':expired))
+@@ -92,22 +94,28 @@
+ ;;;; -- SBCL Hook and Restart Adapters --
+ 
+ (defun call-with-debugger-hook (thunk handler)
+-  "Call THUNK with both Common Lisp and SBCL debugger hooks bound to HANDLER.
++  "Call THUNK with both Common Lisp and implementation debugger hooks bound to HANDLER.
+ 
+ HANDLER receives (condition previous-hook) and must transfer control to resolve
+ a debugger entry. Both bindings are restored on every exit."
+   (let ((*debugger-hook*               handler)
+-        (sb-ext:*invoke-debugger-hook* handler))
++        (#+sbcl sb-ext:*invoke-debugger-hook*
++         #+miser miser-ext:*invoke-debugger-hook* handler))
+     (funcall thunk)))
+ 
+ (defun debugger--call-with-abort-restart (thunk &key name report function)
+-  "Call THUNK with a runtime-named SBCL restart for this operation boundary.
+-
+-This is RESTART-BIND's binding protocol from SBCL src/code/restart.lisp."
++  "Call THUNK with a runtime-named restart for this operation boundary."
++  #+sbcl
+   (let* ((restart (sb-kernel:make-restart
+                    name function (lambda (stream) (write-string report stream))))
+          (sb-kernel:*restart-clusters*
+            (cons (list restart) sb-kernel:*restart-clusters*)))
++    (funcall thunk))
++  #+miser
++  (let* ((restart (miser-internal/conditions/restarts::%make-restart
++                   name function (lambda (stream) (write-string report stream)) nil nil))
++         (miser-internal/conditions/restarts:*restart-clusters*
++           (cons (list restart) miser-internal/conditions/restarts:*restart-clusters*)))
+     (funcall thunk)))
+ 
+ (defun debugger--evaluate-source (source)
+@@ -158,7 +166,9 @@ Events are :CONDITION, :RECOVERY-FAILED, :RETRY, :RETURN, :ABORT, and :COMPLETE.
+         (restart-names      nil)
+         (selected-name      nil)
+         (active-session     nil)
+-        (outer-hook         (or sb-ext:*invoke-debugger-hook* *debugger-hook*)))
++        (outer-hook         (or #+sbcl sb-ext:*invoke-debugger-hook*
++                                #+miser miser-ext:*invoke-debugger-hook*
++                                *debugger-hook*)))
+     (labels ((escape (condition)
+                "Transfer a callback or control failure outside our hook bindings."
+                (throw escape-tag condition))
+diff --git a/src/metadata.lisp b/src/metadata.lisp
+index 8a848db..85ecc2f 100644
+--- a/src/metadata.lisp
++++ b/src/metadata.lisp
+@@ -132,6 +132,7 @@ Snapshot construction bounds and copies these descriptions."))
+         (position (ignore-errors (file-position stream)))
+         ; mallet:suppress no-ignore-errors -- any stream class may refuse this query
+         (path     (ignore-errors (namestring (pathname stream)))))
++    #+sbcl
+     (if (and (typep stream 'sb-impl::string-input-stream) (integerp position))
+         (let* ((string       (sb-impl::string-input-stream-string stream))
+                (start        (sb-impl::string-input-stream-start stream))
+@@ -141,7 +142,10 @@ Snapshot construction bounds and copies these descriptions."))
+                 :line     (1+ (count #\Newline string :start start :end end))
+                 :column   (1+ (- end (if last-newline (1+ last-newline) start)))))
+         (when (or path (integerp position))
+-          (list :pathname path :position position)))))
++          (list :pathname path :position position)))
++    #-sbcl
++    (when (or path (integerp position))
++      (list :pathname path :position position))))
+ 
+ (defmethod condition-metadata ((condition reader-error))
+   "Describe a reader stream's available pathname and cursor location.
+@@ -182,22 +186,33 @@ and COLUMN are one-based, relative to the stream's starting offset."
+           :location normalized-location)))
+ 
+ (defun safe-backtrace (&key (count 30))
+-  "Return at most COUNT argument-free, bounded call-name strings on SBCL."
++  "Return at most COUNT argument-free, bounded call-name strings."
+   (check-type count (integer 0 256))
+   (handler-case
++      #+sbcl
+       (mapcar (lambda (frame)
+                 (diagnostic--text (first frame) :readable-p t :limit 160))
+               (sb-debug:list-backtrace :count count :argument-limit 0
+                                       :from ':current-frame))
++      #+miser
++      (miser-debug:call-with-debugging-environment
++       (lambda ()
++         (mapcar (lambda (frame)
++                   (diagnostic--text (miser-debug:frame-name frame) :readable-p t :limit 160))
++                 (miser-debug:compute-backtrace 0 count)))
++       :skip 0)
++      #-(or sbcl miser)
++      nil
+     (error ()
+       nil)))
+ 
+ (defun safe-condition-report (condition)
+-  "Return an argument-free description of CONDITION on SBCL, or NIL when it has none.
++  "Return an argument-free description of CONDITION, or NIL when it has none.
+ 
+ A generic function call that no method accepts is described by the function's
+ name and the class of each argument. The arguments themselves stay out, as they
+ do in SAFE-BACKTRACE, so the description can go where their values must not."
++  #+sbcl
+   (handler-case
+       (let ((dispatch  (find-symbol "EFFECTIVE-METHOD-CONDITION" "SB-PCL"))
+             (arguments (find-symbol "ARGS" "SB-PCL")))
+@@ -211,4 +226,8 @@ do in SAFE-BACKTRACE, so the description can go where their values must not."
+                                           collect (class-name (class-of argument)))
+                                     :readable-p t :limit 320))))
+     (error ()
+-      nil)))
++      nil))
++  #-sbcl
++  (declare (ignore condition))
++  #-sbcl
++  nil)

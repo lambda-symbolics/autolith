@@ -1,0 +1,99 @@
+diff --git a/lisp-em.asd b/lisp-em.asd
+index b74643e..baf1e05 100644
+--- a/lisp-em.asd
++++ b/lisp-em.asd
+@@ -1,9 +1,13 @@
++#+miser
++(eval-when (:compile-toplevel :load-toplevel :execute)
++  (require "miser-socket"))
++
+ (asdf:defsystem #:lisp-em
+   :description "A bounded Common Lisp client for the Emacs server socket protocol"
+   :author      "Lambda Symbolics OÜ"
+   :license     "ISC"
+   :version     "0.1.0"
+-  :depends-on  (#:uiop #:sb-bsd-sockets #:cl-base64 #:argo)
++  :depends-on  (#:uiop #:babel (:feature :sbcl #:sb-bsd-sockets) #:cl-base64 #:argo)
+   :serial      t
+   :components  ((:file "src/package")
+                 (:file "src/protocol")
+diff --git a/src/json.lisp b/src/json.lisp
+index e835620..db28079 100644
+--- a/src/json.lisp
++++ b/src/json.lisp
+@@ -28,7 +28,7 @@ as in EVALUATE. Malformed replies signal EMACS-CLIENT-ERROR with reason
+                 collect (format nil "(a~D (decode-coding-string (base64-decode-string ~S) 'utf-8))"
+                                 index
+                                 (cl-base64:usb8-array-to-base64-string
+-                                 (sb-ext:string-to-octets argument :external-format ':utf-8))))
++                                 (babel:string-to-octets argument :encoding ':utf-8))))
+           body))
+ 
+ (defun client--decode-json (reply)
+@@ -40,10 +40,10 @@ as in EVALUATE. Malformed replies signal EMACS-CLIENT-ERROR with reason
+                      (char= (char reply (1- (length reply))) #\"))
+           (client--fail ':protocol "Emacs did not return a printed base64 string."))
+         (argo:json-decode
+-         (sb-ext:octets-to-string
++         (babel:octets-to-string
+           (cl-base64:base64-string-to-usb8-array (subseq reply 1 (1- (length reply)))
+                                                 :whitespace ':error)
+-          :external-format ':utf-8)))
++          :encoding ':utf-8)))
+     (emacs-client-error (condition)
+       (error condition))
+     (error (condition)
+diff --git a/src/transport.lisp b/src/transport.lisp
+index b252f3a..7e09c83 100644
+--- a/src/transport.lisp
++++ b/src/transport.lisp
+@@ -4,15 +4,16 @@
+ 
+ (defun client--close (connection)
+   "Close the socket owned by this request, including its associated stream."
+-  (sb-bsd-sockets:socket-close connection))
++  #+sbcl (sb-bsd-sockets:socket-close connection)
++  #-sbcl (when (streamp connection) (close connection)))
+ 
+ (defun client--connect (pathname)
+   "Open one local socket or signal a typed unsupported-host failure."
+-  #+win32
++  #+(or win32 (not sbcl))
+   (declare (ignore pathname))
+-  #+win32
++  #+(or win32 (not sbcl))
+   (client--fail ':unavailable "This host has no supported Emacs local-socket transport.")
+-  #-win32
++  #+(and sbcl (not win32))
+   (let ((socket (make-instance 'sb-bsd-sockets:local-socket :type ':stream)))
+     (handler-case
+         (progn
+@@ -25,9 +26,14 @@
+ 
+ (defun client--make-stream (connection timeout)
+   "Create the UTF-8 stream owned by CONNECTION with a per-I/O timeout."
++  #+sbcl
+   (sb-bsd-sockets:socket-make-stream
+    connection :input t :output t :element-type 'character
+-              :external-format ':utf-8 :buffering ':full :timeout timeout))
++              :external-format ':utf-8 :buffering ':full :timeout timeout)
++  #-sbcl
++  (declare (ignore timeout))
++  #-sbcl
++  connection)
+ 
+ (defun client--call-with-connection (socket function &key timeout
+                                                         (connector #'client--connect)
+@@ -48,8 +54,12 @@ Cleanup cannot replace the result or condition from the request."
+              (funcall function (funcall stream-maker connection timeout))
+            (emacs-client-error (condition)
+              (error condition))
++           #+sbcl
+            (sb-sys:io-timeout (condition)
+              (client--fail ':timeout "The Emacs server I/O timed out." condition))
++           #+miser
++           (miser-socket:socket-timeout-error (condition)
++             (client--fail ':timeout "The Emacs server I/O timed out." condition))
+            (error (condition)
+              (client--fail ':protocol "The Emacs server connection failed." condition)))
+       (handler-case (funcall closer connection)

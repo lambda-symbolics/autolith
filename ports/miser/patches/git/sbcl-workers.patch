@@ -1,0 +1,230 @@
+diff --git a/sbcl-workers.asd b/sbcl-workers.asd
+index 0170064..6df53b5 100644
+--- a/sbcl-workers.asd
++++ b/sbcl-workers.asd
+@@ -18,8 +18,9 @@
+                               (:file "worker-source")
+                               (:file "capture")
+                               (:file "runtime")
+-                              (:file "runtime-fork" :if-feature (:not :win32))
+-                              (:file "runtime-restart" :if-feature :win32)
++                              (:file "runtime-fork" :if-feature (:and :sbcl (:not :win32)))
++                              (:file "runtime-restart" :if-feature (:and :sbcl :win32))
++                              (:file "runtime-miser" :if-feature :miser)
+                               (:file "workers"))))
+   :in-order-to ((asdf:test-op (asdf:test-op #:sbcl-workers/tests))))
+ 
+diff --git a/source/host-callbacks.lisp b/source/host-callbacks.lisp
+index 2dbba8c..7a043ce 100644
+--- a/source/host-callbacks.lisp
++++ b/source/host-callbacks.lisp
+@@ -259,7 +259,7 @@ threads are rejected. Host EOF raises a typed disconnected condition."
+       (setf (gethash worker *host-active-workers*) t))
+     (unwind-protect
+          (progn
+-           (sb-sys:without-interrupts
++           (#+sbcl sb-sys:without-interrupts #+miser miser-thread:without-interrupts
+              (setf thread
+                    (make-thread
+                     (lambda ()
+diff --git a/source/images.lisp b/source/images.lisp
+index 626bd7b..e784796 100644
+--- a/source/images.lisp
++++ b/source/images.lisp
+@@ -6,8 +6,15 @@
+ (defparameter +sbcl-worker-image-manifest-version+ 1
+   "The current immutable worker-image manifest version.")
+ 
+-(defparameter +minimum-sbcl-worker-core-size+ 1048576
+-  "The smallest plausible saved SBCL core in bytes.")
++(defparameter +minimum-sbcl-worker-core-size+ #+miser 262144 #-miser 1048576
++  "The smallest plausible saved worker image in bytes.")
++
++(defun worker-image--runtime-version ()
++  "Return the implementation version string used for worker image compatibility."
++  #+miser (format nil "miser-~A-~(~8,'0X~)"
++                  (lisp-implementation-version)
++                  (ldb (byte 32 32) (miser-ext:abi-fingerprint)))
++  #-miser (lisp-implementation-version))
+ 
+ (defclass sbcl-worker-image ()
+   ((identifier
+@@ -133,10 +140,10 @@
+         :parent                   parent-identifier
+         :note                     note
+         :core                     (namestring core-pathname)
+-        :sbcl-version             (lisp-implementation-version)
+-        :operating-system         (software-type)
+-        :operating-system-version (software-version)
+-        :architecture             (machine-type)
++        :sbcl-version             (worker-image--runtime-version)
++        :operating-system         (or (software-type) "unknown")
++        :operating-system-version (or (software-version) "unknown")
++        :architecture             (or (machine-type) "unknown")
+         :source-commit            source-revision
+         :created-at               created-at))
+ 
+@@ -198,7 +205,7 @@
+     for counter = (incf *worker-image-staging-counter*)
+     for token = (format nil "~36R-~36R-~36R"
+                         (get-universal-time)
+-                        (sb-posix:getpid)
++                        (#+sbcl sb-posix:getpid #+miser miser-sys:getpid)
+                         counter)
+     for pathname = (merge-pathnames
+                     (format nil ".~A.~A/" identifier token)
+@@ -344,13 +351,13 @@
+          :cause     condition)))))
+ 
+ (defun sbcl-worker-image-compatible-p (image)
+-  "Return true when IMAGE can boot under this exact SBCL host."
++  "Return true when IMAGE can boot under this exact runtime host."
+   (and (string= (sbcl-worker-image-sbcl-version image)
+-                (lisp-implementation-version))
+-       (string= (sbcl-worker-image-operating-system image) (software-type))
++                (worker-image--runtime-version))
++       (string= (sbcl-worker-image-operating-system image) (or (software-type) "unknown"))
+        (string= (sbcl-worker-image-operating-system-version image)
+-                (software-version))
+-       (string= (sbcl-worker-image-architecture image) (machine-type))
++                (or (software-version) "unknown"))
++       (string= (sbcl-worker-image-architecture image) (or (machine-type) "unknown"))
+        t))
+ 
+ (defun sbcl-worker-image-scan (environment)
+diff --git a/source/runtime-miser.lisp b/source/runtime-miser.lisp
+new file mode 100644
+index 0000000..ed4fb63
+--- /dev/null
++++ b/source/runtime-miser.lisp
+@@ -0,0 +1,32 @@
++(in-package #:sbcl-workers)
++
++;;;; -- In-Place Miser World Saving --
++
++;;; Miser's SAVE-THE-WORLD saves the exact live heap to a .mir world without
++;;; exiting and without needing fork(2). The running worker saves directly
++;;; in-place on all platforms (including Windows) and keeps serving requests
++;;; on the same pipe with zero restart overhead.
++
++(defun worker--save-image (pathname identifier)
++  "Save this worker's exact live heap in-place to PATHNAME without exiting."
++  (unless (worker--single-threaded-p)
++    (worker--signal-error
++     "A worker image requires exactly one live Lisp thread."
++     :operation :save-image))
++  (when (probe-file pathname)
++    (worker--signal-error
++     "The unpublished worker world already exists."
++     :operation :save-image
++     :pathname  pathname))
++  (let ((previous *worker-image-identifier*))
++    (unwind-protect
++         (progn
++           (setf *worker-image-identifier* identifier)
++           (finish-output *standard-output*)
++           (finish-output *error-output*)
++           (miser-ext:gc :full t)
++           (miser-exe:save-the-world pathname
++                                     :toplevel #'sbcl-worker-main
++                                     :exit     nil))
++      (setf *worker-image-identifier* previous)))
++  (values (list (namestring pathname)) ""))
+diff --git a/source/runtime.lisp b/source/runtime.lisp
+index 40076ca..b54a3df 100644
+--- a/source/runtime.lisp
++++ b/source/runtime.lisp
+@@ -92,9 +92,9 @@ the form count, so a failure response can say which form failed."
+ (defun worker--single-threaded-p ()
+   "Return true when the worker has no live Lisp thread besides this one."
+   (notany (lambda (thread)
+-            (and (not (eq thread sb-thread:*current-thread*))
+-                 (sb-thread:thread-alive-p thread)))
+-          (sb-thread:list-all-threads)))
++            (and (not (eq thread #+sbcl sb-thread:*current-thread* #+miser miser-thread:*current-thread*))
++                 (#+sbcl sb-thread:thread-alive-p #+miser miser-thread:thread-alive-p thread)))
++          (#+sbcl sb-thread:list-all-threads #+miser miser-thread:list-all-threads)))
+ 
+ (defun worker--system-source-pathname (system &optional required-p)
+   "Return SYSTEM's canonical ASDF definition pathname when it has one."
+@@ -187,7 +187,7 @@ the form count, so a failure response can say which form failed."
+   "Return a bounded SBCL backtrace for the current worker condition."
+   (worker--bounded-string
+    (with-output-to-string (stream)
+-     (sb-debug:print-backtrace :stream stream :count 20))
++     (#+sbcl sb-debug:print-backtrace #+miser miser-ext:backtrace :stream stream :count 20))
+    :limit 6000))
+ 
+ (defgeneric worker--invoke-request (operation arguments request-id &key input output)
+diff --git a/source/worker-source.lisp b/source/worker-source.lisp
+index 076f1d3..a1de7ce 100644
+--- a/source/worker-source.lisp
++++ b/source/worker-source.lisp
+@@ -243,6 +243,7 @@ from the build host, which are mapped into the configured matching source tree."
+                           output)
+             (write-string (worker-source--line-window source offset) output))))))
+ 
++#+sbcl
+ (defun sbcl-worker-source (name-source kind-source)
+   "Return matching source locations for NAME-SOURCE and optional KIND-SOURCE."
+   (require :sb-introspect)
+@@ -294,3 +295,44 @@ from the build host, which are mapped into the configured matching source tree."
+                    (format output "~%~%~D additional source locations omitted."
+                            (- (length locations) 8)))))
+       :limit 12000))))
++
++#+miser
++(defun sbcl-worker-source (name-source kind-source)
++  "Return matching Miser source location for NAME-SOURCE and optional KIND-SOURCE."
++  (let* ((name          (worker-source--name name-source))
++         (selected-kind (worker-source--kind kind-source))
++         (macro         (and (symbolp name) (macro-function name)))
++         (fn            (or macro
++                            (and (fboundp name)
++                                 (not (and (symbolp name) (special-operator-p name)))
++                                 (fdefinition name))))
++         (kind          (or selected-kind (if macro ':macro ':function))))
++    (unless fn
++      (worker--signal-error
++       (format nil "No Miser definition source was found for ~S." name)
++       :operation :source))
++    (multiple-value-bind (recorded recorded-offset)
++        (miser-ext:definition-source fn)
++      (let* ((pathname (and recorded (worker-source--pathname recorded)))
++             (source   (and pathname (uiop:read-file-string pathname)))
++             (offset   (and source
++                            (or recorded-offset
++                                (worker-source--fallback-offset name source)))))
++        (unless (and pathname source offset)
++          (worker--signal-error
++           (format nil "Miser recorded no readable file location for ~S." name)
++           :operation :source))
++        (let ((complete-form (and recorded-offset
++                                  (worker-source--complete-form source offset))))
++          (values
++           nil
++           (worker--bounded-string
++            (with-output-to-string (output)
++              (format output "Kind: ~(~A~)~%Path: ~A~%Line: ~D~%"
++                      kind
++                      (worker-source--display-pathname pathname)
++                      (worker-source--line-number source offset))
++              (if complete-form
++                  (write-string (worker--bounded-string complete-form :limit 5000) output)
++                  (write-string (worker-source--line-window source offset) output)))
++            :limit 12000)))))))
+diff --git a/source/workers.lisp b/source/workers.lisp
+index d1d2ca2..539f7a9 100644
+--- a/source/workers.lisp
++++ b/source/workers.lisp
+@@ -116,6 +116,10 @@ project.tests, but a name never consists of periods alone."
+ (defun worker--command (worker)
+   "Return the argv list that boots WORKER from pristine or a saved core."
+   (if (sbcl-worker-core-pathname worker)
++      #+miser
++      (list (worker-environment--sbcl-command (worker--environment worker))
++            (uiop:native-namestring (sbcl-worker-core-pathname worker)))
++      #-miser
+       (list (worker-environment--sbcl-command (worker--environment worker))
+             "--noinform"
+             "--core"

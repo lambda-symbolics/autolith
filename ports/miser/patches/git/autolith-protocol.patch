@@ -1,0 +1,77 @@
+diff --git a/autolith-protocol.asd b/autolith-protocol.asd
+index ebb6471..eee0e35 100644
+--- a/autolith-protocol.asd
++++ b/autolith-protocol.asd
+@@ -4,7 +4,10 @@
+   :license     "COLL-Attribution"
+   :version     "0.1.0"
+   :depends-on  (#:alexandria #:argo #:bordeaux-threads #:ironclad/digest/sha256
+-                #:ls-compat #:ls-compat/posix #:sb-bsd-sockets #:serapeum
++                #:ls-compat #:ls-compat/posix
++                (:feature :sbcl #:sb-bsd-sockets)
++                (:feature :miser #:miser-bsd-sockets)
++                #:serapeum
+                 #:sexp-store #:structlisp)
+   :serial      t
+   :components  ((:module     "source"
+diff --git a/source/framing.lisp b/source/framing.lisp
+index e63eb83..69fe1de 100644
+--- a/source/framing.lisp
++++ b/source/framing.lisp
+@@ -101,7 +101,8 @@
+ (-> world-frame--finite-float-p (float) boolean)
+ (defun world-frame--finite-float-p (value)
+   "Return true if VALUE is finite."
+-  (not (or (sb-ext:float-infinity-p value) (sb-ext:float-nan-p value))))
++  (not (or (#+sbcl sb-ext:float-infinity-p #+miser miser-ext:float-infinity-p value)
++           (#+sbcl sb-ext:float-nan-p #+miser miser-ext:float-nan-p value))))
+ 
+ (-> world-frame--float (string) (option float))
+ (defun world-frame--float (token)
+diff --git a/source/mux-server.lisp b/source/mux-server.lisp
+index c3d11b6..0f27f77 100644
+--- a/source/mux-server.lisp
++++ b/source/mux-server.lisp
+@@ -174,7 +174,7 @@ On unexpected physical loss, call UNEXPECTED-LOSS-FUNCTION before ordinary clean
+            (setf items (nreverse items))
+            (with-lock-held ((world-mux-server-lock (world-mux-connection-server connection)))
+              (with-lock-held ((world-mux-connection-lock connection))
+-               (sb-sys:without-interrupts
++               (#+sbcl sb-sys:without-interrupts #+miser miser-thread:without-interrupts
+                  (when (and (not (world-mux-route-close-reason route))
+                             (world-mux--enqueue-route route items))
+                    (setf accepted t
+@@ -269,7 +269,7 @@ Retire ROUTE if the event cannot be encoded or queued."
+                 t)
+                (t
+                 (let ((item prepared-item))
+-                  (if (and item (sb-sys:without-interrupts
++                  (if (and item (#+sbcl sb-sys:without-interrupts #+miser miser-thread:without-interrupts
+                                   (when (world-mux--enqueue-route route (list item))
+                                     (setf queued-p t))))
+                       (progn (setf (world-mux-route-cursor route) cursor) t)
+diff --git a/source/mux.lisp b/source/mux.lisp
+index cc9c172..ebbb6bd 100644
+--- a/source/mux.lisp
++++ b/source/mux.lisp
+@@ -242,7 +242,7 @@
+   "Send FRAME on a nonblocking socket until complete or backpressured."
+   (loop
+     (multiple-value-bind (count interrupted-p)
+-        (sb-sys:without-interrupts
++        (#+sbcl sb-sys:without-interrupts #+miser miser-thread:without-interrupts
+           (let ((count (sb-bsd-sockets:socket-send socket frame nil :nosignal t)))
+             ;; SBCL returns NIL for both EAGAIN and EINTR. Retry only EINTR.
+             (values count (and (not count)
+diff --git a/source/package.lisp b/source/package.lisp
+index 4d77e9a..2d74499 100644
+--- a/source/package.lisp
++++ b/source/package.lisp
+@@ -1,6 +1,7 @@
+ (defpackage #:autolith-protocol
+   (:documentation "A Common Lisp library for the native client-server protocol of Autolith.")
+   (:use #:cl)
++  #+miser (:local-nicknames (#:sb-thread #:miser-thread))
+   (:export
+    #:*application-client-methods*
+    #:*application-interaction-kinds*
