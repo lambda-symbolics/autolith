@@ -2927,6 +2927,10 @@ Return NIL if the display does not provide geometry for the editor text."
        (values :cycle-queue
                (terminal-ui--submission-input
                 ui (line-editor-text editor))))
+      ((and (member event '(:submit :queue-submit))
+            (zerop (length (line-editor-text editor)))
+            (null (terminal-ui-image-attachments ui)))
+       (values :kept nil))
       ((eq event :queue-submit)
        (multiple-value-bind (action payload)
            (line-editor-handle-event editor :submit)

@@ -380,6 +380,31 @@
      "a newly submitted input follows the complete restored history"))
   nil)
 
+(-> test-terminal-empty-submission () null)
+(defun test-terminal-empty-submission ()
+  "Test that Enter on an empty composer does not submit input or change history."
+  (dolist (running-p '(nil t))
+    (let* ((terminal (make-instance 'recording-terminal :columns 40))
+           (editor   (line-editor-create :history '("prior")))
+           (ui       (terminal-ui-create :terminal terminal :editor editor))
+           (event    (terminal--decode-editing-event
+                      (make-string-input-stream (string #\Return)))))
+      (multiple-value-bind (action payload)
+          (terminal-ui-process-event ui event :queue-completion-p running-p)
+        (test-assert (and (not (member action '(:submit :queue)))
+                          (null payload)
+                          (string= (line-editor-text editor) "")
+                          (zerop (line-editor-cursor editor))
+                          (equalp (line-editor-history editor) #("prior")))
+                     "An empty Enter produces no submission and preserves editor state."))
+      (terminal-ui-set-input ui "hello")
+      (multiple-value-bind (action payload)
+          (terminal-ui-process-event ui event :queue-completion-p running-p)
+        (test-assert (and (eq action ':submit)
+                          (string= (user-message-input-text payload) "hello"))
+                     "Enter submits a nonempty composer."))))
+  nil)
+
 (-> test-terminal-image-attachments () null)
 (defun test-terminal-image-attachments ()
   "Test pasted image labels, submission payloads, pruning, and history recall."

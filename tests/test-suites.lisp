@@ -1423,6 +1423,7 @@
   test-terminal-resize-frame
   test-terminal-resize-lock-contention
   test-terminal-history-replacement
+  test-terminal-empty-submission
   test-terminal-image-attachments
   test-terminal-input-decoding
   test-terminal-context-meter
