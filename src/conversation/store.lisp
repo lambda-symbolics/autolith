@@ -167,7 +167,7 @@
                      :documentation
                      "The stable top-level identity pathname for this conversation.")
            (log-pathname :initarg :log-pathname :accessor conversation-log-pathname :type
-            pathname :documentation "The active legacy log or deterministic chunk file.")
+            pathname :documentation "The active chunk file.")
            (persisted-p :initarg :persisted-p :accessor conversation-persisted-p :type
             boolean :documentation
             "True after the header and first durable record are published.")
@@ -2670,8 +2670,7 @@ translating a condition signaled by the record visitor."
           (let ((conversation (conversation--from-header identity pathname header)))
             (when on-header
               (funcall on-header conversation))
-            (values (conversation-next-sequence conversation)
-                    (= (getf (rest header) :version) 1))))
+            (conversation-next-sequence conversation)))
         :record-sequence       (lambda (record) (getf (rest record) :seq))
         :validate-record
         (lambda (pathname record)
@@ -2850,13 +2849,12 @@ Check the end of the segment against the start of the NEXT segment if available.
              (upper (if high (min high last) last)))
         (unless (and (or (null next) (= (1+ last) next))
                      (>= (1+ (- last start)) (1- end))
-                     (or (> end 1) (= (getf (rest header) :version) 1)))
+                     (> end 1))
           (error 'conversation-invariant-error :message  "Invalid conversation segment boundaries."
                                                :pathname pathname :sequence last))
-        (when (> end 1)
-          (let ((first (sexp-store:log-first pathname :start-position (aref offsets 1))))
-            (conversation--window-sequence pathname first start)
-            (conversation--validate-segment-first-record pathname header first)))
+        (let ((first (sexp-store:log-first pathname :start-position (aref offsets 1))))
+          (conversation--window-sequence pathname first start)
+          (conversation--validate-segment-first-record pathname header first))
         (when (<= lower upper)
           (let ((expected (if forward-p lower upper)))
             (flet ((deliver (record)
@@ -2902,7 +2900,7 @@ Start at the newest segment. For forward pages, seek back to the segment that co
                 (next     nil)
                 (through  0))
             (loop for path in (reverse (conversation-storage-pathnames identity))
-                  for start = (or (conversation-chunk-start-sequence path) 1)
+                  for start = (conversation-chunk-start-sequence path)
                   do (when (or (null high) (<= start high))
                        (push (cons path next) segments)
                        (when (and forward-p (<= start low))
@@ -2949,7 +2947,7 @@ test one."
 (-> conversation-picker-metadata-scan (pathname &key (:source-locked-p boolean))
     (option conversation-picker-metadata))
 (defun conversation-picker-metadata-scan (pathname &key source-locked-p)
-  "Rebuild picker metadata from the active checkpoint chunk or legacy storage."
+  "Rebuild picker metadata from the active checkpoint chunk."
   (let ((working-seconds      0)
         (user-turn-count      0)
         (last-activity-at     nil)
@@ -2974,12 +2972,11 @@ test one."
                          (progn
                            (when (conversation-title-valid-p (getf properties :title))
                              (setf header-title (getf properties :title)))
-                           (when (eql (getf properties :version) 2)
-                             (setf working-seconds      (getf properties :working-seconds)
-                                   user-turn-count      (getf properties :user-turn-count)
-                                   last-activity-at     (getf properties :last-activity-at)
-                                   search-message-count (getf properties :picker-search-message-count)
-                                   header-preview       (getf properties :picker-preview))))
+                           (setf working-seconds      (getf properties :working-seconds)
+                                 user-turn-count      (getf properties :user-turn-count)
+                                 last-activity-at     (getf properties :last-activity-at)
+                                 search-message-count (getf properties :picker-search-message-count)
+                                 header-preview       (getf properties :picker-preview)))
                          (let ((event (conversation--record-activity record)))
                            (push event activity)
                            (when (and (eq (first event) :user) (zerop user-turn-count))
@@ -3559,59 +3556,34 @@ malformed current evidence returns NIL. Legacy format-one samples are unchanged.
                   :sequence nil)))
     (unless
         (and (conversation--record-form-p header) (eq (first header) :conversation)
-             (member (getf (rest header) :version) '(1 2))
+             (eql (getf (rest header) :version) 2)
              (non-empty-string-p (getf (rest header) :id))
              (typep (getf (rest header) :created-at) 'timestamp))
       (invalid "The conversation header is missing or unsupported."))
-    (let* ((properties          (rest header))
-           (version             (getf properties :version))
-           (identifier          (getf properties :id))
-           (identity-identifier (pathname-name identity))
-           (directory           (getf properties :directory))
-           (title               (and (= version 2) (getf properties :title)))
-           (normalized-title    (and (stringp title) (conversation-title-normalize title)))
-           (title-source        (and (= version 2) (getf properties :title-source)))
-           (model               (getf properties :model))
-           (model-provider      (getf properties :model-provider))
-           (reasoning-effort    (getf properties :reasoning-effort))
-           (prompt-cache-key    (getf properties :prompt-cache-key))
-           (chunk-start-sequence
-            (if (= version 2)
-                (getf properties :chunk-start-sequence)
-                1))
-           (working-seconds
-            (if (= version 2)
-                (getf properties :working-seconds)
-                0))
-           (user-turn-count
-            (if (= version 2)
-                (getf properties :user-turn-count)
-                0))
-           (last-activity-at    (and (= version 2) (getf properties :last-activity-at)))
-           (search-message-count
-            (if (= version 2)
-                (getf properties :picker-search-message-count)
-                0))
-           (preview             (and (= version 2) (getf properties :picker-preview)))
-           (pending-identifiers
-            (if (= version 2)
-                (getf properties :pending-input-identifiers)
-                nil))
-           (user-operation-records
-            (if (= version 2)
-                (getf properties :user-operation-records)
-                nil))
-           (pending-async-lisp-events
-            (if (= version 2)
-                (getf properties :pending-async-lisp-events)
-                nil))
-           (latest-goal-record  (and (= version 2) (getf properties :latest-goal-record)))
-           (input-history-last-sequence
-            (if (= version 2)
-                (getf properties :input-history-last-sequence 0)
-                0))
-           (prompt-cache-usage  (and (= version 2) (getf properties :prompt-cache-usage)))
-           (usage-totals        (and (= version 2) (getf properties :usage-totals))))
+    (let* ((properties                  (rest header))
+           (identifier                  (getf properties :id))
+           (identity-identifier         (pathname-name identity))
+           (directory                   (getf properties :directory))
+           (title                       (getf properties :title))
+           (normalized-title            (and (stringp title) (conversation-title-normalize title)))
+           (title-source                (getf properties :title-source))
+           (model                       (getf properties :model))
+           (model-provider              (getf properties :model-provider))
+           (reasoning-effort            (getf properties :reasoning-effort))
+           (prompt-cache-key            (getf properties :prompt-cache-key))
+           (chunk-start-sequence        (getf properties :chunk-start-sequence))
+           (working-seconds             (getf properties :working-seconds))
+           (user-turn-count             (getf properties :user-turn-count))
+           (last-activity-at            (getf properties :last-activity-at))
+           (search-message-count        (getf properties :picker-search-message-count))
+           (preview                     (getf properties :picker-preview))
+           (pending-identifiers         (getf properties :pending-input-identifiers))
+           (user-operation-records      (getf properties :user-operation-records))
+           (pending-async-lisp-events   (getf properties :pending-async-lisp-events))
+           (latest-goal-record          (getf properties :latest-goal-record))
+           (input-history-last-sequence (getf properties :input-history-last-sequence 0))
+           (prompt-cache-usage          (getf properties :prompt-cache-usage))
+           (usage-totals                (getf properties :usage-totals)))
       (unless
           (or (and (null title) (null title-source))
               (and normalized-title (member title-source '(:initial :generated))))
@@ -3626,32 +3598,29 @@ malformed current evidence returns NIL. Legacy format-one samples are unchanged.
         (invalid "The conversation header has an invalid model selection."))
       (when (and prompt-cache-key (not (non-empty-string-p prompt-cache-key)))
         (invalid "The conversation header has an invalid prompt cache key."))
-      (if (= version 1)
-          (unless (equal log-pathname identity)
-            (invalid "A legacy conversation header is not in its identity file."))
-          (unless
-              (and (typep chunk-start-sequence '(integer 1))
-                   (equal log-pathname
-                          (conversation-chunk-pathname identity chunk-start-sequence))
-                   (typep working-seconds '(integer 0))
-                   (typep user-turn-count '(integer 0))
-                   (or (null last-activity-at) (typep last-activity-at 'timestamp))
-                   (typep search-message-count '(integer 0))
-                   (or (null preview) (stringp preview))
-                   (conversation--header-string-list-p pending-identifiers)
-                   (conversation--header-record-list-p user-operation-records
-                                                       ':user-operation)
-                   (conversation--header-record-list-p pending-async-lisp-events
-                                                       ':async-lisp-event)
-                   (typep input-history-last-sequence '(integer 0))
-                   (< input-history-last-sequence chunk-start-sequence)
-                   (or (null prompt-cache-usage)
-                       (conversation--prompt-cache-usage-p prompt-cache-usage))
-                   (or (null usage-totals) (conversation--usage-totals-p usage-totals))
-                   (or (null latest-goal-record)
-                       (and (conversation--record-form-p latest-goal-record)
-                            (eq (first latest-goal-record) :goal))))
-            (invalid "The conversation chunk header contains invalid resumable state.")))
+      (unless
+          (and (typep chunk-start-sequence '(integer 1))
+               (equal log-pathname
+                      (conversation-chunk-pathname identity chunk-start-sequence))
+               (typep working-seconds '(integer 0))
+               (typep user-turn-count '(integer 0))
+               (or (null last-activity-at) (typep last-activity-at 'timestamp))
+               (typep search-message-count '(integer 0))
+               (or (null preview) (stringp preview))
+               (conversation--header-string-list-p pending-identifiers)
+               (conversation--header-record-list-p user-operation-records
+                                                   ':user-operation)
+               (conversation--header-record-list-p pending-async-lisp-events
+                                                   ':async-lisp-event)
+               (typep input-history-last-sequence '(integer 0))
+               (< input-history-last-sequence chunk-start-sequence)
+               (or (null prompt-cache-usage)
+                   (conversation--prompt-cache-usage-p prompt-cache-usage))
+               (or (null usage-totals) (conversation--usage-totals-p usage-totals))
+               (or (null latest-goal-record)
+                   (and (conversation--record-form-p latest-goal-record)
+                        (eq (first latest-goal-record) :goal))))
+        (invalid "The conversation chunk header contains invalid resumable state."))
       (let ((conversation
              (make-instance 'conversation :identifier identifier :prompt-cache-key
                             prompt-cache-key :parent-identifier
@@ -3678,27 +3647,26 @@ malformed current evidence returns NIL. Legacy format-one samples are unchanged.
                 (conversation-image-artifact-repair-pending-p conversation) nil))
         ;; Headers written before usage totals existed leave them unknown.
         (setf (conversation-usage-totals conversation) (copy-list usage-totals))
-        (when (= version 2)
-          (setf (conversation-working-seconds conversation) working-seconds
-                (conversation-user-turn-count conversation) user-turn-count
-                (conversation-last-activity-at conversation) last-activity-at
-                (conversation-picker-search-message-count conversation)
-                search-message-count
-                (conversation-picker-preview conversation)
-                (and preview (copy-seq preview))
-                (conversation-latest-goal-record conversation)
-                (copy-tree latest-goal-record))
-          (conversation--restore-pending-input-identifiers conversation
-                                                           pending-identifiers)
-          (setf (conversation-prompt-cache-usage conversation)
-                (copy-tree prompt-cache-usage)
-                (conversation-input-history-last-sequence conversation)
-                input-history-last-sequence)
-          (dolist (record user-operation-records)
-            (conversation--project-record ':user-operation conversation (rest record)))
-          (dolist (record pending-async-lisp-events)
-            (conversation--project-record ':async-lisp-event conversation
-                                          (rest record))))
+        (setf (conversation-working-seconds conversation) working-seconds
+              (conversation-user-turn-count conversation) user-turn-count
+              (conversation-last-activity-at conversation) last-activity-at
+              (conversation-picker-search-message-count conversation)
+              search-message-count
+              (conversation-picker-preview conversation)
+              (and preview (copy-seq preview))
+              (conversation-latest-goal-record conversation)
+              (copy-tree latest-goal-record))
+        (conversation--restore-pending-input-identifiers conversation
+                                                         pending-identifiers)
+        (setf (conversation-prompt-cache-usage conversation)
+              (copy-tree prompt-cache-usage)
+              (conversation-input-history-last-sequence conversation)
+              input-history-last-sequence)
+        (dolist (record user-operation-records)
+          (conversation--project-record ':user-operation conversation (rest record)))
+        (dolist (record pending-async-lisp-events)
+          (conversation--project-record ':async-lisp-event conversation
+                                        (rest record)))
         conversation))))
 
 (-> conversation--validate-segment-first-record (pathname list list) null)
@@ -3709,40 +3677,39 @@ malformed current evidence returns NIL. Legacy format-one samples are unchanged.
            :message  "A conversation chunk begins with a malformed record."
            :pathname pathname
            :sequence nil))
-  (when (= (getf (rest header) :version) 2)
-    (let* ((properties     (rest record))
-           (start-sequence (getf (rest header) :chunk-start-sequence))
-           (sequence       (getf properties :seq))
-           (compaction-p   (conversation--compaction-record-p record)))
-      (unless (and (typep sequence '(integer 1))
-                   (= sequence start-sequence))
+  (let* ((properties     (rest record))
+         (start-sequence (getf (rest header) :chunk-start-sequence))
+         (sequence       (getf properties :seq))
+         (compaction-p   (conversation--compaction-record-p record)))
+    (unless (and (typep sequence '(integer 1))
+                 (= sequence start-sequence))
+      (error 'conversation-invariant-error
+             :message
+             "A conversation chunk does not begin at its declared sequence."
+             :pathname pathname
+             :sequence sequence))
+    (when (and (> start-sequence 1)
+               (not compaction-p))
+      (error 'conversation-invariant-error
+             :message
+             "A rotated conversation chunk does not begin with a compaction checkpoint."
+             :pathname pathname
+             :sequence sequence))
+    (when compaction-p
+      (unless (and (typep (getf properties :through-seq) '(integer 0))
+                   (= (getf properties :through-seq)
+                      (1- start-sequence)))
         (error 'conversation-invariant-error
                :message
-               "A conversation chunk does not begin at its declared sequence."
+               "A conversation compaction checkpoint has an invalid boundary."
                :pathname pathname
                :sequence sequence))
-      (when (and (> start-sequence 1)
-                 (not compaction-p))
+      (when (and (eq (first record) :summary)
+                 (not (stringp (getf properties :content))))
         (error 'conversation-invariant-error
-               :message
-               "A rotated conversation chunk does not begin with a compaction checkpoint."
+               :message  "A conversation summary checkpoint has invalid content."
                :pathname pathname
-               :sequence sequence))
-      (when compaction-p
-        (unless (and (typep (getf properties :through-seq) '(integer 0))
-                     (= (getf properties :through-seq)
-                        (1- start-sequence)))
-          (error 'conversation-invariant-error
-                 :message
-                 "A conversation compaction checkpoint has an invalid boundary."
-                 :pathname pathname
-                 :sequence sequence))
-        (when (and (eq (first record) :summary)
-                   (not (stringp (getf properties :content))))
-          (error 'conversation-invariant-error
-                 :message  "A conversation summary checkpoint has invalid content."
-                 :pathname pathname
-                 :sequence sequence)))))
+               :sequence sequence))))
   nil)
 
 (-> conversation--load-active-segment (pathname pathname) conversation)
@@ -3767,43 +3734,17 @@ malformed current evidence returns NIL. Legacy format-one samples are unchanged.
       (setf (conversation-incomplete-tail-p conversation) incomplete-tail-p)
       conversation)))
 
-(-> conversation--load-all-segments (pathname list) conversation)
-(defun conversation--load-all-segments (identity pathnames)
-  "Replay ordered storage with the conversation schema and checkpoint policy."
-  (let ((conversation nil))
-    (conversation--call-with-record-mapper
-     (lambda (record) (conversation--apply-record conversation record))
-     (lambda (visit)
-       (multiple-value-bind (incomplete-p count next)
-           (apply #'sexp-store:segments-map visit pathnames
-                  (conversation--segment-options
-                   identity :on-header (lambda (candidate)
-                                         (unless conversation
-                                           (setf conversation candidate)))))
-         (declare (ignore count next))
-         (unless conversation
-           (error 'conversation-invariant-error
-                  :message "The conversation header is missing or unsupported."
-                  :pathname identity :sequence nil))
-         (setf (conversation-log-pathname conversation) (lastcar pathnames)
-               (conversation-incomplete-tail-p conversation) incomplete-p)
-         conversation)))))
-
 (-> conversation-load-snapshot (pathname) conversation)
 (defun conversation-load-snapshot (pathname)
-  "Replay PATHNAME from its newest self-contained chunk or legacy segments without writing repairs."
-  (let* ((identity  (conversation-storage-identity-pathname pathname))
-         (pathnames (conversation-storage-pathnames identity))
-         (active    (lastcar pathnames)))
+  "Replay PATHNAME from its newest self-contained chunk without writing repairs."
+  (let* ((identity (conversation-storage-identity-pathname pathname))
+         (active   (conversation-storage-active-pathname identity)))
     (unless active
       (error 'conversation-invariant-error
              :message  "The conversation does not contain a durable segment."
              :pathname identity
              :sequence nil))
-    (let ((header (conversation-peek-header active)))
-      (if (= (or (and header (getf (rest header) :version)) 0) 2)
-          (conversation--load-active-segment identity active)
-          (conversation--load-all-segments identity pathnames)))))
+    (conversation--load-active-segment identity active)))
 
 (-> conversation-load (pathname) conversation)
 (defun conversation-load (pathname)
