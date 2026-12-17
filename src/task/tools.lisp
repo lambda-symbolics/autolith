@@ -526,8 +526,7 @@ CACHE, when supplied, belongs to one caller snapshot, including negative reads."
 (defun task--durable-job-result (viewer identifier tool-name)
   "Return an owned durable result and its identity and terminal state.
 
-Legacy ancestor storage is read only after the continuity record authenticates
-VIEWER's exact channel. Ambiguous identifiers are refused."
+Ambiguous identifiers are refused."
   (let ((match nil))
     (task-continuity-map-records
      viewer
