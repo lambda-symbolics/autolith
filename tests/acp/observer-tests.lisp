@@ -74,8 +74,9 @@
       (test-call-with-function-replacements
        (list (list 'world-mux-subscribe
                     (lambda (connection &key channel-id topics epoch cursor fields prepare-function ready-function
-                                             event-function close-function)
-                      (declare (ignore connection channel-id fields close-function))
+                                             event-function close-function delivery-error-function unhandled-event-function)
+                      (declare (ignore connection channel-id fields close-function
+                                       delivery-error-function unhandled-event-function))
                      (if (null topics)
                          (values nil (list :status ':fresh :epoch "first" :cursor 11 :record-sequence 1
                                            :snapshot (list :streams (list seed))))
