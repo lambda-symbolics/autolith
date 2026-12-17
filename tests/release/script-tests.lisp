@@ -1526,6 +1526,134 @@ printf '(:SBCL-GENERATIONS-IMAGE-MANIFEST :VERSION 2\\n)\\n' > \"$active/manifes
     (delete-file (merge-pathnames "RELEASE" release-root)))
   nil)
 
+(-> release-script-tests--aui-upgrade
+    (&key (:install-root pathname) (:installer pathname) (:tag string)
+          (:headless-tag string) (:environment list))
+    null)
+(defun release-script-tests--aui-upgrade
+    (&key install-root installer tag headless-tag environment)
+  "Test AUI exposure through the selected launcher after a pre-AUI update."
+  (let* ((prefix      (merge-pathnames "custom commands/" install-root))
+         (launcher    (merge-pathnames "autolith" prefix))
+         (aui         (merge-pathnames "aui" prefix))
+         (current     (merge-pathnames "current" install-root))
+         (direct      (merge-pathnames "current/bin/autolith" install-root))
+         (new-release (format nil "releases/~A-x86_64-linux" tag))
+         (old-release (format nil "releases/~A" headless-tag))
+         (legacy      (merge-pathnames (format nil "~A/bin/autolith" old-release)
+                                       install-root))
+         (data        (merge-pathnames "fixture-data/" install-root))
+         (path        (subseq (find-if (lambda (entry) (uiop:string-prefix-p "PATH=" entry))
+                                       environment)
+                              5))
+         (environment
+           (list* (format nil "XDG_DATA_HOME=~A" (namestring data))
+                  "AUTOLITH_DIRECTORY_NAME=autolith"
+                  (format nil "AUTOLITH_TEST_NEW_TAG=~A" tag)
+                  (remove-if (lambda (entry) (uiop:string-prefix-p "AUTOLITH_BIN_DIR=" entry))
+                             environment))))
+    (ensure-directories-exist launcher)
+    (release-script-tests--run
+     (list "ln" "-s" (namestring direct) (namestring launcher)) :output nil)
+    ;; Model the v0.77.3 updater's call to its bundled installer. Both return
+    ;; after selecting the new archive. The new launcher is not run here.
+    (test-write-text legacy "#!/bin/sh
+set -eu
+[ \"$#\" -eq 1 ] && [ \"$1\" = update ] || exit 64
+install_release() {
+  [ \"$1\" = --without-command-link ] && [ \"$2\" = --version ] || exit 64
+  target=releases/$3-x86_64-linux
+  ln -s \"$target\" \"$AUTOLITH_INSTALL_ROOT/.current.$$\"
+  if ! mv -Tf -- \"$AUTOLITH_INSTALL_ROOT/.current.$$\" \"$AUTOLITH_INSTALL_ROOT/current\" 2>/dev/null &&
+     ! mv -fh -- \"$AUTOLITH_INSTALL_ROOT/.current.$$\" \"$AUTOLITH_INSTALL_ROOT/current\" 2>/dev/null; then
+    rm -f -- \"$AUTOLITH_INSTALL_ROOT/current\"
+    mv -f -- \"$AUTOLITH_INSTALL_ROOT/.current.$$\" \"$AUTOLITH_INSTALL_ROOT/current\"
+  fi
+}
+install_release --without-command-link --version \"$AUTOLITH_TEST_NEW_TAG\"
+[ -x \"$AUTOLITH_INSTALL_ROOT/current/bin/autolith\" ]
+")
+    (release-script-tests--chmod "755" legacy)
+    (let ((inner (merge-pathnames (format nil "~A/libexec/autolith/bin/autolith" new-release)
+                                  install-root)))
+      (test-write-text inner "#!/bin/sh
+printf 'new launcher ran\\n'
+")
+      (release-script-tests--chmod "755" inner))
+    (dolist (entry '("active/autolith-active.core" "recovery/autolith-recovery.core"))
+      (test-write-text (merge-pathnames (format nil "autolith/~A" entry) data) "core"))
+    (test-write-text (merge-pathnames "autolith/active/manifest.sexp" data)
+                     (format nil "(:SBCL-GENERATIONS-IMAGE-MANIFEST :VERSION 2~%)~%"))
+    (test-write-text (merge-pathnames "autolith/recovery/manifest.sexp" data)
+                     (format nil "(:RECOVERY-IMAGE :VERSION 2~%)~%"))
+    (test-write-text (merge-pathnames "autolith/release-images" data)
+                     (format nil "~A:x86_64-linux~%" tag))
+    (labels ((launch (command &optional extra-environment)
+               (test-assert
+                (string= (release-script-tests--run
+                          (list (namestring command))
+                          :environment (append environment extra-environment))
+                         (format nil "new launcher ran~%"))
+                "the selected launcher starts normally"))
+
+             (aui-absent-p ()
+               (and (not (probe-file aui))
+                    (zerop (nth-value 2
+                                      (release-script-tests--run
+                                       (list "test" "!" "-L" (namestring aui))
+                                       :ignore-error-status t)))))
+
+             (legacy-update ()
+               (release-script-tests--run (list "rm" "-f" (namestring current)) :output nil)
+               (release-script-tests--run
+                (list "ln" "-s" old-release (namestring current)) :output nil)
+               (release-script-tests--run (list (namestring launcher) "update")
+                                          :environment environment :output nil)
+               (test-assert (string= (release-script-tests--readlink current) new-release)
+                            "the legacy updater selects the new release")))
+      (release-script-tests--run (list (namestring installer) "--version" tag "--without-command-link")
+                                 :environment environment :output nil)
+      (launch launcher)
+      (test-assert (aui-absent-p) "an explicit no-link selection inhibits migration")
+      (legacy-update)
+      (test-assert (aui-absent-p) "the legacy updater only selects the release")
+      (launch direct)
+      (test-assert (aui-absent-p) "a direct launch does not authorize a command directory")
+      (release-script-tests--run (list "ln" "-s" "missing-aui" (namestring aui)) :output nil)
+      (launch launcher)
+      (test-assert (string= (release-script-tests--readlink aui) "missing-aui")
+                   "migration does not replace a dangling link")
+      (release-script-tests--run (list "rm" "-f" (namestring aui)) :output nil)
+      (let ((independent (merge-pathnames "independent commands/aui" install-root)))
+        (test-write-text independent "#!/bin/sh
+exit 0
+")
+        (release-script-tests--chmod "755" independent)
+        (legacy-update)
+        (launch launcher
+                (list (format nil "PATH=~A:~A" (uiop:pathname-directory-pathname independent) path)))
+        (test-assert (aui-absent-p) "migration does not shadow an independent PATH command"))
+      (let ((mock-link (merge-pathnames "unwritable commands/ln" install-root)))
+        ;; Simulate failed link creation even if the test runs as root.
+        (test-write-text
+         mock-link
+         (format nil "#!/bin/sh~%[ \"${3:-}\" != \"$AUTOLITH_TEST_AUI_LINK\" ] || exit 1~%exec ~A \"$@\"~%"
+                 (release-script-tests--host-tool "ln")))
+        (release-script-tests--chmod "755" mock-link)
+        (legacy-update)
+        (launch launcher
+                (list (format nil "PATH=~A:~A" (uiop:pathname-directory-pathname mock-link) path)
+                      (format nil "AUTOLITH_TEST_AUI_LINK=~A"
+                              (merge-pathnames "aui" (platform-truename *platform* prefix)))))
+        (test-assert (aui-absent-p) "a failed link creation does not block startup"))
+      (launch launcher)
+      (test-assert
+       (string= (release-script-tests--readlink aui)
+                (namestring (merge-pathnames "current/bin/aui"
+                                             (platform-truename *platform* install-root))))
+       "first launch through the custom prefix exposes AUI after an old installer reselects the same archive")))
+  nil)
+
 (-> release-script-tests--installer (pathname pathname) null)
 (defun release-script-tests--installer (source-root root)
   "Exercise binary installer download, verification, link updates, and unsupported platform rejection."
@@ -1549,6 +1677,7 @@ printf '(:SBCL-GENERATIONS-IMAGE-MANIFEST :VERSION 2\\n)\\n' > \"$active/manifes
                             fixture-root))
          (install-root   (merge-pathnames "installation/" root))
          (bin-directory  (merge-pathnames "bin/" root))
+         (aui-command    (merge-pathnames "aui" bin-directory))
          (curl           (merge-pathnames "curl" fixture-bin))
          (installer      (merge-pathnames "script/install" source-root)))
     (release-script-tests--make-release source-root release-root)
@@ -1591,6 +1720,14 @@ esac
      (list "cp" "-a" (format nil "~A." (namestring release-root))
            (namestring fixture-release))
      :output nil)
+    (let ((aui (merge-pathnames "bin/aui" fixture-release)))
+      (test-write-text aui "#!/bin/sh
+printf '%s\\n' \"$@\"
+")
+      (release-script-tests--chmod "755" aui))
+    (let ((runtime (merge-pathnames "runtime/bin/sbcl" fixture-release)))
+      (test-write-text runtime (format nil "#!/bin/sh~%exit 0~%"))
+      (release-script-tests--chmod "755" runtime))
     (release-script-tests--chmod "a-w" fixture-release)
     (release-script-tests--run
      (list "tar" "-czf" (namestring archive)
@@ -1610,12 +1747,21 @@ esac
     (test-write-text
      curl (release-script-tests--fixture-curl))
     (release-script-tests--chmod "755" curl)
-    (let* ((path (format nil "~A:~A"
-                         (string-right-trim "/" (namestring fixture-bin))
-                         (or (uiop:getenv "PATH") "")))
-           (base-environment
+    ;; Test command ownership without inheriting independent commands on PATH.
+    (dolist (name (cons (if (release-archive--command-pathname "sha256sum")
+                           "sha256sum"
+                           "shasum")
+                        '("awk" "basename" "bash" "cp" "dirname" "find" "git" "grep" "gzip"
+                          "ln" "ls" "mkdir" "mktemp" "openssl" "readlink" "rm" "rmdir"
+                          "sed" "sh" "sort" "tar")))
+      (let ((tool (merge-pathnames name fixture-bin)))
+        (test-write-text tool
+                         (format nil "#!/bin/sh~%exec ~A \"$@\"~%"
+                                 (release-script-tests--host-tool name)))
+        (release-script-tests--chmod "755" tool)))
+    (let ((base-environment
              (list
-              (format nil "PATH=~A" path)
+                (format nil "PATH=~A" (namestring fixture-bin))
               (format nil "AUTOLITH_TEST_RELEASE_FIXTURE=~A"
                       (namestring fixture-root))
               "AUTOLITH_RELEASE_BASE_URL=https://example.invalid"
@@ -1645,6 +1791,15 @@ esac
                 (namestring (merge-pathnames "current/bin/autolith"
                                              install-root)))
        "the installer publishes the user command link")
+      (test-assert
+       (string= (release-script-tests--readlink aui-command)
+                (namestring (merge-pathnames "current/bin/aui"
+                                             (platform-truename *platform* install-root))))
+       "the installer links the bundled AUI through the selected release")
+      (test-assert
+       (string= (release-script-tests--run (list (namestring aui-command) "two words"))
+                (format nil "two words~%"))
+       "the AUI command runs the selected executable")
       (let* ((fallback-home (merge-pathnames "installer-home/" root))
              (fallback-root
                (merge-pathnames
@@ -1709,6 +1864,7 @@ esac
         (release-script-tests--run
          (list "chmod" "-R" "u+w" (namestring next-target))
          :output nil)
+        (delete-file (merge-pathnames "bin/aui" next-target))
         (test-write-text
          (merge-pathnames "RELEASE" next-target)
          (format nil "version=~A~%tag=~A~%commit=~A~%"
@@ -1764,7 +1920,7 @@ exit 0
                                        (format nil "releases/~A-x86_64-linux" tag)))
                          "a failed update leaves the current and older releases intact"))
           (release-script-tests--run
-           (list (namestring selected) "update")
+           (list (namestring (merge-pathnames "autolith" bin-directory)) "update")
            :environment (cons (format nil "AUTOLITH_TEST_LATEST_TAG=~A" next-tag) environment)
            :output      nil)
           (test-assert (not (or (probe-file obsolete) (probe-file (merge-pathnames "RELEASE" older))))
@@ -1790,6 +1946,32 @@ exit 0
                 (namestring (merge-pathnames "current/bin/autolith"
                                              install-root)))
        "no-link publication preserves the existing command prefix")
+      (test-assert
+       (zerop (nth-value 2
+                         (release-script-tests--run
+                          (list "test" "!" "-L" (namestring aui-command))
+                          :ignore-error-status t)))
+       "switching to a release without AUI removes the owned link")
+      (let ((independent-aui (merge-pathnames "independent-aui" root)))
+        (test-write-text independent-aui "#!/bin/sh
+exit 0
+")
+        (release-script-tests--chmod "755" independent-aui)
+        (release-script-tests--run
+         (list "ln" "-s" (namestring independent-aui) (namestring aui-command))
+         :output nil)
+        (dolist (selected-tag (list tag next-tag))
+          (release-script-tests--run
+           (list (namestring installer) "--version" selected-tag)
+           :environment base-environment
+           :output      nil)
+          (test-assert
+           (string= (release-script-tests--readlink aui-command)
+                    (namestring independent-aui))
+           "selecting a release preserves an independent AUI link")))
+      (release-script-tests--aui-upgrade
+       :install-root install-root :installer installer :tag tag
+       :headless-tag next-tag :environment base-environment)
       (release-script-tests--run
        (list (namestring installer))
        :environment
@@ -2080,6 +2262,7 @@ requested=
 while [ \"$#\" -gt 0 ]; do
   case $1 in
     --without-command-link) without=true; shift ;;
+    --reconcile-aui-from) [ -L \"$2\" ]; shift 2 ;;
     --version) requested=$2; shift 2 ;;
     *) exit 91 ;;
   esac
@@ -2246,6 +2429,9 @@ printf 'RUNTIME=%s\\n' \"$*\" >> \"$AUTOLITH_TEST_LOG\"
          (config-home   (merge-pathnames "config/" fixture-root))
          (fixture-bin   (merge-pathnames "fixture-bin/" fixture-root))
          (log           (merge-pathnames "uninstall.log" fixture-root))
+         (aui-link      (merge-pathnames "aui" bin-directory))
+         (other-aui     (merge-pathnames "aui" fixture-bin))
+         (other-target  (merge-pathnames "standalone-aui" fixture-root))
          (artifacts
            (list (merge-pathnames "autolith/active/autolith-active.core" data-home)
                  (merge-pathnames "autolith/recovery/autolith-recovery.core" data-home)
@@ -2279,6 +2465,16 @@ printf 'RUNTIME=%s\\n' \"$*\" >> \"$AUTOLITH_TEST_LOG\"
     (uiop:run-program
      (list "ln" "-s" (namestring (merge-pathnames "current/bin/autolith" install-root))
            (namestring command-link)))
+    (uiop:run-program
+     (list "ln" "-s"
+           (namestring (merge-pathnames "current/bin/aui"
+                                        (platform-truename *platform* install-root)))
+           (namestring aui-link)))
+    (test-write-text other-target "#!/bin/sh
+exit 0
+")
+    (release-script-tests--chmod "755" other-target)
+    (uiop:run-program (list "ln" "-s" (namestring other-target) (namestring other-aui)))
     (test-write-text
      (merge-pathnames "libexec/autolith/bin/autolith" release-root)
      "#!/bin/sh
@@ -2298,6 +2494,7 @@ printf 'INNER\\n' >> \"$AUTOLITH_TEST_LOG\"
        (and (= status 64)
             (search "--yes" error-output)
             (probe-file command-link)
+            (release-script-tests--readlink aui-link)
             (every #'probe-file artifacts))
        "an unconfirmed release uninstall without a terminal removes nothing"))
     (multiple-value-bind (output error-output status)
@@ -2316,7 +2513,16 @@ printf 'INNER\\n' >> \"$AUTOLITH_TEST_LOG\"
                     error-output)
             (zerop (length (uiop:read-file-string log))))
        (format nil "a confirmed release uninstall removes the installation and keeps user data: ~A"
-               error-output))))
+                error-output)))
+    (test-assert
+     (zerop (nth-value 2
+                       (release-script-tests--run
+                        (list "test" "!" "-L" (namestring aui-link))
+                        :ignore-error-status t)))
+     "uninstall removes the owned AUI link even if it is dangling")
+    (test-assert
+     (string= (release-script-tests--readlink other-aui) (namestring other-target))
+     "uninstall keeps the independent AUI command on PATH"))
   nil)
 
 (-> release-script-tests--musl-update-handoff (pathname pathname) null)
@@ -2360,8 +2566,10 @@ set -eu
 printf 'INSTALL_ARGS=%s\\n' \"$*\" >> \"$AUTOLITH_TEST_LOG\"
 [ \"$1\" = --musl ]
 [ \"$2\" = --without-command-link ]
-[ \"$3\" = --version ]
-requested=$4
+[ \"$3\" = --reconcile-aui-from ]
+[ -x \"$4\" ]
+[ \"$5\" = --version ]
+requested=$6
 [ \"$requested\" = \"$AUTOLITH_TEST_LATEST_TAG\" ]
 target=$AUTOLITH_INSTALL_ROOT/releases/${requested}-x86_64-linux-musl
 mkdir -p \"$target/bin\"
@@ -2405,8 +2613,8 @@ mv -Tf \"$temporary\" \"$AUTOLITH_INSTALL_ROOT/current\"
     (let ((events (uiop:read-file-string log)))
       (test-assert
        (search (format nil
-                       "INSTALL_ARGS=--musl --without-command-link --version ~A"
-                       next-tag)
+                        "INSTALL_ARGS=--musl --without-command-link --reconcile-aui-from ~A --version ~A"
+                        (namestring launcher) next-tag)
                events)
        "a musl release preserves its variant during an update"))
     (test-assert

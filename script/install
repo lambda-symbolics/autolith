@@ -20,6 +20,8 @@ temporary_root=
 publication_lock=
 current_temporary=
 command_temporary=
+aui_selection_temporary=
+aui_update_launcher=
 publish_command_p=true
 musl_requested_p=false
 
@@ -126,6 +128,7 @@ cleanup()
   [ -z "$publication_lock" ] || rmdir -- "$publication_lock"
   [ -z "$current_temporary" ] || rm -f -- "$current_temporary"
   [ -z "$command_temporary" ] || rm -f -- "$command_temporary"
+  [ -z "$aui_selection_temporary" ] || rm -f -- "$aui_selection_temporary"
   [ -z "$temporary_root" ] || remove_release_tree "$temporary_root"
 }
 
@@ -280,11 +283,98 @@ check_sha256()
   [ "$check_expected" = "${check_actual%% *}" ]
 }
 
+aui_launcher_directory()
+{
+  # Verify the link itself. A link directly to a release does not confer ownership.
+  case $1 in
+    autolith|*/autolith) ;;
+    *) return 1 ;;
+  esac
+  [ -L "$1" ] || return 1
+  aui_launcher_directory=$(CDPATH= cd -P -- "$(dirname -- "$1")" && pwd) || return 1
+  aui_launcher_target=$(readlink "$1") || return 1
+  case $aui_launcher_target in
+    /*) ;;
+    *) aui_launcher_target=$aui_launcher_directory/$aui_launcher_target ;;
+  esac
+  case $aui_launcher_target in
+    */current/bin/autolith) ;;
+    *) return 1 ;;
+  esac
+  aui_launcher_root=$(CDPATH= cd -P -- "${aui_launcher_target%/current/bin/autolith}" && pwd) || return 1
+  [ "$aui_launcher_root" = "$2" ] || return 1
+  printf '%s\n' "$aui_launcher_directory"
+}
+
+reconcile_aui_command()
+{
+  aui_link=$1/aui
+  aui_target=$(CDPATH= cd -P -- "$install_root" && pwd) || return 1
+  aui_target=$aui_target/current/bin/aui
+  if [ -f "$aui_target" ] && [ -x "$aui_target" ]; then
+    [ "$2" = true ] || return 0
+    if [ ! -e "$aui_link" ] && [ ! -L "$aui_link" ] && ! command -v aui >/dev/null 2>&1; then
+      ln -s "$aui_target" "$aui_link"
+    fi
+  elif [ -L "$aui_link" ] && [ "$(readlink "$aui_link")" = "$aui_target" ]; then
+    rm -f -- "$aui_link"
+  fi
+}
+
+# Remove the legacy first-launch migration and its selection marker in 0.78.0.
+aui_selection_handled_p()
+{
+  # Compare the inode of the link itself. Selecting the same release again
+  # with an older installer must not inherit the previous selection's policy.
+  [ -L "$install_root/.aui-selection" ] && [ -L "$install_root/current" ] || return 1
+  aui_marked_inode=$(ls -di -- "$install_root/.aui-selection" | awk '{print $1}')
+  aui_current_inode=$(ls -di -- "$install_root/current" | awk '{print $1}')
+  [ -n "$aui_marked_inode" ] && [ "$aui_marked_inode" = "$aui_current_inode" ]
+}
+
+record_aui_selection()
+{
+  # Pin the inode so that it cannot be reused while the marker exists.
+  aui_selection_temporary=$install_root/.aui-selection.$$
+  aui_marker=$install_root/.aui-selection
+  ln -P -- "$install_root/current" "$aui_selection_temporary" || return 1
+  if ! mv -Tf -- "$aui_selection_temporary" "$aui_marker" 2>/dev/null &&
+     ! mv -fh -- "$aui_selection_temporary" "$aui_marker" 2>/dev/null; then
+    rm -f -- "$aui_marker" && mv -f -- "$aui_selection_temporary" "$aui_marker" || return 1
+  fi
+  aui_selection_temporary=
+}
+
+migrate_aui_command()
+{
+  install_root=$(CDPATH= cd -P -- "$2/../.." && pwd) || return 1
+  aui_selection_handled_p && return 0
+  aui_directory=$(aui_launcher_directory "$1" "$install_root") || return 0
+  trap cleanup EXIT
+  trap 'exit 129' HUP
+  trap 'exit 130' INT
+  trap 'exit 143' TERM
+  mkdir -- "$install_root/.publish-lock" || return 1
+  publication_lock=$install_root/.publish-lock
+  [ "$(readlink "$install_root/current")" = "releases/${2##*/}" ] || return 0
+  aui_selection_handled_p && return 0
+  reconcile_aui_command "$aui_directory" true || return 1
+  record_aui_selection
+}
+
 publish_links()
 {
   publish_target=$1
   publish_directory=${publish_target##*/}
   current_temporary=$install_root/.current.$$
+  aui_publish_directory=$bin_directory
+  aui_publish_p=$publish_command_p
+  if [ -n "$aui_update_launcher" ]; then
+    aui_install_root=$(CDPATH= cd -P -- "$install_root" && pwd)
+    aui_publish_directory=$(aui_launcher_directory "$aui_update_launcher" "$aui_install_root") ||
+      aui_publish_directory=
+    aui_publish_p=true
+  fi
 
   if [ -d "$install_root/current" ] && [ ! -L "$install_root/current" ]; then
     fail "$install_root/current is a directory, not an installation link."
@@ -313,8 +403,20 @@ publish_links()
     fi
   fi
   current_temporary=
+  if [ -f "$publish_target/bin/aui" ] && [ -x "$publish_target/bin/aui" ]; then
+    record_aui_selection || fail 'the AUI command policy could not be recorded for the selected release.'
+  fi
+  if [ -n "$aui_publish_directory" ]; then
+    reconcile_aui_command "$aui_publish_directory" "$aui_publish_p" ||
+      printf 'Autolith could not reconcile the AUI command in %s.\n' "$aui_publish_directory" >&2
+  fi
 }
 
+if [ "${1:-}" = --migrate-aui ]; then
+  [ "$#" -eq 3 ] || exit 64
+  migrate_aui_command "$2" "$3"
+  exit
+fi
 while [ "$#" -gt 0 ]; do
   case $1 in
     --version)
@@ -329,6 +431,11 @@ while [ "$#" -gt 0 ]; do
     --without-command-link)
       publish_command_p=false
       shift
+      ;;
+    --reconcile-aui-from)
+      [ "$#" -ge 2 ] || fail "--reconcile-aui-from needs a launcher path."
+      aui_update_launcher=$2
+      shift 2
       ;;
     --help)
       printf '%s\n' \

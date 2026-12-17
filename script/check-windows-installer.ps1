@@ -11,6 +11,42 @@ $previousPathKind = if ($environment.GetValueNames() -contains 'Path') { $enviro
 $version = 'v0.0.0'
 $name = "autolith-$version-x86_64-windows"
 
+function New-AuiFixtureArchive([string]$Source, [string]$Version, [string]$Label) {
+  $name = "autolith-$Version-x86_64-windows"
+  $fixture = Join-Path $root $name
+  Copy-Item -Recurse -LiteralPath $Source -Destination $fixture
+  $code = Join-Path $root 'aui-fixture.cs'
+  Set-Content -Encoding ascii -LiteralPath $code -Value @"
+using System;
+public static class AuiFixture {
+    public static int Main(string[] args) {
+        Console.WriteLine("$Label" + ":" + String.Join("|", args));
+        return 37;
+    }
+}
+"@
+  $compiler = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
+  $exe = Join-Path $fixture 'bin\aui.exe'
+  & $compiler /nologo /target:exe "/out:$exe" $code | Out-Host
+  if ($LASTEXITCODE -ne 0) { throw 'Could not compile the AUI fixture.' }
+  $zip = Join-Path $root "$name.zip"
+  Compress-Archive -LiteralPath $fixture -DestinationPath $zip
+  $hash = (Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash
+  Set-Content -Encoding ascii -LiteralPath "$zip.sha256" -Value "$hash *$name.zip"
+  return $zip
+}
+
+function Assert-AuiCommands([string]$Directory, [string]$Label) {
+  $PSNativeCommandUseErrorActionPreference = $false
+  foreach ($extension in 'ps1', 'cmd') {
+    $launcher = Join-Path $Directory "aui.$extension"
+    $output = @(& $launcher '--fixture' 'two words')
+    if ($LASTEXITCODE -ne 37 -or $output.Count -ne 1 -or $output[0] -cne "${Label}:--fixture|two words") {
+      throw "aui.$extension did not run the selected executable with its arguments and exit status."
+    }
+  }
+}
+
 try {
   $source = Join-Path $root $name
   $sourceBin = Join-Path $source 'bin'
@@ -45,6 +81,11 @@ try {
       throw 'The launcher directory must occur once in the user PATH.'
     }
   }
+  foreach ($extension in 'ps1', 'cmd') {
+    if (Test-Path -LiteralPath (Join-Path $bin "aui.$extension")) {
+      throw "The installer exposed aui.$extension without a bundled executable."
+    }
+  }
   $output = & (Join-Path $bin 'autolith.ps1')
   if ($LASTEXITCODE -ne 0 -or $output -ne 'fixture launched') {
     throw 'The installed PowerShell launcher did not run the selected release.'
@@ -65,6 +106,39 @@ try {
   if (-not $rejected) { throw 'The installer accepted an archive with the wrong checksum.' }
   if ((Get-Content -Raw -LiteralPath $pointer) -cne $target) {
     throw 'A rejected archive replaced the installed release pointer.'
+  }
+
+  Set-Content -Encoding ascii -LiteralPath $checksum -Value "$hash *$name.zip"
+  $firstAui = New-AuiFixtureArchive $source 'v0.0.1' 'first'
+  $nextAui = New-AuiFixtureArchive $source 'v0.0.2' 'second'
+  $customRoot = Join-Path $root "custom installation's root"
+  $customBin = Join-Path $root 'custom command directory'
+  $custom = @{ InstallRoot = $customRoot; BinDirectory = $customBin }
+  $first = @{ Version = 'v0.0.1'; ArchiveUrl = $firstAui; ChecksumUrl = "$firstAui.sha256" }
+  $next = @{ Version = 'v0.0.2'; ArchiveUrl = $nextAui; ChecksumUrl = "$nextAui.sha256" }
+  $headless = @{ Version = $version; ArchiveUrl = $archive; ChecksumUrl = $checksum }
+
+  & $installer @custom @first -WithoutCommandLink
+  if ((Test-Path -LiteralPath $customBin) -or
+      ([Environment]::GetEnvironmentVariable('Path', 'User') -split ';') -contains $customBin) {
+    throw 'WithoutCommandLink exposed the AUI command in a fresh installation.'
+  }
+  & $installer @custom @first
+  Assert-AuiCommands $customBin 'first'
+  & $installer @custom @next -WithoutCommandLink
+  Assert-AuiCommands $customBin 'second'
+
+  $auiPs = Join-Path $customBin 'aui.ps1'
+  $auiCmd = Join-Path $customBin 'aui.cmd'
+  & $installer @custom @headless
+  if ((Test-Path -LiteralPath $auiPs) -or (Test-Path -LiteralPath $auiCmd)) {
+    throw 'Switching to a release without AUI did not remove the owned shims.'
+  }
+  & $installer @custom @first
+  Set-Content -Encoding ascii -LiteralPath $auiPs -Value "'independent AUI'"
+  & $installer @custom @headless -WithoutCommandLink
+  if ((& $auiPs) -ne 'independent AUI' -or (Test-Path -LiteralPath $auiCmd)) {
+    throw 'Headless installation did not preserve the independent AUI shim and remove the owned one.'
   }
   Write-Host "Installer checks passed in PowerShell $($PSVersionTable.PSVersion)."
 } finally {

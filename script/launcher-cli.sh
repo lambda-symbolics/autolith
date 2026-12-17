@@ -305,6 +305,18 @@ autolith_uninstall()
         ;;
     esac
   done
+  # The installer links AUI directly through current. Compare the link text
+  # even if the selected release does not provide the executable.
+  for candidate in "$data_root/installation" "$install_root"; do
+    [[ -d $candidate && ! -L $candidate ]] || continue
+    candidate=$(CDPATH= cd -P -- "$candidate" && pwd) || continue
+    for link in "$bin_directory/aui" "$(command -v aui 2>/dev/null || true)"; do
+      [[ -L $link ]] || continue
+      if [[ $(readlink "$link") == "$candidate/current/bin/aui" ]]; then
+        links+=("$link")
+      fi
+    done
+  done
 
   if [[ ${#targets[@]} -eq 0 && ${#links[@]} -eq 0 ]]; then
     printf 'There is nothing to remove for %s.\n' "$(autolith_product_name)" >&2

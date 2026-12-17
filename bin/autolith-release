@@ -32,7 +32,8 @@ xdg_base_directory()
   esac
 }
 
-launcher_path=$(resolve_path "${BASH_SOURCE[0]}")
+invoked_launcher=${BASH_SOURCE[0]}
+launcher_path=$(resolve_path "$invoked_launcher")
 release_root=$(CDPATH= cd -P -- "$(dirname -- "$launcher_path")/.." && pwd)
 release_record=$release_root/RELEASE
 source_root=$release_root/libexec/autolith
@@ -195,7 +196,8 @@ release_update()
     say_done "Autolith $release_version is already the newest release."
     return 0
   fi
-  install_arguments=(--without-command-link --version "$requested_tag")
+  install_arguments=(--without-command-link --reconcile-aui-from "$invoked_launcher"
+                     --version "$requested_tag")
   if [[ $release_platform == *-linux-musl ]]; then
     install_arguments=(--musl "${install_arguments[@]}")
   fi
@@ -435,6 +437,13 @@ if [[ $update_requested == true ]]; then
     fail "only the selected packaged release can update itself. Run the installed autolith command."
   release_update
   exit $?
+fi
+
+# Remove this migration for pre-AUI installers in 0.78.0.
+if [[ $selected_release_p == true && ${invoked_launcher##*/} == autolith &&
+      -L $invoked_launcher && -f $release_root/bin/aui && -x $release_root/bin/aui ]]; then
+  "$source_root/script/install" --migrate-aui "$invoked_launcher" "$release_root" \
+    >/dev/null 2>&1 || true
 fi
 
 if ! release_images_usable_p; then
