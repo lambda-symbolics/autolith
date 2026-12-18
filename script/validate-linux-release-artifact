@@ -8,6 +8,36 @@ fail()
   exit 1
 }
 
+validate_aui_elf()
+{
+  local candidate=$1 relative=$2 interpreter needed dependency library
+  [[ ! -L $candidate ]] || fail "$relative must be a regular AUI payload file."
+  grep -Fxq -- "$relative" "$aui_manifest" "$aui_native_manifest" ||
+    fail "$relative is not listed in an AUI manifest."
+  interpreter=$(readelf -l "$candidate" |
+    sed -n 's/.*Requesting program interpreter: \(.*\)]/\1/p')
+  [[ -z $interpreter || $interpreter == "$aui_interpreter" ]] ||
+    fail "$relative has an unexpected AUI interpreter: $interpreter"
+  if [[ $relative == libexec/aui/aui ]]; then
+    [[ $interpreter == "$aui_interpreter" ]] ||
+      fail "the AUI executable does not use $aui_interpreter."
+  fi
+  needed=$(readelf -d "$candidate" 2>/dev/null |
+    sed -n 's/.*(NEEDED).*Shared library: \[\([^]]*\)\].*/\1/p')
+  while IFS= read -r dependency; do
+    [[ -n $dependency ]] || continue
+    case $dependency in
+      "$aui_libc"|"${aui_interpreter##*/}") continue ;;
+      */*|.|..) fail "$relative has a nonlocal AUI dependency: $dependency" ;;
+    esac
+    library=lib/aui/$dependency
+    [[ -f $release_root/$library && ! -L $release_root/$library ]] ||
+      fail "$relative lacks its private AUI dependency $dependency."
+    grep -Fxq -- "$library" "$aui_manifest" "$aui_native_manifest" ||
+      fail "$library is not listed in an AUI manifest."
+  done <<< "$needed"
+}
+
 [[ $# -eq 4 ]] ||
   fail "usage: validate-linux-release-artifact ARCHIVE PLATFORM ARCHITECTURE INTERPRETER_OR_STATIC"
 
@@ -99,6 +129,27 @@ machine=$(readelf -h "$runtime" | sed -n 's/^[[:space:]]*Machine:[[:space:]]*//p
 [[ $machine == "$expected_machine" ]] ||
   fail "the bundled SBCL ELF machine is $machine, expected $expected_machine."
 if [[ $static_release == true ]]; then
+  aui_manifest=$release_root/share/aui/manifest
+  aui_native_manifest=$release_root/share/aui/native-manifest
+  aui_interpreter=/lib/ld-musl-$expected_architecture.so.1
+  aui_libc=libc.musl-$expected_architecture.so.1
+  aui_present=false
+  if [[ -e $release_root/bin/aui || -e $release_root/libexec/aui ||
+        -e $release_root/lib/aui || -e $release_root/share/aui ]]; then
+    aui_present=true
+    for directory in libexec/aui lib/aui share/aui; do
+      [[ -d $release_root/$directory && ! -L $release_root/$directory ]] ||
+        fail "$directory is not a regular AUI payload directory."
+    done
+    for path in bin/aui libexec/aui/aui share/aui/manifest share/aui/native-manifest; do
+      [[ -f $release_root/$path && ! -L $release_root/$path ]] ||
+        fail "$path is not a regular AUI payload file."
+    done
+    [[ -x $release_root/bin/aui && -x $release_root/libexec/aui/aui ]] ||
+      fail "the AUI launchers are not executable."
+    IFS= read -r native_format < "$aui_native_manifest"
+    [[ $native_format == format=1 ]] || fail "the AUI native manifest format is unsupported."
+  fi
   elf_count=0
   while IFS= read -r -d '' candidate; do
     if [[ -L $candidate ]]; then
@@ -116,6 +167,14 @@ if [[ $static_release == true ]]; then
       sed -n 's/^[[:space:]]*Machine:[[:space:]]*//p')
     [[ $candidate_machine == "$expected_machine" ]] ||
       fail "$candidate has ELF machine $candidate_machine, expected $expected_machine."
+    relative=${candidate#"$release_root/"}
+    case $relative in
+      libexec/aui/aui|lib/aui/*)
+        [[ $aui_present == true ]] || fail "$relative lacks its AUI payload metadata."
+        validate_aui_elf "$candidate" "$relative"
+        continue
+        ;;
+    esac
     if readelf -l "$candidate" | grep -q 'INTERP'; then
       fail "$candidate contains an ELF interpreter."
     fi

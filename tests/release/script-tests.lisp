@@ -3919,10 +3919,19 @@ printf '%s\\n' \"${AUTOLITH_TEST_FILE_DESCRIPTION:-ELF 64-bit LSB pie executable
     (test-write-text
      readelf-command
      "#!/bin/sh
+case $2 in
+  */libexec/aui/aui|*/lib/aui/*)
+    case $1:$2 in
+      -h:*) printf '  Machine: %s\\n' \"${AUTOLITH_TEST_AUI_MACHINE:-Advanced Micro Devices X86-64}\" ;;
+      -l:*/libexec/aui/aui) printf '  INTERP\\n      [Requesting program interpreter: %s]\\n' \"${AUTOLITH_TEST_AUI_INTERPRETER:-/lib/ld-musl-x86_64.so.1}\" ;;
+      -d:*/libexec/aui/aui) printf '  (NEEDED) Shared library: [%s]\\n' liblightfast.so libc.musl-x86_64.so.1 ;;
+    esac
+    exit 0 ;;
+esac
 case $1 in
   -h) printf '  Machine: %s\\n' \"${AUTOLITH_TEST_MACHINE:-Advanced Micro Devices X86-64}\" ;;
-  -l) [ \"${AUTOLITH_TEST_STATIC_HEADERS:-0}\" = 1 ] || printf '      [Requesting program interpreter: %s]\\n' \"${AUTOLITH_TEST_INTERPRETER:-/lib64/ld-linux-x86-64.so.2}\" ;;
-  -d) [ -z \"${AUTOLITH_TEST_NEEDED:-}\" ] || printf ' 0x0000000000000001 (NEEDED) Shared library: [%s]\\n' \"$AUTOLITH_TEST_NEEDED\" ;;
+  -l) [ \"${AUTOLITH_TEST_STATIC_HEADERS:-0}\" = 1 ] || printf '  INTERP\\n      [Requesting program interpreter: %s]\\n' \"${AUTOLITH_TEST_INTERPRETER:-/lib64/ld-linux-x86-64.so.2}\" ;;
+  -d) [ -z \"${AUTOLITH_TEST_NEEDED:-}\" ] || printf '  0x0000000000000001 (NEEDED) Shared library: [%s]\\n' \"$AUTOLITH_TEST_NEEDED\" ;;
 esac
 ")
     (dolist (pathname (list runtime file-command readelf-command))
@@ -4062,6 +4071,46 @@ esac
             (declare (ignore output error-output))
             (test-assert (not (zerop status))
                          "static Linux validation rejects dynamic dependencies")))
+        (let ((launcher (merge-pathnames "bin/aui" musl-root))
+              (image    (merge-pathnames "libexec/aui/aui" musl-root))
+              (library  (merge-pathnames "lib/aui/liblightfast.so" musl-root))
+              (manifest (merge-pathnames "share/aui/manifest" musl-root))
+              (native   (merge-pathnames "share/aui/native-manifest" musl-root)))
+          (dolist (file (list launcher image library))
+            (test-write-text file "ELF fixture")
+            (release-script-tests--chmod "755" file))
+          (test-write-text manifest (format nil "bin/aui~%libexec/aui/aui~%lib/aui/liblightfast.so~%"))
+          (test-write-text native (format nil "format=1~%"))
+          (labels ((check-aui (name expected &key (static-headers "1") extra-environment)
+                     (multiple-value-bind (output error-output status)
+                         (validate-static
+                          (make-archive name :name musl-name)
+                          :platform          "x86_64-linux-musl"
+                          :extra-environment
+                          (list* (format nil "AUTOLITH_TEST_STATIC_HEADERS=~A" static-headers)
+                                 "AUTOLITH_TEST_FILE_DESCRIPTION=ELF 64-bit LSB executable, x86-64, statically linked"
+                                 extra-environment))
+                       (declare (ignore output))
+                       (test-assert (eql expected (zerop status))
+                                    (format nil "Musl validation case ~A: ~A" name error-output)))))
+            (check-aui "static-server-dynamic-aui" t)
+            (check-aui "dynamic-server-dynamic-aui" nil :static-headers "0")
+            (check-aui "foreign-aui-machine" nil :extra-environment '("AUTOLITH_TEST_AUI_MACHINE=AArch64"))
+            (check-aui "foreign-aui-loader" nil :extra-environment '("AUTOLITH_TEST_AUI_INTERPRETER=/lib/ld-musl-aarch64.so.1"))
+            (delete-file native)
+            (check-aui "missing-aui-manifest" nil)
+            (test-write-text native (format nil "format=1~%"))
+            (delete-file library)
+            (check-aui "missing-private-aui-library" nil)
+            (release-script-tests--run (list "ln" "-s" "../../libexec/aui/aui" (namestring library))
+                                       :output nil)
+            (check-aui "symlinked-private-aui-library" nil)
+            (delete-file library))
+          (dolist (file (list launcher image manifest native))
+            (delete-file file))
+          (dolist (directory '("libexec/aui/" "lib/aui/" "share/aui/"))
+            (release-script-tests--run (list "rmdir" (namestring (merge-pathnames directory musl-root)))
+                                       :output nil)))
         (release-script-tests--run
          (list "ln" "-s" "/bin/sh"
                (namestring (merge-pathnames "escaped-runtime" musl-root)))
@@ -4458,6 +4507,51 @@ esac
                      "a modified cached snapshot falls back to the bundled sources"))))
   nil)
 
+(-> release-script-tests--musl-package-routing (pathname pathname) null)
+(defun release-script-tests--musl-package-routing (source-root root)
+  "Test that the musl package wrapper builds AUI with the dynamic builder."
+  (let* ((fixture (merge-pathnames "musl-package-routing/" root))
+         (script  (merge-pathnames "script/ci-package-release" fixture))
+         (tools   (release-script-tests--install-linux-host-tools
+                   (merge-pathnames "tools/" fixture) :libc "musl"))
+         (home    (merge-pathnames "home/" fixture))
+         (data    (merge-pathnames "data/" fixture))
+         (runtime (merge-pathnames "autolith/runtimes/2.6.10/" data))
+         (server  (merge-pathnames "installation/bin/sbcl" runtime))
+         (builder (merge-pathnames "static-build/installation/bin/sbcl" runtime)))
+    (ensure-directories-exist script)
+    (uiop:copy-file (merge-pathnames "script/ci-package-release" source-root) script)
+    (test-write-text (merge-pathnames "sbcl.version" fixture) (format nil "2.6.10~%"))
+    (test-write-text (merge-pathnames "quicklisp/setup.lisp" home) "")
+    (test-write-text (merge-pathnames "static-build/libsbcl.a" runtime) "")
+    (dolist (pathname (list server builder))
+      (test-write-text pathname (format nil "#!/bin/sh~%exit 1~%"))
+      (release-script-tests--chmod "755" pathname))
+    (loop for (name . body)
+            in '(("build-release-runtime" . "exit 1")
+                 ("bootstrap" . "printf 'bootstrap=%s\\n' \"$AUTOLITH_SBCL\"")
+                 ("build-static-release-runtime" . "printf 'static=%s\\n' \"$1\"")
+                 ("stage-aui-release" . "[ \"$AUTOLITH_RELEASE_AUI_STAGE\" = \"$1\" ]; mkdir \"$1\"; printf 'aui=%s\\n' \"$AUTOLITH_SBCL\"")
+                 ("build-release" . "[ -d \"$AUTOLITH_RELEASE_AUI_STAGE\" ]; printf 'archive=%s:%s:%s\\n' \"$1\" \"$AUTOLITH_STATIC_MUSL\" \"$AUTOLITH_BUILD_STATIC_NATIVE\""))
+          for pathname = (merge-pathnames (format nil "script/~A" name) fixture)
+          do (test-write-text pathname (format nil "#!/bin/sh~%set -eu~%~A~%" body))
+             (release-script-tests--chmod "755" pathname))
+    (let* ((output   (release-script-tests--run
+                      (list "env" (format nil "PATH=~A:~A" (namestring tools) (uiop:getenv "PATH"))
+                            (format nil "HOME=~A" (namestring home))
+                            (format nil "TMPDIR=~A" (namestring fixture))
+                            (format nil "XDG_DATA_HOME=~A" (string-right-trim "/" (namestring data)))
+                            "AUTOLITH_PACKAGE_AUI=1" "bash" (namestring script) "package-output")))
+           (observed (remove-if-not (lambda (line) (find #\= line))
+                                    (uiop:split-string output :separator '(#\Newline))))
+           (expected (list (format nil "bootstrap=~A" (namestring builder))
+                           (format nil "static=~A" (namestring (merge-pathnames "installation" runtime)))
+                           (format nil "aui=~A" (namestring builder))
+                           "archive=package-output:1:1")))
+      (test-assert (equal observed expected)
+                   (format nil "musl package routes: expected ~S, observed ~S" expected observed))))
+  nil)
+
 (-> test-release-scripts () null)
 (defun test-release-scripts ()
   "Test shell bootstrap boundaries through Common Lisp fixtures."
@@ -4479,26 +4573,27 @@ esac
               (release-script-tests--darwin-fff-library-path
                source-root root)
               (release-script-tests--linux-release-validator source-root root)
-              (release-script-tests--runtime-adapter source-root root)
-              (release-script-tests--runtime-bootstrap source-root root)
-              (release-script-tests--source-launcher source-root root)
-              (release-script-tests--platform-ids)
-              (release-script-tests--archive-helpers root)
-              (release-script-tests--portable-copy root)
-              (release-script-tests--checksum-format root)
-              (release-script-tests--launcher source-root root)
-              (release-script-tests--launcher-darwin source-root root)
-              (release-script-tests--launcher-bsd source-root root)
-              (release-script-tests--update-handoff source-root root)
-              (release-script-tests--musl-update-handoff source-root root)
-              (release-script-tests--uninstall source-root root)
-              (release-script-tests--image-marker-platform source-root root)
-              (release-script-tests--active-image-openssl source-root root)
-              (release-script-tests--dependency-snapshot source-root root)
-              (release-script-tests--installer source-root root)
-              (release-script-tests--installer-platform-identity source-root root)
-              (release-script-tests--installer-darwin source-root root)
-              (release-script-tests--installer-bsd source-root root))
+           (release-script-tests--musl-package-routing source-root root)
+           (release-script-tests--runtime-adapter source-root root)
+           (release-script-tests--runtime-bootstrap source-root root)
+           (release-script-tests--source-launcher source-root root)
+           (release-script-tests--platform-ids)
+           (release-script-tests--archive-helpers root)
+           (release-script-tests--portable-copy root)
+           (release-script-tests--checksum-format root)
+           (release-script-tests--launcher source-root root)
+           (release-script-tests--launcher-darwin source-root root)
+           (release-script-tests--launcher-bsd source-root root)
+           (release-script-tests--update-handoff source-root root)
+           (release-script-tests--musl-update-handoff source-root root)
+           (release-script-tests--uninstall source-root root)
+           (release-script-tests--image-marker-platform source-root root)
+           (release-script-tests--active-image-openssl source-root root)
+           (release-script-tests--dependency-snapshot source-root root)
+           (release-script-tests--installer source-root root)
+           (release-script-tests--installer-platform-identity source-root root)
+           (release-script-tests--installer-darwin source-root root)
+           (release-script-tests--installer-bsd source-root root))
       (release-script-tests--cleanup root)))
   nil)
 

@@ -107,9 +107,9 @@ if [[ $(uname -s) == Linux ]] && command -v ldd >/dev/null 2>&1 &&
 fi
 
 if [[ ${AUTOLITH_PACKAGE_AUI:-} == 1 ]]; then
-  case $(uname -s):$static_musl in
-    Linux:false|Darwin:false) ;;
-    *) echo 'Native AUI packaging requires a glibc Linux or macOS build.' >&2; exit 64 ;;
+  case $(uname -s) in
+    Linux|Darwin|FreeBSD|NetBSD|OpenBSD) ;;
+    *) echo 'Native AUI packaging requires a supported Unix release target.' >&2; exit 64 ;;
   esac
 fi
 runtime_version=$(tr -d '[:space:]' < sbcl.version)
@@ -162,7 +162,7 @@ if [[ ${AUTOLITH_PACKAGE_AUI:-} == 1 ]]; then
   aui_root=$(mktemp -d)
   trap 'rm -rf -- "$aui_root"' EXIT
   export AUTOLITH_RELEASE_AUI_STAGE=$aui_root/stage
-  AUTOLITH_SBCL=$runtime_sbcl ./script/stage-aui-release "$AUTOLITH_RELEASE_AUI_STAGE"
+  AUTOLITH_SBCL=$bootstrap_sbcl ./script/stage-aui-release "$AUTOLITH_RELEASE_AUI_STAGE"
 fi
 printf 'Building the release archive.\n'
 ./script/build-release "$output_directory"
