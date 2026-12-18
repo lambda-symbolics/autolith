@@ -64,17 +64,38 @@
         "share/aui/assets/mascot.png"
         "share/aui/manifest"))
 
-(-> release-aui--path-p (string) boolean)
-(defun release-aui--path-p (relative)
-  "Return true for a portable, literal relative filename with no hidden segments."
-  (every (lambda (segment)
-           (and (plusp (length segment))
-                (char/= (char segment 0) #\.)
-                (every (lambda (character)
-                         (not (null (find character
-                                          "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789._+-"))))
-                       segment)))
-         (uiop:split-string relative :separator "/")))
+(-> release-aui--path-segment-p (string &optional integer) boolean)
+(defun release-aui--path-segment-p (segment &optional (end (length segment)))
+  "Return true if SEGMENT up to END is a literal, nonhidden pathname component."
+  (and (plusp end)
+       (char/= (char segment 0) #\.)
+       (loop for index below end
+             always (find (char segment index)
+                          "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789._+-"))))
+
+(-> release-aui--freebsd-epoch-segment-p (string) boolean)
+(defun release-aui--freebsd-epoch-segment-p (segment)
+  "Return true if SEGMENT is a package name followed by a comma and decimal epoch."
+  (let ((comma (position #\, segment)))
+    (and comma (< comma (1- (length segment)))
+         (release-aui--path-segment-p segment comma)
+         (loop for index from (1+ comma) below (length segment)
+               always (find (char segment index) "0123456789")))))
+
+(-> release-aui--path-p (string &key (:directory-p boolean)) boolean)
+(defun release-aui--path-p (relative &key directory-p)
+  "Return true for a literal relative filename or directory named by RELATIVE.
+
+Allow a FreeBSD epoch in the package directory directly below the FreeBSD
+license directory. If DIRECTORY-P, permit a path that ends at that directory."
+  (let ((segments (uiop:split-string relative :separator "/")))
+    (loop for tail on segments
+          for segment = (first tail)
+          for index from 0
+          always (or (release-aui--path-segment-p segment)
+                     (and (= index 4) (or directory-p (rest tail))
+                          (equal (subseq segments 0 4) '("share" "aui" "licenses" "freebsd"))
+                          (release-aui--freebsd-epoch-segment-p segment))))))
 
 (-> release-aui--path-prefix-p (string string) boolean)
 (defun release-aui--path-prefix-p (prefix relative)
@@ -116,7 +137,7 @@ If PROJECTED-P, ignore unrelated archive files outside the GUI prefixes."
                                          name)))
                           (cond
                             ((visible-p child)
-                             (unless (release-aui--path-p child)
+                             (unless (release-aui--path-p child :directory-p t)
                                (release-aui--fail "Invalid stage path: ~S." child))
                              (walk child))
                             ((not projected-p)

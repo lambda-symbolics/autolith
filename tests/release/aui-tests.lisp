@@ -75,7 +75,10 @@ If NATIVE-P, include a packager-supplied native tool and its license."
     (dolist (program '("bin/aui" "libexec/aui/aui"))
       (test-fixture-set-file-mode *platform* (merge-pathnames program stage) #o751))
     (when native-p
-      (let ((native '("lib/aui/tools/magick" "share/aui/licenses/ImageMagick.txt")))
+      (let ((native (list "lib/aui/tools/magick"
+                          (if (equal (first target) "x86_64-freebsd")
+                              "share/aui/licenses/freebsd/openssl-3.5.10_1,1/SOURCE"
+                              "share/aui/licenses/ImageMagick.txt"))))
         (dolist (path native)
           (test-write-text (merge-pathnames path stage) path))
         (test-fixture-set-file-mode *platform* (merge-pathnames (first native) stage) #o751)
@@ -87,6 +90,56 @@ If NATIVE-P, include a packager-supplied native tool and its license."
                             :element-type '(unsigned-byte 8))
       (write-sequence #(0 255 128 10) stream))
     paths))
+
+(-> release-aui-tests--openbsd-port (package pathname) null)
+(defun release-aui-tests--openbsd-port (package root)
+  "Test the OpenBSD port query for unflavored, flavored and mismatched packages."
+  (let ((port-query (symbol-function (find-symbol "STAGE--OPENBSD-PORT" package)))
+        (url        "https://cdn.openbsd.org/pub/OpenBSD/7.9/ports.tar.gz")
+        (file       "/usr/local/lib/libfixture.so"))
+    (uiop:with-current-directory (root)
+      (test-write-text (merge-pathnames "ports/infrastructure/mk/bsd.port.mk" root) "fixture ports tree")
+      (dolist (case '(("jpeg-3.1.4.1v0" "graphics/jpeg" "graphics/jpeg" "FLAVOR=" nil "jpeg-3.1.4.1v0")
+                      ("fixture-1.0" "graphics/fixture,-lib,first,second" "graphics/fixture"
+                       "FLAVOR=first second" "SUBPACKAGE=-lib" "fixture-1.0")
+                      ("jpeg-3.1.4.1v0" "graphics/jpeg" "graphics/jpeg" "FLAVOR=" nil "jpeg-3.1.4.1")))
+        (destructuring-bind (owner pkgpath port flavor subpackage actual) case
+          (let* ((ports      (merge-pathnames "ports/" root))
+                 (directory  (merge-pathnames (format nil "~A/" port) ports))
+                 (distinfo   (merge-pathnames "distinfo" directory))
+                 (invocation nil))
+            (test-call-with-function-replacements
+             (list (list 'uiop:run-program
+                         (lambda (command &rest options)
+                           (declare (ignore options))
+                           (cond
+                             ((equal command (list "pkg_info" "-E" file))
+                              (list (format nil "~A: ~A" file owner)))
+                             ((equal command (list "pkg_info" "-qP" owner))
+                              pkgpath)
+                             ((equal command '("uname" "-r"))
+                              "7.9")
+                             ((equal command '("sh" "-c" "LC_ALL=C exec \"$1\" --version" "sh" "gtar"))
+                              (values '("tar (GNU tar) 1.35") nil 0))
+                             ((equal (first command) "env")
+                              (setf invocation command)
+                              actual)
+                             (t
+                              (error "Unexpected OpenBSD port query command: ~S" command))))))
+             (lambda ()
+               (progv (list (find-symbol "*STAGE-ABI*" package)) (list (intern "OPENBSD" package))
+                 (if (equal owner actual)
+                     (test-assert (equal (multiple-value-list (funcall port-query file))
+                                         (list owner port (format nil "~A#ports/~A/distinfo" url port) distinfo))
+                                  "The OpenBSD query returns the exact package identity and port distinfo")
+                     (fiveam:signals error (funcall port-query file))))))
+            (test-assert (equal invocation
+                                (append (list "env" flavor "make" "-C" (namestring directory)
+                                              "show-indexed=FULLPKGNAME" "show-indexed"
+                                              (format nil "PORTSDIR=~A" ports))
+                                        (when subpackage (list subpackage))))
+                         "The OpenBSD query sets FLAVOR in the subprocess environment"))))))
+  nil)
 
 (-> test-aui-release-native-producer () null)
 (defun test-aui-release-native-producer ()
@@ -158,6 +211,7 @@ If NATIVE-P, include a packager-supplied native tool and its license."
                        "The Brotli source is selected with its exact distinfo digest")
           (release-aui-tests--write-lines distinfo (list testdata source source))
           (fiveam:signals error (funcall distfile distinfo "brotli" "sha256"))))
+      (release-aui-tests--openbsd-port package root)
       (let* ((file   (merge-pathnames "MagickCore/random.c" root))
              (prefix '("#if defined(MAGICKCORE_HAVE_GETENTROPY)"))
              (suffix '("#endif" "status=getentropy(buffer,size);"))
@@ -182,7 +236,8 @@ If NATIVE-P, include a packager-supplied native tool and its license."
         (dolist (target *release-aui-tests-targets*)
           (let* ((platform (first target))
                  (tree     (merge-pathnames (format nil "~A/" platform) root))
-                 (expected (release-aui-tests--stage tree *release-aui-tests-commit* :target target)))
+                 (expected (release-aui-tests--stage tree *release-aui-tests-commit*
+                                                      :target target :native-p (equal platform "x86_64-freebsd"))))
             (test-assert (equal expected (validate :platform platform :tree tree)) platform)))
         (release-aui-tests--stage stage *release-aui-tests-commit*)
         (dolist (platform '("x86_64-linux-musl" "x86_64-freebsd"))
@@ -251,6 +306,20 @@ If NATIVE-P, include a packager-supplied native tool and its license."
             (test-assert (test-caught-error 'release-aui-error #'validate)
                          (format nil "Reject native paths ~S" paths)))
           (delete-file native-manifest))
+        (loop for index from 0
+              for path in '("lib/aui/libfixture.so,1"
+                            "share/aui/licenses/netbsd/openssl-3.5.10_1,1/SOURCE"
+                            "share/aui/licenses/freebsd/openssl-3.5.10_1,1"
+                            "share/aui/licenses/freebsd/openssl-3.5.10_1/SOURCE,1"
+                            "share/aui/licenses/freebsd/openssl-3.5.10_1,/SOURCE"
+                            "share/aui/licenses/freebsd/openssl-3.5.10_1,1,2/SOURCE"
+                            "share/aui/licenses/freebsd/openssl-3.5.10_1,+1/SOURCE")
+              for tree = (merge-pathnames (format nil "invalid-epoch-~D/" index) root)
+              do (release-aui-tests--stage tree *release-aui-tests-commit*)
+                 (test-write-text (merge-pathnames path tree) "fixture")
+                 (release-aui-tests--write-lines (merge-pathnames "share/aui/native-manifest" tree)
+                                                 (list "format=1" path))
+                 (test-assert (test-caught-error 'release-aui-error (lambda () (validate :tree tree))) path))
         (with-test-fixture (':symbolic-links "AUI stage links")
           (let ((outside (test-write-text (merge-pathnames "outside" root) "outside")))
             (dolist (target (list outside (merge-pathnames "missing" root)
