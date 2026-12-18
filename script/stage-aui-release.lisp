@@ -42,11 +42,11 @@
   "Return the nonempty output lines of COMMAND."
   (remove "" (stage--run command :output ':lines) :test #'string=))
 
-(load (merge-pathnames "script/stage-aui-licenses.lisp" *source-root*))
-
 (defun stage--bsd-p ()
   "Return true if the stage uses a BSD system ABI."
   (not (null (member *stage-abi* '(freebsd netbsd openbsd)))))
+
+(load (merge-pathnames "script/stage-aui-licenses.lisp" *source-root*))
 
 (defun stage--detect-abi ()
   "Identify the native loader ABI, using the system shell on Linux."
@@ -152,11 +152,24 @@
              options)))
   (stage--run (list "cmake" "--build" "fltk-build" "--target" "install" "--parallel" *native-build-jobs*)))
 
+(defun stage--adapt-openbsd-magick ()
+  "Use the OpenBSD declaration of getentropy in the pinned ImageMagick source."
+  (let* ((file  "MagickCore/random.c")
+         (lines (uiop:read-file-lines file))
+         (old   "#include <sys/random.h>"))
+    (unless (= 1 (count old lines :test #'equal))
+      (error "Expected one getentropy header to adapt in ~A." file))
+    (with-open-file (stream file :direction ':output :if-exists ':supersede)
+      (dolist (line lines)
+        (write-line (if (equal line old) "#include <unistd.h>" line) stream)))))
+
 (defun stage--build-magick ()
   "Build the ImageMagick CLI with compiled-in coders and the PNG and zlib delegates."
   (stage--extract-verified "ImageMagick/ImageMagick" "7.1.2-29"
                            "b05924ad73c6932ba62c9b32f338f0619b90b767162c8b767f3566556187a284")
   (uiop:with-current-directory ("ImageMagick-7.1.2-29/")
+    (when (eq *stage-abi* 'openbsd)
+      (stage--adapt-openbsd-magick))
     (stage--run
      '("./configure" "--disable-shared" "--disable-installed" "--disable-openmp" "--without-modules"
        "--without-magick-plus-plus" "--with-gcc-arch=generic" "--disable-hdri" "--with-quantum-depth=8"
@@ -336,7 +349,9 @@
      (stage--netbsd-trace-entry line))
     (freebsd
      (destructuring-bind (name path) (uiop:split-string line :separator '(#\Tab))
-       (values name path)))
+       ;; The kernel maps the vDSO. There is no library file to bundle.
+       (unless (and (equal name "[vdso]") (equal path "[vdso]"))
+         (values name path))))
     (otherwise
      (destructuring-bind (name &optional arrow path &rest address)
          (remove "" (uiop:split-string line :separator '(#\Space #\Tab)) :test #'equal)
@@ -483,8 +498,11 @@
   (destructuring-bind ((ssl-name . ssl-file) (crypto-name . crypto-file)) openssl
     (declare (ignore crypto-file))
     (stage--run
-     (append (list "env"
-                   (format nil "AUTOLITH_SBCL=~A" (stage--absolute "autolith/script/stage-aui-sbcl"))
+     (append (list "env")
+             (when (eq *stage-abi* 'netbsd)
+               ;; Lightfast needs the native X11 headers outside the default C++ search path.
+               '("CPATH=/usr/X11R7/include"))
+             (list (format nil "AUTOLITH_SBCL=~A" (stage--absolute "autolith/script/stage-aui-sbcl"))
                    (format nil "AUTOLITH_PROJECT_SETUP=~A" (stage--absolute "autolith/script/stage-aui-setup.lisp"))
                    (format nil "AUI_OPENSSL_LIBDIR=~A" (uiop:pathname-directory-pathname ssl-file))
                    (format nil "LDFLAGS=-L~A" (stage--absolute "prefix/lib"))

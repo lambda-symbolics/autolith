@@ -1477,6 +1477,7 @@
 
 (when (test-fixture-available-p *platform* ':posix-shell)
   (define-test-suite release-aui
+    test-aui-release-native-producer
     test-aui-release-stage-validation
     test-aui-release-archive
     test-aui-release-qualification-lifecycle))
