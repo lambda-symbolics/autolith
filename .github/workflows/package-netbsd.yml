@@ -57,48 +57,48 @@ jobs:
           prepare: |
             set -eu
             export PATH="/usr/pkg/bin:/usr/pkg/sbin:$PATH"
-            # Resolve exact package versions from pkg_summary, then validate all downloads
-            # before installing them. A failed Rust transfer must not leave partial packages.
             repository=${PKG_PATH:-https://cdn.NetBSD.org/pub/pkgsrc/packages/NetBSD/x86_64/10.2/All}
             repository_path=${repository#*://}
             repository_path=${repository_path#*/}
-            set -- bash curl git gmake rust cmake zstd sbcl pkgconf coreutils gtar icu mozilla-rootcerts \
-              openssl cairo fontconfig pango png jpeg
-            prepared=false
-            for mirror in "$repository" \
+            # Download all packages before installing them so a failed Rust transfer leaves no partial install.
+            install_packages() {
+              for mirror in "$repository" \
                 "https://ftp.NetBSD.org/$repository_path" \
                 "https://ftp.fr.netbsd.org/$repository_path"; do
-              export PKG_PATH="$mirror" PKG_REPOS="$mirror"
-              if pkg_add -u pkgin && pkgin -f -y update && pkgin -y -d install "$@"; then
-                prepared=true
-                break
-              fi
-              if command -v pkgin >/dev/null 2>&1; then
-                pkgin -y clean || true
-              fi
-            done
-            if [ "$prepared" != true ]; then
+                export PKG_PATH="$mirror" PKG_REPOS="$mirror"
+                if pkg_add -u pkgin && pkgin -f -y update && pkgin -y -d install "$@"; then
+                  pkgin -y install "$@"
+                  return
+                fi
+                if command -v pkgin >/dev/null 2>&1; then
+                  pkgin -y clean || true
+                fi
+              done
               printf '%s\n' 'NetBSD build dependency downloads failed on every mirror.' >&2
-              exit 1
-            fi
-            pkgin -y install "$@"
-            pkg_info -e 'pcre2-[0-9]*'
+              return 1
+            }
+            # Cairo and Pango require the base X11 libraries during installation.
+            install_packages curl gtar mozilla-rootcerts
             if [ ! -d /etc/openssl/certs ] || [ -z "$(ls -A /etc/openssl/certs 2>/dev/null)" ]; then
               mozilla-rootcerts install
             fi
-            # Minimal NetBSD guests omit the X11 distribution sets.
-            if [ ! -f /usr/X11R7/include/X11/Xlib.h ]; then
+            if [ ! -r /usr/X11R7/include/X11/Xlib.h ] || [ ! -r /usr/X11R7/lib/libX11.so.7 ]; then
               sets=https://cdn.NetBSD.org/pub/NetBSD/NetBSD-$(uname -r)/amd64/binary/sets
               work=$(mktemp -d)
-              cd "$work"
-              curl -fsSL --retry 3 -o SHA512 "$sets/SHA512"
-              for name in xbase xcomp xetc; do
-                file=$name.tar.xz
-                curl -fsSL --retry 3 -o "$file" "$sets/$file"
-                grep -Fx "$(sha512 "$file")" SHA512
-                gtar -xJpf "$file" -C /
-              done
+              (
+                cd "$work"
+                curl -fsSL --retry 3 -o SHA512 "$sets/SHA512"
+                for name in xbase xcomp xetc; do
+                  file=$name.tar.xz
+                  curl -fsSL --retry 3 -o "$file" "$sets/$file"
+                  grep -Fx "$(sha512 "$file")" SHA512
+                  gtar -xJpf "$file" -C /
+                done
+              )
             fi
+            install_packages bash git gmake rust cmake zstd sbcl pkgconf coreutils icu \
+              openssl cairo fontconfig pango png jpeg
+            for package in cairo pango pcre2; do pkg_info -e "$package-[0-9]*"; done
           run: |
             set -eu
             export PATH="$HOME/bin:/usr/pkg/bin:/usr/local/bin:/usr/X11R7/bin:$PATH"
