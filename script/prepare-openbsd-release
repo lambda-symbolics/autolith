@@ -107,7 +107,9 @@ EOF
 )
 
 # Read each primary pkgpath, not the aliases accepted by a pkg_info -e query.
-origins=$(
+# Define the case commands outside the command substitution for OpenBSD sh.
+installed_origins()
+{
   while read -r name comment; do
     case $name in ''|.*) continue ;; esac
     case $retained_firmware in
@@ -122,7 +124,9 @@ origins=$(
   done <<EOF
 $installed
 EOF
-)
+}
+
+origins=$(installed_origins)
 
 printf '%s\n' "$origins" | awk -v expected="$expected" '
   BEGIN { count = split(expected, pairs, "\n") }

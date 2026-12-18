@@ -4637,6 +4637,10 @@ case $command in
             esac ;;
         esac ;;
       '-qP '*)
+        if [ \"$CASE\" = origin-query-failure ] && [ \"$2\" = pcre2-10.44 ]; then
+          echo devel/pcre2
+          exit 85
+        fi
         awk -v name=\"$2\" '$1 == name {print $2; found=1} END {exit !found}' installed ;;
       *) exit 98 ;;
     esac ;;
@@ -4706,6 +4710,8 @@ esac
                            1 9 "wrong package: pcre2-10.48")
                           ("origin" nil ("pcre2-10.44 devel/not-pcre2")
                            1 9 "wrong primary pkgpath: devel/not-pcre2")
+                          ("origin-query-failure" nil ("pcre2-10.44 devel/pcre2")
+                           1 9 "Cannot read the primary pkgpath of pcre2-10.44")
                           ("ambiguity" nil ("pcre2-10.44 devel/pcre2" "pcre2-10.48 devel/pcre2")
                            1 9 "ambiguous matches: pcre2-10.44, pcre2-10.48")
                           ("firmware-success" nil ("pcre2-10.44 devel/pcre2") 0 9 "parity: 26/26"
