@@ -445,10 +445,11 @@ jobs:
         with:
           release: "7.9"
           mem: 8192
-          cache-after-prepare: true
+          cache-after-prepare: false
           prepare: |
             set -eu
-            pkg_add bash curl git gmake rust cmake zstd sbcl coreutils gtar-- icu4c cairo pango png jpeg
+            PKG_PATH=https://cdn.openbsd.org/pub/OpenBSD/7.9/packages/amd64/ \
+              pkg_add bash curl git gmake rust cmake zstd sbcl coreutils gtar-- icu4c cairo pango png jpeg
           run: |
               set -eu
               export HOME=/tmp/autolith-home
