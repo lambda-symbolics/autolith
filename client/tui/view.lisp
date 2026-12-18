@@ -865,24 +865,26 @@ REQUESTS replaces the initial requests for mentions and paths."
     ((or file-error stream-error) ()
      (channel-view--upload-failure view "The local image could not be read."))))
 
-(-> channel-view--theme-setting (channel-view &optional keyword) list)
-(defun channel-view--theme-setting (view &optional name)
-  "Apply NAME if supplied and return the current theme as styled text."
-  (let ((setting (configuration-setting *configuration* ':terminal-theme)))
-    (if name
+(-> channel-view--local-setting (channel-view keyword &optional t) list)
+(defun channel-view--local-setting (view name &optional (value nil supplied-p))
+  "Set the terminal setting NAME to VALUE if supplied and return its value as styled text."
+  (let ((setting (configuration-setting *configuration* name)))
+    (if supplied-p
         (progn
-          (terminal-theme-find name)
-          (setf (config :terminal-theme) name)
-          (terminal-ui-set-theme (channel-view-ui view) name)
-          (append (application-lisp--source-entry "(config :terminal-theme)")
+          (when (eq name ':terminal-theme)
+            (terminal-theme-find value))
+          (setf (config name) value)
+          (when (eq name ':terminal-theme)
+            (terminal-ui-set-theme (channel-view-ui view) value))
+          (append (application-lisp--source-entry (format nil "(config ~(~S~))" name))
                   (list (terminal-span ':success " => "))
-                  (application-lisp--value-spans (prin1-to-string name))))
+                  (application-lisp--value-spans (prin1-to-string (config name)))))
         (list (terminal-span ':notice
                              (format nil "~A is ~A (~A). ~A"
                                      (setting-label setting)
-                                     (setting-render-value setting (config :terminal-theme))
+                                     (setting-render-value setting (config name))
                                      (application--setting-source-text
-                                      (configuration-setting-source *configuration* ':terminal-theme) setting)
+                                      (configuration-setting-source *configuration* name) setting)
                                      (setting-documentation setting)))))))
 
 (-> channel-view--local-action (channel-view list) (option function))
@@ -896,9 +898,13 @@ REQUESTS replaces the initial requests for mentions and paths."
                  (rest form)))
      (lambda ()
        (apply #'setkey (loop for item in (rest form) collect (if (consp item) (second item) item)))))
-    ((and (eq (first form) 'settings) (eq (second form) ':terminal-theme)
-          (or (= (length form) 2) (and (= (length form) 3) (keywordp (third form)))))
-     (lambda () (apply #'channel-view--theme-setting view (rest (rest form)))))
+    ((and (eq (first form) 'settings)
+          (case (second form)
+            (:terminal-theme
+             (or (= (length form) 2) (and (= (length form) 3) (keywordp (third form)))))
+            (:boot-screen-linger-p
+             (or (= (length form) 2) (and (= (length form) 3) (typep (third form) 'boolean))))))
+     (lambda () (apply #'channel-view--local-setting view (rest form))))
     ((equal form '(help :keybinds))
      (lambda ()
        (let ((ui (channel-view-ui view)))

@@ -240,6 +240,87 @@
           (world-terminal-screen-close screen)))))
   nil)
 
+(-> test-client-initial-attach-boot () null)
+(defun test-client-initial-attach-boot ()
+  "Test that the first channel attachment waits for Space only when the client enables the wait."
+  (with-test-configuration (configuration)
+    (client-recovery-tests--call
+     (lambda (connection identifier target)
+       (dolist (linger-p '(t nil))
+         (let* ((*configuration* (configuration-copy configuration :boot-screen-linger-p linger-p))
+                (terminal        (make-instance 'queued-recording-terminal :columns 120 :rows 30))
+                (panel           (make-instance 'world-terminal-tests-panel :rows '("sidebar")))
+                (screen          (world-terminal-screen-create :terminal terminal :panel panel))
+                (read-event      (symbol-function 'terminal-read-event))
+                (reads           nil))
+           (unwind-protect
+                (progn
+                  (world-terminal-screen-show-loading screen "Opening channel" :start-p t :boot-p t)
+                  (when linger-p
+                    (queued-recording-terminal-enqueue terminal '(:insert " ")))
+                  (queued-recording-terminal-enqueue terminal ':detach)
+                  (test-call-with-function-replacements
+                   (list (list 'terminal--terminal-mode-or-nil (constantly t))
+                         (list 'platform-watch-terminal-resize (constantly nil))
+                         (list 'terminal-read-event
+                               (lambda (candidate)
+                                 (let ((event (funcall read-event candidate)))
+                                   (when (eq candidate terminal)
+                                     (push (list event (world-terminal-screen-painted-layout screen)) reads))
+                                   event))))
+                   (lambda ()
+                     (main--attach-world-channel connection identifier ':read-only
+                                                 :screen      screen
+                                                 :incarnation (world-channel-target-incarnation target))))
+                  (test-assert (equal (reverse reads)
+                                      (if linger-p
+                                          '(((:insert " ") :session) (:detach :beside))
+                                          '((:detach :beside))))
+                               "Space belongs to the ready screen when enabled. Detach belongs to the attached pane.")
+                  (test-assert (eql linger-p (not (null (search *terminal-ui-boot-linger-prompt*
+                                                               (recording-terminal-output terminal)))))
+                               "The ready screen prompts for Space only when the wait is enabled."))
+             (world-terminal-screen-close screen)))))))
+  nil)
+
+(-> test-client-boot-linger-setting () null)
+(defun test-client-boot-linger-setting ()
+  "Test that literal terminal settings read without writing and persist changes."
+  (with-test-environment (("AUTOLITH_BOOT_LINGER" nil))
+    (with-test-configuration (configuration)
+      (let* ((*configuration*        configuration)
+             (*terminal-theme*       *terminal-theme*)
+             (*terminal-style-table* *terminal-style-table*)
+             (terminal               (make-instance 'recording-terminal :columns 80 :rows 24))
+             (screen                 (world-terminal-screen-create :terminal terminal))
+             (view                   (channel-view-create (make-world-mux-connection) "bfirst1" screen))
+             (preferences            (configuration-preferences-path configuration))
+             (cases                  '((:boot-screen-linger-p t nil) (:terminal-theme :autolith :almighty))))
+        (unwind-protect
+             (flet ((submit (source)
+                      "Run the local action for a parsed settings command."
+                      (funcall (channel-view--local-action view (application-client--read-invocation source)))))
+               (loop for (name initial) in cases
+                     do (test-assert (and (submit (format nil "(settings ~S)" name))
+                                          (eql initial (config name))
+                                          (not (probe-file preferences)))
+                                     "Reading a setting returns a value without creating preferences."))
+               (test-assert (null (channel-view--local-action view '(settings :boot-screen-linger-p (not t))))
+                            "A computed setting value is left to server evaluation.")
+               (loop for (name nil value) in cases
+                     do (submit (format nil "(settings ~S ~S)" name value))
+                        (let ((fresh (configuration-create
+                                      :config-root                 (config :config-root configuration)
+                                      :defer-provider-validation-p t)))
+                          (test-assert (and (eql value (config name))
+                                            (eql value (config name fresh))
+                                            (eq ':durable (configuration-setting-source fresh name)))
+                                       "A supplied value takes effect in the current and next client.")))
+               (test-assert (eq *terminal-theme* (terminal-theme-find ':almighty))
+                            "The theme command installs the selected theme in the terminal."))
+          (world-terminal-screen-close screen)))))
+  nil)
+
 (-> test-cli-product-identity () null)
 (defun test-cli-product-identity ()
   "Test that CLI text uses the configured product and launcher names."

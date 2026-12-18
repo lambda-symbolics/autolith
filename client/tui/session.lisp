@@ -233,7 +233,7 @@ With CANCELLABLE-P, let Esc cancel the switch while waiting for FUNCTION."
                       :update-notice     update-notice
                       :client-version    client-version
                       :boot-p            boot-p
-                      :boot-linger-p     (and boot-p (not wait-p))
+                      :boot-linger-p     (and boot-p (not wait-p) (config :boot-screen-linger-p))
                       :wait-function     (when wait-p
                                            (lambda (function)
                                              (main--call-with-channel-wait screen function)))

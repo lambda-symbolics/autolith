@@ -1462,7 +1462,9 @@
   test-cli-world-client-start
   test-client-welcome-layout
   test-client-welcome-input
-  test-client-welcome-boot)
+  test-client-welcome-boot
+  test-client-initial-attach-boot
+  test-client-boot-linger-setting)
 
 (when (test-fixture-available-p *platform* ':posix-shell)
   (define-test-suite release-script
