@@ -404,6 +404,12 @@ jobs:
           cache-after-prepare: true
           prepare: |
             set -eu
+            for tool in Xvfb xauth; do
+              test -x "/usr/X11R6/bin/$tool" || { echo "Missing OpenBSD X11 tool: $tool" >&2; exit 1; }
+            done
+            for header in Xlib.h Xft/Xft.h extensions/Xinerama.h; do
+              test -r "/usr/X11R6/include/X11/$header" || { echo "Missing OpenBSD X11 header: $header" >&2; exit 1; }
+            done
             pkg_add bash curl git gmake rust cmake zstd sbcl coreutils gtar-- icu4c cairo pango png jpeg
           run: *qualify-bsd
 
