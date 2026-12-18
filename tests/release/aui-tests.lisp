@@ -15,36 +15,62 @@
     "share/aui/assets/icon.png" "share/aui/assets/mascot.png" "share/aui/manifest")
   "The Linux file inventory of the upstream AUI stage.")
 
+(defparameter *release-aui-tests-targets*
+  '(("x86_64-linux" "so" "Linux" "x86_64" "x86_64-pc-linux-gnu" "glibc 2.39")
+    ("aarch64-linux" "so" "Linux" "aarch64" "aarch64-linux-gnu" "glibc 2.39")
+    ("x86_64-linux-musl" "so" "Linux" "x86_64" "x86_64-alpine-linux-musl" "musl libc (x86_64)")
+    ("aarch64-linux-musl" "so" "Linux" "aarch64" "aarch64-alpine-linux-musl" "musl libc (aarch64)")
+    ("arm64-darwin" "dylib" "Darwin" "arm64" "arm64-apple-darwin24.6.0" "libSystem")
+    ("x86_64-darwin" "dylib" "Darwin" "x86_64" "x86_64-apple-darwin23.6.0" "libSystem")
+    ("x86_64-freebsd" "so" "FreeBSD" "amd64" "x86_64-unknown-freebsd14.3" "FreeBSD base libc")
+    ("x86_64-netbsd" "so" "NetBSD" "amd64" "x86_64--netbsd" "NetBSD base libc")
+    ("x86_64-openbsd" "so" "OpenBSD" "amd64" "amd64-unknown-openbsd7.9" "OpenBSD base libc"))
+  "The bridge suffix and native BUILD metadata for each AUI release platform.")
+
 (-> release-aui-tests--commits (string) list)
 (defun release-aui-tests--commits (commit)
   "Return the expected BUILD commits for fixture source COMMIT."
   (list (cons "aui" *release-aui-tests-commit*) (cons "autolith" commit)
         (cons "lightfast" *release-aui-tests-commit*)))
 
-(-> release-aui-tests--build-lines (string) list)
-(defun release-aui-tests--build-lines (commit)
-  "Return the lines of the Linux fixture BUILD record for COMMIT."
-  (append '("format=1" "sbcl=SBCL 2.6.10" "system=Linux" "architecture=x86_64"
-            "native_target=x86_64-pc-linux-gnu" "compiler=fixture cc" "build_os=fixture Linux"
-            "build_libc=glibc 2.39")
-          (loop for (key . value) in (release-aui-tests--commits commit)
-                collect (format nil "~A=~A" key value))))
+(-> release-aui-tests--build-lines (string &optional list) list)
+(defun release-aui-tests--build-lines (commit &optional (target (first *release-aui-tests-targets*)))
+  "Return the fixture BUILD record for COMMIT and TARGET."
+  (destructuring-bind (platform suffix system architecture compiler-target libc) target
+    (declare (ignore platform suffix))
+    (append (list "format=1" "sbcl=SBCL 2.6.10" "compiler=fixture cc"
+                  (format nil "system=~A" system)
+                  (format nil "architecture=~A" architecture)
+                  (format nil "native_target=~A" compiler-target)
+                  (format nil "build_os=fixture ~A" system)
+                  (format nil "build_libc=~A" libc))
+            (loop for (key . value) in (release-aui-tests--commits commit)
+                  collect (format nil "~A=~A" key value)))))
+
+(-> release-aui-tests--replace-build-field (list string (option string)) list)
+(defun release-aui-tests--replace-build-field (lines key value)
+  "Replace KEY in BUILD LINES with VALUE, or omit it if VALUE is nil."
+  (let ((other (remove-if (lambda (line)
+                            (uiop:string-prefix-p (concatenate 'string key "=") line))
+                          lines)))
+    (if value (cons (format nil "~A=~A" key value) other) other)))
 
 (-> release-aui-tests--write-lines (pathname list) pathname)
 (defun release-aui-tests--write-lines (path lines)
   "Write LINES to fixture PATH and return PATH."
   (test-write-text path (format nil "~{~A~%~}" lines)))
 
-(-> release-aui-tests--stage (pathname string &key (:native-p boolean)) list)
-(defun release-aui-tests--stage (stage commit &key native-p)
-  "Populate STAGE with the fixture for COMMIT and return the sorted paths.
+(-> release-aui-tests--stage (pathname string &key (:native-p boolean) (:target list)) list)
+(defun release-aui-tests--stage (stage commit &key native-p (target (first *release-aui-tests-targets*)))
+  "Populate STAGE with the fixture for COMMIT and TARGET and return the sorted paths.
 
 If NATIVE-P, include a packager-supplied native tool and its license."
-  (let ((paths (copy-list *release-aui-tests-paths*)))
+  (let ((paths (substitute (format nil "lib/aui/liblightfast.~A" (second target))
+                           "lib/aui/liblightfast.so" *release-aui-tests-paths* :test #'string=)))
     (dolist (path paths)
       (test-write-text (merge-pathnames path stage) path))
     (release-aui-tests--write-lines (merge-pathnames "share/aui/BUILD" stage)
-                                    (release-aui-tests--build-lines commit))
+                                    (release-aui-tests--build-lines commit target))
     (release-aui-tests--write-lines (merge-pathnames "share/aui/manifest" stage) paths)
     (dolist (program '("bin/aui" "libexec/aui/aui"))
       (test-fixture-set-file-mode *platform* (merge-pathnames program stage) #o751))
@@ -68,16 +94,38 @@ If NATIVE-P, include a packager-supplied native tool and its license."
   (with-test-configuration (configuration root)
     (declare (ignore configuration))
     (let ((stage (merge-pathnames "stage/" root)))
-      (flet ((validate (&optional (platform "x86_64-linux"))
-               (release-aui-validate stage
+      (flet ((validate (&key (platform "x86_64-linux") (tree stage))
+               (release-aui-validate tree
                                      :platform        platform
                                      :commits         (release-aui-tests--commits *release-aui-tests-commit*)
                                      :runtime-version "2.6.10")))
-        (let ((expected (release-aui-tests--stage stage *release-aui-tests-commit*)))
-          (test-assert (equal expected (validate)) "A stage without native extras is valid"))
+        (dolist (target *release-aui-tests-targets*)
+          (let* ((platform (first target))
+                 (tree     (merge-pathnames (format nil "~A/" platform) root))
+                 (expected (release-aui-tests--stage tree *release-aui-tests-commit* :target target)))
+            (test-assert (equal expected (validate :platform platform :tree tree)) platform)))
+        (release-aui-tests--stage stage *release-aui-tests-commit*)
         (dolist (platform '("x86_64-linux-musl" "x86_64-freebsd"))
-          (test-assert (test-caught-error 'release-aui-error (lambda () (validate platform)))
+          (test-assert (test-caught-error 'release-aui-error (lambda () (validate :platform platform)))
                        platform))
+        (dolist (case '(("x86_64-linux-musl" "native_target" "x86_64-alpine-linux-gnu")
+                        ("x86_64-linux-musl" "native_target" "x86_64-alpine-linux-musleabi")
+                        ("aarch64-linux-musl" "build_libc" "musl libc (x86_64)")
+                        ("arm64-darwin" "native_target" "x86_64-apple-darwin24.6.0")
+                        ("x86_64-freebsd" "architecture" "x86_64")
+                        ("x86_64-freebsd" "native_target" "x86_64-unknown-freebsd14.3junk")
+                        ("x86_64-netbsd" "native_target" "i386--netbsd")
+                        ("x86_64-openbsd" "system" "NetBSD")
+                        ("x86_64-openbsd" "native_target" "amd64-unknown-freebsd14.3")
+                        ("x86_64-openbsd" "build_libc" "NetBSD base libc")))
+          (destructuring-bind (platform key value) case
+            (let* ((tree  (merge-pathnames (format nil "~A/" platform) root))
+                   (build (merge-pathnames "share/aui/BUILD" tree))
+                   (lines (uiop:read-file-lines build)))
+              (release-aui-tests--write-lines build (release-aui-tests--replace-build-field lines key value))
+              (test-assert (test-caught-error 'release-aui-error (lambda () (validate :platform platform :tree tree)))
+                           (format nil "Reject ~A BUILD ~A=~S" platform key value))
+              (release-aui-tests--write-lines build lines))))
         (let ((build (merge-pathnames "share/aui/BUILD" stage))
               (lines (release-aui-tests--build-lines *release-aui-tests-commit*)))
           (dolist (case '(("format" "2") ("aui" "1234") ("lightfast" "1234")
@@ -88,13 +136,9 @@ If NATIVE-P, include a packager-supplied native tool and its license."
                           ("build_libc" "musl 1.2.5") ("build_libc" "glibc bogus")
                           ("compiler" "") ("build_os" nil)))
             (destructuring-bind (key value) case
-              (let ((other (remove-if (lambda (line)
-                                        (uiop:string-prefix-p (concatenate 'string key "=") line))
-                                      lines)))
-                (release-aui-tests--write-lines
-                 build (if value (cons (format nil "~A=~A" key value) other) other))
-                (test-assert (test-caught-error 'release-aui-error #'validate)
-                             (format nil "Reject BUILD ~A=~S" key value)))))
+              (release-aui-tests--write-lines build (release-aui-tests--replace-build-field lines key value))
+              (test-assert (test-caught-error 'release-aui-error #'validate)
+                           (format nil "Reject BUILD ~A=~S" key value))))
           (release-aui-tests--write-lines build (cons "format=1" lines))
           (test-assert (test-caught-error 'release-aui-error #'validate) "Reject duplicate BUILD fields")
           (release-aui-tests--write-lines build lines))
@@ -189,7 +233,8 @@ If NATIVE-P, include a packager-supplied native tool and its license."
            (damaged-copy (merge-pathnames "damaged-copy/" root))
            (native       (test-write-text (merge-pathnames "native" root) "fixture native input"))
            (commit       (release-aui-tests--source source))
-           (paths        (release-aui-tests--stage stage commit :native-p t))
+           (target       (assoc "x86_64-freebsd" *release-aui-tests-targets* :test #'string=))
+           (paths        (release-aui-tests--stage stage commit :target target :native-p t))
            (copy-stage   (symbol-function 'release-aui-copy)))
       (test-fixture-set-file-mode
        *platform*
@@ -205,7 +250,7 @@ If NATIVE-P, include a packager-supplied native tool and its license."
            ("AUTOLITH_RELEASE_SANDBOX_HELPER" (namestring native))
            ("AUTOLITH_RELEASE_PROCESS_GROUP_HELPER" (namestring native)))
         (test-call-with-function-replacements
-         (list (list 'release-archive--platform (lambda () "x86_64-linux")))
+          (list (list 'release-archive--platform (lambda () (first target))))
          (lambda ()
            (flet ((build (output &optional input)
                     (release-archive-build :source-root source :output-directory output :aui-stage input)))
@@ -248,11 +293,14 @@ If NATIVE-P, include a packager-supplied native tool and its license."
                                "Reject a damaged copied GUI tree")
                   (test-assert (null (platform-list-directory *platform* damaged-copy))
                                "Do not publish the archive or checksum after a failed copy"))))
-             (test-write-text (merge-pathnames "bin/autolithd" stage) "extra server")
+             (release-aui-tests--write-lines
+              (merge-pathnames "share/aui/BUILD" stage)
+              (release-aui-tests--replace-build-field (release-aui-tests--build-lines commit target)
+                                                      "native_target" "x86_64-unknown-openbsd7.9"))
              (let ((condition (test-caught-error 'release-archive-error
                                                  (lambda () (build invalid stage)))))
                (test-assert (and condition (eq (release-archive-error-stage condition) ':aui-stage))
-                            "Reject an invalid AUI stage at the archive boundary")
+                            "Reject a compiler ABI mismatch at the archive boundary")
                (test-assert (not (uiop:directory-exists-p invalid))
                             "Reject a bad stage before creating the output directory"))))))))
   nil)

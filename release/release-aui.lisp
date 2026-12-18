@@ -22,18 +22,28 @@
                          stage))
     path))
 
-(-> release-aui--native-target (string) (values string string string))
+(-> release-aui--native-target (string) (values string string string keyword))
 (defun release-aui--native-target (platform)
-  "Return the BUILD system, architecture, and bridge suffix for release PLATFORM."
+  "Return the BUILD system, uname architecture, bridge suffix, and ABI for PLATFORM."
   (cond
     ((string= platform "x86_64-linux")
-     (values "Linux" "x86_64" "so"))
+     (values "Linux" "x86_64" "so" ':glibc))
     ((string= platform "aarch64-linux")
-     (values "Linux" "aarch64" "so"))
+     (values "Linux" "aarch64" "so" ':glibc))
+    ((string= platform "x86_64-linux-musl")
+     (values "Linux" "x86_64" "so" ':musl))
+    ((string= platform "aarch64-linux-musl")
+     (values "Linux" "aarch64" "so" ':musl))
     ((string= platform "arm64-darwin")
-     (values "Darwin" "arm64" "dylib"))
+     (values "Darwin" "arm64" "dylib" ':darwin))
     ((string= platform "x86_64-darwin")
-     (values "Darwin" "x86_64" "dylib"))
+     (values "Darwin" "x86_64" "dylib" ':darwin))
+    ((string= platform "x86_64-freebsd")
+     (values "FreeBSD" "amd64" "so" ':freebsd))
+    ((string= platform "x86_64-netbsd")
+     (values "NetBSD" "amd64" "so" ':netbsd))
+    ((string= platform "x86_64-openbsd")
+     (values "OpenBSD" "amd64" "so" ':openbsd))
     (t
      (release-aui--fail "AUI is not supported on ~A." platform))))
 
@@ -159,32 +169,70 @@ If PROJECTED-P, ignore unrelated archive files outside the GUI prefixes."
                 (every (lambda (character) (char<= #\0 character #\9)) piece)))
          (uiop:split-string version :separator ".")))
 
-(-> release-aui--compiler-target-p (string string string) boolean)
-(defun release-aui--compiler-target-p (target system architecture)
-  "Return true if compiler TARGET identifies SYSTEM and ARCHITECTURE."
-  (let ((parts (uiop:split-string target :separator "-")))
-    (and (or (string= (first parts) architecture)
-             (and (string= system "Darwin") (string= architecture "arm64")
-                  (string= (first parts) "aarch64")))
-         (cond
-           ((string= system "Linux")
-            (and (<= 3 (length parts) 4)
-                 (every #'plusp (mapcar #'length parts))
-                 (equal (last parts 2) '("linux" "gnu"))))
-           (t
-            (and (= (length parts) 3)
-                 (string= (second parts) "apple")
-                 (let ((os (third parts)))
-                   (some (lambda (prefix)
-                           (and (uiop:string-prefix-p prefix os)
-                                (or (string= prefix os)
-                                    (release-aui--numeric-version-p (subseq os (length prefix))))))
-                         '("darwin" "macosx")))))))))
+(-> release-aui--versioned-name-p (string string &key (:version-optional-p boolean)) boolean)
+(defun release-aui--versioned-name-p (prefix name &key version-optional-p)
+  "Return true if NAME starts with PREFIX and has a decimal version, if required."
+  (and (uiop:string-prefix-p prefix name)
+       (or (and version-optional-p (string= prefix name))
+           (release-aui--numeric-version-p (subseq name (length prefix))))))
+
+(-> release-aui--compiler-target-p (string keyword string) boolean)
+(defun release-aui--compiler-target-p (target abi architecture)
+  "Return true if compiler TARGET identifies ABI and the uname ARCHITECTURE."
+  (let* ((parts       (uiop:split-string target :separator "-"))
+         (machine     (first parts))
+         (vendor      (second parts))
+         (os          (third parts))
+         (environment (nthcdr 3 parts)))
+    (ecase abi
+      ((:glibc :musl)
+       (let ((linux-abi (list "linux" (if (eq abi ':musl) "musl" "gnu"))))
+         (and (string= machine architecture)
+              (or (equal (rest parts) linux-abi)
+                  (and (equal (nthcdr 2 parts) linux-abi)
+                       (plusp (length vendor))
+                       (every (lambda (character)
+                                (or (char<= #\a character #\z)
+                                    (char<= #\0 character #\9)
+                                    (char= character #\_)))
+                              vendor))))))
+      (:darwin
+       (and (or (string= machine architecture)
+                (and (string= architecture "arm64") (string= machine "aarch64")))
+            (equal vendor "apple") os (null environment)
+            (some (lambda (name)
+                    (release-aui--versioned-name-p name os :version-optional-p t))
+                  '("darwin" "macosx"))))
+      (:freebsd
+       (and (string= machine "x86_64") (equal vendor "unknown") os (null environment)
+            (release-aui--versioned-name-p "freebsd" os)))
+      (:netbsd
+       (and (string= machine "x86_64") (null environment)
+            (or (and (equal vendor "") (equal os "netbsd"))
+                (and (equal vendor "unknown") os
+                     (release-aui--versioned-name-p "netbsd" os :version-optional-p t)))))
+      (:openbsd
+       (and (not (null (member machine '("amd64" "x86_64") :test #'equal)))
+            (equal vendor "unknown") os (null environment)
+            (release-aui--versioned-name-p "openbsd" os))))))
+
+(-> release-aui--build-libc-p (string &key (:abi keyword) (:system string) (:architecture string)) boolean)
+(defun release-aui--build-libc-p (libc &key abi system architecture)
+  "Return true if LIBC identifies ABI on SYSTEM and ARCHITECTURE."
+  (ecase abi
+    (:glibc
+     (release-aui--versioned-name-p "glibc " libc))
+    (:musl
+     (string= libc (format nil "musl libc (~A)" architecture)))
+    (:darwin
+     (string= libc "libSystem"))
+    ((:freebsd :netbsd :openbsd)
+     (string= libc (format nil "~A base libc" system)))))
 
 (-> release-aui--validate-build
-    (list &key (:system string) (:architecture string) (:commits list) (:runtime-version string)) null)
-(defun release-aui--validate-build (fields &key system architecture commits runtime-version)
-  "Require upstream BUILD FIELDS to match SYSTEM, ARCHITECTURE, COMMITS, and RUNTIME-VERSION."
+    (list &key (:system string) (:architecture string) (:abi keyword) (:commits list) (:runtime-version string)) null)
+(defun release-aui--validate-build (fields &key system architecture abi commits runtime-version)
+  "Require upstream BUILD FIELDS to match SYSTEM, ARCHITECTURE, ABI, COMMITS, and RUNTIME-VERSION."
   (flet ((field (key)
            (rest (assoc key fields :test #'string=))))
     (dolist (entry (list* (cons "format" "1") (cons "system" system)
@@ -197,15 +245,12 @@ If PROJECTED-P, ignore unrelated archive files outside the GUI prefixes."
                      (or (not (member key '("aui" "autolith" "lightfast") :test #'string=))
                          (release-commit-valid-p actual)))
           (release-aui--fail "BUILD ~A is ~S, expected ~S." key actual expected))))
-    (unless (release-aui--compiler-target-p (field "native_target") system architecture)
-      (release-aui--fail "BUILD native_target does not match ~A ~A: ~S."
-                         system architecture (field "native_target")))
-    (unless (let ((libc (field "build_libc")))
-              (if (string= system "Linux")
-                  (and (uiop:string-prefix-p "glibc " libc)
-                       (release-aui--numeric-version-p (subseq libc (length "glibc "))))
-                  (string= libc "libSystem")))
-      (release-aui--fail "BUILD build_libc does not match ~A: ~S." system (field "build_libc"))))
+    (unless (release-aui--compiler-target-p (field "native_target") abi architecture)
+      (release-aui--fail "BUILD native_target does not match ~A ~A (~(~A~)): ~S."
+                         system architecture abi (field "native_target")))
+    (unless (release-aui--build-libc-p (field "build_libc") :abi abi :system system :architecture architecture)
+      (release-aui--fail "BUILD build_libc does not match ~A (~(~A~)): ~S."
+                         system abi (field "build_libc"))))
   nil)
 
 (-> release-aui--native-paths (list list) list)
@@ -232,7 +277,7 @@ If PROJECTED-P, ignore unrelated archive files outside the GUI prefixes."
 
 If PROJECTED-P, validate only the GUI portion of a full archive tree. Return the
 sorted list of validated relative files, including both manifests when present."
-  (multiple-value-bind (system architecture suffix) (release-aui--native-target platform)
+  (multiple-value-bind (system architecture suffix abi) (release-aui--native-target platform)
     (let* ((required (release-aui--required-paths suffix))
            (files    (release-aui--inventory root projected-p))
            (record   (member *release-aui-native-manifest* files :test #'string=)))
@@ -246,7 +291,7 @@ sorted list of validated relative files, including both manifests when present."
         (release-aui--fail "The upstream AUI manifest does not match the sorted pinned paths."))
       (release-aui--validate-build
        (release-aui--build-fields (release-aui--read-lines root "share/aui/BUILD"))
-       :system system :architecture architecture :commits commits :runtime-version runtime-version)
+       :system system :architecture architecture :abi abi :commits commits :runtime-version runtime-version)
       (let ((expected (if record
                           (sort (append required
                                         (list *release-aui-native-manifest*)
