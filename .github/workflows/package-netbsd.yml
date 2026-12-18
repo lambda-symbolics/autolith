@@ -62,7 +62,8 @@ jobs:
             repository=${PKG_PATH:-https://cdn.NetBSD.org/pub/pkgsrc/packages/NetBSD/x86_64/10.2/All}
             repository_path=${repository#*://}
             repository_path=${repository_path#*/}
-            set -- bash curl git gmake rust cmake zstd sbcl pkgconf coreutils gtar icu mozilla-rootcerts
+            set -- bash curl git gmake rust cmake zstd sbcl pkgconf coreutils gtar icu mozilla-rootcerts \
+              openssl cairo fontconfig pango png jpeg
             prepared=false
             for mirror in "$repository" \
                 "https://ftp.NetBSD.org/$repository_path" \
@@ -85,9 +86,22 @@ jobs:
             if [ ! -d /etc/openssl/certs ] || [ -z "$(ls -A /etc/openssl/certs 2>/dev/null)" ]; then
               mozilla-rootcerts install
             fi
+            # Minimal NetBSD guests omit the X11 distribution sets.
+            if [ ! -f /usr/X11R7/include/X11/Xlib.h ]; then
+              sets=https://cdn.NetBSD.org/pub/NetBSD/NetBSD-$(uname -r)/amd64/binary/sets
+              work=$(mktemp -d)
+              cd "$work"
+              curl -fsSL --retry 3 -o SHA512 "$sets/SHA512"
+              for name in xbase xcomp xetc; do
+                file=$name.tar.xz
+                curl -fsSL --retry 3 -o "$file" "$sets/$file"
+                grep -Fx "$(sha512 "$file")" SHA512
+                gtar -xJpf "$file" -C /
+              done
+            fi
           run: |
             set -eu
-            export PATH="$HOME/bin:/usr/pkg/bin:/usr/local/bin:$PATH"
+            export PATH="$HOME/bin:/usr/pkg/bin:/usr/local/bin:/usr/X11R7/bin:$PATH"
             if [ "$PROVISION_ONLY" = true ]; then
               rustc --version
               cmake --version
@@ -95,7 +109,7 @@ jobs:
               sbcl --version
               exit 0
             fi
-            ./script/ci-package-release dist/
+            AUTOLITH_PACKAGE_AUI=1 ./script/ci-package-release dist/
             release_name=autolith-"$RELEASE_TAG"-x86_64-netbsd
             (cd dist && sha256sum -c "$release_name.tar.gz.sha256")
             smoke_root=$(mktemp -d)

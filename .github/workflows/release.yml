@@ -192,16 +192,18 @@ jobs:
               set -eu
               apk add --no-cache bash binutils build-base bubblewrap ca-certificates cmake \
                 coreutils curl file git grep icu-dev linux-headers openssl-dev \
-                openssl-libs-static pkgconfig sbcl tar zlib-dev zlib-static zstd-dev zstd-static
+                openssl-libs-static pkgconfig sbcl tar zlib-dev zlib-static zstd-dev zstd-static \
+                cairo-dev fontconfig-dev pango-dev libpng-dev libjpeg-turbo-dev spdx-licenses-text \
+                libx11-dev libxcursor-dev libxext-dev libxfixes-dev libxft-dev libxinerama-dev libxrender-dev
               curl --fail --location --show-error --retry 3 --proto "=https" --tlsv1.2 \
                 https://sh.rustup.rs |
                 sh -s -- -y --default-toolchain 1.97.1 --profile minimal
-              export PATH=/root/.cargo/bin:$PATH
+              export PATH="/root/.cargo/bin:$PATH"
               export RUSTUP_TOOLCHAIN=1.97.1
               # Old tagged bootstrap scripts also need a shared parinfer library.
               export RUSTFLAGS="-C target-feature=-crt-static"
               git config --global --add safe.directory "*"
-              AUTOLITH_HOST_BOOTSTRAP=1 ./script/ci-package-release dist/
+              AUTOLITH_HOST_BOOTSTRAP=1 AUTOLITH_PACKAGE_AUI=1 ./script/ci-package-release dist/
               ./script/validate-linux-release-artifact \
                 dist/autolith-"$GITHUB_REF_NAME"-x86_64-linux-musl.tar.gz \
                 x86_64-linux-musl x86_64 static
@@ -236,16 +238,18 @@ jobs:
               set -eu
               apk add --no-cache bash binutils build-base bubblewrap ca-certificates cmake \
                 coreutils curl file git grep icu-dev linux-headers openssl-dev \
-                openssl-libs-static pkgconfig sbcl tar zlib-dev zlib-static zstd-dev zstd-static
+                openssl-libs-static pkgconfig sbcl tar zlib-dev zlib-static zstd-dev zstd-static \
+                cairo-dev fontconfig-dev pango-dev libpng-dev libjpeg-turbo-dev spdx-licenses-text \
+                libx11-dev libxcursor-dev libxext-dev libxfixes-dev libxft-dev libxinerama-dev libxrender-dev
               curl --fail --location --show-error --retry 3 --proto "=https" --tlsv1.2 \
                 https://sh.rustup.rs |
                 sh -s -- -y --default-toolchain 1.97.1 --profile minimal
-              export PATH=/root/.cargo/bin:$PATH
+              export PATH="/root/.cargo/bin:$PATH"
               export RUSTUP_TOOLCHAIN=1.97.1
               # Old tagged bootstrap scripts also need a shared parinfer library.
               export RUSTFLAGS="-C target-feature=-crt-static"
               git config --global --add safe.directory "*"
-              AUTOLITH_HOST_BOOTSTRAP=1 ./script/ci-package-release dist/
+              AUTOLITH_HOST_BOOTSTRAP=1 AUTOLITH_PACKAGE_AUI=1 ./script/ci-package-release dist/
               ./script/validate-linux-release-artifact \
                 dist/autolith-"$GITHUB_REF_NAME"-aarch64-linux-musl.tar.gz \
                 aarch64-linux-musl aarch64 static
@@ -406,11 +410,12 @@ jobs:
           cache-after-prepare: true
           prepare: |
             set -eu
-            pkg install -y bash curl git gmake rust cmake zstd sbcl pkgconf coreutils gtar icu openssl
+            pkg install -y bash curl git gmake rust cmake zstd sbcl pkgconf coreutils gtar icu openssl \
+              cairo fontconfig pango png jpeg-turbo libX11 libXcursor libXext libXfixes libXft libXinerama libXrender
           run: |
             set -eu
             export PATH="$HOME/bin:/usr/local/bin:$PATH"
-            ./script/ci-package-release dist/
+            AUTOLITH_PACKAGE_AUI=1 ./script/ci-package-release dist/
 
       - name: Upload FreeBSD release artifacts
         env:
@@ -443,7 +448,7 @@ jobs:
           cache-after-prepare: true
           prepare: |
             set -eu
-            pkg_add bash curl git gmake rust cmake zstd sbcl coreutils gtar-- icu4c
+            pkg_add bash curl git gmake rust cmake zstd sbcl coreutils gtar-- icu4c cairo pango png jpeg
           run: |
               set -eu
               export HOME=/tmp/autolith-home
@@ -453,8 +458,8 @@ jobs:
                   mount -u -o wxallowed "$mountpoint" || true
                 fi
               done
-              export PATH="$HOME/bin:/usr/local/bin:$PATH"
-              ./script/ci-package-release dist/
+              export PATH="$HOME/bin:/usr/local/bin:/usr/X11R6/bin:$PATH"
+              AUTOLITH_PACKAGE_AUI=1 ./script/ci-package-release dist/
 
       - name: Upload OpenBSD release artifacts
         env:
