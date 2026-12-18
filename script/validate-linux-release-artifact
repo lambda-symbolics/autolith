@@ -141,7 +141,8 @@ if [[ $static_release == true ]]; then
       [[ -d $release_root/$directory && ! -L $release_root/$directory ]] ||
         fail "$directory is not a regular AUI payload directory."
     done
-    for path in bin/aui libexec/aui/aui share/aui/manifest share/aui/native-manifest; do
+    for path in bin/aui libexec/aui/aui lib/aui/libcolorlisp-tree-sitter.so \
+        share/aui/manifest share/aui/native-manifest; do
       [[ -f $release_root/$path && ! -L $release_root/$path ]] ||
         fail "$path is not a regular AUI payload file."
     done
@@ -162,6 +163,10 @@ if [[ $static_release == true ]]; then
     fi
     relative=${candidate#"$release_root/"}
     candidate_description=$(file --brief -L "$candidate")
+    if [[ $relative == lib/aui/libcolorlisp-tree-sitter.so &&
+          $candidate_description != ELF\ *'shared object'* ]]; then
+      fail "$relative is not an ELF shared library."
+    fi
     if [[ $candidate_description != ELF\ * ]]; then
       [[ $relative != libexec/aui/aui ]] || fail "$relative is not an ELF file."
       continue

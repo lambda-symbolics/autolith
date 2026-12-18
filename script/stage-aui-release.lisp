@@ -198,6 +198,17 @@
   "Return true if the build uses Debian package metadata."
   (not (null (probe-file "/usr/bin/dpkg-query"))))
 
+(defun stage--colorlisp-root ()
+  "Return the source directory of the locked ColorLisp system."
+  (let ((system (stage--snapshot-line ".qlot/dists/colorlisp/installed/systems/colorlisp.txt")))
+    (uiop:pathname-directory-pathname (merge-pathnames system "autolith/.qlot/"))))
+
+(defun stage--build-musl-colorlisp ()
+  "Build the shared ColorLisp library for the separate musl AUI executable."
+  (stage--run (list (uiop:getenv "AUI_RELEASE_SBCL") "--noinform" "--no-sysinit" "--no-userinit"
+                   "--script" (merge-pathnames "script/build-native.lisp" (stage--colorlisp-root))
+                   "shared" (stage--absolute "stage/lib/aui/libcolorlisp-tree-sitter.so"))))
+
 (defun stage--source-licenses ()
   "Install the licenses for source builds and the ColorLisp grammar collection."
   (cond
@@ -213,8 +224,7 @@
          (stage--license file (merge-pathnames (file-namestring file) "common-licenses/"))))))
   (stage--license "lightfast/LICENSE" "Lightfast")
   (stage--license "fltk-release-1.4.5/COPYING" "FLTK")
-  (let* ((system (stage--snapshot-line ".qlot/dists/colorlisp/installed/systems/colorlisp.txt"))
-         (root   (uiop:pathname-directory-pathname (merge-pathnames system "autolith/.qlot/"))))
+  (let ((root (stage--colorlisp-root)))
     (stage--license (merge-pathnames "LICENSE" root) "ColorLisp/LICENSE")
     (dolist (file (uiop:directory-files (merge-pathnames "vendor/licenses/" root)))
       (stage--license file (merge-pathnames (file-namestring file) "ColorLisp/")))))
@@ -373,10 +383,12 @@
                    (error "Unresolved dependency of ~A: ~A" file line))))))
 
 (defun stage--bundle-elf (openssl bridge)
-  "Install and verify the ELF closure of BRIDGE, the saved image and ImageMagick."
+  "Install and verify the ELF closure of the AUI executable, native libraries and ImageMagick."
   (let* ((library-directory "stage/lib/aui/")
          (image             "stage/libexec/aui/aui")
          (magick            (merge-pathnames "tools/magick" library-directory))
+         (colorlisp         (when (eq *stage-abi* 'musl)
+                              (merge-pathnames "libcolorlisp-tree-sitter.so" library-directory)))
          (seen              (make-hash-table :test #'equal)))
     (stage--copy-file "ImageMagick-7.1.2-29/utilities/magick" magick)
     (stage--run (list "chmod" "755" magick))
@@ -384,7 +396,9 @@
                                             (stage--elf-system-library-p (first entry) (rest entry)))
                                           openssl)
                                 (mapcan #'stage--elf-dependencies
-                                        (list* bridge magick image (mapcar #'rest openssl)))))
+                                          (append (list bridge magick image)
+                                                  (when colorlisp (list colorlisp))
+                                                  (mapcar #'rest openssl)))))
       (destructuring-bind (name . path) dependency
         (let ((source (probe-file path))
               (prior  (gethash name seen)))
@@ -499,13 +513,19 @@
     (declare (ignore crypto-file))
     (stage--run
      (append (list "env")
-             (when (eq *stage-abi* 'netbsd)
-               ;; Lightfast needs the native X11 headers outside the default C++ search path.
-               '("CPATH=/usr/X11R7/include"))
+             (case *stage-abi*
+               (netbsd
+                '("CPATH=/usr/X11R7/include"))
+               (openbsd
+                ;; The pinned script/build already requests this heap for the save.
+                '("AUI_HEAP=1GB")))
              (list (format nil "AUTOLITH_SBCL=~A" (stage--absolute "autolith/script/stage-aui-sbcl"))
                    (format nil "AUTOLITH_PROJECT_SETUP=~A" (stage--absolute "autolith/script/stage-aui-setup.lisp"))
                    (format nil "AUI_OPENSSL_LIBDIR=~A" (uiop:pathname-directory-pathname ssl-file))
-                   (format nil "LDFLAGS=-L~A" (stage--absolute "prefix/lib"))
+                   (format nil "LDFLAGS=-L~A~A" (stage--absolute "prefix/lib")
+                           (if (eq *stage-abi* 'netbsd)
+                               " -L/usr/X11R7/lib -Wl,-rpath,/usr/X11R7/lib"
+                               ""))
                    (format nil "AUI_AUTOLITH_ROOT=~A" (stage--absolute "autolith"))
                    (format nil "AUI_LIGHTFAST_ROOT=~A" (stage--absolute "lightfast"))
                    (format nil "AUI_LIGHTFAST_REF=~A" (stage--client-revision "lightfast"))
@@ -640,6 +660,8 @@
                                    "stage"))
       (stage--verify-build revision bridge)
       (stage--source-licenses)
+      (when (eq *stage-abi* 'musl)
+        (stage--build-musl-colorlisp))
       (if *darwin-p*
           (stage--bundle-mach openssl bridge)
           (stage--bundle-elf openssl bridge))

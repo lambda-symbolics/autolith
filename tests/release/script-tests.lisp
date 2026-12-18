@@ -3918,6 +3918,7 @@ for path do :; done
 case \"$path\" in
   */bin/aui) printf '%s\\n' 'POSIX shell script, ASCII text executable' ;;
   */libexec/aui/aui) printf '%s\\n' \"${AUTOLITH_TEST_AUI_FILE_DESCRIPTION:-ELF 64-bit LSB pie executable, x86-64}\" ;;
+  */lib/aui/libcolorlisp-tree-sitter.so) printf '%s\\n' 'ELF 64-bit LSB shared object, x86-64' ;;
   *) printf '%s\\n' \"${AUTOLITH_TEST_FILE_DESCRIPTION:-ELF 64-bit LSB pie executable, x86-64}\" ;;
 esac
 ")
@@ -4076,16 +4077,17 @@ esac
             (declare (ignore output error-output))
             (test-assert (not (zerop status))
                          "static Linux validation rejects dynamic dependencies")))
-        (let ((launcher (merge-pathnames "bin/aui" musl-root))
-              (image    (merge-pathnames "libexec/aui/aui" musl-root))
-              (library  (merge-pathnames "lib/aui/liblightfast.so" musl-root))
-              (manifest (merge-pathnames "share/aui/manifest" musl-root))
-              (native   (merge-pathnames "share/aui/native-manifest" musl-root)))
+        (let ((launcher  (merge-pathnames "bin/aui" musl-root))
+              (image     (merge-pathnames "libexec/aui/aui" musl-root))
+              (library   (merge-pathnames "lib/aui/liblightfast.so" musl-root))
+              (colorlisp (merge-pathnames "lib/aui/libcolorlisp-tree-sitter.so" musl-root))
+              (manifest  (merge-pathnames "share/aui/manifest" musl-root))
+              (native    (merge-pathnames "share/aui/native-manifest" musl-root)))
           (dolist (file (list launcher image library))
             (test-write-text file "ELF fixture")
             (release-script-tests--chmod "755" file))
           (test-write-text manifest (format nil "bin/aui~%libexec/aui/aui~%lib/aui/liblightfast.so~%"))
-          (test-write-text native (format nil "format=1~%"))
+          (test-write-text native (format nil "format=1~%lib/aui/libcolorlisp-tree-sitter.so~%"))
           (labels ((check-aui (name expected &key (static-headers "1") extra-environment)
                      (multiple-value-bind (output error-output status)
                          (validate-static
@@ -4098,6 +4100,8 @@ esac
                        (declare (ignore output))
                        (test-assert (eql expected (zerop status))
                                     (format nil "Musl validation case ~A: ~A" name error-output)))))
+            (check-aui "missing-dlopen-aui-library" nil)
+            (test-write-text colorlisp "ELF fixture")
             (check-aui "static-server-dynamic-aui" t)
             (check-aui "non-elf-aui-image" nil
                        :extra-environment '("AUTOLITH_TEST_AUI_FILE_DESCRIPTION=POSIX shell script, ASCII text executable"))
@@ -4106,14 +4110,14 @@ esac
             (check-aui "foreign-aui-loader" nil :extra-environment '("AUTOLITH_TEST_AUI_INTERPRETER=/lib/ld-musl-aarch64.so.1"))
             (delete-file native)
             (check-aui "missing-aui-manifest" nil)
-            (test-write-text native (format nil "format=1~%"))
+            (test-write-text native (format nil "format=1~%lib/aui/libcolorlisp-tree-sitter.so~%"))
             (delete-file library)
             (check-aui "missing-private-aui-library" nil)
             (release-script-tests--run (list "ln" "-s" "../../libexec/aui/aui" (namestring library))
                                        :output nil)
             (check-aui "symlinked-private-aui-library" nil)
             (delete-file library))
-          (dolist (file (list launcher image manifest native))
+          (dolist (file (list launcher image colorlisp manifest native))
             (delete-file file))
           (dolist (directory '("libexec/aui/" "lib/aui/" "share/aui/"))
             (release-script-tests--run (list "rmdir" (namestring (merge-pathnames directory musl-root)))

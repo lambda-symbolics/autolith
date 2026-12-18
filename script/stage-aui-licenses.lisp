@@ -270,6 +270,9 @@
                  for name = (and path (string-downcase (file-namestring path)))
                  when (and name (stage--notice-path-p path)
                              (cond
+                                ((and (eq *stage-abi* 'freebsd) (equal upstream "brotli"))
+                                 (and (uiop:string-prefix-p "google-brotli-v" name)
+                                      (uiop:string-suffix-p name "_gh0.tar.gz")))
                                ((equal upstream "icu")
                                 (uiop:string-prefix-p "icu4c-" name))
                                ((equal upstream "jpegsrc")
