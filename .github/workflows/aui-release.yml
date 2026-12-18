@@ -427,8 +427,16 @@ jobs:
   audit:
     name: Audit retained AUI evidence
     needs: [linux, musl, darwin, bsd]
+    if: always()
     runs-on: ubuntu-latest
     steps:
+      - name: Require all four qualification matrices to pass
+        env:
+          RESULTS: ${{ toJSON(needs.*.result) }}
+        run: |
+          echo "Qualification results: $RESULTS"
+          jq -e 'length == 4 and all(.[]; . == "success")' <<< "$RESULTS"
+
       - uses: actions/download-artifact@v4
         with:
           path: evidence
