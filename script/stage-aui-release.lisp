@@ -7,8 +7,14 @@
    (uiop:pathname-directory-pathname *load-truename*))
   "The checkout with the bootstrapped release dependencies.")
 
+(defparameter *stage-system* nil
+  "The native operating system that supplies the GUI ABI.")
+
+(defparameter *stage-abi* nil
+  "The native library ABI used to build and load the GUI.")
+
 (defparameter *darwin-p* (uiop:os-macosx-p)
-  "Whether to package for macOS rather than Linux glibc.")
+  "Whether to package for macOS rather than ELF.")
 
 (defparameter *loader-variable*
   (if *darwin-p* "DYLD_LIBRARY_PATH" "LD_LIBRARY_PATH")
@@ -35,6 +41,42 @@
 (defun stage--lines (&rest command)
   "Return the nonempty output lines of COMMAND."
   (remove "" (stage--run command :output ':lines) :test #'string=))
+
+(load (merge-pathnames "script/stage-aui-licenses.lisp" *source-root*))
+
+(defun stage--bsd-p ()
+  "Return true if the stage uses a BSD system ABI."
+  (not (null (member *stage-abi* '(freebsd netbsd openbsd)))))
+
+(defun stage--detect-abi ()
+  "Identify the native loader ABI, using the system shell on Linux."
+  (cond
+    ((equal *stage-system* "Darwin")
+     'darwin)
+    ((equal *stage-system* "FreeBSD")
+     'freebsd)
+    ((equal *stage-system* "NetBSD")
+     'netbsd)
+    ((equal *stage-system* "OpenBSD")
+     'openbsd)
+    ((equal *stage-system* "Linux")
+     (let ((trace (uiop:run-program '("ldd" "/bin/sh")
+                                    :output              ':string
+                                    :error-output        ':output
+                                    :ignore-error-status t)))
+       (cond
+         ((search "ld-musl-" trace)
+          'musl)
+         ((uiop:string-prefix-p "glibc " (stage--output "getconf" "GNU_LIBC_VERSION"))
+          'glibc)
+         (t
+          (error "Could not identify the native Linux loader: ~A" trace)))))
+    (t
+     (error "Native AUI staging is unavailable on ~A." *stage-system*))))
+
+(defun stage--gnu-make ()
+  "Return the name of the GNU make command on the build host."
+  (if (stage--bsd-p) "gmake" "make"))
 
 (defun stage--absolute (name)
   "Return the absolute namestring for NAME in the private build directory."
@@ -68,7 +110,7 @@
                                  "-C" root "rev-parse" "HEAD")))
     (stage--checkout "autolith" *source-root* revision)
     (dolist (name '("script/stage-aui-release" "script/stage-aui-release.lisp"
-                    "script/stage-aui-sbcl" "script/stage-aui-setup.lisp"
+                    "script/stage-aui-licenses.lisp" "script/stage-aui-sbcl" "script/stage-aui-setup.lisp"
                     "sbcl.version" "qlfile" "qlfile.lock"))
       (stage--run (list "cmp" (merge-pathnames name *source-root*)
                        (merge-pathnames name "autolith/"))))
@@ -123,7 +165,7 @@
        "--without-gvc" "--without-heic" "--without-jbig" "--without-jpeg" "--without-jxl" "--without-lcms"
        "--without-openjp2" "--without-lqr" "--without-lzma" "--without-openexr" "--without-pango"
        "--without-raw" "--without-tiff" "--without-webp" "--without-xml" "CFLAGS=-O2"))
-    (stage--run (list "make" "-j" *native-build-jobs* "utilities/magick"))
+    (stage--run (list (stage--gnu-make) "-j" *native-build-jobs* "utilities/magick"))
     (unless (search "Delegates (built-in): png zlib" (stage--output "utilities/magick" "-version"))
       (error "ImageMagick does not report the expected PNG and zlib delegates."))))
 
@@ -210,24 +252,110 @@
         (stage--license notice base))
       (stage--pacman-licenses file)))
 
-(defun stage--linux-system-library-p (name)
-  "Return true if NAME belongs to the host kernel or native system ABI."
-  (not (null (or (uiop:string-prefix-p "linux-vdso" name)
-                 (uiop:string-prefix-p "ld-linux-" name)
-                 (member name '("libc.so.6" "libm.so.6" "libdl.so.2" "libpthread.so.0" "librt.so.1"
-                                "libresolv.so.2" "libutil.so.1" "libgcc_s.so.1" "libstdc++.so.6")
-                         :test #'string=)))))
+(defun stage--elf-system-library-p (name path)
+  "Return true if NAME at PATH belongs to the target system ABI."
+  (not (null
+        (case *stage-abi*
+          (glibc
+           (or (uiop:string-prefix-p "linux-vdso" name)
+               (uiop:string-prefix-p "ld-linux-" name)
+               (member name '("libc.so.6" "libm.so.6" "libdl.so.2" "libpthread.so.0" "librt.so.1"
+                              "libresolv.so.2" "libutil.so.1" "libgcc_s.so.1" "libstdc++.so.6")
+                       :test #'equal)))
+          (musl
+           (and path (uiop:string-prefix-p "/lib/ld-musl-" (namestring path))
+                (or (uiop:string-prefix-p "ld-musl-" name)
+                    (uiop:string-prefix-p "libc.musl-" name))))
+          ((freebsd netbsd openbsd)
+           (and path (uiop:absolute-pathname-p path)
+                (let ((physical (probe-file path)))
+                  (and physical
+                       (member (uiop:pathname-directory-pathname physical)
+                               (case *stage-abi*
+                                   (netbsd
+                                    '(#P"/lib/" #P"/usr/lib/" #P"/usr/libexec/" #P"/usr/X11R7/lib/"))
+                                   (openbsd
+                                    '(#P"/usr/lib/" #P"/usr/libexec/" #P"/usr/X11R6/lib/"))
+                                   (freebsd
+                                    '(#P"/lib/" #P"/libexec/" #P"/usr/lib/")))
+                               :test #'equal)))))))))
 
-(defun stage--elf-dependencies (file)
-  "Return pairs of loader names and resolved paths for the non-system closure of FILE."
-  (loop for line in (stage--lines "ldd" file)
-        for (name arrow path) = (remove "" (uiop:split-string line :separator '(#\Space #\Tab))
-                                        :test #'string=)
-        unless (and name (stage--linux-system-library-p (file-namestring name)))
-          collect (if (and name (equal arrow "=>") path (uiop:absolute-pathname-p path)
-                           (string= name (file-namestring name)))
-                      (cons name path)
-                      (error "Unresolved dependency of ~A: ~A" file line))))
+(defun stage--elf-trace (file library-directory)
+  "Return native loader trace lines for FILE, optionally with LIBRARY-DIRECTORY first."
+  (let* ((command (append (list "env")
+                          (when library-directory
+                            (list (format nil "LD_LIBRARY_PATH=~A" library-directory)))
+                          (list "ldd")
+                          (case *stage-abi*
+                             (freebsd
+                              '("-f" "%o\\t%p\\n" "-f" "%o\\t%p\\n"))
+                             (netbsd
+                              '("-f" "%o\\t%m\\t%p\\n" "-f" "%o\\t%p\\n")))
+                          (list (stage--absolute file))))
+         (lines   (apply #'stage--lines command)))
+    (or lines (error "No native loader trace for ~A." file))))
+
+(defun stage--openbsd-trace-path (line)
+  "Return the path from an OpenBSD loader table row, or NIL for its headers."
+  (let ((fields (remove "" (uiop:split-string line :separator '(#\Space #\Tab)) :test #'equal)))
+    (cond
+      ((or (and (plusp (length line)) (not (find (char line 0) '(#\Space #\Tab)))
+                (uiop:string-suffix-p line ":"))
+           (equal (first fields) "Start"))
+       nil)
+      ((and (>= (length fields) 7) (equal (third fields) "exe"))
+       nil)
+      ((and (>= (length fields) 7)
+            (member (third fields) '("rlib" "dlib" "ld.so") :test #'equal)
+            (uiop:string-prefix-p "/" (seventh fields)))
+       (subseq line (position #\/ line)))
+      (t
+       (error "Unexpected OpenBSD loader trace row: ~A" line)))))
+
+(defun stage--netbsd-trace-entry (line)
+  "Return the requested name and path from one NetBSD ldd row."
+  (let ((fields (uiop:split-string line :separator '(#\Tab))))
+    (ecase (length fields)
+      (2
+       (values (first fields) (second fields)))
+      (3
+       (destructuring-bind (stem version path) fields
+         ;; NetBSD ldd uses a null string for the version of an unversioned .so.
+         (values (if (equal version "(null)")
+                     (format nil "lib~A.so" stem)
+                     (format nil "lib~A.so.~A" stem version))
+                 path))))))
+
+(defun stage--elf-trace-entry (line)
+  "Return the requested name and resolved path in one native loader trace LINE."
+  (case *stage-abi*
+    (openbsd
+     (let ((path (stage--openbsd-trace-path line)))
+       (values (and path (file-namestring path)) path)))
+    (netbsd
+     (stage--netbsd-trace-entry line))
+    (freebsd
+     (destructuring-bind (name path) (uiop:split-string line :separator '(#\Tab))
+       (values name path)))
+    (otherwise
+     (destructuring-bind (name &optional arrow path &rest address)
+         (remove "" (uiop:split-string line :separator '(#\Space #\Tab)) :test #'equal)
+       (declare (ignore address))
+       (values (if (equal arrow "=>") name (file-namestring name)) (if (equal arrow "=>") path name))))))
+
+(defun stage--elf-dependencies (file &optional library-directory)
+  "Return filename and path pairs for the non-system loader closure of FILE."
+  (loop for line in (stage--elf-trace file library-directory)
+        nconc (multiple-value-bind (name path) (stage--elf-trace-entry line)
+                (cond
+                  ((or (null name)
+                       (stage--elf-system-library-p name path)
+                       (and (eq *stage-abi* 'openbsd) (equal (probe-file file) (probe-file path))))
+                   nil)
+                  ((and (equal name (file-namestring name)) (uiop:absolute-pathname-p path) (probe-file path))
+                   (list (cons name path)))
+                  (t
+                   (error "Unresolved dependency of ~A: ~A" file line))))))
 
 (defun stage--bundle-elf (openssl bridge)
   "Install and verify the ELF closure of BRIDGE, the saved image and ImageMagick."
@@ -237,8 +365,11 @@
          (seen              (make-hash-table :test #'equal)))
     (stage--copy-file "ImageMagick-7.1.2-29/utilities/magick" magick)
     (stage--run (list "chmod" "755" magick))
-    (dolist (dependency (append openssl (mapcan #'stage--elf-dependencies
-                                               (list* bridge magick image (mapcar #'rest openssl)))))
+    (dolist (dependency (append (remove-if (lambda (entry)
+                                            (stage--elf-system-library-p (first entry) (rest entry)))
+                                          openssl)
+                                (mapcan #'stage--elf-dependencies
+                                        (list* bridge magick image (mapcar #'rest openssl)))))
       (destructuring-bind (name . path) dependency
         (let ((source (probe-file path))
               (prior  (gethash name seen)))
@@ -247,14 +378,22 @@
           (unless prior
             (let ((target (merge-pathnames name library-directory)))
               (setf (gethash name seen) source)
-              (stage--linux-license (namestring source))
+              (ecase *stage-abi*
+                (glibc
+                 (stage--linux-license (namestring source)))
+                (musl
+                 (stage--apk-license (namestring source)))
+                ((freebsd netbsd openbsd)
+                 (stage--bsd-license (namestring source))))
               (stage--copy-file source target)
-              (stage--run (list "patchelf" "--set-rpath" "$ORIGIN" target)))))))
+              (when (eq *stage-abi* 'glibc)
+                (stage--run (list "patchelf" "--set-rpath" "$ORIGIN" target))))))))
     ;; Do not rewrite the saved SBCL executable. The launcher supplies its path.
-    (stage--run (list "patchelf" "--set-rpath" "$ORIGIN" bridge))
-    (stage--run (list "patchelf" "--set-rpath" "$ORIGIN/.." magick))
-    (dolist (file (list* bridge magick (uiop:directory-files library-directory)))
-      (dolist (dependency (stage--elf-dependencies file))
+    (when (eq *stage-abi* 'glibc)
+      (stage--run (list "patchelf" "--set-rpath" "$ORIGIN" bridge))
+      (stage--run (list "patchelf" "--set-rpath" "$ORIGIN/.." magick)))
+    (dolist (file (list* bridge magick image (uiop:directory-files library-directory)))
+      (dolist (dependency (stage--elf-dependencies file (stage--absolute library-directory)))
         (destructuring-bind (name . path) dependency
           (unless (equal (probe-file path) (probe-file (merge-pathnames name library-directory)))
             (error "~A resolves ~A outside the stage at ~A." file name path)))))))
@@ -300,12 +439,30 @@
 
 ;;;; -- AUI build and qualification --
 
+(defun stage--openssl-libdir ()
+  "Return the library directory for the OpenSSL ABI selected on the build host."
+  (uiop:ensure-directory-pathname
+   (case *stage-abi*
+     (darwin
+      (format nil "~A/lib/" (stage--output "brew" "--prefix" "openssl@3")))
+     (openbsd
+      "/usr/lib/")
+     (otherwise
+      (stage--output "pkg-config" "--variable=libdir" "openssl")))))
+
+(defun stage--bsd-ssl-library (library directory)
+  "Return the resolved BSD dynamic library selected for LIBRARY in DIRECTORY."
+  (or (probe-file (merge-pathnames (format nil "~A.so" library) directory))
+      (let* ((prefix (format nil "~A.so." library))
+             (files  (remove-if-not (lambda (path) (uiop:string-prefix-p prefix (file-namestring path)))
+                                    (uiop:directory-files directory))))
+        (unless (= 1 (length files))
+          (error "Could not identify one ~A in ~A: ~S" library directory files))
+        (probe-file (first files)))))
+
 (defun stage--openssl ()
-  "Return the pairs of filenames and paths for a single installed OpenSSL ABI."
-  (let* ((directory (uiop:ensure-directory-pathname
-                     (if *darwin-p*
-                         (format nil "~A/lib/" (stage--output "brew" "--prefix" "openssl@3"))
-                         (stage--output "pkg-config" "--variable=libdir" "openssl"))))
+  "Return the filename and path pairs for one installed OpenSSL or LibreSSL ABI."
+  (let* ((directory (stage--openssl-libdir))
          (suffix    (cond
                       (*darwin-p*
                        ".3.dylib")
@@ -314,11 +471,12 @@
                       (t
                        ".so.1.1"))))
     (loop for library in '("libssl" "libcrypto")
-          for name = (concatenate 'string library suffix)
-          for path = (merge-pathnames name directory)
+          for path = (if (stage--bsd-p)
+                         (stage--bsd-ssl-library library directory)
+                         (merge-pathnames (concatenate 'string library suffix) directory))
           unless (probe-file path)
-            do (error "Missing OpenSSL library: ~A" path)
-          collect (cons name path))))
+            do (error "Missing TLS library: ~A" path)
+          collect (cons (file-namestring path) path))))
 
 (defun stage--run-aui (openssl command)
   "Run a pinned AUI build COMMAND with the selected sources and native tools."
@@ -346,13 +504,18 @@
                         (cons "autolith" revision)
                         (cons "lightfast" (stage--client-revision "lightfast"))
                         (cons "sbcl" (format nil "SBCL ~A" (stage--snapshot-line "sbcl.version")))
-                        (cons "system" (stage--output "uname" "-s"))
+                        (cons "system" *stage-system*)
                         (cons "architecture" (stage--output "uname" "-m"))
                         (cons "native_target" (stage--output "c++" "-dumpmachine")))))
     (loop for (key . value) in expected
           for line = (format nil "~A=~A" key value)
-          unless (member line actual :test #'string=)
-            do (error "AUI build provenance is missing ~A." line)))
+          unless (member line actual :test #'equal)
+            do (error "AUI build provenance is missing ~A." line))
+    (dolist (key '("compiler=" "build_os=" "build_libc="))
+      (unless (= 1 (count-if (lambda (line) (and (uiop:string-prefix-p key line)
+                                                (> (length line) (length key))))
+                             actual))
+        (error "Expected one nonempty AUI provenance value for ~A." key))))
   (stage--run '("cmp" "aui/build/aui" "stage/libexec/aui/aui"))
   (stage--run (list "cmp" (merge-pathnames (file-namestring bridge) "lightfast/build/") bridge)))
 
@@ -365,6 +528,32 @@
     (with-open-file (stream target :direction ':output :if-exists ':supersede)
       (mapc (lambda (line replacement) (write-line (or replacement line) stream)) lines changes))
     (stage--run (list "chmod" "755" target))))
+
+(defun stage--adapt-bsd-stage ()
+  "Write the pinned stage script with the ELF bridge and BSD provenance enabled."
+  (let* ((source "aui/script/stage")
+         (target "aui/script/stage-bsd")
+         (lines  (uiop:read-file-lines source))
+         (bridge "  Linux) library=liblightfast.so ;;")
+         (reject "  *) echo \"AUI release staging supports Linux and macOS.\" >&2; exit 64 ;;"))
+    (unless (and (= 1 (count bridge lines :test #'equal))
+                 (= 1 (count reject lines :test #'equal))
+                 (= 1 (count "  Darwin)" lines :test #'equal)))
+      (error "Unexpected platform clauses in ~A." source))
+    (with-open-file (stream target :direction ':output)
+      (dolist (line lines)
+        (cond
+          ((equal line bridge)
+           (write-line "  FreeBSD|NetBSD|OpenBSD) library=liblightfast.so ;;" stream))
+          ((equal line "  Darwin)")
+           (write-line "  FreeBSD|NetBSD|OpenBSD)" stream)
+           (write-line "    build_os=\"$(uname -s) $(uname -r)\"" stream)
+           (write-line "    build_libc=\"$(uname -s) base libc\"" stream)
+           (write-line "    ;;" stream)
+           (write-line line stream))
+          (t
+           (write-line line stream)))))
+    target))
 
 (defun stage--write-launcher ()
   "Set the release loader path immediately before exec in the pinned launcher."
@@ -415,14 +604,13 @@
   (uiop:ensure-directory-pathname (probe-file path)))
 
 (defun stage-main ()
-  "Produce a native Linux glibc or Darwin stage using the release SBCL."
-  (unless (or *darwin-p* (and (member :linux *features*)
-                             (uiop:string-prefix-p "glibc " (stage--output "getconf" "GNU_LIBC_VERSION"))))
-    (error "Native AUI staging requires Linux glibc or macOS."))
-  (let* ((destination (stage--create-output (first (uiop:command-line-arguments))))
-         (requested   (uiop:getenvp "AUTOLITH_AUI_QUALIFICATION_DIRECTORY"))
-         (qualify     (and requested (stage--create-output requested)))
-         (bridge      (if *darwin-p* "stage/lib/aui/liblightfast.dylib" "stage/lib/aui/liblightfast.so")))
+  "Produce a native AUI stage with the dedicated release SBCL."
+  (let* ((*stage-system* (stage--output "uname" "-s"))
+         (*stage-abi*    (stage--detect-abi))
+         (destination    (stage--create-output (first (uiop:command-line-arguments))))
+         (requested      (uiop:getenvp "AUTOLITH_AUI_QUALIFICATION_DIRECTORY"))
+         (qualify        (and requested (stage--create-output requested)))
+         (bridge         (if *darwin-p* "stage/lib/aui/liblightfast.dylib" "stage/lib/aui/liblightfast.so")))
     (when (and qualify (uiop:subpathp qualify destination))
       (error "The qualification directory must be outside the release stage."))
     (let ((revision (stage--prepare-sources))
@@ -430,7 +618,8 @@
       (stage--build-fltk)
       (unless *darwin-p*
         (stage--build-magick))
-      (stage--run-aui openssl '("aui/script/stage" "stage"))
+      (stage--run-aui openssl (list "bash" (if (stage--bsd-p) (stage--adapt-bsd-stage) "aui/script/stage")
+                                   "stage"))
       (stage--verify-build revision bridge)
       (stage--source-licenses)
       (if *darwin-p*

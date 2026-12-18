@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Set the loader path after the last SIP-protected shell, before saving AUI.
+# Set the loader path before opening the selected TLS libraries in SBCL.
 set -euo pipefail
 case ${1:-} in
   --version)
@@ -7,9 +7,10 @@ case ${1:-} in
     ;;
   --noinform)
     if [[ $# -ge 3 && $2 == --dynamic-space-size && -n $3 ]]; then
-      if [[ $(uname -s) == Darwin ]]; then
-        export DYLD_LIBRARY_PATH=$AUI_OPENSSL_LIBDIR
-      fi
+      case $(uname -s) in
+        Darwin) export DYLD_LIBRARY_PATH=$AUI_OPENSSL_LIBDIR ;;
+        FreeBSD|NetBSD|OpenBSD) export LD_LIBRARY_PATH=$AUI_OPENSSL_LIBDIR ;;
+      esac
       options=("$1" "$2" "$3")
       shift 3
       exec "$AUI_RELEASE_SBCL" "${options[@]}" --no-sysinit --no-userinit "$@"

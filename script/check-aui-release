@@ -15,6 +15,7 @@ pictures=$(CDPATH= cd -P "$3" && pwd)
 source_to_hide=
 hidden_source=
 private_home=
+xvfb_pid=
 
 for program in "$release/bin/aui" "$release/bin/autolith" "$qualification/probe"; do
   [[ -x $program ]] || { echo "Missing executable: $program" >&2; exit 1; }
@@ -37,6 +38,10 @@ cleanup()
 {
   local status=$?
   trap - EXIT
+  if [[ -n $xvfb_pid ]]; then
+    kill "$xvfb_pid" 2>/dev/null || true
+    wait "$xvfb_pid" 2>/dev/null || true
+  fi
   if [[ -n $hidden_source && -d $hidden_source ]]; then
     if [[ -e $source_to_hide || -L $source_to_hide ]] ||
        ! mv -- "$hidden_source" "$source_to_hide"; then
@@ -61,12 +66,38 @@ if [[ -n $hidden_source ]]; then
   mv -- "$source_to_hide" "$hidden_source"
 fi
 
-case $(uname -s) in
+start_xvfb()
+{
+  local cookie display descriptor
+  export XAUTHORITY=$private_home/Xauthority
+  : > "$XAUTHORITY"
+  cookie=$(openssl rand -hex 16)
+  xauth -q add :0 MIT-MAGIC-COOKIE-1 "$cookie"
+  # Xvfb writes the allocated display number once it is ready for connections.
+  exec {descriptor}< <(exec Xvfb -displayfd 3 -auth "$XAUTHORITY" -screen 0 1280x1024x24 -nolisten tcp 3>&1 1>&2)
+  xvfb_pid=$!
+  if ! IFS= read -r -u "$descriptor" display || [[ ! $display =~ ^[0-9]+$ ]]; then
+    echo 'Xvfb did not report a display.' >&2
+    return 1
+  fi
+  exec {descriptor}<&-
+  export DISPLAY=:$display
+  xauth -q add "$DISPLAY" MIT-MAGIC-COOKIE-1 "$cookie"
+}
+
+system=$(uname -s)
+case $system in
   Linux)
-    xvfb-run -a bash "$qualification/check-stage" "$release" "$pictures"
+    unset DISPLAY XAUTHORITY
     ;;
-  Darwin)
-    bash "$qualification/check-stage" "$release" "$pictures"
-    ;;
-  *) echo "AUI release qualification supports Linux glibc and macOS." >&2; exit 64 ;;
+  FreeBSD|NetBSD|OpenBSD|Darwin) ;;
+  *) echo 'AUI release qualification requires Linux, macOS or BSD.' >&2; exit 64 ;;
 esac
+if [[ $system != Darwin && -z ${DISPLAY:-} ]]; then
+  if command -v xvfb-run >/dev/null 2>&1; then
+    xvfb-run -a bash "$qualification/check-stage" "$release" "$pictures"
+    exit
+  fi
+  start_xvfb
+fi
+bash "$qualification/check-stage" "$release" "$pictures"

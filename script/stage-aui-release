@@ -24,7 +24,12 @@ if [[ ! -x $sbcl || $("$sbcl" --version) != "SBCL $version" ]]; then
   exit 1
 fi
 locale=C.UTF-8
-if [[ $(uname -s) == Darwin ]]; then locale=en_US.UTF-8; fi
+pkg_config_path=
+case $(uname -s) in
+  Darwin) locale=en_US.UTF-8 ;;
+  NetBSD) pkg_config_path=/usr/pkg/lib/pkgconfig:/usr/pkg/share/pkgconfig:/usr/X11R7/lib/pkgconfig:/usr/X11R7/share/pkgconfig ;;
+  OpenBSD) pkg_config_path=/usr/local/lib/pkgconfig:/usr/local/share/pkgconfig:/usr/X11R6/lib/pkgconfig:/usr/X11R6/share/pkgconfig ;;
+esac
 case $1 in
   /*) destination=$1 ;;
   *) destination=$PWD/$1 ;;
@@ -33,6 +38,7 @@ work=$(mktemp -d "${TMPDIR:-/tmp}/aui-build.XXXXXXXX")
 trap 'rm -rf -- "$work"' EXIT
 cd -P "$work"
 env -i PATH="$PATH" HOME="$PWD" TMPDIR="$PWD" LANG="$locale" \
+  PKG_CONFIG_PATH="$pkg_config_path" \
   AUI_RELEASE_SBCL="$sbcl" \
   AUTOLITH_AUI_QUALIFICATION_DIRECTORY="${AUTOLITH_AUI_QUALIFICATION_DIRECTORY:-}" \
   "$sbcl" --noinform --no-userinit --no-sysinit --script "$root/script/stage-aui-release.lisp" "$destination"
