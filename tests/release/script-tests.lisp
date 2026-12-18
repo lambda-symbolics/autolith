@@ -407,10 +407,10 @@ exec ~A \"$@\"
     (release-script-tests--run
      (list "bash" "-n" (namestring (merge-pathnames relative source-root)))
      :output nil))
-  (release-script-tests--run
-   (list "sh" "-n"
-         (namestring (merge-pathnames "script/install" source-root)))
-   :output nil)
+  (dolist (relative '("script/install" "script/prepare-openbsd-release"))
+    (release-script-tests--run
+     (list "sh" "-n" (namestring (merge-pathnames relative source-root)))
+     :output nil))
   (dolist (relative '("script/build-release-runtime.lisp"
                       "script/build-static-release-runtime.lisp"
                       "script/runtime-requirement.lisp"
@@ -4561,6 +4561,173 @@ esac
                            "archive=package-output:1:1")))
       (test-assert (equal observed expected)
                    (format nil "musl package routes: expected ~S, observed ~S" expected observed))))
+  nil)
+
+(-> test-prepare-openbsd-release () null)
+(defun test-prepare-openbsd-release ()
+  "Test that OpenBSD release preparation restores transport before installing the GUI closure."
+  (with-test-configuration (configuration root)
+    (declare (ignore configuration))
+    (let* ((helper    (merge-pathnames "script/prepare-openbsd-release"
+                                      (asdf:system-source-directory :autolith)))
+           (tools     (merge-pathnames "bin/" root))
+           (path      (string-right-trim "/" (namestring tools)))
+           (commands  '("uname" "id" "pkg_info" "pkg_delete" "pkg_add" "rsync" "gtar"))
+           (inventory (merge-pathnames "installed" root))
+           (log       (merge-pathnames "events" root))
+           (old       (format nil "pcre2-10.48 devel/pcre2~%"))
+           (transport (format nil "rsync-3.4.1 net/rsync~%"))
+           (release   "https://cdn.openbsd.org/pub/OpenBSD/7.9/packages/amd64/")
+           (roots     "bash curl git gmake rust cmake zstd sbcl coreutils gtar-1.35p1 icu4c-78.3v0 cairo-1.18.4 pango-1.57.1 png-1.6.58 jpeg-3.1.4.1v0")
+           (events    (list "pkg_info -A" "pkg_delete -I -X" "pkg_info -A"
+                            (format nil "pkg_add ~A rsync-3.4.1" release)
+                            "pkg_info -e rsync-3.4.1" "rsync --version"
+                            (format nil "pkg_add ~A ~A" release roots)
+                            "pkg_info -A" "gtar --version"))
+           ;; The production helper appends /usr/local/bin. Check that every
+           ;; command already resolves to its fixture before invoking it.
+           (preflight (format nil "for tool in ~{~A~^ ~}; do
+  [ -x \"$PATH/$tool\" ] && [ \"$(command -v \"$tool\")\" = \"$PATH/$tool\" ] || exit 99
+done
+exec /bin/sh \"$@\"" (append commands '("cat" "awk"))))
+           (mock      "#!/bin/sh
+set -eu
+command=${0##*/}
+case $command in
+  uname)
+    case $* in
+      -s) echo \"${MOCK_SYSTEM:-OpenBSD}\" ;;
+      -r) echo \"${MOCK_RELEASE:-7.9}\" ;;
+      -m) echo \"${MOCK_ARCHITECTURE:-amd64}\" ;;
+      *) exit 98 ;;
+    esac ;;
+  id)
+    [ \"$*\" = -u ]
+    echo \"${MOCK_UID:-0}\" ;;
+  pkg_info)
+    case $* in
+      -A)
+        echo 'pkg_info -A' >> events
+        awk '{print $1, \"Fixture package summary\"}' installed ;;
+      '-e rsync-3.4.1')
+        echo \"pkg_info $*\" >> events
+        awk '$1 == \"rsync-3.4.1\" {print $1; found=1} END {exit !found}' installed ;;
+      '-qP '*)
+        awk -v name=\"$2\" '$1 == name {print $2; found=1} END {exit !found}' installed ;;
+      *) exit 98 ;;
+    esac ;;
+  pkg_delete)
+    echo \"pkg_delete $*\" >> events
+    [ \"$*\" = '-I -X' ]
+    if [ \"$CASE\" != residual ]; then : > installed; fi ;;
+  pkg_add)
+    echo \"pkg_add $PKG_PATH $*\" >> events
+    if [ \"$*\" = rsync-3.4.1 ]; then
+      [ ! -s installed ]
+      echo 'rsync-3.4.1 net/rsync' >> installed
+    else
+      [ \"$CASE\" != install-failure ] || exit 87
+      cat gui >> installed
+      echo 'gtar-1.35p1 archivers/gtar' >> installed
+    fi ;;
+  rsync)
+    echo \"rsync $*\" >> events
+    [ \"$*\" = --version ]
+    awk '$1 == \"rsync-3.4.1\" {found=1} END {exit !found}' installed
+    echo 'rsync version 3.4.1' ;;
+  gtar)
+    echo \"gtar $*\" >> events
+    [ \"$*\" = --version ]
+    awk '$1 == \"gtar-1.35p1\" {found=1} END {exit !found}' installed
+    echo 'tar (GNU tar) 1.35' ;;
+  *) exit 98 ;;
+esac
+"))
+      (dolist (command commands)
+        (let ((file (merge-pathnames command tools)))
+          (test-write-text file mock)
+          (release-script-tests--chmod "755" file)))
+      (dolist (command '("cat" "awk"))
+        (let ((file (merge-pathnames command tools)))
+          (test-write-text file
+                           (format nil "#!/bin/sh~%exec ~A \"$@\"~%"
+                                   (release-script-tests--host-tool command)))
+          (release-script-tests--chmod "755" file)))
+      ;; These pairs come from the signed 7.9 amd64 RELEASE packing lists.
+      ;; Each parity case varies only the entries for PCRE2.
+      (dolist (scenario '(("no-acknowledgement" nil nil 1 0 "Usage:")
+                          ("system" "MOCK_SYSTEM=Linux" nil 1 0 "requires a disposable OpenBSD")
+                          ("release" "MOCK_RELEASE=7.8" nil 1 0 "requires a disposable OpenBSD")
+                          ("architecture" "MOCK_ARCHITECTURE=arm64" nil 1 0 "requires a disposable OpenBSD")
+                          ("user" "MOCK_UID=1000" nil 1 0 "requires a disposable OpenBSD")
+                          ("residual" nil nil 1 3 "not empty after reset")
+                          ("install-failure" nil nil 1 8 "install failed (exit 87)")
+                          ("success" nil ("pcre2-10.44 devel/pcre2") 0 9 "parity: 26/26")
+                          ("missing" nil nil 1 9 "pcre2-10.44 (devel/pcre2): missing")
+                          ("version" nil ("pcre2-10.48 devel/pcre2")
+                           1 9 "wrong package: pcre2-10.48")
+                          ("origin" nil ("pcre2-10.44 devel/not-pcre2")
+                           1 9 "wrong primary pkgpath: devel/not-pcre2")
+                          ("ambiguity" nil ("pcre2-10.44 devel/pcre2" "pcre2-10.48 devel/pcre2")
+                           1 9 "ambiguous matches: pcre2-10.44, pcre2-10.48")))
+        (destructuring-bind (name override pcre-packages expected-status event-count diagnostic)
+            scenario
+          (test-write-text inventory old)
+          (test-write-text log "")
+          (test-write-text
+           (merge-pathnames "gui" root)
+           (format nil "bzip2-1.0.8p0 archivers/bzip2
+cairo-1.18.4 graphics/cairo
+epoll-shim-0.0.20240608 devel/epoll-shim
+fribidi-1.0.16p0 devel/fribidi
+gettext-runtime-1.0 devel/gettext,-runtime
+glew-2.3.1 graphics/glew
+glfw-3.4p2 graphics/glfw
+glib2-2.86.5 devel/glib2
+graphite2-1.3.14 graphics/graphite2
+harfbuzz-14.1.0 devel/harfbuzz,-main
+icu4c-78.3v0 textproc/icu4c,-main
+jpeg-3.1.4.1v0 graphics/jpeg
+libb2-0.98.1v0 security/libb2
+libffi-3.5.2p0 devel/libffi
+libiconv-1.19 converters/libiconv
+libxkbcommon-1.13.1 x11/xkbcommon
+libxml-2.15.3 textproc/libxml
+lzo2-2.10p2 archivers/lzo2
+pango-1.57.1 devel/pango
+png-1.6.58 graphics/png
+py3-packaging-26.0 sysutils/py-packaging
+python-3.13.13 lang/python/3,-main
+sqlite3-3.51.3 databases/sqlite3
+wayland-1.24.0p2 wayland/wayland
+xz-5.8.3 archivers/xz
+~{~A~%~}" pcre-packages))
+          (multiple-value-bind (output error-output status)
+              (release-script-tests--run
+               (append (list "/usr/bin/env" "-i" (format nil "PATH=~A" path)
+                             (format nil "CASE=~A" name)
+                             "PKG_PATH=https://example.invalid/packages-stable/")
+                       (when override (list override))
+                       (list "/bin/sh" "-eu" "-c" preflight "sh" (namestring helper))
+                       (unless (string= name "no-acknowledgement")
+                         '("--disposable-ci-guest")))
+               :directory           root
+               :ignore-error-status t)
+            (test-assert (and (eql status expected-status)
+                              (or (search diagnostic output) (search diagnostic error-output)))
+                         (format nil "OpenBSD ~A: expected exit ~D and ~S, got ~S:~%~A~A"
+                                 name expected-status diagnostic status output error-output))
+            (let ((observed (uiop:read-file-lines log))
+                  (expected (subseq events 0 event-count)))
+              (test-assert (equal observed expected)
+                           (format nil "OpenBSD ~A: expected ~S, got ~S" name expected observed)))
+            (cond
+              ((zerop event-count)
+               (test-assert (string= old (uiop:read-file-string inventory))
+                            (format nil "OpenBSD ~A must leave the inventory intact" name)))
+              ((string= name "install-failure")
+               (test-assert (string= transport (uiop:read-file-string inventory))
+                            "A later install failure must preserve the restored rsync package"))))))))
   nil)
 
 (-> test-release-scripts () null)

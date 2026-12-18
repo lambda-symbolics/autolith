@@ -1471,6 +1471,7 @@
   (define-test-suite release-script
     test-build-sandbox-packaged-helpers
     test-release-runtime-openbsd-linker
+    test-prepare-openbsd-release
     test-installer-checksum-verification
     test-release-scripts
     test-release-archive-system-registration))

@@ -1,0 +1,123 @@
+#!/bin/sh
+
+set -eu
+export LC_ALL=C
+
+fail()
+{
+  printf '%s\n' "$*" >&2
+  exit 1
+}
+
+if [ "$#" -ne 1 ] || [ "$1" != --disposable-ci-guest ]; then
+  fail 'Usage: sh script/prepare-openbsd-release --disposable-ci-guest (resets all installed packages)'
+fi
+if [ "$(uname -s)" != OpenBSD ] || [ "$(uname -r)" != 7.9 ] ||
+   [ "$(uname -m)" != amd64 ] || [ "$(id -u)" != 0 ]; then
+  fail 'OpenBSD release preparation requires a disposable OpenBSD 7.9 amd64 guest running as root.'
+fi
+
+export PATH="$PATH:/usr/local/bin"
+release_packages=https://cdn.openbsd.org/pub/OpenBSD/7.9/packages/amd64/
+
+printf '%s\n' 'OpenBSD installed packages before reset:'
+before=$(pkg_info -A)
+printf '%s\n' "${before:-(none)}"
+
+# Prepare runs after sync-in. Restore rsync before other installs for copyback.
+pkg_delete -I -X
+remaining=$(pkg_info -A)
+printf '%s\n' 'OpenBSD installed packages after reset:' "${remaining:-(none)}"
+[ -z "$remaining" ] || fail 'The OpenBSD package inventory is not empty after reset.'
+
+PKG_PATH=$release_packages pkg_add rsync-3.4.1
+rsync_package=$(pkg_info -e rsync-3.4.1)
+[ "$rsync_package" = rsync-3.4.1 ] || fail "Unexpected OpenBSD rsync package: $rsync_package"
+rsync --version || fail 'The OpenBSD rsync executable is not usable.'
+
+install_status=0
+PKG_PATH=$release_packages pkg_add bash curl git gmake rust cmake zstd sbcl coreutils gtar-1.35p1 \
+  icu4c-78.3v0 cairo-1.18.4 pango-1.57.1 png-1.6.58 jpeg-3.1.4.1v0 || install_status=$?
+printf '%s\n' 'OpenBSD installed packages after RELEASE install:'
+installed=$(pkg_info -A)
+printf '%s\n' "${installed:-(none)}"
+[ "$install_status" -eq 0 ] || fail "OpenBSD RELEASE package install failed (exit $install_status)."
+
+tar_version=$(gtar --version) || fail 'The OpenBSD GNU tar executable is not usable.'
+case $tar_version in
+  'tar (GNU tar) '*) ;;
+  *) fail 'The OpenBSD gtar executable is not GNU tar.' ;;
+esac
+
+# These package names and primary pkgpaths come from the signed 7.9 amd64
+# RELEASE packing lists for icu4c, cairo, pango, png, jpeg and their dependencies.
+expected=$(cat <<'EOF'
+bzip2-1.0.8p0 archivers/bzip2
+cairo-1.18.4 graphics/cairo
+epoll-shim-0.0.20240608 devel/epoll-shim
+fribidi-1.0.16p0 devel/fribidi
+gettext-runtime-1.0 devel/gettext,-runtime
+glew-2.3.1 graphics/glew
+glfw-3.4p2 graphics/glfw
+glib2-2.86.5 devel/glib2
+graphite2-1.3.14 graphics/graphite2
+harfbuzz-14.1.0 devel/harfbuzz,-main
+icu4c-78.3v0 textproc/icu4c,-main
+jpeg-3.1.4.1v0 graphics/jpeg
+libb2-0.98.1v0 security/libb2
+libffi-3.5.2p0 devel/libffi
+libiconv-1.19 converters/libiconv
+libxkbcommon-1.13.1 x11/xkbcommon
+libxml-2.15.3 textproc/libxml
+lzo2-2.10p2 archivers/lzo2
+pango-1.57.1 devel/pango
+pcre2-10.44 devel/pcre2
+png-1.6.58 graphics/png
+py3-packaging-26.0 sysutils/py-packaging
+python-3.13.13 lang/python/3,-main
+sqlite3-3.51.3 databases/sqlite3
+wayland-1.24.0p2 wayland/wayland
+xz-5.8.3 archivers/xz
+EOF
+)
+
+# Read each primary pkgpath, not the aliases accepted by a pkg_info -e query.
+origins=$(
+  while read -r name comment; do
+    case $name in ''|.*) continue ;; esac
+    origin=$(pkg_info -qP "$name") || fail "Cannot read the primary pkgpath of $name."
+    [ -n "$origin" ] || fail "No primary pkgpath for $name."
+    printf '%s %s\n' "$name" "$origin"
+  done <<EOF
+$installed
+EOF
+)
+
+printf '%s\n' "$origins" | awk -v expected="$expected" '
+  BEGIN { count = split(expected, pairs, "\n") }
+  NF == 2 {
+    names[$1] = $2
+    by_origin[$2] = by_origin[$2] (matches[$2]++ ? ", " : "") $1
+  }
+  END {
+    for (i = 1; i <= count; i++) {
+      split(pairs[i], pair, " ")
+      name = pair[1]
+      origin = pair[2]
+      if (matches[origin] > 1)
+        problem = "ambiguous matches: " by_origin[origin]
+      else if (name in names && names[name] != origin)
+        problem = "wrong primary pkgpath: " names[name]
+      else if (!matches[origin])
+        problem = "missing"
+      else if (by_origin[origin] != name)
+        problem = "wrong package: " by_origin[origin]
+      else
+        continue
+      printf "OpenBSD RELEASE GUI package %s (%s): %s\n", name, origin, problem
+      failed = 1
+    }
+    if (failed) exit 1
+    printf "OpenBSD RELEASE GUI package parity: %d/%d\n", count, count
+  }
+' || fail 'The installed OpenBSD GUI closure does not match RELEASE.'

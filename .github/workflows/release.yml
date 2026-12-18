@@ -447,9 +447,7 @@ jobs:
           mem: 8192
           cache-after-prepare: false
           prepare: |
-            set -eu
-            PKG_PATH=https://cdn.openbsd.org/pub/OpenBSD/7.9/packages/amd64/ \
-              pkg_add bash curl git gmake rust cmake zstd sbcl coreutils gtar-- icu4c cairo pango png jpeg
+            sh ./script/prepare-openbsd-release --disposable-ci-guest
           run: |
               set -eu
               export HOME=/tmp/autolith-home

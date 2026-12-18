@@ -63,9 +63,7 @@ ensure_gnu_tar()
   fi
   case $(uname -s) in
     OpenBSD)
-      if command -v pkg_add >/dev/null 2>&1; then
-        pkg_add gtar-- || pkg_add gtar-1.35p1 || true
-      fi
+      # The OpenBSD workflow installs GNU tar during guest preparation.
       ;;
     *)
       if command -v pkg_add >/dev/null 2>&1; then
