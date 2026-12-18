@@ -342,7 +342,21 @@ jobs:
             cp "$work/qualification/sources" "$pictures/sources"
             # vmactions skips copyback on failure. Report the result after syncing diagnostics.
             status=0
-            bash ./script/check-aui-release "$release" "$work/qualification" "$pictures" "$PWD" || status=$?
+            if [ "$system" = openbsd ]; then
+              # The staff login class allows the same 4 GiB heap as an installer-created user.
+              qualification_user=autolith-qualify
+              useradd -m -L staff "$qualification_user"
+              mkdir "$work/pictures"
+              chown "$qualification_user" "$work" "$work/pictures"
+              chown -R "$qualification_user" "$PWD" "$release" "$work/qualification"
+              su -l "$qualification_user" -c '
+                PATH=/usr/local/bin:/usr/X11R6/bin:/usr/bin:/bin:/usr/sbin:/sbin
+                exec bash "$@"
+              ' sh "$PWD/script/check-aui-release" "$release" "$work/qualification" "$work/pictures" "$PWD" || status=$?
+              cp -R "$work/pictures/." "$pictures"
+            else
+              bash ./script/check-aui-release "$release" "$work/qualification" "$pictures" "$PWD" || status=$?
+            fi
             printf '%s=%s\n' "$system" "$status" > "$pictures.status"
 
       - name: Build and qualify the relocated NetBSD release
