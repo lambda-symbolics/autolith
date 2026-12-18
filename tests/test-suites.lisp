@@ -738,11 +738,9 @@
 (define-test-suite client-protocol
   test-client-operation-admission
   test-client-queue-removal-publication
-  test-client-cancel-input
   test-client-operation-catalog-authority
   test-client-upload-scope
   test-client-setting-revision
-  test-client-usage-frame-bounds
   test-client-subscription-exact-completion
   test-client-subscription-early-completion
   test-client-subscription-closure-wakes-waiter
@@ -983,7 +981,6 @@
   test-conversation-input-history-recovery
   test-conversation-input-history-interruption
   test-conversation-input-history-page-load
-  test-application-input-history-packets
   test-conversation-maintenance-concurrent-input
   test-application-conversation-maintenance-repair)
 

@@ -4,9 +4,6 @@
   (:import-from #:autolith-protocol
    #:*application-client-methods*
    #:*application-interaction-topics*
-   #:*world-frame-depth-limit*
-   #:*world-frame-octet-limit*
-   #:*world-frame-value-limit*
    #:*world-mux-failure-reporter*
    #:*world-operation-active-limit*
    #:*world-operation-control-reserve*
@@ -51,7 +48,7 @@
    #:make-world-mux-ticket
    #:world-frame--fail
    #:world-frame--finite-float-p
-   #:world-frame--octet-limit
+   #:world-frame-maximum-payload-size
    #:world-frame-decode
    #:world-frame-encode
    #:world-frame-error
@@ -129,7 +126,6 @@
    #:world-mux-route-evaluates-p
    #:world-mux-route-fields
    #:world-mux-route-identifier
-   #:world-mux-route-output-failed-p
    #:world-mux-route-output-item
    #:world-mux-route-outstanding-frames
    #:world-mux-route-outstanding-octets

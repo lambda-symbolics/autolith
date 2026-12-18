@@ -13,7 +13,7 @@
 
 (-> portable-value-map
     (t function &key (:containers-p boolean) (:proper-lists-p boolean) (:list function)
-                     (:maximum-depth (integer 0)) (:maximum-nodes (integer 0))
+                     (:maximum-depth (option (integer 0))) (:maximum-nodes (option (integer 0)))
                      (:list-node-policy (member :spine :tree :container))) t)
 (defun portable-value-map (value convert &key containers-p proper-lists-p (list #'identity)
                                           (maximum-depth 128) (maximum-nodes 262144)
@@ -25,13 +25,13 @@ includes vectors and hash tables in active-path cycle checks and allocation
 preflight. CONVERT must map their children before allocating unbounded output.
 LIST finishes each copied cons tree. Shared completed trees copy independently.
 Root depth is zero; CAR and container children add one level, while cons tails
-retain their spine's depth. MAXIMUM-DEPTH and MAXIMUM-NODES bound structure,
-not string bytes. LIST-NODE-POLICY determines cons accounting: :SPINE charges
+retain their spine's depth. Non-NIL MAXIMUM-DEPTH and MAXIMUM-NODES bound
+structure, not string bytes. LIST-NODE-POLICY determines cons accounting: :SPINE charges
 one list entry, every cons cell and the terminal tail; :TREE charges each cons
 cell and the terminal tail; :CONTAINER charges the list entry but no spine
 cells or terminal NIL. All policies charge each mapped element."
-  (check-type maximum-depth (integer 0))
-  (check-type maximum-nodes (integer 0))
+  (check-type maximum-depth (option (integer 0)))
+  (check-type maximum-nodes (option (integer 0)))
   (check-type list-node-policy (member :spine :tree :container))
   (let ((active (make-hash-table :test #'eq))
         (nodes  0))
@@ -41,9 +41,9 @@ cells or terminal NIL. All policies charge each mapped element."
 
              (charge (depth)
                "Account for one visit before allocating its output."
-               (when (> depth maximum-depth)
+               (when (and maximum-depth (> depth maximum-depth))
                  (reject ':depth))
-               (when (> (incf nodes) maximum-nodes)
+               (when (and maximum-nodes (> (incf nodes) maximum-nodes))
                  (reject ':nodes)))
 
              (enter (item)
@@ -82,10 +82,11 @@ cells or terminal NIL. All policies charge each mapped element."
                   (unwind-protect
                        (progn
                          ;; Every member requires at least one subsequent visit.
-                         (when (> (+ nodes (if (hash-table-p item)
-                                              (hash-table-count item)
-                                              (length item)))
-                                  maximum-nodes)
+                         (when (and maximum-nodes
+                                    (> (+ nodes (if (hash-table-p item)
+                                                    (hash-table-count item)
+                                                    (length item)))
+                                       maximum-nodes))
                            (reject ':nodes))
                          (funcall convert item (lambda (child) (walk child (1+ depth)))))
                     (remhash item active)))

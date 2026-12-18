@@ -2,6 +2,9 @@
 
 ;;;; -- Client Transcript History --
 
+(defparameter *application-client-page-byte-target* (* 8 1024 1024)
+  "The batching target for transcript pages and deltas. Larger whole records are permitted.")
+
 (defparameter *application-transcript-local-byte-limit* (* 1024 1024)
   "The byte target for settled volatile records. The newest whole record is retained above this target.")
 
@@ -120,8 +123,7 @@
          ((or (null arguments) (equal arguments ""))
           (json-object))
          ((stringp arguments)
-          (json-decode arguments :limits (make-json-limits :maximum-depth *world-frame-depth-limit*
-                                                         :maximum-nodes   *world-frame-value-limit*)))
+          (json-decode arguments))
          (t
           arguments))
        :owned-p (stringp arguments))
@@ -612,20 +614,22 @@ Tool namespaces have the display names of APPLICATION if given."
                                                   :records))
                                retained-charge nil))
                        (when sources-p
-                         (handler-case
-                             (let* ((page (application-client-history--page (list record) nil forward-p))
-                                    (page (if page-function (funcall page-function page) page)))
-                               (world-frame-size
-                                (if frame-function (funcall frame-function page)
-                                    (list :reply :id (or request-id #xffffffffffffffff) :result page))))
-                           (world-frame-error (condition)
-                             (unless (eq (world-frame-error-reason condition) ':size)
-                               (error condition))
-                             (let ((compact (application-transcript-source-record record :conversation conversation)))
-                               (unless (eq compact record)
-                                 (setf record compact retained-charge nil source-p t))))))
+                          (when (handler-case
+                                    (let* ((page (application-client-history--page (list record) nil forward-p))
+                                           (page (if page-function (funcall page-function page) page)))
+                                      (> (world-frame-size
+                                          (if frame-function (funcall frame-function page)
+                                              (list :reply :id (or request-id #xffffffffffffffff) :result page)))
+                                         (+ 4 *application-client-page-byte-target*)))
+                                  (world-frame-error (condition)
+                                    (unless (eq (world-frame-error-reason condition) ':size)
+                                      (error condition))
+                                    t))
+                            (let ((compact (application-transcript-source-record record :conversation conversation)))
+                              (unless (eq compact record)
+                                (setf record compact retained-charge nil source-p t)))))
                        (let ((charge (or retained-charge (application-client-history--record-charge record))))
-                         (when (and selected (> (+ charged charge 1) (world-frame--octet-limit)))
+                         (when (and selected (> (+ charged charge 1) *application-client-page-byte-target*))
                            (setf more-p t)
                            (return-from collect-page nil))
                          (incf charged (1+ charge))
@@ -771,9 +775,8 @@ forward page reports the highest sequence that was verified within the cut."
 
 (-> application-transcript--frame-charge (list) (integer 0))
 (defun application-transcript--frame-charge (frame)
-  "Return a staging charge that accounts for physical octets and structural values."
-  (multiple-value-bind (octets count) (world-frame-size frame :header-p nil)
-    (max octets (ceiling (* count (world-frame--octet-limit)) (max 1 *world-frame-value-limit*)))))
+  "Return the validated UTF-8 payload size of FRAME."
+  (values (world-frame-size frame :header-p nil)))
 
 (-> application-transcript--publish
     (application list &key (:sequence (option integer)) (:attribution list) (:prepared-p boolean)) null)
@@ -950,7 +953,7 @@ and omit the records. Forward pages omit all volatile records."
                             (application-transcript--event application (application-transcript--prepare application empty))
                             :header-p nil))
                ;; UTF-8 and escaped characters require at most four octets per character.
-               (chunk-size (max 1 (floor (- (world-frame--octet-limit) overhead) 4))))
+               (chunk-size (max 1 (floor (- *application-client-page-byte-target* overhead) 4))))
           (loop for start from 0 below (length delta) by chunk-size
                 for chunk = (subseq delta start (min (length delta) (+ start chunk-size)))
                 do (if stream
@@ -983,19 +986,21 @@ and omit the records. Forward pages omit all volatile records."
 
 (-> application-transcript--settled-stream-record (application application-transcript-stream) list)
 (defun application-transcript--settled-stream-record (application stream)
-  "Return an inline settled record if it fits, or a reference to an owned source."
+  "Return a settled record inline within the page target, or refer to an owned source."
   (let* ((record     (application-transcript--stream-record stream :owned-p t))
          (text       (getf (getf record :data) :text))
          (identifier (getf record :id)))
     (if (<= (length text) (application-transcript-source-window-limit))
         (application-transcript--stream-record stream)
-        (let ((data (when (<= (length text) (world-frame--octet-limit))
+        (let ((data (when (<= (length text) *application-client-page-byte-target*)
                       (application-transcript--annotate
                        (list :op ':replace :remove-ids (list identifier) :records (list record)
                              :streams (list (list :id identifier :records (list identifier))))
                        :world   (application-transcript--mention-world application)
                        :channel (conversation-identifier (application-conversation application))))))
-          (if (and data (application-client-history--frame-size (application-transcript--event application data)))
+          (if (and data
+                   (let ((size (application-client-history--frame-size (application-transcript--event application data))))
+                     (and size (<= size (+ 4 *application-client-page-byte-target*)))))
               (let ((inline (first (getf data :records))))
                 (setf (getf (getf inline :data) :text) (copy-seq text))
                 inline)
@@ -1070,7 +1075,7 @@ and omit the records. Forward pages omit all volatile records."
                       collect (list :id (getf (application-transcript-stream-record stream) :id) :records nil)))
          (data  (list :op ':replace :remove-ids (mapcar (lambda (link) (getf link :id)) links)
                       :records nil :streams links)))
-    (- (world-frame--octet-limit)
+    (- *application-client-page-byte-target*
        (application-transcript--frame-charge (application-transcript--event application data)))))
 
 (-> application-transcript--appended-record (application list) (values (option list) list))

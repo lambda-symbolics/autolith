@@ -26,9 +26,7 @@ Use the following subset of S-expressions:
 - Keywords and the booleans =t= and =nil= are case insensitive. The empty
   list is equivalent to =nil=.
 - Use decimal integers, ratios with positive denominators and finite
-  decimal floats. The magnitude of an integer, numerator or denominator
-  fits in 256 bits. Float exponents range from -400 to 400. Exponent
-  markers are =e=, =s=, =f=, =d= and =l= in either case.
+  decimal floats. Exponent markers are =e=, =s=, =f=, =d= and =l= in either case.
 
 Use ordinary lists for sequences. In tool arguments and other structured
 values, use =:object= for objects and =:array= for arrays. Write each object
@@ -36,10 +34,12 @@ member as a pair of a unique string key and a value. For example, in
 =(:object ("items" (:array)) ("enabled" nil) ("cursor" :null))= the values
 are an empty array, false and null.
 
-Reject lengths outside 1 to 8,388,608 octets before allocating the payload.
-Count each list and atom as one value. The limits are 262,144 values and a
-maximum depth of 64. The outer list has depth zero. Close the connection on
-an invalid frame, including invalid UTF-8 or an invalid keyword spelling.
+The unsigned four-byte length represents at most 4,294,967,295 payload octets.
+There are no policy limits on payload bytes, nesting depth or value count.
+After the handshake, report a fully consumed malformed payload without
+closing the connection. Preserve the original condition in local diagnostics.
+Close on EOF, incomplete frames or I/O failures that leave the stream position
+uncertain. Do not retry a mutation whose execution is uncertain.
 
 Treat unfamiliar keywords as opaque names within each frame. After the
 handshake, ignore unsupported packet types if the fields form a valid
@@ -97,11 +97,9 @@ Check the returned capabilities before you subscribe. The four capabilities are:
 
 The interaction types are =:approval= and =:restart=.
 
-| Limit in the reply | Default |
-|--------------------+---------|
-| =:frame-octets= | 8388608 |
-| =:frame-values= | 262144 |
-| =:frame-depth= | 64 |
+The =:limits= reply contains =:frame-octets= with the intrinsic four-byte
+maximum, 4,294,967,295. Older servers can advertise smaller frame limits.
+Check the advertised constraints when connecting to an older server.
 
 Start each request with the method keyword followed by =:id= and a positive
 64-bit unsigned integer. Increase the identifier on every request on that
@@ -358,12 +356,12 @@ Subscribe to =:activities= for live updates. Replace =:activities= and
 is =nil=.
 
 In channel state and job rows, read =nil= for a usage counter that is
-unavailable or exceeds the framing limits. When =:context-used= is =nil=,
-=:context-measured-p= is false. The context limit can be available separately.
+unavailable or has no native numeric representation. When =:context-used= is
+=nil=, =:context-measured-p= is false. The context limit can be available separately.
 
 Use =:models= and =:settings= for available choices. To change a setting,
 send =:set-setting= with =:name=, =:value= and the =:revision= from the setting.
-If the current numeric value exceeds the framing limits, the row contains
+If the current value has no native numeric representation, the row contains
 =:value nil=, =:adjustable-p nil= and a =:reason=. To change that value,
 use the configuration directly.
 

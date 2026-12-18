@@ -368,60 +368,6 @@
                            "completed maintenance restores the complete seekable history")))))))
   nil)
 
-(-> test-application-input-history-packets () null)
-(defun test-application-input-history-packets ()
-  "Test that whole input pages fit exact reply frames."
-  (with-test-configuration (configuration)
-    (let* ((*world-frame-octet-limit* 4096)
-           (conversation              (conversation-create configuration))
-           (application               (make-instance 'application
-                                                     :configuration configuration
-                                                     :conversation  conversation))
-           (inputs                    (loop for index below 9
-                                            collect (format nil "~D ~A" index
-                                                            (make-string 400 :initial-element
-                                                                         (code-char #x10000))))))
-      (dolist (input inputs)
-        (conversation-append-user-message conversation input))
-      (dolist (direction '(:older :newer))
-        (loop with cursor = (if (eq direction ':older) (length inputs) 0)
-              for page = (if (eq direction ':older)
-                             (application-input-history-page application :before cursor :request-id 7)
-                             (application-input-history-page application :start cursor :request-id 7))
-              for entries = (getf page :entries)
-              for offset = (getf page :offset)
-              while entries
-              do (test-assert (and (getf page :complete-p)
-                                   (< (length entries) (length inputs))
-                                   (equal entries (subseq inputs offset (+ offset (length entries))))
-                                   (if (eq direction ':older)
-                                       (= (+ offset (length entries)) cursor)
-                                       (= offset cursor)))
-                              "Budgeted pages contain adjacent whole inputs in chronological order.")
-                 (test-assert (<= (length (world-frame-encode (list :reply :id 7 :result page)))
-                                  (+ 4 *world-frame-octet-limit*))
-                              "Every page fits the exact reply envelope.")
-                 (setf cursor (if (eq direction ':older) offset (+ offset (length entries))))
-              finally (test-assert (= cursor (if (eq direction ':older) 0 (length inputs)))
-                                   "Traversal reaches the opposite end without a gap.")))
-      (let* ((reply (list :entries (list (first inputs)) :offset 0 :complete-p t))
-             (*world-frame-octet-limit*
-               (world-frame-size (list :reply :id 7 :result reply) :header-p nil)))
-        (test-assert (equal (application-input-history-page application :start 0 :limit 1 :request-id 7) reply)
-                     "An entry fits at the exact payload boundary for the actual request ID."))
-      (let ((oversized (make-string *world-frame-octet-limit* :initial-element (code-char #x10000))))
-        (conversation-append-user-message conversation oversized)
-        (test-assert
-         (handler-case
-             (progn (application-input-history-page application :before 10 :limit 1) nil)
-           (world-frame-error (condition)
-             (eq (world-frame-error-reason condition) ':size)))
-         "An oversized adjacent input causes a typed physical frame failure.")
-        (test-assert (equal (getf (application-input-history-page application :start 0 :limit 1) :entries)
-                            (list (first inputs)))
-                     "A later request can read another complete input."))))
-  nil)
-
 (-> test-conversation-maintenance-concurrent-input () null)
 (defun test-conversation-maintenance-concurrent-input ()
   "Accept input while archival repair is paused and retry stale publication."

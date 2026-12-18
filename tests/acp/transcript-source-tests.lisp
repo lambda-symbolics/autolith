@@ -162,10 +162,19 @@
 
 (-> test-acp-transcript-source-windows () null)
 (defun test-acp-transcript-source-windows ()
-  "Test source windows at a small physical frame limit."
-  (test-call-with-function-replacements
-   (list (list 'world-frame--octet-limit (lambda () 8192)))
-   #'acp-source-tests--windows)
+  "Test source windows with a small page target in history and source workers."
+  (let ((collect      (symbol-function 'application-client-history--collect))
+        (window-limit (symbol-function 'application-transcript-source-window-limit)))
+    (test-call-with-function-replacements
+     (list (list 'application-client-history--collect
+                 (lambda (&rest arguments)
+                   (let ((*application-client-page-byte-target* 8192))
+                     (apply collect arguments))))
+           (list 'application-transcript-source-window-limit
+                 (lambda ()
+                   (let ((*application-client-page-byte-target* 8192))
+                     (funcall window-limit)))))
+     #'acp-source-tests--windows))
   nil)
 
 
@@ -262,14 +271,9 @@
                            "Fitting settlements are inline and oversized settlements contain a source reference.")
               (acp-session--replace-records session replacement nil)
               (test-assert (= delivered (length updates)) "ACP skips text already delivered through the live seed.")
-              (if (= (length text) 1500)
-                  (test-assert (and (null (world-mux-route-close-reason legacy))
-                                    (string= text (getf (getf (first (getf (acp-source-tests--replacement packets "2") :records)) :data) :text)))
-                               "Fitting legacy settlement is delivered inline.")
-                  (test-assert (and (eq ':unsupported-payload (world-mux-route-close-reason legacy))
-                                    (null (world-mux-connection-reason connection))
-                                    (null (world-mux-route-close-reason capable)))
-                               "The unsupported settlement retires only the legacy route."))
+              (test-assert
+               (string= text (getf (getf (first (getf (acp-source-tests--replacement packets "2") :records)) :data) :text))
+               "The inline subscriber receives the complete settlement.")
               (loop for status in '(:fresh :reset-required :resumed)
                     for identifier in (if (= (length text) 1500) '("3" "4" "5") '("6" "7" "8"))
                     for route = (acp-source-tests--route application connection identifier :sources-p t)
@@ -322,9 +326,9 @@
 
 (-> acp-source-tests--source-lifecycle () null)
 (defun acp-source-tests--source-lifecycle ()
-  "Test source invalidation and queued legacy preparation across reset, refusal and disconnect."
+  "Test source invalidation, preparation recovery and writer cleanup across reset, refusal and disconnect."
   (with-test-configuration (configuration)
-    (dolist (mode '(:reset :refusal :disconnect))
+    (dolist (mode '(:reset :refusal :preparation-error :disconnect))
       (let* ((*application-transcript-source-byte-limit*   32768)
              (*application-transcript-local-byte-limit*    4096)
              (*application-transcript-source-leases*       (make-hash-table :test 'equal))
@@ -366,6 +370,31 @@
                (test-assert (equal text delivered) "A queued legacy frame retains its exact body after reset."))))
           (:refusal
            (setf (world-mux-connection-draining-p connection) nil))
+          (:preparation-error
+           (let* ((failure  (make-condition 'world-frame-error :reason ':encoding
+                                                             :message  "Injected transcript encoding failure."))
+                  (reported nil)
+                  (*world-mux-failure-reporter*
+                    (lambda (context condition)
+                      (declare (ignore context))
+                      (setf reported condition))))
+             (test-call-with-function-replacements
+              (list (list 'application-transcript-source--inline-packet
+                          (lambda (packet) (declare (ignore packet)) (error failure))))
+              (lambda ()
+                (acp-source-tests--drain connection)
+                (let* ((item  (application-transcript-source--legacy-item '(:reply :id 7)))
+                       (reply (world-frame-decode (world-mux-item-payload item))))
+                  (test-assert (and (eql 7 (getf (rest reply) :id)) (getf (rest reply) :error))
+                               "A failed subscription reply retains its request identifier."))))
+             (test-assert (and (eq failure reported) (null (world-mux-route-close-reason route)))
+                          "A failed preparation reports its original condition without retiring the route.")
+             (application-transcript-local application :kind ':notice
+                                                       :data (application-transcript--text ':plain "follow-up"))
+             (let* ((packet (first (acp-source-tests--drain connection)))
+                    (record (first (getf (getf (rest packet) :data) :records))))
+               (test-assert (equal "follow-up" (getf (getf record :data) :text))
+                            "The same subscription delivers the next whole record."))))
           (:disconnect
            (autolith-protocol::world-mux--finish-io connection)))
         (test-assert (and (zerop *application-transcript-source-lease-weight*)
@@ -380,12 +409,10 @@
 
 (-> test-acp-live-transcript-settlement () null)
 (defun test-acp-live-transcript-settlement ()
-  "Test that oversized live settlement supports mixed subscribers at a small frame limit."
-  (test-call-with-function-replacements
-   (list (list 'world-frame--octet-limit (lambda () 8192)))
-   (lambda ()
-     (acp-source-tests--live-settlement)
-     (acp-source-tests--source-lifecycle)))
+  "Test that live settlement supports mixed subscribers with a small application page target."
+  (let ((*application-client-page-byte-target* 8192))
+    (acp-source-tests--live-settlement)
+    (acp-source-tests--source-lifecycle))
   nil)
 
 (-> acp-source-tests--locks-free-p (list) boolean)
@@ -505,6 +532,6 @@
 (-> test-acp-durable-source-settlement () null)
 (defun test-acp-durable-source-settlement ()
   "Test that durable preparation and source validation preserve the append boundary."
-  (test-call-with-function-replacements (list (list 'world-frame--octet-limit (lambda () 8192)))
-                                       #'acp-source-tests--durable-settlement)
+  (let ((*application-client-page-byte-target* 8192))
+    (acp-source-tests--durable-settlement))
   nil)

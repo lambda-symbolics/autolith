@@ -186,23 +186,6 @@
       (application-client-note-pending-input controller 1 (application-client--pending-locked controller))
       (funcall function application controller route))))
 
-(-> test-client-cancel-input () null)
-(defun test-client-cancel-input ()
-  "Test that a draft that exceeds the frame limit can be withdrawn in full on retry."
-  (client-operation-tests--with-queue
-   (lambda (application controller route)
-     (declare (ignore controller))
-     (let ((*application-client-route* route)
-           (fields                     '(:submission-id "pending-0" :return-draft-p t)))
-       (let ((*world-frame-octet-limit* 4096))
-         (test-assert (handler-case (progn (application-client-cancel-input application fields nil) nil)
-                        (world-mux-request-error (condition)
-                          (eq ':frame-limit (world-mux-request-error-code condition))))
-                      "The request fails before removal."))
-       (test-assert (= 8192 (length (getf (application-client-cancel-input application fields nil) :text)))
-                    "The owner receives the complete draft."))))
-  nil)
-
 (-> test-client-queue-removal-publication () null)
 (defun test-client-queue-removal-publication ()
   "Test that recall and cancellation persist once and publish the committed generation.
@@ -614,46 +597,5 @@ Test that active submission identities are private to their writable scope."
                 (and (eq ':conflict (world-mux-request-error-code condition))
                      (equal (getf after :revision) (getf (world-mux-request-error-details condition) :revision)))))
             "stale edits report the current revision without applying the update")
-           (test-assert (eq value (application-turn-timestamps-p application)) "the applied value is authoritative"))
-         (let ((oversized (/ (ash 1 256))))
-           (setf (config :cost-limit configuration) oversized)
-           (let* ((reply (list :reply :id 1 :result (application-client-dispatch application ':settings nil)))
-                  (page  (getf (rest (world-frame-decode (world-frame-encode reply))) :result))
-                  (row   (find "cost-limit" (getf page :items)
-                               :key (lambda (item) (getf item :name)) :test #'equal)))
-             (test-assert (and row (null (getf row :value)) (null (getf row :adjustable-p))
-                               (non-empty-string-p (getf row :reason)))
-                          "an oversized cost limit is unavailable in an encodable settings reply")
-             (test-assert (eq ':permission-denied
-                              (client-operation-tests--error-code
-                               (lambda ()
-                                 (application-client-dispatch application ':set-setting
-                                                              (list :name "cost-limit" :value 0
-                                                                    :revision (getf row :revision))))))
-                          "the native setting editor cannot change the unavailable value")
-             (test-assert (= oversized (config :cost-limit configuration))
-                          "the local cost limit is preserved")))))))
-  nil)
-
-(-> test-client-usage-frame-bounds () null)
-(defun test-client-usage-frame-bounds ()
-  "Test the numeric boundary for channel usage and job rows."
-  (with-test-configuration (configuration)
-    (let* ((conversation (conversation-create configuration :identifier "usage-bounds"))
-           (application  (make-instance 'application :configuration configuration
-                                                     :conversation  conversation))
-           (oversized    (ash 1 256))
-           (largest      (1- oversized))
-           (usage        (list (list "input_tokens" oversized) (list "output_tokens" largest)
-                               (list "cached_input_tokens" 0)))
-           (state-usage  (application-client--usage application usage))
-           (job-row      (application-client--job-row
-                          (list :job-id "one" :state ':running :progress (list :usage usage)))))
-      (test-assert (equal (list :input nil :output largest :cached 0)
-                          (getf job-row :usage))
-                   "the job row omits out-of-range counts and preserves zero and the boundary")
-      (test-assert (and (null (getf state-usage :input)) (null (getf state-usage :context-used))
-                        (null (getf state-usage :context-measured-p))
-                        (eql (getf state-usage :output) largest) (eql (getf state-usage :cached) 0))
-                   "channel state treats oversized input as unavailable without losing bounded counts")))
+           (test-assert (eq value (application-turn-timestamps-p application)) "the applied value is authoritative"))))))
   nil)

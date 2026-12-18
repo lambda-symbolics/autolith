@@ -268,7 +268,7 @@ Reread only overlapping blocks. Stop at the first span rejected by COLLECTOR."
                       (handler-case
                           (let* ((record (funcall producer))
                                  (charge (application-client-history--record-charge record)))
-                            (when (or (null records) (<= (+ charged charge 1) (world-frame--octet-limit)))
+                            (when (or (null records) (<= (+ charged charge 1) *application-client-page-byte-target*))
                               (incf charged (1+ charge))
                               (push record records)
                               t))

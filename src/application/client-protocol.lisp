@@ -25,7 +25,7 @@
 
 (-> application-client--json-data (t &key (:owned-p boolean)) t)
 (defun application-client--json-data (value &key owned-p)
-  "Return native JSON values within physical traversal bounds. Normalize owned collections in place."
+  "Return native JSON values with cycle checks. Normalize owned collections in place."
   (application-client--json-scalar
    (portable-value-map
     value
@@ -36,8 +36,6 @@
         ((or (eq item t) (json-false-p item))
          item)
         ((stringp item)
-         (when (> (length item) (world-frame--octet-limit))
-           (world-frame--fail ':size))
          (if owned-p item (copy-seq item)))
         ((hash-table-p item)
          (let* ((reuse-p (and owned-p (eq (hash-table-test item) 'equal)))
@@ -55,16 +53,16 @@
                  (setf (aref item index) (funcall child (aref item index))))
                item)
              (map 'vector child item)))
-        ((or (and (integerp item) (<= (integer-length item) 256))
-             (and (floatp item) (world-frame--finite-float-p item)))
-         item)
-        (t
-         (error 'application-client-invalid-argument :message "The value has no JSON representation."))))
+       ((or (integerp item)
+            (and (floatp item) (world-frame--finite-float-p item)))
+        item)
+       (t
+        (error 'application-client-invalid-argument :message "The value has no JSON representation."))))
     :containers-p t :proper-lists-p t
     :list             (lambda (items)
                         (declare (ignore items))
                         (error 'application-client-invalid-argument :message "JSON collections must be hashes or vectors."))
-    :maximum-depth *world-frame-depth-limit* :maximum-nodes *world-frame-value-limit*
+    :maximum-depth nil :maximum-nodes nil
     :list-node-policy ':container)))
 
 (-> application-client--command-value (t) t)

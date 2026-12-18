@@ -133,26 +133,7 @@
       (dolist (encode '(world-frame-encode world-frame-size))
         (test-assert (test-caught-error 'world-frame-error
                                        (lambda () (funcall encode (list :reply :result duplicate))))
-                     "Distinct EQ keys with equal string contents cannot be emitted.")))
-    (dolist (case (list (list (json-object "x" nil) 8 3) (list (vector nil) 6 2)
-                       (list (json-object) 5 2) (list #() 5 2) (list "É水𐐷\"\\" 4 1)))
-      (destructuring-bind (value nodes depth) case
-        (let* ((packet (list :reply :result value))
-               (frame  (world-frame-encode packet)))
-          (let ((*world-frame-value-limit* nodes) (*world-frame-depth-limit* depth)
-                (*world-frame-octet-limit* (- (length frame) 4)))
-            (test-assert (equalp packet (world-frame-decode frame)) "The exact depth and value budgets admit decoding.")
-            (test-assert (= (world-frame-size packet) (length frame)) "The exact budgets admit measurement.")
-            (test-assert (equalp frame (world-frame-encode packet)) "The exact budgets admit encoding."))
-          (dolist (limit '(:nodes :depth :bytes))
-            (let ((*world-frame-value-limit* (if (eq limit ':nodes) (1- nodes) 262144))
-                  (*world-frame-depth-limit* (if (eq limit ':depth) (1- depth) 64))
-                  (*world-frame-octet-limit* (if (eq limit ':bytes) (- (length frame) 5) (* 8 1024 1024))))
-              (test-assert (test-caught-error 'world-frame-error (lambda () (world-frame-decode frame)))
-                           "Decoding rejects the first value, depth or byte beyond the budget.")
-              (dolist (encode '(world-frame-encode world-frame-size))
-                (test-assert (test-caught-error 'world-frame-error (lambda () (funcall encode packet)))
-                             "Emission charges the same collection tags, pairs, keys and members."))))))))
+                     "Distinct EQ keys with equal string contents cannot be emitted."))))
   (client-protocol-tests--json-arguments)
   nil)
 
@@ -163,35 +144,10 @@
            (let* ((value  (application-transcript--arguments arguments))
                   (packet (list :reply :result value)))
              (getf (rest (world-frame-decode (world-frame-encode packet))) :result))))
-    (let* ((nested (loop with value = 0
-                         repeat 40 do (setf value (vector value))
-                         finally (return value)))
-           (source (json-object "command" (make-string 600000 :initial-element #\λ)
-                                (make-string 262145 :initial-element #\k) t
-                                "members" (make-array 20000 :initial-element 0)
-                                "nested" nested)))
-      (dolist (arguments (list source (json-encode source)))
-        (test-assert (equalp source (round-trip arguments))
-                     "Fitting strings, keys, arrays and nesting survive conversion and physical framing.")))
-    (dolist (case (list (list ':bytes (json-object "x" (make-string 80 :initial-element #\x)))
-                       (list ':bytes (json-object "x" (make-string 40 :initial-element #\λ)))
-                       (list ':depth (vector (vector (vector (vector (vector 0))))))
-                       (list ':nodes (make-array 80 :initial-element 0))))
-      (destructuring-bind (budget source) case
-        (let ((*world-frame-octet-limit* (if (eq budget ':bytes) 64 *world-frame-octet-limit*))
-              (*world-frame-depth-limit* (if (eq budget ':depth) 4 *world-frame-depth-limit*))
-              (*world-frame-value-limit* (if (eq budget ':nodes) 64 *world-frame-value-limit*)))
-          (dolist (arguments (list source (json-encode source)))
-            (test-assert (test-caught-error 'world-frame-error (lambda () (round-trip arguments)))
-                         "Arguments beyond physical bounds fail instead of becoming null.")))))
     (let ((cycle (make-array 1)))
       (setf (aref cycle 0) cycle)
       (test-assert (test-caught-error 'world-frame-error (lambda () (round-trip cycle)))
                    "Cyclic arguments fail without unbounded traversal."))
-    (test-assert
-     (test-caught-error 'application-client-invalid-argument
-                        (lambda () (round-trip (json-object "x" (ash 1 256)))))
-     "Unrepresentable argument values fail explicitly.")
     (let* ((page    (application-client-history--collect
                      (lambda (emit)
                        (loop for arguments in '("{" "{\"command\":\"ok\"}")
@@ -288,6 +244,13 @@
      stream (format nil "(:reply :id ~D :result (:status :resumed :epoch \"epoch\" :cursor 9 :record-sequence 5 ~
                             :snapshot nil :judgments nil :interactions nil :state (:turn-state :idle)))"
                     (third subscribe))))
+  (let ((unsubscribe (world-frame-read stream)))
+    (unless (eq (first unsubscribe) ':unsubscribe) (error "Expected retirement after the invalid cut."))
+    (client-protocol-tests--write
+     stream (format nil "(:reply :id ~D :result (:status :unsubscribed))" (third unsubscribe))))
+  (let ((status (world-frame-read stream)))
+    (unless (eq (first status) ':status) (error "Expected a status request after the invalid cut."))
+    (client-protocol-tests--write stream (format nil "(:reply :id ~D :result 4)" (third status))))
   nil)
 
 (-> client-protocol-tests--diagnostics (boolean) null)
@@ -411,13 +374,19 @@ Test that one blocked subscription does not delay delivery to another."
                       (world-mux-unsubscribe route)
                       (world-mux-unsubscribe other)))
                (sb-thread:signal-semaphore release)))
-           (test-assert (test-caught-error 'world-mux-interrupted
-                                          (lambda ()
-                                            (world-mux-subscribe connection :channel-id "channel" :topics '(:history)
-                                                                            :epoch "epoch" :cursor 3)))
-                        "A resumed cut at an unrequested cursor interrupts subscription.")
-           (test-assert (eq (world-mux-connection-reason connection) ':protocol-error)
-                        "The client rejects the invalid cut as a protocol error."))
+           (let ((failure (handler-case
+                              (progn
+                                (world-mux-subscribe connection :channel-id "channel" :topics '(:history)
+                                                                :epoch "epoch" :cursor 3)
+                                nil)
+                            (world-mux-interrupted (condition) condition))))
+             (test-assert
+              (and failure
+                   (typep (autolith-protocol:world-mux-interrupted-cause failure) 'world-frame-error)
+                   (eq (world-frame-error-reason (autolith-protocol:world-mux-interrupted-cause failure)) ':invalid-cut))
+              "An invalid resumed cut interrupts its subscription with the original protocol condition."))
+           (test-assert (= 4 (world-mux-call connection ':status))
+                        "The same connection answers a query after the invalid subscription cut."))
       (when connection (world-mux-close connection))
       (sb-bsd-sockets:socket-close listener)
       (join-thread peer)))
@@ -462,22 +431,33 @@ Test that one blocked subscription does not delay delivery to another."
 
 (-> test-client-protocol-skew () null)
 (defun test-client-protocol-skew ()
-  "Test that malformed packets fail and unsupported methods receive correlated replies."
+  "Test that malformed packets are reported and unsupported methods receive correlated replies."
   (dolist (source '("(:reply :id 1 :result nil :error (:code :unsupported :message \"No.\"))"
                     "(:reply :id 1 :wire-skew-field-71 t)"
                     "(:reply :id 1 :result nil :result t)"
                     "(:reply :id 1 :result nil :wire-skew-field-71 t :WIRE-SKEW-FIELD-71 nil)"
                     "(:event :subscription-id \"route\" :epoch \"epoch\" :cursor 1 :topic \"state\" :data nil)"
                     "(:wire-packet-probe :wire-skew-field-71 t :WIRE-SKEW-FIELD-71 nil)"))
-    (let ((connection (make-world-mux-connection
-                       :physical-ready-p t
-                       :stream           (flexi-streams:make-in-memory-input-stream
-                                          (client-protocol-tests--raw-frame source)))))
-      (setf (gethash 1 (world-mux-connection-pending connection))
-            (make-world-mux-ticket :identifier 1 :method ':status))
-      (autolith-protocol::world-mux--client-reader connection)
-      (test-assert (eq (world-mux-connection-reason connection) ':protocol-error)
-                   "Malformed packets are not treated as unsupported extensions.")))
+    (let* ((reported nil)
+           (*world-mux-failure-reporter*
+             (lambda (context condition)
+               (declare (ignore context))
+               (push condition reported)))
+           (connection
+             (make-world-mux-connection
+              :physical-ready-p t
+              :stream           (flexi-streams:make-in-memory-input-stream
+                                 (concatenate '(vector (unsigned-byte 8))
+                                              (client-protocol-tests--raw-frame source)
+                                              (world-frame-encode '(:reply :id 2 :result t)))))))
+      (dolist (identifier '(1 2))
+        (setf (gethash identifier (world-mux-connection-pending connection))
+              (make-world-mux-ticket :identifier identifier :method ':status)))
+      (let ((following (gethash 2 (world-mux-connection-pending connection))))
+        (autolith-protocol::world-mux--client-reader connection)
+        (test-assert (and (some (lambda (condition) (typep condition 'world-frame-error)) reported)
+                          (equal '(:result t) (world-mux-ticket-outcome following)))
+                     "Malformed packets are reported before the following valid reply is delivered."))))
   (let* ((input      (concatenate '(vector (unsigned-byte 8))
                                   (client-protocol-tests--raw-frame "(:hello :id 1 :versions (2) :capabilities nil)")
                                   (client-protocol-tests--raw-frame "(:wire-method-probe :id 2 :wire-skew-field-71 t)")

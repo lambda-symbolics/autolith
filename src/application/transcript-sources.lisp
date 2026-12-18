@@ -71,7 +71,7 @@
         (let* ((reference  (getf (getf record :data) :source-reference))
                (identifier (getf reference :source-id))
                (cursor     (getf record :cursor)))
-          (when (and reference (<= (getf reference :length) (world-frame--octet-limit))
+          (when (and reference (<= (getf reference :length) (world-frame-maximum-payload-size))
                      (not (find identifier sources :test #'equal :key #'application-transcript-source-identifier)))
             (let* ((lease  (gethash identifier *application-transcript-source-leases*))
                    (source (or (first lease)
@@ -238,8 +238,8 @@
 
 (-> application-transcript-source-window-limit () (integer 1))
 (defun application-transcript-source-window-limit ()
-  "Return the character budget after reserving frame metadata and worst-case character encoding."
-  (max 1 (floor (- (world-frame--octet-limit) 4096) 6)))
+  "Return the source-page character target after reserving metadata and escaped characters."
+  (max 1 (floor (- *application-client-page-byte-target* 4096) 6)))
 
 (-> application-transcript-source--valid-p (application-transcript-source) boolean)
 (defun application-transcript-source--valid-p (source)
@@ -503,14 +503,14 @@
 
 (-> application-transcript-source-inline-record (list) list)
 (defun application-transcript-source-inline-record (record)
-  "Reconstruct a source-bearing record within the physical frame allowance."
+  "Reconstruct a source-bearing record within the four-byte wire representation."
   (let* ((data      (getf record :data))
          (reference (getf data :source-reference)))
     (if reference
         (let* ((length     (getf reference :length))
                (cursor     (getf record :cursor))
                (identifier (getf reference :source-id)))
-          (when (> length (world-frame--octet-limit))
+          (when (> length (world-frame-maximum-payload-size))
             (world-mux-reject ':unsupported-payload "The transcript record requires source support."))
           (let ((text (with-output-to-string (output)
                         (loop with offset = 0
@@ -558,24 +558,25 @@
                (getf result :snapshot) snapshot (getf (rest copy) :result) result))))
     copy))
 
-(-> application-transcript-source--legacy-item (world-mux-route list &key (:failure-code (option keyword)))
+(-> application-transcript-source--legacy-item (list &key (:failure-code (option keyword)))
     (option world-mux-item))
-(defun application-transcript-source--legacy-item (route packet &key failure-code)
-  "Encode legacy transcript output outside publication and transport locks."
-  (flet ((refuse ()
-           "Retire the unsupported route and settle a subscription reply if necessary."
-           (with-lock-held ((world-mux-connection-lock (world-mux-route-connection route)))
-             (setf (world-mux-route-output-failed-p route) t)
-             (world-mux--retire-locked route (or failure-code ':unsupported-payload) :cursor (getf (rest packet) :cursor)))
-           (when (eq (first packet) ':reply)
-             (world-mux--output-item
-              (append (list :reply :id (getf (rest packet) :id))
-                      (world-mux--public-error (or failure-code ':unsupported-payload) "The transcript cannot be delivered on this route."))))))
-    (if failure-code
-        (refuse)
-        (handler-case (world-mux--output-item (application-transcript-source--inline-packet packet))
-          (world-frame-error () (refuse))
-          (world-mux-request-error () (refuse))))))
+(defun application-transcript-source--legacy-item (packet &key failure-code)
+  "Encode inline transcript output. Report preparation failures and settle failed replies."
+  (handler-case
+      (progn
+        (when failure-code
+          (world-mux-reject failure-code "The scoped transcript source is no longer available."))
+        (world-mux--output-item (application-transcript-source--inline-packet packet)))
+    ((or error sb-kernel::control-stack-exhausted) (condition)
+      (autolith-protocol::world-mux--report-failure "Preparing inline transcript output" condition)
+      (when (eq (first packet) ':reply)
+        (world-mux--output-item
+         (append (list :reply :id (getf (rest packet) :id))
+                 (world-mux--public-error
+                  (if (typep condition 'world-mux-request-error)
+                      (world-mux-request-error-code condition)
+                      ':unsupported-payload)
+                  "The transcript cannot be delivered inline.")))))))
 
 (defmethod world-mux-route-output-item :around ((route world-mux-route) packet)
   "Defer legacy source reconstruction to the physical writer."
@@ -593,10 +594,9 @@
                   (world-mux-item-prepare item)
                   (lambda ()
                     (unwind-protect
-                         (unless (world-mux-route-output-failed-p route)
-                           (when-let ((prepared (application-transcript-source--legacy-item route packet :failure-code failure-code)))
-                             (when (world-mux-route-resize-output-item route item prepared)
-                               prepared)))
+                         (when-let ((prepared (application-transcript-source--legacy-item packet :failure-code failure-code)))
+                           (when (world-mux-route-resize-output-item route item prepared)
+                             prepared))
                       (funcall release))))
             item)))
       (call-next-method)))
