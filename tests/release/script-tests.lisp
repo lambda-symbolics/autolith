@@ -3914,7 +3914,12 @@ fi
     (test-write-text
      file-command
      "#!/bin/sh
-printf '%s\\n' \"${AUTOLITH_TEST_FILE_DESCRIPTION:-ELF 64-bit LSB pie executable, x86-64}\"
+for path do :; done
+case \"$path\" in
+  */bin/aui) printf '%s\\n' 'POSIX shell script, ASCII text executable' ;;
+  */libexec/aui/aui) printf '%s\\n' \"${AUTOLITH_TEST_AUI_FILE_DESCRIPTION:-ELF 64-bit LSB pie executable, x86-64}\" ;;
+  *) printf '%s\\n' \"${AUTOLITH_TEST_FILE_DESCRIPTION:-ELF 64-bit LSB pie executable, x86-64}\" ;;
+esac
 ")
     (test-write-text
      readelf-command
@@ -4094,6 +4099,8 @@ esac
                        (test-assert (eql expected (zerop status))
                                     (format nil "Musl validation case ~A: ~A" name error-output)))))
             (check-aui "static-server-dynamic-aui" t)
+            (check-aui "non-elf-aui-image" nil
+                       :extra-environment '("AUTOLITH_TEST_AUI_FILE_DESCRIPTION=POSIX shell script, ASCII text executable"))
             (check-aui "dynamic-server-dynamic-aui" nil :static-headers "0")
             (check-aui "foreign-aui-machine" nil :extra-environment '("AUTOLITH_TEST_AUI_MACHINE=AArch64"))
             (check-aui "foreign-aui-loader" nil :extra-environment '("AUTOLITH_TEST_AUI_INTERPRETER=/lib/ld-musl-aarch64.so.1"))

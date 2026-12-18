@@ -160,14 +160,17 @@ if [[ $static_release == true ]]; then
         *) fail "$candidate points outside the release root." ;;
       esac
     fi
+    relative=${candidate#"$release_root/"}
     candidate_description=$(file --brief -L "$candidate")
-    [[ $candidate_description == *ELF* ]] || continue
+    if [[ $candidate_description != ELF\ * ]]; then
+      [[ $relative != libexec/aui/aui ]] || fail "$relative is not an ELF file."
+      continue
+    fi
     ((elf_count += 1))
     candidate_machine=$(readelf -h "$candidate" |
       sed -n 's/^[[:space:]]*Machine:[[:space:]]*//p')
     [[ $candidate_machine == "$expected_machine" ]] ||
       fail "$candidate has ELF machine $candidate_machine, expected $expected_machine."
-    relative=${candidate#"$release_root/"}
     case $relative in
       libexec/aui/aui|lib/aui/*)
         [[ $aui_present == true ]] || fail "$relative lacks its AUI payload metadata."
