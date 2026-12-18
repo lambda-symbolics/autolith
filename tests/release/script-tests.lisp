@@ -4611,7 +4611,8 @@ case $command in
         awk '{print $1, \"Fixture package summary\"}' installed ;;
       '-e rsync-3.4.1')
         echo \"pkg_info $*\" >> events
-        awk '$1 == \"rsync-3.4.1\" {print $1; found=1} END {exit !found}' installed ;;
+        awk '$1 == \"rsync-3.4.1\" || $1 == \"rsync-3.4.1-minimal\" {print \"inst:\" $1; found=1}
+             END {exit !found}' installed ;;
       '-qf -e '*)
         echo \"pkg_info $*\" >> events
         [ \"$#\" -eq 3 ]
@@ -4656,7 +4657,10 @@ case $command in
     echo \"pkg_add $PKG_PATH $*\" >> events
     if [ \"$*\" = rsync-3.4.1 ]; then
       awk '$1 != \"amd-firmware-20250708\" && $1 != \"vmm-firmware-1.16.3p12\" {exit 1}' installed
-      echo 'rsync-3.4.1 net/rsync' >> installed
+      case $CASE in
+        rsync-flavor) echo 'rsync-3.4.1-minimal net/rsync,minimal' >> installed ;;
+        *) echo 'rsync-3.4.1 net/rsync' >> installed ;;
+      esac
     else
       [ \"$CASE\" != install-failure ] || exit 87
       cat gui >> installed
@@ -4694,6 +4698,7 @@ esac
                           ("architecture" "MOCK_ARCHITECTURE=arm64" nil 1 0 "requires a disposable OpenBSD")
                           ("user" "MOCK_UID=1000" nil 1 0 "requires a disposable OpenBSD")
                           ("residual" nil nil 1 3 "not empty after reset" ("pcre2-10.48"))
+                          ("rsync-flavor" nil nil 1 5 "inst:rsync-3.4.1-minimal")
                           ("install-failure" nil nil 1 8 "install failed (exit 87)")
                           ("success" nil ("pcre2-10.44 devel/pcre2") 0 9 "parity: 26/26")
                           ("missing" nil nil 1 9 "pcre2-10.44 (devel/pcre2): missing")

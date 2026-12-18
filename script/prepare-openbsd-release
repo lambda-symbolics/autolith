@@ -57,7 +57,7 @@ EOF
 
 PKG_PATH=$release_packages pkg_add rsync-3.4.1
 rsync_package=$(pkg_info -e rsync-3.4.1)
-[ "$rsync_package" = rsync-3.4.1 ] || fail "Unexpected OpenBSD rsync package: $rsync_package"
+[ "$rsync_package" = inst:rsync-3.4.1 ] || fail "Unexpected OpenBSD rsync package: $rsync_package"
 rsync --version || fail 'The OpenBSD rsync executable is not usable.'
 
 install_status=0
