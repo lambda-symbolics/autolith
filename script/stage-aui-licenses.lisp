@@ -373,10 +373,10 @@
              (subpkg    (find-if (lambda (part) (uiop:string-prefix-p "-" part)) (rest parts)))
              (flavors   (remove subpkg (rest parts) :test #'equal))
              (actual    (apply #'stage--output
-                               (append (list "env" (format nil "FLAVOR=~{~A~^ ~}" flavors)
-                                             "make" "-C" directory "show-indexed=FULLPKGNAME" "show-indexed"
-                                             (format nil "PORTSDIR=~A" (merge-pathnames "ports/" (uiop:getcwd))))
-                                      (when subpkg (list (format nil "SUBPACKAGE=~A" subpkg)))))))
+                               (append (list "env" (format nil "FLAVOR=~{~A~^ ~}" flavors))
+                                       (when subpkg (list (format nil "SUBPACKAGE=~A" subpkg)))
+                                       (list "make" "-C" directory "show-indexed=FULLPKGNAME" "show-indexed"
+                                             (format nil "PORTSDIR=~A" (merge-pathnames "ports/" (uiop:getcwd))))))))
         (unless (equal owner actual)
           (error "OpenBSD ~A package ~A does not match release port ~A: ~A." release owner path actual))
         (values owner port (format nil "~A#ports/~A/distinfo" url port) (merge-pathnames "distinfo" directory))))))

@@ -93,13 +93,15 @@ If NATIVE-P, include a packager-supplied native tool and its license."
 
 (-> release-aui-tests--openbsd-port (package pathname) null)
 (defun release-aui-tests--openbsd-port (package root)
-  "Test the OpenBSD port query for unflavored, flavored and mismatched packages."
+  "Test the OpenBSD port query with flavors, subpackages, and mismatched identities."
   (let ((port-query (symbol-function (find-symbol "STAGE--OPENBSD-PORT" package)))
         (url        "https://cdn.openbsd.org/pub/OpenBSD/7.9/ports.tar.gz")
         (file       "/usr/local/lib/libfixture.so"))
     (uiop:with-current-directory (root)
       (test-write-text (merge-pathnames "ports/infrastructure/mk/bsd.port.mk" root) "fixture ports tree")
       (dolist (case '(("jpeg-3.1.4.1v0" "graphics/jpeg" "graphics/jpeg" "FLAVOR=" nil "jpeg-3.1.4.1v0")
+                      ("harfbuzz-14.1.0" "devel/harfbuzz,-main" "devel/harfbuzz"
+                       "FLAVOR=" "SUBPACKAGE=-main" "harfbuzz-14.1.0")
                       ("fixture-1.0" "graphics/fixture,-lib,first,second" "graphics/fixture"
                        "FLAVOR=first second" "SUBPACKAGE=-lib" "fixture-1.0")
                       ("jpeg-3.1.4.1v0" "graphics/jpeg" "graphics/jpeg" "FLAVOR=" nil "jpeg-3.1.4.1")))
@@ -134,11 +136,12 @@ If NATIVE-P, include a packager-supplied native tool and its license."
                                   "The OpenBSD query returns the exact package identity and port distinfo")
                      (fiveam:signals error (funcall port-query file))))))
             (test-assert (equal invocation
-                                (append (list "env" flavor "make" "-C" (namestring directory)
+                                (append (list "env" flavor)
+                                        (when subpackage (list subpackage))
+                                        (list "make" "-C" (namestring directory)
                                               "show-indexed=FULLPKGNAME" "show-indexed"
-                                              (format nil "PORTSDIR=~A" ports))
-                                        (when subpackage (list subpackage))))
-                         "The OpenBSD query sets FLAVOR in the subprocess environment"))))))
+                                              (format nil "PORTSDIR=~A" ports))))
+                         "The OpenBSD query sets FLAVOR and any SUBPACKAGE in the subprocess environment"))))))
   nil)
 
 (-> test-aui-release-native-producer () null)
