@@ -369,7 +369,7 @@ jobs:
           prepare: |
             set -eu
             export PATH="/usr/pkg/bin:/usr/pkg/sbin:$PATH"
-            repository=${PKG_PATH:-https://cdn.NetBSD.org/pub/pkgsrc/packages/NetBSD/x86_64/10.2/All}
+            repository=${PKG_PATH:-https://ftp.jaist.ac.jp/pub/pkgsrc/packages/NetBSD/x86_64/10.2/All}
             repository_path=${repository#*://}
             repository_path=${repository_path#*/}
             install_packages() {
@@ -395,7 +395,7 @@ jobs:
             fi
             if [ ! -x /usr/X11R7/bin/Xvfb ] || [ ! -r /usr/X11R7/include/X11/Xlib.h ] ||
                [ ! -r /usr/X11R7/lib/libX11.so.7 ]; then
-              sets=https://cdn.NetBSD.org/pub/NetBSD/NetBSD-$(uname -r)/amd64/binary/sets
+              sets=https://ftp.jaist.ac.jp/pub/NetBSD/NetBSD-$(uname -r)/amd64/binary/sets
               work=$(mktemp -d)
               (
                 cd "$work"
