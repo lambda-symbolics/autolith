@@ -6,10 +6,12 @@ on:
     paths:
       - .github/workflows/aui-release.yml
       - .github/workflows/release.yml
+      - .github/workflows/package-netbsd.yml
       - release/**
       - script/stage-aui-*
       - script/check-aui-release
       - script/ci-package-release
+      - script/validate-linux-release-artifact
       - autolith.asd
       - qlfile*
       - sbcl.version
@@ -18,10 +20,12 @@ on:
     paths:
       - .github/workflows/aui-release.yml
       - .github/workflows/release.yml
+      - .github/workflows/package-netbsd.yml
       - release/**
       - script/stage-aui-*
       - script/check-aui-release
       - script/ci-package-release
+      - script/validate-linux-release-artifact
       - autolith.asd
       - qlfile*
       - sbcl.version
@@ -103,11 +107,98 @@ jobs:
           bash ./script/check-aui-release "$release" "$RUNNER_TEMP/aui-qualification" \
             "$RUNNER_TEMP/aui-pictures" "$GITHUB_WORKSPACE"
 
-      - name: Retain the qualification evidence
+      # Reject links before upload can dereference them. Allow partial diagnostics on failure.
+      - &inspect-pictures
+        name: Inspect the qualification output
+        id: pictures
         if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          shopt -s dotglob nullglob
+          pictures="$RUNNER_TEMP/aui-pictures"
+          if [[ $GITHUB_JOB == bsd ]]; then pictures=aui-pictures; fi
+          [[ -d $pictures && ! -L $pictures ]]
+          for file in "$pictures"/*; do
+            [[ -f $file && ! -L $file ]]
+            case ${file##*/} in
+              sources|help.txt|version.txt|demo.png|welcome.png|client.png) ;;
+              *) echo "Unexpected qualification output: $file" >&2; exit 1 ;;
+            esac
+          done
+      - name: Retain the qualification evidence
+        if: always() && steps.pictures.outcome == 'success'
         uses: actions/upload-artifact@v4
         with:
           name: aui-linux-${{ matrix.architecture }}
+          path: ${{ runner.temp }}/aui-pictures
+          if-no-files-found: warn
+
+  musl:
+    name: Linux ${{ matrix.architecture }} musl
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - architecture: x86_64
+            runner: ubuntu-22.04
+            image: alpine:3.22.5@sha256:7c8cb692ae09657cbc4a3f3cbd0e8d5a2690ba38386aaaf252dbb060bf5eb2e6
+          - architecture: aarch64
+            runner: ubuntu-24.04-arm
+            image: alpine:3.22.5@sha256:2c9d26f410d032d5b1525aa8a873e238b05b90c4ae8618743d4311f0cc827e37
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+
+      - name: Build and qualify the relocated musl release
+        shell: bash
+        env:
+          ARCHITECTURE: ${{ matrix.architecture }}
+          IMAGE: ${{ matrix.image }}
+        run: |
+          set -euo pipefail
+          mkdir "$RUNNER_TEMP/aui-pictures"
+          docker run --rm -i --env ARCHITECTURE -v "$PWD":/checkout:ro \
+            -v "$RUNNER_TEMP/aui-pictures":/pictures "$IMAGE" sh -se <<'ALPINE'
+          set -eu
+          test "$(uname -m)" = "$ARCHITECTURE"
+          apk add --no-cache bash binutils build-base bubblewrap ca-certificates cmake \
+            coreutils curl file git grep icu-dev linux-headers openssl-dev \
+            openssl-libs-static pkgconfig sbcl tar zlib-dev zlib-static zstd-dev zstd-static \
+            cairo-dev fontconfig-dev pango-dev libpng-dev libjpeg-turbo-dev spdx-licenses-text \
+            libx11-dev libxcursor-dev libxext-dev libxfixes-dev libxft-dev libxinerama-dev libxrender-dev \
+            font-dejavu xvfb-run xauth
+          curl --fail --location --show-error --retry 3 --proto '=https' --tlsv1.2 \
+            https://sh.rustup.rs | sh -s -- -y --default-toolchain 1.97.1 --profile minimal
+          export PATH="/root/.cargo/bin:$PATH" RUSTUP_TOOLCHAIN=1.97.1
+          export RUSTFLAGS='-C target-feature=-crt-static'
+          # Hide the real build tree during qualification, not the bind mount.
+          work=$(mktemp -d)
+          cp -R /checkout "$work/source"
+          cd "$work/source"
+          AUTOLITH_HOST_BOOTSTRAP=1 AUTOLITH_PACKAGE_AUI=1 \
+            AUTOLITH_AUI_QUALIFICATION_DIRECTORY="$work/qualification" \
+            ./script/ci-package-release "$work/archives"
+          platform="$ARCHITECTURE-linux-musl"
+          archive="autolith-v$(cat VERSION)-$platform.tar.gz"
+          (cd "$work/archives" && sha256sum --check "$archive.sha256")
+          ./script/validate-linux-release-artifact "$work/archives/$archive" "$platform" "$ARCHITECTURE" static
+          release="$work/relocated AUI release"
+          mkdir "$release"
+          tar -xzf "$work/archives/$archive" -C "$release" --strip-components=1
+          test -s "$work/qualification/sources"
+          cp "$work/qualification/sources" /pictures/sources
+          bash ./script/check-aui-release "$release" "$work/qualification" /pictures "$PWD"
+          ALPINE
+
+      - *inspect-pictures
+      - name: Retain the qualification evidence
+        if: always() && steps.pictures.outcome == 'success'
+        uses: actions/upload-artifact@v4
+        with:
+          name: aui-linux-musl-${{ matrix.architecture }}
           path: ${{ runner.temp }}/aui-pictures
           if-no-files-found: warn
 
@@ -180,10 +271,187 @@ jobs:
           bash ./script/check-aui-release "$release" "$RUNNER_TEMP/aui-qualification" \
             "$RUNNER_TEMP/aui-pictures" "$GITHUB_WORKSPACE"
 
+      - *inspect-pictures
       - name: Retain the qualification evidence
-        if: always()
+        if: always() && steps.pictures.outcome == 'success'
         uses: actions/upload-artifact@v4
         with:
           name: aui-darwin-${{ matrix.architecture }}
           path: ${{ runner.temp }}/aui-pictures
           if-no-files-found: warn
+
+  bsd:
+    name: ${{ matrix.system }} x86_64
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        system: [freebsd, netbsd, openbsd]
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+
+      - name: Build and qualify the relocated FreeBSD release
+        if: matrix.system == 'freebsd'
+        uses: vmactions/freebsd-vm@v1
+        with:
+          release: "15"
+          mem: 8192
+          cache-after-prepare: true
+          prepare: |
+            set -eu
+            pkg install -y bash curl git gmake rust cmake zstd sbcl pkgconf coreutils gtar icu openssl \
+              cairo fontconfig pango png jpeg-turbo libX11 libXcursor libXext libXfixes libXft libXinerama libXrender \
+              dejavu xorg-vfbserver xauth
+          run: &qualify-bsd |
+            set -eu
+            case $(uname -s) in
+              FreeBSD) system=freebsd ;;
+              NetBSD) system=netbsd ;;
+              OpenBSD)
+                system=openbsd
+                export HOME=/tmp/autolith-home
+                mkdir -p "$HOME"
+                for mountpoint in / /usr/local /home /tmp; do
+                  if mount | grep " $mountpoint "; then
+                    mount -u -o wxallowed "$mountpoint" || true
+                  fi
+                done ;;
+              *) exit 1 ;;
+            esac
+            export PATH="$HOME/bin:/usr/pkg/bin:/usr/local/bin:/usr/X11R7/bin:/usr/X11R6/bin:$PATH"
+            for tool in Xvfb xauth openssl; do command -v "$tool"; done
+            # Only the evidence needs syncing back from the guest.
+            pictures="$PWD/aui-pictures"
+            work=$(mktemp -d)
+            cp -R . "$work/source"
+            cd "$work/source"
+            AUTOLITH_PACKAGE_AUI=1 AUTOLITH_AUI_QUALIFICATION_DIRECTORY="$work/qualification" \
+              ./script/ci-package-release "$work/archives"
+            archive="autolith-v$(cat VERSION)-x86_64-$system.tar.gz"
+            (cd "$work/archives" && sha256sum -c "$archive.sha256")
+            release="$work/relocated AUI release"
+            mkdir "$release"
+            tar_tool=$(command -v gtar || command -v gnutar)
+            "$tar_tool" -xzf "$work/archives/$archive" -C "$release" --strip-components=1
+            test -s "$work/qualification/sources"
+            mkdir "$pictures"
+            cp "$work/qualification/sources" "$pictures/sources"
+            # vmactions skips copyback on failure. Report the result after syncing diagnostics.
+            status=0
+            bash ./script/check-aui-release "$release" "$work/qualification" "$pictures" "$PWD" || status=$?
+            printf '%s=%s\n' "$system" "$status" > "$pictures.status"
+
+      - name: Build and qualify the relocated NetBSD release
+        if: matrix.system == 'netbsd'
+        uses: vmactions/netbsd-vm@v1
+        with:
+          release: "10"
+          mem: 8192
+          cache-after-prepare: false
+          prepare: |
+            set -eu
+            export PATH="/usr/pkg/bin:/usr/pkg/sbin:$PATH"
+            repository=${PKG_PATH:-https://cdn.NetBSD.org/pub/pkgsrc/packages/NetBSD/x86_64/10.2/All}
+            repository_path=${repository#*://}
+            repository_path=${repository_path#*/}
+            set -- bash curl git gmake rust cmake zstd sbcl pkgconf coreutils gtar icu mozilla-rootcerts \
+              openssl cairo fontconfig pango png jpeg dejavu-ttf
+            prepared=false
+            for mirror in "$repository" \
+                "https://ftp.NetBSD.org/$repository_path" \
+                "https://ftp.fr.netbsd.org/$repository_path"; do
+              export PKG_PATH="$mirror" PKG_REPOS="$mirror"
+              if pkg_add -u pkgin && pkgin -f -y update && pkgin -y -d install "$@"; then
+                prepared=true
+                break
+              fi
+              if command -v pkgin >/dev/null 2>&1; then
+                pkgin -y clean || true
+              fi
+            done
+            if [ "$prepared" != true ]; then
+              printf '%s\n' 'NetBSD build dependency downloads failed on every mirror.' >&2
+              exit 1
+            fi
+            pkgin -y install "$@"
+            pkg_info -e 'pcre2-[0-9]*'
+            if [ ! -d /etc/openssl/certs ] || [ -z "$(ls -A /etc/openssl/certs 2>/dev/null)" ]; then
+              mozilla-rootcerts install
+            fi
+            # Minimal NetBSD guests omit the X11 distribution sets.
+            if [ ! -x /usr/X11R7/bin/Xvfb ] || [ ! -f /usr/X11R7/include/X11/Xlib.h ]; then
+              sets=https://cdn.NetBSD.org/pub/NetBSD/NetBSD-$(uname -r)/amd64/binary/sets
+              work=$(mktemp -d)
+              cd "$work"
+              curl -fsSL --retry 3 -o SHA512 "$sets/SHA512"
+              for name in xbase xcomp xetc xfont xserver; do
+                file=$name.tar.xz
+                curl -fsSL --retry 3 -o "$file" "$sets/$file"
+                grep -Fx "$(sha512 "$file")" SHA512
+                gtar -xJpf "$file" -C /
+              done
+            fi
+          run: *qualify-bsd
+
+      - name: Build and qualify the relocated OpenBSD release
+        if: matrix.system == 'openbsd'
+        uses: vmactions/openbsd-vm@v1
+        with:
+          release: "7.9"
+          mem: 8192
+          cache-after-prepare: true
+          prepare: |
+            set -eu
+            pkg_add bash curl git gmake rust cmake zstd sbcl coreutils gtar-- icu4c cairo pango png jpeg
+          run: *qualify-bsd
+
+      - name: Require successful qualification in the selected guest
+        env:
+          SYSTEM: ${{ matrix.system }}
+        run: |
+          result=$(cat aui-pictures.status)
+          echo "Guest qualification: $result"
+          test "$result" = "$SYSTEM=0"
+
+      - *inspect-pictures
+      - name: Retain the qualification evidence
+        if: always() && steps.pictures.outcome == 'success'
+        uses: actions/upload-artifact@v4
+        with:
+          name: aui-${{ matrix.system }}-x86_64
+          path: aui-pictures
+          if-no-files-found: warn
+
+  audit:
+    name: Audit retained AUI evidence
+    needs: [linux, musl, darwin, bsd]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: evidence
+
+      - name: Require six files from each native target at this revision
+        shell: bash
+        run: |
+          set -euo pipefail
+          shopt -s dotglob nullglob
+          targets=(linux-{x86_64,aarch64} linux-musl-{x86_64,aarch64} darwin-{arm64,x86_64}
+                   {freebsd,netbsd,openbsd}-x86_64)
+          files=(sources help.txt version.txt demo.png welcome.png client.png)
+          artifacts=(evidence/*)
+          test "${#artifacts[@]}" -eq "${#targets[@]}"
+          for target in "${targets[@]}"; do
+            directory="evidence/aui-$target"
+            echo "Checking $directory"
+            [[ -d $directory && ! -L $directory ]]
+            entries=("$directory"/*)
+            test "${#entries[@]}" -eq "${#files[@]}"
+            for name in "${files[@]}"; do
+              file="$directory/$name"
+              [[ -f $file && ! -L $file && -s $file ]] || { echo "Invalid evidence: $file" >&2; exit 1; }
+            done
+            grep -Fx "autolith=$GITHUB_SHA" "$directory/sources"
+          done
