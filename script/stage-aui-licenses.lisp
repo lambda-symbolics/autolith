@@ -10,7 +10,8 @@
     ("fribidi" "AUTHORS" "COPYING" ("lib/fribidi.c"))
     ("gcc" "COPYING3" "COPYING.RUNTIME" ("libgcc/libgcc2.c") ("libstdc++-v3/include/std/iostream"))
     ("gettext" "AUTHORS" "gettext-runtime/intl/COPYING.LIB" ("gettext-runtime/intl/gettext.c"))
-    ("glib" "LICENSES/LGPL-2.1-or-later.txt" "gmodule/AUTHORS" "gmodule/COPYING" ("glib/gmain.c"))
+    ;; The GLib 2.84.4 gmodule/COPYING symlink names the LGPL text below.
+    ("glib" "LICENSES/LGPL-2.1-or-later.txt" "gmodule/AUTHORS" ("gmodule/gmodule.c") ("glib/gmain.c"))
     ("graphite2" "COPYING" "LICENSE")
     ("harfbuzz" "AUTHORS" "COPYING")
     ("icu" "LICENSE")
