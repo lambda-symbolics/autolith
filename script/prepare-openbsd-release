@@ -128,8 +128,9 @@ EOF
 
 origins=$(installed_origins)
 
-printf '%s\n' "$origins" | awk -v expected="$expected" '
-  BEGIN { count = split(expected, pairs, "\n") }
+# Pass the multiline table as data because OpenBSD awk parses -v values as strings.
+printf '%s\n' "$origins" | OPENBSD_RELEASE_EXPECTED="$expected" awk '
+  BEGIN { count = split(ENVIRON["OPENBSD_RELEASE_EXPECTED"], pairs, "\n") }
   NF == 2 {
     names[$1] = $2
     by_origin[$2] = by_origin[$2] (matches[$2]++ ? ", " : "") $1

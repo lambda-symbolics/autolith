@@ -4704,7 +4704,8 @@ esac
                           ("residual" nil nil 1 3 "not empty after reset" ("pcre2-10.48"))
                           ("rsync-flavor" nil nil 1 5 "inst:rsync-3.4.1-minimal")
                           ("install-failure" nil nil 1 8 "install failed (exit 87)")
-                          ("success" nil ("pcre2-10.44 devel/pcre2") 0 9 "parity: 26/26")
+                          ("success" "OPENBSD_RELEASE_EXPECTED=not-the-release-table"
+                           ("pcre2-10.44 devel/pcre2") 0 9 "parity: 26/26")
                           ("missing" nil nil 1 9 "pcre2-10.44 (devel/pcre2): missing")
                           ("version" nil ("pcre2-10.48 devel/pcre2")
                            1 9 "wrong package: pcre2-10.48")
