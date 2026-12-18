@@ -267,7 +267,7 @@ exist yet, and is only put in directory form."
   :environment                    "AUTOLITH_CLASSIFIER_MODEL"
   :deferrable-p                   t
   :validator                      'configuration--purpose-model-problem
-  :default                        "")
+  :default                        "ollama-systemone/d3:2b")
 
 (define-setting :annealing-model (string-setting)
   :label                         "Annealing model"
