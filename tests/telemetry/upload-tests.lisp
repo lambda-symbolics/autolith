@@ -74,7 +74,7 @@
                  (setf thread (telemetry-controller-upload-thread *telemetry-controller*))
                  (test-assert (telemetry-run-active *telemetry-run*) "The owning run is still active.")
                  (test-assert (every (lambda (span)
-                                      (equal (test-telemetry--attribute span "autolith.event.kind") "tool"))
+                                      (equal (test-telemetry--event span) "tool"))
                                     (coerce (test-telemetry--spans (first bodies)) 'list))
                               "An open goal does not invent a final outcome or root summary.")
                  (dotimes (index 10)
@@ -86,8 +86,7 @@
            (bt:signal-semaphore release)
            (when thread (bt:join-thread thread)))
          (let ((spans (loop for body in bodies append (coerce (test-telemetry--spans body) 'list))))
-           (test-assert (= (count "run" spans :test #'equal
-                                 :key               (lambda (span) (test-telemetry--attribute span "autolith.event.kind"))) 1)
+           (test-assert (= (count "run" spans :test #'equal :key #'test-telemetry--event) 1)
                         "The final summary is exported exactly once after completion.")))))
    :background-uploads-p t)
   nil)
@@ -257,8 +256,7 @@
          (test-assert (bt:wait-on-semaphore uploaded :timeout 2)
                       "Run completion retries uploader startup.")
          (test-assert
-          (equal (map 'list (lambda (span) (test-telemetry--attribute span "autolith.event.kind"))
-                      (test-telemetry--spans (first bodies)))
+          (equal (map 'list #'test-telemetry--event (test-telemetry--spans (first bodies)))
                  '("tool" "run"))
           "The later upload contains both the queued event and final summary."))))
    :background-uploads-p t)

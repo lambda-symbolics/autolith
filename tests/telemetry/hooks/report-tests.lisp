@@ -2,6 +2,15 @@
 
 ;;;; -- Papercut Reports and Failure Correlation --
 
+(-> test-telemetry--links-tool-p (hash-table hash-table) boolean)
+(defun test-telemetry--links-tool-p (report tool)
+  "Return true if REPORT has one link to TOOL in the same trace."
+  (let ((links (json-get report "links")))
+    (and (= (length links) 1)
+         (equal (json-get report "traceId") (json-get tool "traceId"))
+         (equal (json-get (aref links 0) "traceId") (json-get tool "traceId"))
+         (equal (json-get (aref links 0) "spanId") (json-get tool "spanId")))))
+
 (-> test-telemetry-duplicate-flushed-tool-report-link () null)
 (defun test-telemetry-duplicate-flushed-tool-report-link ()
   "Link duplicate incidents once through queued tool rows or exported references."
@@ -43,11 +52,8 @@
                (test-assert (equal (test-telemetry--attribute reference "autolith.report.id")
                                    (papercut-telemetry-id report))
                             (format nil "~A: The reference retains the existing incident's export identity." (first case)))
-               (test-assert (equal (test-telemetry--attribute reference "autolith.tool.span_id")
-                                   (json-get tool "spanId"))
-                            (format nil "~A: The duplicate reference identifies the exact flushed attempt." (first case)))
-               (test-assert (equal (json-get reference "traceId") (json-get tool "traceId"))
-                            (format nil "~A: The reference and failed attempt share a run." (first case))))
+               (test-assert (test-telemetry--links-tool-p reference tool)
+                            (format nil "~A: The duplicate reference identifies the exact flushed attempt." (first case))))
              (test-assert (equal (test-telemetry--attribute tool "autolith.report.id")
                                  (papercut-telemetry-id report))
                           (format nil "~A: A queued failed attempt carries the duplicate's link directly." (first case))))))))
@@ -94,7 +100,7 @@
            (test-assert (equal (test-telemetry--attribute link "autolith.incident.id") identity)
                         (format nil "~A: The first exported link uses the persisted incident identity." (first case)))
            (when flushed-p
-             (test-assert (equal (test-telemetry--attribute link "autolith.tool.span_id") (json-get tool "spanId"))
+             (test-assert (test-telemetry--links-tool-p link tool)
                           (format nil "~A: The report reference identifies the exported attempt." (first case)))))
          (telemetry-shutdown)
          (let* ((bodies
@@ -142,8 +148,7 @@
             (report     (first (test-telemetry-hooks--kind body "report")))
             (identifier (test-telemetry--attribute report "autolith.report.id")))
        (test-assert (telemetry--report-id-p identifier) "A real papercut is filed.")
-       (test-assert (equal (test-telemetry--attribute report "autolith.tool.span_id")
-                           (json-get (second tools) "spanId"))
+       (test-assert (test-telemetry--links-tool-p report (second tools))
                     "The report identifies the failed attempt independently of the tool row.")
        (dolist (key '("autolith.report.id" "autolith.incident.id"))
          (test-assert (null (test-telemetry--attribute (first tools) key))
@@ -186,15 +191,12 @@
                     "The completed tool failure reaches the first upload.")
        (test-assert (null (test-telemetry--attribute tool "autolith.report.id"))
                     "The already exported tool has no later report identity.")
-       (test-assert (equal (test-telemetry--attribute report "autolith.tool.span_id")
-                           (json-get tool "spanId"))
+       (test-assert (test-telemetry--links-tool-p report tool)
                     "The later report retains the exact exported failure identity.")
-       (test-assert (equal (json-get report "traceId") (json-get tool "traceId"))
-                    "The join uses the same run's trace and tool span.")
        (test-assert (equal (test-telemetry--attribute report "autolith.incident.id")
                            (test-telemetry--attribute report "autolith.report.id"))
                     "The report identity is the incident identity used by repairs.")
-       (test-assert (null (test-telemetry--attribute (second reports) "autolith.tool.span_id"))
+       (test-assert (zerop (length (json-get (second reports) "links")))
                     "Another incident cannot replace the first report's link.")
        (let* ((later        (test-telemetry-hooks--capture
                              configuration
@@ -206,7 +208,7 @@
                                                    :content             "Do not link a previous run's failure."
                                                    :tool "resource.read" :issue-kind ':other))))))
               (later-report (first (test-telemetry-hooks--kind (first later) "report"))))
-         (test-assert (null (test-telemetry--attribute later-report "autolith.tool.span_id"))
+         (test-assert (zerop (length (json-get later-report "links")))
                       "Failure identities never cross runs."))
        (test-telemetry--collector-fixture "native-flushed-tool-report.json"
                                           (map 'vector #'json-decode bodies)))))

@@ -27,7 +27,7 @@
 (defstruct (telemetry-run (:constructor telemetry--make-run))
   "Fresh run identity and counters; never holds prompts, arguments or native handles."
   controller epoch trace-id span-id start (tools 0) (models 0) previous-digest active upload-p
-  model-identity model-role ending-p owner error-code
+  agent-p model-identity model-role ending-p owner error-code
   (tool-failures (make-hash-table :test #'equal))
   (repair-ids (make-hash-table :test #'equal)))
 
@@ -40,7 +40,7 @@
   "Projected identity and attempt metadata; nullable counters preserve unreported usage."
   provider request-model response-model request-known-p response-known-p
   input-tokens output-tokens cache-read-tokens cache-write-tokens
-  role outcome finish-reason error-type)
+  stream-p role outcome finish-reason error-type)
 
 (defvar *telemetry-controller* nil
   "The controller of the current process owner.")
@@ -261,8 +261,9 @@ Revocation always cancels immediately instead of draining."
   (ignore-errors (format *error-output* "[telemetry ~A] ~A~%" level message))
   nil)
 
-(-> telemetry--begin-run ((option configuration)) (values (option telemetry-run) list))
-(defun telemetry--begin-run (configuration)
+(-> telemetry--begin-run ((option configuration) &key (:agent-p boolean))
+    (values (option telemetry-run) list))
+(defun telemetry--begin-run (configuration &key agent-p)
   "Create a consented root and return RUN and its opaque finish token as two values."
   (when-let ((controller *telemetry-controller*))
     (telemetry--ensure-model-catalog controller)
@@ -275,21 +276,22 @@ Revocation always cancels immediately instead of draining."
                  (< (length (telemetry-controller-runs controller)) 128))
         (let* ((token (list nil))
                (run   (telemetry--make-run :controller controller :owner token
+                                           :agent-p agent-p
                                            :epoch (telemetry-controller-epoch controller)
                                            :trace-id (telemetry--id 16) :span-id (telemetry--id 8)
                                            :start (telemetry--now) :active t)))
           (push run (telemetry-controller-runs controller))
           (values run token))))))
 
-(-> telemetry-call-with-run ((option configuration) function) t)
-(defun telemetry-call-with-run (configuration function)
+(-> telemetry-call-with-run ((option configuration) function &key (:agent-p boolean)) t)
+(defun telemetry-call-with-run (configuration function &key agent-p)
   "Call FUNCTION with an ambient root or a fresh independent root, preserving all exits.
-Run-end upload is asynchronous and failure-isolated. Unreported exits are internal errors."
+AGENT-P identifies roots that represent agent turns rather than standalone requests."
   (if *telemetry-run*
       (funcall function)
       (multiple-value-bind (run token)
           ; mallet:suppress no-ignore-errors -- telemetry failures must never prevent the run itself
-          (ignore-errors (telemetry--begin-run configuration))
+          (ignore-errors (telemetry--begin-run configuration :agent-p agent-p))
         (let ((*telemetry-run*  run)
               (failure-terminal nil)
               (returned-p       nil))
@@ -465,10 +467,10 @@ Different primary identities become mixed; missing response names never inherit 
 
 (-> telemetry-note-model
     (&key (:run (option telemetry-run)) (:provider t) (:request-model t) (:response-model t)
-          (:outcome t) (:finish-reason t) (:error-type t) (:role t) (:usage t) (:duration-ms t))
+          (:stream-p boolean) (:outcome t) (:finish-reason t) (:error-type t) (:role t) (:usage t) (:duration-ms t))
     null)
 (defun telemetry-note-model (&key (run *telemetry-run*) provider request-model response-model
-                                 outcome finish-reason error-type role usage duration-ms)
+                                 stream-p outcome finish-reason error-type role usage duration-ms)
   "Record one actual provider attempt, projecting only aliases and token counters."
   (when run
     (let ((controller (telemetry-run-controller run)))
@@ -480,6 +482,7 @@ Different primary identities become mixed; missing response names never inherit 
                                                                :request-model  request-model
                                                                :response-model response-model)))
             (setf (telemetry-model-role identity) role
+                  (telemetry-model-stream-p identity) stream-p
                   (telemetry-model-outcome identity) (telemetry--enum outcome *telemetry-outcomes*)
                   (telemetry-model-finish-reason identity)
                   (telemetry--enum (if (stringp finish-reason) (string-downcase finish-reason) finish-reason)

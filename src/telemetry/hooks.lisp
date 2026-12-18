@@ -30,7 +30,7 @@
   "Measure one logical agent turn, including failed and cancelled turns."
   (declare (ignore content arguments))
   (telemetry-call-with-run (agent-configuration agent)
-                           (lambda () (call-next-method))))
+                           (lambda () (call-next-method)) :agent-p t))
 
 (-> telemetry--call-with-provider-run (model-provider function) t)
 (defun telemetry--call-with-provider-run (provider function)
@@ -169,6 +169,7 @@
              (setf (gethash "cache_creation_input_tokens" normalized) writes)))
          (telemetry-note-model
           :run            *telemetry-run*
+          :stream-p       t
           :provider       (telemetry--call-safely (lambda () (telemetry--provider-name provider)))
           :request-model  (telemetry--call-safely
                            (lambda ()

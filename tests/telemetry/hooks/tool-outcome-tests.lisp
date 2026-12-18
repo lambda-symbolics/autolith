@@ -70,12 +70,19 @@
                            (lambda (command directory) (declare (ignore command directory)) ':full-access)))
             (bodies       (test-telemetry-hooks--capture
                            configuration (lambda () (agent-run-user-turn agent "exit" :observer observer))))
-            (span         (first (test-telemetry-hooks--kind (first bodies) "tool"))))
+            (span         (first (test-telemetry-hooks--kind (first bodies) "tool")))
+            (root         (first (test-telemetry-hooks--kind (first bodies) "run"))))
+       (test-assert (and (equal (json-get root "name") "invoke_agent autolith")
+                         (eql (json-get root "kind") 1)
+                         (equal (test-telemetry--attribute root "gen_ai.operation.name") "invoke_agent")
+                         (equal (test-telemetry--attribute root "gen_ai.agent.name") "autolith")
+                         (equal (json-get span "parentSpanId") (json-get root "spanId")))
+                    "The shell call belongs to the internal Autolith agent invocation.")
        (test-telemetry-hooks--assert-attributes
         span
         '((failed-command "autolith.tool.outcome" "error"
            "Nonzero exit is exported as failure.")
-          (exit-status "autolith.tool.exit_code" "7"
+          (exit-status "process.exit.code" "7"
            "The exit status reaches export.")
           (structured-code "autolith.tool.error_code" "nonzero-exit"
            "The structured failure code reaches export."))))))

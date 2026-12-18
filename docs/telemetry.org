@@ -1,4 +1,4 @@
-#+title: Consent-gated Seismograph telemetry
+#+title: OpenTelemetry traces and Seismograph extensions
 
 * Telemetry settings
 
@@ -16,11 +16,12 @@ Set =DO_NOT_TRACK=1= to opt out for the process. This takes precedence over
 =AUTOLITH_TELEMETRY= and saved consent, and also disables automatic model catalog
 refresh. The saved settings do not change.
 
-Configure another destination and any public model aliases with:
+To send traces to your own OpenTelemetry Collector or HTTP receiver, set the
+endpoint and any public model aliases:
 
 #+begin_src lisp
 (setf (autolith::config :telemetry-endpoint configuration)
-      "https://seismograph.autolith.rocks/v1/traces"
+      "http://127.0.0.1:4318/v1/traces"
       (autolith::config :telemetry-model-aliases configuration)
       '(("local-private-model" . "public-model-alias"))
       (autolith::config :telemetry-enabled-p configuration) t)
@@ -73,9 +74,64 @@ snapshots, terminate their subprocesses and discard queued spans. Re-enabling
 consent admits fresh runs; old contexts are invalid. Copied child and inference
 configurations cannot override the process owner's consent or destination.
 
+* Receiving traces
+
+Accept =POST /v1/traces= with =Content-Type: application/json=. Decode an
+[[https://opentelemetry.io/docs/specs/otlp/][OTLP/HTTP]] =ExportTraceServiceRequest=. On full success return HTTP 200 with
+=Content-Type: application/json= and the body ={}=. To try this locally, save
+the configuration below as =collector.yaml= and run =otelcol --config=collector.yaml=.
+
+#+begin_src yaml
+receivers:
+  otlp:
+    protocols:
+      http:
+        endpoint: 127.0.0.1:4318
+exporters:
+  debug:
+    verbosity: detailed
+service:
+  pipelines:
+    traces:
+      receivers: [otlp]
+      exporters: [debug]
+#+end_src
+
+For a custom receiver, iterate over =resourceSpans[].scopeSpans[].spans[]=.
+Read =service.name= and =service.version= from the resource. Group spans by
+=traceId= and join each =parentSpanId= to its =spanId= in that trace. Children
+can arrive before their parent or in separate batches. Treat 64-bit counts
+and nanosecond timestamps as decimal strings in JSON.
+
+Use =gen_ai.operation.name= to distinguish the three GenAI operations. The
+names and types follow the [[https://github.com/open-telemetry/semantic-conventions-genai/tree/be91a29c007560828cf82358377c5cf9a6d4f1c9/model/gen-ai][GenAI conventions at be91a29]]. The public target
+appears after the operation in the span name if available.
+
+| Operation      | Kind         | Target attribute       |
+|----------------+--------------+------------------------|
+| invoke_agent   | INTERNAL (1) | gen_ai.agent.name      |
+| chat           | CLIENT (3)   | gen_ai.request.model   |
+| execute_tool   | INTERNAL (1) | gen_ai.tool.name       |
+
+Each agent turn has an =invoke_agent autolith= root. Standalone requests have
+an =autolith.run= root instead. Count tokens on =chat= spans. Each provider
+attempt has its own span. The streaming hooks set =gen_ai.request.stream=.
+Read the input and output totals from =gen_ai.usage.input_tokens= and
+=gen_ai.usage.output_tokens=. Read cache counts from
+=gen_ai.usage.cache_read.input_tokens= and =gen_ai.usage.cache_write.input_tokens=.
+Read finish reasons as a string array in =arrayValue.values=. Failed operations
+and denied tool calls have =status.code= 2 (ERROR). A recovered failure can
+have a successful parent with no status.
+
+For ordinary traces, ignore =autolith.*= attributes and the incident spans
+=autolith.report=, =autolith.repair=, =autolith.check=, =autolith.assessment=
+and =autolith.closure=. Seismograph uses those extensions for consent, tool
+corrections and incident history. The same privacy filters apply to every
+endpoint. Span names contain only public model and tool names.
+
 * Exported metadata
 
-The exporter sends OTLP/HTTP JSON schema 1, instrumentation revision 8, with
+Autolith sends OTLP/HTTP JSON with extension schema 1, instrumentation revision 9 and
 fresh random trace and span IDs. Exact event timestamps are retained. Each
 logical root carries its outcome and actual model/tool attempt
 counts and the primary agent's provider, requested model and returned model.
@@ -95,7 +151,7 @@ Configure =:telemetry-model-aliases= to export public labels for private models.
 Catalog matching is exact and case-sensitive, with no prefix matching or
 runtime model discovery.
 
-Model attempts record =autolith.model.outcome=, =gen_ai.response.finish_reason=,
+Model attempts record =autolith.model.outcome=, =gen_ai.response.finish_reasons=,
 =error.type= and =autolith.request.role=. Request roles distinguish =agent=,
 =permission_classifier=, =title_generation=, =compaction= and =inference=.
 Unavailable terminal reasons are omitted. Error categories contain no
@@ -217,14 +273,14 @@ changed by this convention.
 Reports and repairs carry fixed issue/repair enums and public tool categories.
 =papercut.report= accepts optional =issue-kind= and =tool= fields. Categories are =broken_tool=,
 =misleading_success=, =authorization=, =performance= and =other=. Missing categories
-default to =other=; missing or external tool names become =unknown=.
+default to =other=. Autolith omits missing and external tool names.
 When a report names a catalog tool, its telemetry ID is attached to the latest
 failed or denied attempt of that tool in the same run, as both
 =autolith.report.id= and =autolith.incident.id=. This selection uses only the
 explicit tool field and recorded outcome, never report text. Existing links are
-not replaced. The report also carries =autolith.tool.span_id=, which joins to
-the tool's span ID within the same trace even when that tool was already
-flushed. Only still-queued tool spans receive the report and incident attributes.
+not replaced. The report has an OTLP span link with the trace ID and the ID
+of the failed tool span, even after upload. Only queued tool spans receive
+the report and incident attributes.
 Duplicate reports export a report reference when they newly link an already
 flushed failed span; queued spans receive the link directly without another report.
 Successful attempts, unknown tool names, other tools and earlier runs are not
@@ -321,7 +377,7 @@ Papercut and mutation hooks supply their persisted export IDs automatically.
 Instrumentation revision 4 identifies model outcome, request-role, root identity
 and model-name projections in collector comparisons. Tool events
 also include structured =autolith.tool.error_code= on every failure and signed
-=autolith.tool.exit_code= when available. Codes use fixed condition categories or
+=process.exit.code= when available. Codes use fixed condition categories or
 domain validation codes, never error reports or arbitrary condition names.
 Run and tool events include =error.type= categories as well. Recoverable tool
 failures do not change a successful root's outcome. Missing resource reads fail
@@ -334,6 +390,9 @@ Revision 6 makes job terminal state authoritative, claims root finalization once
 and omits non-applicable successful-tool error categories.
 Revision 7 replaces unlisted model identifiers with =custom= in model and run spans.
 Revision 8 removes the run attributes =autolith.run.attempt= and =autolith.run.recovered=.
+Revision 9 uses OTLP parent IDs and links instead of duplicate ID attributes.
+Use GenAI operations and local span names instead of =autolith.event.kind=.
+Upgrade Seismograph before the clients so it can read both formats.
 
 ** Exercising an unlisted model
 
@@ -371,25 +430,21 @@ offline regression below covers that failure path:
 
 * Tests
 
-Run the registered suite with:
+Run =./script/check --suite telemetry --suite telemetry-hooks --suite telemetry-diagnostics=.
+
+Generate synthetic native OTLP fixtures in an empty directory for local
+receiver tests. Each fixture contains one or more requests with projected
+metadata. Only send the request objects that contain =resourceSpans=.
 
 #+begin_src sh
-./script/check --suite telemetry --suite telemetry-hooks --jobs 1
+AUTOLITH_TELEMETRY_FIXTURE_DIRECTORY=/path/to/fixtures \
+  ./script/check --suite telemetry --suite telemetry-hooks \
+    --suite telemetry-diagnostics --jobs 4
 #+end_src
 
-Regenerate synthetic native OTLP fixtures for Seismograph's receiver and storage
-tests by pointing at its separate development workspace:
-
-#+begin_src sh
-AUTOLITH_TELEMETRY_FIXTURE_DIRECTORY=/path/to/seismograph/tests/fixtures \
-  ./script/check --test test-telemetry-model-collector-contract \
-    --test test-telemetry-context-window-streams \
-    --test test-telemetry-request-roles --test test-telemetry-compaction-roles --jobs 4
-#+end_src
-
-The fixtures contain only projected metadata. In the collector workspace run
-=cargo test --locked native_= and =sh tests/run-integration.sh= to replay them
-through storage projection and disposable ClickHouse.
+In the Seismograph workspace, run =cargo test --locked native_= and
+=sh tests/run-integration.sh= to test the checked-in fixtures against the
+storage projection and a disposable ClickHouse instance.
 
 All ordinary tests mock uploads or supervised worker launches. The actual-model
 case requires explicit opt-in and an installed trusted library; uploads are

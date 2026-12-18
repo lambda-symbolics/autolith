@@ -16,9 +16,11 @@
     "rlm.infer" "rlm.map" "rlm.complete" "papercut.report" "fs.view-image" "skill.load")
   "Exact Seismograph schema-1 named tools, excluding absence and external categories.")
 
+(defparameter *telemetry-instrumentation-version* 9
+  "The revision of the Autolith instrumentation scope and its extensions.")
+
 (defparameter *telemetry-field-catalogs*
-  '(("autolith.event.kind" . *telemetry-event-kinds*)
-    ("autolith.run.outcome" . *telemetry-outcomes*)
+  '(("autolith.run.outcome" . *telemetry-outcomes*)
     ("autolith.model.outcome" . *telemetry-outcomes*)
     ("autolith.tool.outcome" . *telemetry-tool-outcomes*)
     ("error.type" . *telemetry-error-types*)
@@ -26,7 +28,7 @@
     ("gen_ai.request.model" . *telemetry-model-categories*)
     ("gen_ai.response.model" . *telemetry-model-categories*)
     ("autolith.request.role" . *telemetry-request-roles*)
-    ("gen_ai.response.finish_reason" . *telemetry-finish-reasons*)
+    ("gen_ai.response.finish_reasons" . *telemetry-finish-reasons*)
     ("autolith.issue.kind" . *telemetry-issue-kinds*)
     ("autolith.repair.kind" . *telemetry-repair-kinds*)
     ("autolith.repair.outcome" . *telemetry-repair-outcomes*)
@@ -49,10 +51,14 @@
 
 (-> telemetry--attribute (cons) hash-table)
 (defun telemetry--attribute (pair)
-  "Encode one allowlisted scalar OTLP attribute."
-  (let ((value (telemetry--wire-value (first pair) (rest pair))))
-    (json-object "key" (first pair) "value"
-                 (cond ((stringp value)
+  "Encode a projected OTLP attribute. Each attempt has at most one finish reason."
+  (let* ((name  (first pair))
+         (value (telemetry--wire-value name (rest pair))))
+    (json-object "key" name "value"
+                 (cond ((string= name "gen_ai.response.finish_reasons")
+                        (json-object "arrayValue"
+                                     (json-object "values" (json-array (json-object "stringValue" value)))))
+                       ((stringp value)
                         (json-object "stringValue" value))
                        ((integerp value)
                         (json-object "intValue" (write-to-string value :base 10 :radix nil)))
@@ -71,11 +77,22 @@
   "The maximum number of spans in the queue.
 Adding a new span to a full queue drops the oldest span.")
 
-(-> telemetry--enqueue (telemetry-run keyword &key (:attributes list) (:duration-ms t)) hash-table)
-(defun telemetry--enqueue (run kind &key attributes duration-ms)
+(-> telemetry--span-name (keyword (option string) (option string)) string)
+(defun telemetry--span-name (event operation target)
+  "Name a GenAI operation with its public target or a local event with its catalog name."
+  (if operation
+      (format nil "~A~@[ ~A~]" operation target)
+      (concatenate 'string "autolith." (second (assoc event *telemetry-event-kinds*)))))
+
+(-> telemetry--enqueue
+    (telemetry-run keyword &key (:operation (option string)) (:target (option string))
+                   (:outcome (option keyword)) (:linked-span-id (option string))
+                   (:attributes list) (:duration-ms t)) hash-table)
+(defun telemetry--enqueue (run event &key operation target outcome linked-span-id attributes duration-ms)
   "Queue and return a projected span under the consent lock, discarding oldest on overflow."
-  (let* ((event      (telemetry--enum kind *telemetry-event-kinds*))
-         (kind       (telemetry--wire-value "autolith.event.kind" event))
+  (let* ((attributes (if operation
+                         (acons "gen_ai.operation.name" operation attributes)
+                         attributes))
          (controller (telemetry-run-controller run))
          (end        (telemetry--now))
          (duration   (if (typep duration-ms '(integer 0 86400000)) duration-ms 0))
@@ -83,16 +100,21 @@ Adding a new span to a full queue drops the oldest span.")
          (span       (json-object
                       "traceId" (telemetry-run-trace-id run)
                       "spanId" (if root-p (telemetry-run-span-id run) (telemetry--id 8))
-                      "name" (concatenate 'string "autolith." kind) "kind" 1
+                      "name" (telemetry--span-name event operation target)
+                      ;; OTLP encodes CLIENT as 3 and INTERNAL as 1.
+                      "kind" (if (eq event ':model) 3 1)
                       "startTimeUnixNano" (write-to-string (if root-p (telemetry-run-start run)
                                                               (- end (* duration 1000000))) :base 10 :radix nil)
                       "endTimeUnixNano" (write-to-string (max end (telemetry-run-start run)) :base 10 :radix nil)
                       "attributes"
-                      (coerce (mapcar #'telemetry--attribute
-                                      (append (list (cons "autolith.event.kind" kind)
-                                                    (cons "autolith.run.span_id" (telemetry-run-span-id run)))
-                                              (remove-if (lambda (pair) (null (rest pair))) attributes))) 'vector))))
-    (unless root-p (setf (gethash "parentSpanId" span) (telemetry-run-span-id run)))
+                      (map 'vector #'telemetry--attribute (remove-if-not #'rest attributes)))))
+    (unless root-p
+      (setf (gethash "parentSpanId" span) (telemetry-run-span-id run)))
+    (when (member outcome '(:error :permission-denied))
+      (setf (gethash "status" span) (json-object "code" 2)))
+    (when linked-span-id
+      (setf (gethash "links" span)
+            (json-array (json-object "traceId" (telemetry-run-trace-id run) "spanId" linked-span-id))))
     (unless (telemetry-controller-closing controller)
       (let ((queue (telemetry-controller-queue controller)))
         (when (>= (length queue) *telemetry-queue-limit*) (setf queue (rest queue)))
@@ -115,16 +137,21 @@ Adding a new span to a full queue drops the oldest span.")
   "Export one projected attempt, preserving zero counters and omitting unreported ones."
   (telemetry--enqueue
    run ':model
-   :attributes  (append (list (cons "autolith.usage.cache_write_tokens"
+   :operation   "chat"
+   :target      (telemetry--wire-value "gen_ai.request.model" (telemetry-model-request-model model))
+   :outcome     (telemetry-model-outcome model)
+   :attributes  (append (list (cons "gen_ai.request.stream" (when (telemetry-model-stream-p model)
+                                                             (json-boolean t)))
+                              (cons "gen_ai.usage.cache_write.input_tokens"
                                     (telemetry-model-cache-write-tokens model))
-                              (cons "autolith.usage.cache_read_tokens"
+                              (cons "gen_ai.usage.cache_read.input_tokens"
                                     (telemetry-model-cache-read-tokens model))
                               (cons "gen_ai.usage.output_tokens" (telemetry-model-output-tokens model))
                               (cons "gen_ai.usage.input_tokens" (telemetry-model-input-tokens model)))
                         (telemetry--model-attributes model)
                         (list (cons "autolith.request.role" (telemetry-model-role model))
                               (cons "autolith.model.outcome" (telemetry-model-outcome model))
-                              (cons "gen_ai.response.finish_reason" (telemetry-model-finish-reason model))
+                              (cons "gen_ai.response.finish_reasons" (telemetry-model-finish-reason model))
                               (cons "error.type" (telemetry-model-error-type model))))
    :duration-ms duration-ms))
 
@@ -133,7 +160,12 @@ Adding a new span to a full queue drops the oldest span.")
   "Export the aggregate identity and terminal run counters."
   (telemetry--enqueue
    run ':run
-   :attributes  (append (telemetry--model-attributes (telemetry-run-model-identity run))
+   :operation   (when (telemetry-run-agent-p run) "invoke_agent")
+   :target      (when (telemetry-run-agent-p run) "autolith")
+   :outcome     outcome
+   :attributes  (append (when (telemetry-run-agent-p run)
+                          (list (cons "gen_ai.agent.name" "autolith")))
+                        (telemetry--model-attributes (telemetry-run-model-identity run))
                         (list (cons "autolith.run.outcome" outcome)
                               (cons "autolith.run.error_code" (telemetry-run-error-code run))
                               (cons "error.type" error-type)
@@ -151,8 +183,11 @@ Adding a new span to a full queue drops the oldest span.")
   "Export a projected tool completion and return its queued span for issue linkage."
   (telemetry--enqueue
    run ':tool
+   :operation   "execute_tool"
+   :target      tool
+   :outcome     outcome
    :attributes  (list (cons "autolith.tool.error_code" error-code)
-                      (cons "autolith.tool.exit_code" exit-code)
+                      (cons "process.exit.code" exit-code)
                       (cons "error.type" error-type)
                       (cons "gen_ai.tool.name" tool)
                       (cons "autolith.tool.sequence" (telemetry-run-tools run))
@@ -169,11 +204,11 @@ Adding a new span to a full queue drops the oldest span.")
   "Export an admitted incident and its optional failed-tool link and scrubbed summary."
   (telemetry--enqueue
    run ':report
+   :linked-span-id tool-span-id
    :attributes  (append (list (cons "autolith.report.id" identifier)
                               (cons "autolith.incident.id" identifier)
                               (cons "gen_ai.tool.name" tool)
-                              (cons "autolith.issue.kind" issue-kind)
-                              (cons "autolith.tool.span_id" tool-span-id))
+                              (cons "autolith.issue.kind" issue-kind))
                         (telemetry--diagnostic-attributes safe))
    :duration-ms 0))
 
@@ -227,10 +262,13 @@ Adding a new span to a full queue drops the oldest span.")
                                         (cons "autolith.consent.diagnostics"
                                               (json-boolean (telemetry-controller-diagnostics controller)))
                                         (cons "autolith.schema.version" 1)
-                                        (cons "autolith.instrumentation.version" 8))) 'vector))
+                                        (cons "autolith.instrumentation.version"
+                                              *telemetry-instrumentation-version*))) 'vector))
      "scopeSpans"
-     (json-array (json-object "scope" (json-object "name" "seismograph.autolith" "version" "0.1.0")
-                              "spans" (coerce spans 'vector)))))))
+     (json-array
+      (json-object "scope" (json-object "name" "autolith" "version"
+                                        (format nil "~D" *telemetry-instrumentation-version*))
+                   "spans" (coerce spans 'vector)))))))
 
 
 ;;;; -- Supervised Isolated Work --

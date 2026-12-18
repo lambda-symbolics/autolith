@@ -65,11 +65,11 @@
          (test-assert caught "The provider's terminal failure still reaches its caller.")
          (test-assert (equal (test-telemetry--attribute model "autolith.model.outcome") "error")
                       "A context-window terminal event exports a failed attempt.")
-         (test-assert (equal (test-telemetry--attribute model "gen_ai.response.finish_reason")
-                             (string-downcase (second case)))
+         (test-assert (equal (test-telemetry--attribute model "gen_ai.response.finish_reasons")
+                             (list (string-downcase (second case))))
                       "The observed terminal reason survives export.")
          (when (eq (first case) 'telemetry-test-anthropic-stream)
-           (test-assert (equal (test-telemetry--attribute model "autolith.usage.cache_write_tokens") "37")
+           (test-assert (equal (test-telemetry--attribute model "gen_ai.usage.cache_write.input_tokens") "37")
                         "Observed cache writes survive a failed stream without a final result."))
          (test-telemetry--collector-fixture
           (if (eq (first case) 'telemetry-test-anthropic-stream)
@@ -112,11 +112,11 @@
           first
           '((aliased-model "gen_ai.response.model" "model-b"
              "Returned model metadata uses the configured public alias.")
-            (reported-cache-writes "autolith.usage.cache_write_tokens" "30"
+            (reported-cache-writes "gen_ai.usage.cache_write.input_tokens" "30"
              "OpenAI's reported nested cache-write counter is preserved.")
             (successful-request "autolith.model.outcome" "success"
              "A returned request exports its successful outcome.")
-            (completed-response "gen_ai.response.finish_reason" "completed"
+            (completed-response "gen_ai.response.finish_reasons" ("completed")
              "The Responses terminal status reaches export.")
             (successful-error-omission "error.type" nil
              "Successful requests have no error category.")))
@@ -128,7 +128,7 @@
           third
           '((absent-model "gen_ai.response.model" nil
              "An absent model is omitted instead of inheriting a previous response model.")
-            (absent-cache-writes "autolith.usage.cache_write_tokens" nil
+            (absent-cache-writes "gen_ai.usage.cache_write.input_tokens" nil
              "Unavailable cache writes stay absent instead of becoming zero.")))
          (dolist (body bodies)
            (test-assert (not (search "private-response" body))
@@ -180,7 +180,7 @@
                   (body     (first (test-telemetry-hooks--capture
                                     configuration (lambda () (provider-stream-turn provider nil :event-callback #'identity)))))
                   (span     (first (test-telemetry-hooks--kind body "model"))))
-             (test-assert (equal (test-telemetry--attribute span "autolith.usage.cache_write_tokens")
+             (test-assert (equal (test-telemetry--attribute span "gen_ai.usage.cache_write.input_tokens")
                                  (when writes (write-to-string writes)))
                           "Wire counters survive parsing; absent counters stay absent.")
              (push (json-object "write_tokens" (or writes ':null) "envelope" (json-decode body)) fixtures))))
@@ -275,9 +275,9 @@
                              (format nil "~A: Each real Responses request exports one model row." case-name))
                 (test-assert (equal (test-telemetry--attribute model "gen_ai.provider.name") "openai")
                              (format nil "~A: ChatGPT authentication exports the OpenAI provider." case-name))
-                (test-assert (equal (test-telemetry--attribute model "autolith.usage.cache_read_tokens") "20")
+                (test-assert (equal (test-telemetry--attribute model "gen_ai.usage.cache_read.input_tokens") "20")
                              (format nil "~A: An omitted write counter does not lose reported cache reads." case-name))
-                (test-assert (equal (test-telemetry--attribute model "autolith.usage.cache_write_tokens")
+                (test-assert (equal (test-telemetry--attribute model "gen_ai.usage.cache_write.input_tokens")
                                     (when (and writes (plusp writes)) (write-to-string writes)))
                              (format nil "~A: Positive reported writes survive; omitted or unsupported writes stay unknown." case-name))))))))))
   nil)

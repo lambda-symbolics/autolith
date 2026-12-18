@@ -33,11 +33,10 @@
 
 (-> test-telemetry-hooks--kind (string string) list)
 (defun test-telemetry-hooks--kind (body kind)
-  "Select spans by their fixed public event kind."
-  (remove-if-not
-   (lambda (span)
-     (equal (test-telemetry--attribute span "autolith.event.kind") kind))
-   (coerce (test-telemetry--spans body) 'list)))
+  "Select spans by operation or Autolith span name."
+  (loop for span across (test-telemetry--spans body)
+        when (equal (test-telemetry--event span) kind)
+          collect span))
 
 (-> test-telemetry-hooks--merge-bodies (list) (option string))
 (defun test-telemetry-hooks--merge-bodies (bodies)
