@@ -4612,6 +4612,29 @@ case $command in
       '-e rsync-3.4.1')
         echo \"pkg_info $*\" >> events
         awk '$1 == \"rsync-3.4.1\" {print $1; found=1} END {exit !found}' installed ;;
+      '-qf -e '*)
+        echo \"pkg_info $*\" >> events
+        [ \"$#\" -eq 3 ]
+        name=$3
+        awk -v name=\"$name\" '$1 == name {found=1} END {exit !found}' installed
+        case $CASE in
+          firmware-query-failure) exit 86 ;;
+          firmware-missing-name) ;;
+          firmware-wrong-name) echo '@name other-1.0' ;;
+          firmware-duplicate-name) printf '@name %s\\n' \"$name\" \"$name\" ;;
+          *) printf '@name %s\\n' \"$name\" ;;
+        esac
+        case $name in
+          amd-firmware-20250708|vmm-firmware-1.16.3p12)
+            case $CASE in
+              firmware-unmarked) echo '@comment @option firmware' ;;
+              firmware-marker-removed)
+                if ! awk '$1 == \"gtar-1.35p1\" {found=1} END {exit !found}' installed; then
+                  echo '@option firmware'
+                fi ;;
+              *) echo '@option firmware' ;;
+            esac ;;
+        esac ;;
       '-qP '*)
         awk -v name=\"$2\" '$1 == name {print $2; found=1} END {exit !found}' installed ;;
       *) exit 98 ;;
@@ -4619,16 +4642,26 @@ case $command in
   pkg_delete)
     echo \"pkg_delete $*\" >> events
     [ \"$*\" = '-I -X' ]
-    if [ \"$CASE\" != residual ]; then : > installed; fi ;;
+    case $CASE in
+      residual) ;;
+      firmware-mixed)
+        printf '%s\\n' amd-firmware-20250708 'pcre2-10.48 devel/pcre2' > installed ;;
+      firmware-success|firmware-parity)
+        printf '%s\\n' amd-firmware-20250708 vmm-firmware-1.16.3p12 > installed ;;
+      firmware-late) : > installed ;;
+      firmware-*) echo amd-firmware-20250708 > installed ;;
+      *) : > installed ;;
+    esac ;;
   pkg_add)
     echo \"pkg_add $PKG_PATH $*\" >> events
     if [ \"$*\" = rsync-3.4.1 ]; then
-      [ ! -s installed ]
+      awk '$1 != \"amd-firmware-20250708\" && $1 != \"vmm-firmware-1.16.3p12\" {exit 1}' installed
       echo 'rsync-3.4.1 net/rsync' >> installed
     else
       [ \"$CASE\" != install-failure ] || exit 87
       cat gui >> installed
       echo 'gtar-1.35p1 archivers/gtar' >> installed
+      if [ \"$CASE\" = firmware-late ]; then echo amd-firmware-20250708 >> installed; fi
     fi ;;
   rsync)
     echo \"rsync $*\" >> events
@@ -4660,7 +4693,7 @@ esac
                           ("release" "MOCK_RELEASE=7.8" nil 1 0 "requires a disposable OpenBSD")
                           ("architecture" "MOCK_ARCHITECTURE=arm64" nil 1 0 "requires a disposable OpenBSD")
                           ("user" "MOCK_UID=1000" nil 1 0 "requires a disposable OpenBSD")
-                          ("residual" nil nil 1 3 "not empty after reset")
+                          ("residual" nil nil 1 3 "not empty after reset" ("pcre2-10.48"))
                           ("install-failure" nil nil 1 8 "install failed (exit 87)")
                           ("success" nil ("pcre2-10.44 devel/pcre2") 0 9 "parity: 26/26")
                           ("missing" nil nil 1 9 "pcre2-10.44 (devel/pcre2): missing")
@@ -4669,8 +4702,30 @@ esac
                           ("origin" nil ("pcre2-10.44 devel/not-pcre2")
                            1 9 "wrong primary pkgpath: devel/not-pcre2")
                           ("ambiguity" nil ("pcre2-10.44 devel/pcre2" "pcre2-10.48 devel/pcre2")
-                           1 9 "ambiguous matches: pcre2-10.44, pcre2-10.48")))
-        (destructuring-bind (name override pcre-packages expected-status event-count diagnostic)
+                           1 9 "ambiguous matches: pcre2-10.44, pcre2-10.48")
+                          ("firmware-success" nil ("pcre2-10.44 devel/pcre2") 0 9 "parity: 26/26"
+                           ("amd-firmware-20250708" "vmm-firmware-1.16.3p12"
+                            "amd-firmware-20250708" "vmm-firmware-1.16.3p12"))
+                          ("firmware-parity" nil nil 1 9 "pcre2-10.44 (devel/pcre2): missing"
+                           ("amd-firmware-20250708" "vmm-firmware-1.16.3p12"
+                            "amd-firmware-20250708" "vmm-firmware-1.16.3p12"))
+                          ("firmware-mixed" nil nil 1 3 "pcre2-10.48 is not firmware"
+                           ("amd-firmware-20250708" "pcre2-10.48"))
+                          ("firmware-unmarked" nil nil 1 3 "amd-firmware-20250708 is not firmware"
+                           ("amd-firmware-20250708"))
+                          ("firmware-query-failure" nil nil 1 3 "Cannot read the installed packing list"
+                           ("amd-firmware-20250708"))
+                          ("firmware-missing-name" nil nil 1 3 "Invalid installed packing list"
+                           ("amd-firmware-20250708"))
+                          ("firmware-wrong-name" nil nil 1 3 "Invalid installed packing list"
+                           ("amd-firmware-20250708"))
+                          ("firmware-duplicate-name" nil nil 1 3 "Invalid installed packing list"
+                           ("amd-firmware-20250708"))
+                          ("firmware-marker-removed" nil nil 1 9 "is no longer marked as firmware"
+                           ("amd-firmware-20250708" "amd-firmware-20250708"))
+                          ("firmware-late" nil nil 1 9 "No primary pkgpath for amd-firmware-20250708")))
+        (destructuring-bind (name override pcre-packages expected-status event-count diagnostic
+                             &optional packing-list-names)
             scenario
           (test-write-text inventory old)
           (test-write-text log "")
@@ -4717,14 +4772,25 @@ xz-5.8.3 archivers/xz
                               (or (search diagnostic output) (search diagnostic error-output)))
                          (format nil "OpenBSD ~A: expected exit ~D and ~S, got ~S:~%~A~A"
                                  name expected-status diagnostic status output error-output))
-            (let ((observed (uiop:read-file-lines log))
-                  (expected (subseq events 0 event-count)))
-              (test-assert (equal observed expected)
-                           (format nil "OpenBSD ~A: expected ~S, got ~S" name expected observed)))
+            (let* ((observed (uiop:read-file-lines log))
+                   (queries  (remove-if-not (lambda (line) (uiop:string-prefix-p "pkg_info -qf -e " line))
+                                            observed))
+                   (expected (subseq events 0 event-count)))
+              (test-assert (equal (remove-if (lambda (line) (member line queries :test #'equal)) observed)
+                                  expected)
+                           (format nil "OpenBSD ~A: expected ~S, got ~S" name expected observed))
+              (test-assert (equal queries (mapcar (lambda (package) (format nil "pkg_info -qf -e ~A" package))
+                                                 packing-list-names))
+                           (format nil "OpenBSD ~A: unexpected packing-list queries ~S" name queries)))
             (cond
               ((zerop event-count)
                (test-assert (string= old (uiop:read-file-string inventory))
                             (format nil "OpenBSD ~A must leave the inventory intact" name)))
+              ((string= name "firmware-success")
+               (dolist (package '("amd-firmware-20250708" "vmm-firmware-1.16.3p12"))
+                 (test-assert (and (search (format nil "Preserving installed OpenBSD firmware: ~A" package) output)
+                                   (member package (uiop:read-file-lines inventory) :test #'string=))
+                              (format nil "OpenBSD ~A must preserve and log ~A" name package))))
               ((string= name "install-failure")
                (test-assert (string= transport (uiop:read-file-string inventory))
                             "A later install failure must preserve the restored rsync package"))))))))

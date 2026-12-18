@@ -9,6 +9,22 @@ fail()
   exit 1
 }
 
+firmware_status()
+{
+  # The -e lookup uses installed packing lists only. Check the same firmware
+  # option that pkg_delete checks, and require the exact installed name.
+  packing_list=$(pkg_info -qf -e "$1") || fail "Cannot read the installed packing list of $1."
+  printf '%s\n' "$packing_list" | awk -v name="$1" '
+    /^@name([[:space:]]|$)/ { names++ }
+    $0 == "@name " name { matches++ }
+    $0 == "@option firmware" { firmware++ }
+    END {
+      if (names != 1 || matches != 1 || firmware > 1) exit 1
+      print (firmware ? "firmware" : "ordinary")
+    }
+  ' || fail "Invalid installed packing list for $1."
+}
+
 if [ "$#" -ne 1 ] || [ "$1" != --disposable-ci-guest ]; then
   fail 'Usage: sh script/prepare-openbsd-release --disposable-ci-guest (resets all installed packages)'
 fi
@@ -28,7 +44,16 @@ printf '%s\n' "${before:-(none)}"
 pkg_delete -I -X
 remaining=$(pkg_info -A)
 printf '%s\n' 'OpenBSD installed packages after reset:' "${remaining:-(none)}"
-[ -z "$remaining" ] || fail 'The OpenBSD package inventory is not empty after reset.'
+retained_firmware=' '
+while read -r name comment; do
+  [ -n "$name" ] || continue
+  classification=$(firmware_status "$name") || exit 1
+  [ "$classification" = firmware ] || fail "The OpenBSD package inventory is not empty after reset: $name is not firmware."
+  retained_firmware="$retained_firmware$name "
+  printf 'Preserving installed OpenBSD firmware: %s\n' "$name"
+done <<EOF
+$remaining
+EOF
 
 PKG_PATH=$release_packages pkg_add rsync-3.4.1
 rsync_package=$(pkg_info -e rsync-3.4.1)
@@ -85,6 +110,12 @@ EOF
 origins=$(
   while read -r name comment; do
     case $name in ''|.*) continue ;; esac
+    case $retained_firmware in
+      *" $name "*)
+        classification=$(firmware_status "$name") || exit 1
+        [ "$classification" = firmware ] || fail "OpenBSD package $name is no longer marked as firmware."
+        continue ;;
+    esac
     origin=$(pkg_info -qP "$name") || fail "Cannot read the primary pkgpath of $name."
     [ -n "$origin" ] || fail "No primary pkgpath for $name."
     printf '%s %s\n' "$name" "$origin"
