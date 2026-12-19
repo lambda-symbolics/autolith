@@ -37,16 +37,17 @@ handshake before reading requests.")
     (error ()
       nil)))
 
-(-> lisp-worker--environment (configuration) sbcl-worker-environment)
-(defun lisp-worker--environment (configuration)
+(-> lisp-worker--environment (configuration &key (:command (option function))) sbcl-worker-environment)
+(defun lisp-worker--environment (configuration &key command)
   "Convert Autolith CONFIGURATION into an sbcl-workers host environment.
 
 Each pristine start recomputes its command, so a worker boots the active core
 only while that core still matches the source."
   (sbcl-worker-environment-create
    :sbcl-command                     (sbcl-command)
-   :pristine-command                 (lambda ()
-                                       (active-image-process-command configuration '("--worker")))
+   :pristine-command                 (or command
+                                         (lambda ()
+                                           (active-image-process-command configuration '("--worker"))))
    :working-directory                (config :working-directory configuration)
    :image-root                       (configuration-lisp-image-root configuration)
    :evaluation-package               "AUTOLITH"

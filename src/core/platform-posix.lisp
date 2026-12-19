@@ -88,7 +88,7 @@
 (defmethod platform-supports-p ((platform posix-platform) capability)
   "Report POSIX facilities and the hosts supported by the image saver."
   (case capability
-    (:forked-image-saver
+    ((:forked-image-saver :worker-sandbox)
      (and (member :sbcl *features*)
           (or (member :linux *features*)
               (member :darwin *features*))

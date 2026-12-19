@@ -77,7 +77,11 @@
 (-> lisp-worker-stop (lisp-worker) null)
 (defun lisp-worker-stop (worker)
   "Terminate WORKER and discard its process streams and heap state."
-  (sbcl-worker-stop worker))
+  (with-recursive-lock-held ((sbcl-workers::worker--lock worker))
+    (sbcl-worker-stop worker)
+    (when (typep worker 'scoped-lisp-worker)
+      (lisp-worker--finish-launch worker)))
+  nil)
 
 (-> lisp-worker-request (lisp-worker keyword list) list)
 (defun lisp-worker-request (worker operation arguments)
@@ -115,30 +119,49 @@
 (-> lisp-worker-manager-stop (t) null)
 (defun lisp-worker-manager-stop (manager)
   "Stop every live worker represented by MANAGER."
-  (lisp-worker--call (lambda () (sbcl-worker-manager-stop manager)))
+  (lisp-worker--call (lambda () (lisp-worker--stop-manager manager)))
   nil)
 
 (-> lisp-worker-manager-worker (t string) lisp-worker)
 (defun lisp-worker-manager-worker (manager name)
   "Return named REPL NAME represented by MANAGER."
-  (lisp-worker--call (lambda () (sbcl-worker-manager-worker manager name))))
+  (lisp-worker--call
+   (lambda ()
+     (if (typep manager 'sbcl-worker-pool)
+         (lisp-worker--pool-start manager name nil)
+         (lisp-worker--single (sbcl-worker-manager-worker manager name))))))
 
 (-> lisp-worker-manager-reset (t string string) lisp-worker)
 (defun lisp-worker-manager-reset (manager name image-identifier)
   "Reset named REPL NAME represented by MANAGER from IMAGE-IDENTIFIER."
   (lisp-worker--call
-   (lambda () (sbcl-worker-manager-reset manager name image-identifier))))
+   (lambda ()
+     (typecase manager
+       (sbcl-worker-pool
+        (lisp-worker--pool-stop manager name :if-missing ':ignore)
+        (lisp-worker--pool-start manager name image-identifier))
+       (sbcl-worker
+        (lisp-worker--single (sbcl-worker-manager-worker manager name) :reset-image image-identifier))
+       (t
+        (sbcl-worker-manager-reset manager name image-identifier))))))
 
 (-> lisp-worker-manager-start (t string string) lisp-worker)
 (defun lisp-worker-manager-start (manager name image-identifier)
   "Start named REPL NAME through MANAGER from IMAGE-IDENTIFIER."
   (lisp-worker--call
-   (lambda () (sbcl-worker-manager-start manager name image-identifier))))
+   (lambda ()
+     (if (typep manager 'sbcl-worker-pool)
+         (lisp-worker--pool-start manager name image-identifier)
+         (sbcl-worker-manager-start manager name image-identifier)))))
 
 (-> lisp-worker-manager-stop-worker (t string) null)
 (defun lisp-worker-manager-stop-worker (manager name)
   "Stop and forget named REPL NAME represented by MANAGER."
-  (lisp-worker--call (lambda () (sbcl-worker-manager-stop-worker manager name)))
+  (lisp-worker--call
+   (lambda ()
+     (if (typep manager 'sbcl-worker-pool)
+         (lisp-worker--pool-stop manager name)
+         (sbcl-worker-manager-stop-worker manager name))))
   nil)
 
 (-> lisp-worker-manager-render (t) string)
@@ -153,11 +176,13 @@
   "Save WORKER as immutable IDENTIFIER with durable NOTE."
   (lisp-worker--call
    (lambda ()
-     (sbcl-worker-save-image
-      (lisp-worker--environment configuration)
-      worker
-      :identifier identifier
-      :note       note))))
+     (let ((environment (lisp-worker--environment configuration)))
+       (if (and (typep worker 'scoped-lisp-worker)
+                (not (eq (getf (scoped-lisp-worker-scope worker) :mode) ':full-access)))
+           (progn
+             (lisp-worker--start-scoped worker)
+             (lisp-worker--save-scoped worker :environment environment :identifier identifier :note note))
+           (sbcl-worker-save-image environment worker :identifier identifier :note note))))))
 
 
 ;;;; -- Tool Result Adaptation --
@@ -284,7 +309,11 @@ An empty :VALUES string denotes zero values; a returned NIL is printed as NIL."
    (tool-context-agent context)
    :tool-name          tool-name
    :summary            summary
-   :operation-function (worker-host--bound-function operation-function :context context)
+   :operation-function (worker-host--bound-function
+                        (lambda ()
+                          (let ((*lisp-worker-context* context))
+                            (funcall operation-function)))
+                        :context context)
    :async-p            (tool-boolean-argument arguments "async" :tool-name tool-name)
    :parent-call-id     (tool-context-call-id context)))
 
@@ -309,7 +338,9 @@ that worker, while cancellation after a completed request leaves the REPL intact
      :operation-function
      (lambda ()
        (let ((worker (lisp-worker-manager-worker manager repl-name)))
-         (funcall operation-function worker))))))
+         (with-recursive-lock-held ((sbcl-workers::worker--lock worker))
+           (lisp-worker--check-scope worker)
+           (funcall operation-function worker)))))))
 
 (defmethod tool-execute ((tool lisp-eval-tool)
                          (context tool-context)

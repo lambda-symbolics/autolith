@@ -39,6 +39,15 @@
 (defgeneric authority-broker-grants (broker channel &key consume-once-p)
   (:documentation "Return a snapshot for CHANNEL. With CONSUME-ONCE-P claim all one-shot grants atomically."))
 
+(defgeneric authority-broker-permission-mode (broker channel)
+  (:documentation "Return the current mode for CHANNEL or reject a stale channel binding."))
+
+(defmethod authority-broker-permission-mode ((broker in-process-authority-broker) channel)
+  (let ((application (authority-broker-application broker)))
+    (unless (equal channel (conversation-identifier (application-conversation application)))
+      (error 'tool-authority-denied :tool-name "lisp.worker" :message "The worker channel is no longer active."))
+    (application-permission-mode application)))
+
 (defgeneric agent-observer-authority-broker (observer)
   (:documentation "Return the broker bound to OBSERVER, or NIL without a channel owner."))
 

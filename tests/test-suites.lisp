@@ -1256,6 +1256,7 @@
 (define-test-suite lisp-worker
   test-lisp-image-manifests
   test-lisp-worker-protocol
+  test-lisp-worker-sandbox
   test-lisp-execution-jobs
   test-lisp-busy-worker-operations
   test-lisp-scratchpad-tools

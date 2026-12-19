@@ -250,6 +250,7 @@
                                           (:file "resource/papercut")
                                           (:file "tools/search")
                                           (:file "workers/search")
+                                          (:file "workers/sandbox")
                                           (:file "workers/lisp")
                                           (:file "workers/host-calls")
                                           (:file "workers/scratchpad")

@@ -89,7 +89,8 @@ NIL; process creation, exit and reparenting can race with this observation."))
 The capabilities are :LOCAL-SOCKETS, stream sockets addressed by a filesystem
 pathname; :PROCESS-GROUPS, signalling every process of a group at once;
 :DETACHED-SESSIONS, leaving the controlling session so a process outlives its
-terminal; and :FORKED-IMAGE-SAVER, saving an image from a forked copy of this
+terminal; :WORKER-SANDBOX, launching an isolated worker with a private environment;
+and :FORKED-IMAGE-SAVER, saving an image from a forked copy of this
 process. Operations behind an absent capability signal
 PLATFORM-CAPABILITY-UNAVAILABLE."))
 
@@ -645,17 +646,19 @@ BACKEND optionally requires a particular filtered backend."))
             :unrestricted-p unrestricted :metadata metadata))))
 
 (-> platform--command-policy
-    (&key (:workspace pathname) (:writable-roots list) (:temporary (option pathname))
+    (&key (:workspace pathname) (:writable-roots list) (:additional-writable-roots list)
+          (:temporary (option pathname))
           (:read-roots list) (:grants list) (:backend t) (:appcontainer-p boolean))
     cl-exec-sandbox:sandbox-policy)
-(defun platform--command-policy (&key workspace writable-roots temporary read-roots grants backend
-                                      appcontainer-p)
+(defun platform--command-policy (&key workspace writable-roots additional-writable-roots
+                                      temporary read-roots grants backend appcontainer-p)
   "Compile baseline scopes, GRANTS and mandatory denies into one filtered policy."
   (let* ((scopes       (platform-check-command-sandbox grants :backend backend))
          (denied       (getf scopes ':denied))
          (unrestricted (getf scopes ':unrestricted-p))
          (metadata     (getf scopes ':metadata))
          (roots        (loop for path in (append (or writable-roots (list workspace))
+                                                 additional-writable-roots
                                                  (when temporary (list temporary)))
                              collect (platform--check-sandbox-path path denied)))
          (scratch      (unless (or temporary appcontainer-p)
@@ -695,6 +698,74 @@ BACKEND optionally requires a particular filtered backend."))
      :network                  (getf scopes ':network)
      :mount-proc-p             (not appcontainer-p)
      :isolate-processes-p      (not appcontainer-p))))
+
+
+;;;; -- Lisp Worker Sandboxes --
+
+(-> platform--worker-environment (list pathname) list)
+(defun platform--worker-environment (command temporary)
+  "Return the runtime environment for COMMAND with private scratch and ASDF output."
+  (let* ((directory (uiop:native-namestring temporary))
+         (cache     (uiop:native-namestring (merge-pathnames "cache/" temporary)))
+         (source    (uiop:getenvp "AUTOLITH_SBCL_SOURCE_ROOT"))
+         (runtime   (supervised-process-command-environment command))
+         (nix       (find-if (lambda (entry) (uiop:string-prefix-p "AUTOLITH_NIX_SOURCE_ROOT=" entry))
+                             runtime)))
+    ;; Source launches on Nix require the packaged source-to-FASL mapping.
+    ;; The loader replaces the output for Autolith with AUTOLITH_ASDF_CACHE.
+    (append (loop for name in '("HOME" "TMPDIR" "TMP" "TEMP")
+                  collect (format nil "~A=~A" name directory))
+            (list (format nil "XDG_CACHE_HOME=~A" cache)
+                  (format nil "AUTOLITH_ASDF_CACHE=~A" cache))
+            (unless nix
+              (list (format nil "ASDF_OUTPUT_TRANSLATIONS=/:~A" cache)))
+            (when source
+              (list (format nil "AUTOLITH_SBCL_SOURCE_ROOT=~A" source)))
+            (loop for entry in runtime
+                  for name = (subseq entry 0 (position #\= entry))
+                  unless (or (member name '("TMPDIR" "TMP" "TEMP" "AUTOLITH_ASDF_CACHE") :test #'equal)
+                             (and (not nix) (equal name "ASDF_OUTPUT_TRANSLATIONS")))
+                    collect entry))))
+
+(-> platform-worker-plan
+    (&key (:configuration configuration) (:command list) (:writable-roots list) (:grants list)
+          (:backend t) (:temporary pathname) (:image-root (option pathname)))
+    cl-exec-sandbox:sandbox-plan)
+(defun platform-worker-plan (&key configuration command writable-roots grants backend temporary image-root)
+  "Build a filtered worker plan for COMMAND. The caller owns TEMPORARY and the returned plan."
+  (unless (platform-supports-p *platform* ':worker-sandbox)
+    (error 'platform-capability-unavailable
+           :capability ':worker-sandbox
+           :message    "The worker launcher cannot hold the AppContainer ACL lock until process exit."))
+  (let* ((*configuration* configuration)
+         (workspace       (config :working-directory configuration))
+         (scratch         (platform-truename *platform* temporary))
+         (policy          (platform--command-policy
+                           :workspace                 workspace
+                           :additional-writable-roots writable-roots
+                           :temporary                 scratch
+                           :grants                    grants
+                           :backend                   backend)))
+    ;; POSIX policies already include host reads for SBCL, ASDF, and the Nix store.
+    ;; Never add a narrower runtime allow under a mandatory deny.
+    (when image-root
+      (platform--check-sandbox-path image-root (platform-command-sandbox-deny-roots *platform*)))
+    (cl-exec-sandbox:sandbox-build-plan
+     (first command) (rest command)
+     :working-directory   workspace
+     :policy              policy
+     :environment         (platform--worker-environment command scratch)
+     :clear-environment-p t)))
+
+(-> platform-worker-plan-command (cl-exec-sandbox:sandbox-plan) list)
+(defun platform-worker-plan-command (plan)
+  "Return launch arguments for PLAN, including the private environment on Seatbelt."
+  ;; Bubblewrap already encodes --clearenv and --setenv in its arguments.
+  (let ((environment (cl-exec-sandbox:sandbox-plan-environment plan)))
+    (append (when environment
+              (list* "/usr/bin/env" "-i" environment))
+            (list (uiop:native-namestring (cl-exec-sandbox:sandbox-plan-program plan)))
+            (cl-exec-sandbox:sandbox-plan-arguments plan))))
 
 
 ;;;; -- Local Sockets --
