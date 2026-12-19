@@ -1532,6 +1532,9 @@
   test-application-git-branch
   test-command-permission-modes
   test-application-sandbox-grant-requests
+  test-platform-descriptor-handoff
+  test-remote-authority-broker
+  test-broker-process-handoff
   test-end-of-input-open-instruction
   test-active-turn-interrupt-events
   test-cancellation-before-work-handler

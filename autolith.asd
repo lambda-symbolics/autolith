@@ -30,6 +30,7 @@
                             #:autolith-asdf
                             #:autolith-manager
                             #:autolith-protocol
+                            #:cffi
                             #:cl-base64
                             #:cl+ssl
                             #:cl-colorist
@@ -378,6 +379,8 @@
                                           (:file "application/async-lisp")
                                           (:file "application/input-controller")
                                           (:file "application/authority")
+                                          (:file "application/broker-process")
+                                          (:file "application/broker-transport")
                                           (:file "application/client-operations")
                                           (:file "application/client-state")
                                           (:file "application/client-uploads")
@@ -678,6 +681,7 @@
                                           (:file "release/aui-tests" :if-feature (:not :win32))
                                           (:file "installer/checksum-tests":if-feature (:not :win32))
                                           (:file "application/tests")
+                                          (:file "application/broker-tests")
                                           (:file "application/tool-outcomes/tests")
                                           (:file "presentation/transcript-tests")
                                           (:file "input/work-tests")

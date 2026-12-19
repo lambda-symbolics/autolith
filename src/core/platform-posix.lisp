@@ -88,7 +88,7 @@
 (defmethod platform-supports-p ((platform posix-platform) capability)
   "Report POSIX facilities and the hosts supported by the image saver."
   (case capability
-    ((:forked-image-saver :worker-sandbox)
+    ((:forked-image-saver :worker-sandbox :fd-passing)
      (and (member :sbcl *features*)
           (or (member :linux *features*)
               (member :darwin *features*))
@@ -96,6 +96,235 @@
     (otherwise
      (and (member capability '(:local-sockets :process-groups :detached-sessions))
           t))))
+
+
+;;;; -- Descriptor Transport --
+
+(-> posix--fd-cloexec (integer) null)
+(defun posix--fd-cloexec (fd)
+  "Set FD_CLOEXEC on FD before exposing it to callers."
+  (sb-posix:fcntl fd sb-posix:f-setfd 1)
+  nil)
+
+(defmethod platform-close-fd ((platform posix-platform) fd)
+  (posix--call ':close nil (lambda () (sb-posix:close fd))))
+
+(defmethod platform-fd-cloexec-p ((platform posix-platform) fd)
+  (posix--call ':fcntl nil (lambda () (logbitp 0 (sb-posix:fcntl fd sb-posix:f-getfd)))))
+
+(defmethod platform-fd-stream ((platform posix-platform) fd direction)
+  (check-type direction (member :input :output))
+  (sb-sys:make-fd-stream fd :input (eq direction ':input) :output (eq direction ':output)
+                         :element-type '(unsigned-byte 8) :buffering ':none :auto-close t))
+
+(-> posix--descriptor-pair (platform keyword) (values integer integer))
+(defun posix--descriptor-pair (platform kind)
+  "Return two close-on-exec socket or pipe descriptors as separate values."
+  (unless (platform-supports-p platform ':fd-passing)
+    (platform--fd-unavailable))
+  (cffi:with-foreign-object (pair :int 2)
+    ;; Linux can set O_CLOEXEC in the creation syscall. Darwin requires fcntl.
+    (when (minusp (ecase kind
+                    (:socketpair
+                     (cffi:foreign-funcall "socketpair" :int 1 :int #+linux #o2000001 #-linux 1
+                                           :int 0 :pointer pair :int))
+                    (:pipe
+                     #+linux (cffi:foreign-funcall "pipe2" :pointer pair :int #o2000000 :int)
+                     #-linux (cffi:foreign-funcall "pipe" :pointer pair :int))))
+      (sb-posix:syscall-error kind))
+    (let ((left  (cffi:mem-aref pair :int 0))
+          (right (cffi:mem-aref pair :int 1))
+          (ready nil))
+      (unwind-protect
+           (progn
+             (posix--fd-cloexec left)
+             (posix--fd-cloexec right)
+             (setf ready t)
+             (values left right))
+        (unless ready
+          (unwind-protect (sb-posix:close left)
+            (sb-posix:close right)))))))
+
+(defmethod platform-pipe ((platform posix-platform))
+  (posix--call ':pipe nil (lambda () (posix--descriptor-pair platform ':pipe))))
+
+(defmethod platform-socketpair ((platform posix-platform))
+  (posix--call ':socketpair nil (lambda () (posix--descriptor-pair platform ':socketpair))))
+
+;;; Darwin uses 32-bit lengths and 4-byte alignment for ancillary data even on arm64.
+;;; Linux uses size_t and native word alignment for both lengths in msghdr.
+
+(cffi:defcstruct posix--message
+  (name :pointer)
+  (name-length :uint32)
+  (vectors :pointer)
+  (vector-count #+darwin :int #-darwin :size)
+  (control :pointer)
+  (control-length #+darwin :uint32 #-darwin :size)
+  (flags :int))
+
+(cffi:defcstruct posix--message-vector
+  (base :pointer)
+  (length :size))
+
+(defparameter *posix-control-alignment* #+darwin 4 #-darwin 8
+  "The alignment of a native cmsghdr and its data.")
+
+(defparameter *posix-control-level* #+darwin #xffff #-darwin 1
+  "The native value of SOL_SOCKET.")
+
+(-> posix--control-size (integer) integer)
+(defun posix--control-size (length)
+  "Return the aligned CMSG_SPACE for a message with CMSG_LEN of LENGTH."
+  (* *posix-control-alignment* (ceiling length *posix-control-alignment*)))
+
+(-> posix--control-write (cffi:foreign-pointer list) integer)
+(defun posix--control-write (buffer descriptors)
+  "Write SCM_RIGHTS into BUFFER and return the aligned size."
+  (let* ((word   *posix-control-alignment*)
+         (offset (+ word 8))
+         (length (+ offset (* 4 (length descriptors)))))
+    (setf (cffi:mem-ref buffer #+darwin :uint32 #-darwin :size) length
+          (cffi:mem-ref buffer :int word) *posix-control-level*
+          (cffi:mem-ref buffer :int (+ word 4)) 1)
+    (loop for fd in descriptors
+          for index from offset by 4
+          do (setf (cffi:mem-ref buffer :int index) fd))
+    (posix--control-size length)))
+
+(-> posix--control-read (cffi:foreign-pointer integer) list)
+(defun posix--control-read (buffer length)
+  "Return every installed descriptor, including those in a truncated frame."
+  (let ((word *posix-control-alignment*))
+    (loop for start = 0 then (+ start (posix--control-size size))
+          for offset = (+ start word 8)
+          while (<= offset length)
+          for size = (cffi:mem-ref buffer #+darwin :uint32 #-darwin :size start)
+          while (>= size (+ word 8))
+          when (and (= *posix-control-level* (cffi:mem-ref buffer :int (+ start word)))
+                    (= 1 (cffi:mem-ref buffer :int (+ start word 4))))
+            append (loop for index from offset by 4
+                         while (<= (+ index 4) (min length (+ start size)))
+                         collect (cffi:mem-ref buffer :int index)))))
+
+(-> posix--message-call (integer cffi:foreign-pointer boolean) integer)
+(defun posix--message-call (fd message send-p)
+  "Transfer one native message. Retry interrupted operations before any progress."
+  (loop for count = (if send-p
+                        (cffi:foreign-funcall "sendmsg" :int fd :pointer message
+                                              :int #+darwin #x80000 #-darwin #x4000 :ssize)
+                        (cffi:foreign-funcall "recvmsg" :int fd :pointer message
+                                              :int #+linux #x40000000 #-linux 0 :ssize))
+        unless (minusp count) return count
+        unless (= sb-posix:eintr (sb-alien:get-errno))
+          do (sb-posix:syscall-error (if send-p 'sendmsg 'recvmsg))))
+
+(-> posix--control-check (list) null)
+(defun posix--control-check (descriptors)
+  "Limit ancillary data to pipe ends. Reject control sockets and filesystem handles."
+  (unless (and (proper-list-p descriptors)
+               (<= (length descriptors) *platform-frame-descriptor-limit*)
+               (every (lambda (fd)
+                        (and (typep fd '(integer 0 #x7fffffff))
+                             (sb-posix:s-isfifo (sb-posix:stat-mode (sb-posix:fstat fd)))))
+                      descriptors))
+    (platform--frame-error "A control frame may carry only bounded pipe descriptors."))
+  nil)
+
+(-> posix--message-transfer
+    (integer (simple-array (unsigned-byte 8) (*)) &key (:send-p boolean) (:descriptors list)
+     (:header-p boolean)) list)
+(defun posix--message-transfer (fd bytes &key send-p descriptors header-p)
+  "Transfer BYTES exactly and return descriptors received with the first header byte."
+  (let ((received nil)
+        (complete nil))
+    (unwind-protect
+         (cffi:with-foreign-objects ((message '(:struct posix--message))
+                                     (vector '(:struct posix--message-vector))
+                                     (buffer :uint64 132))
+           ;; Receive enough ancillary data for a native SCM_MAX_FD message so
+           ;; excess descriptors can be closed explicitly on either host.
+           (cffi:foreign-funcall "memset" :pointer buffer :int 0 :size 1056 :pointer)
+           (cffi:with-foreign-slots ((name name-length vectors vector-count control control-length flags)
+                                     message (:struct posix--message))
+             (setf name (cffi:null-pointer) name-length 0 vectors vector vector-count 1)
+             (cffi:with-pointer-to-vector-data (data bytes)
+               (loop with offset = 0
+                     while (< offset (length bytes))
+                     do (setf (cffi:foreign-slot-value vector '(:struct posix--message-vector) 'base)
+                              (cffi:inc-pointer data offset)
+                              (cffi:foreign-slot-value vector '(:struct posix--message-vector) 'length)
+                              (- (length bytes) offset)
+                              flags 0
+                              control-length (cond
+                                               ((not send-p)
+                                                1056)
+                                               ((and (zerop offset) descriptors)
+                                                (posix--control-write buffer descriptors))
+                                               (t
+                                                0))
+                              control (if (zerop control-length) (cffi:null-pointer) buffer))
+                        (let ((count (posix--message-call fd message send-p)))
+                          (unless send-p
+                            (when (plusp control-length)
+                              (setf received (append received (posix--control-read buffer control-length)))
+                              (unless (and header-p (zerop offset) received)
+                                (platform--frame-error "Unexpected ancillary data."))
+                              (mapc #'posix--fd-cloexec received)
+                              (posix--control-check received))
+                            (when (logtest flags #+darwin #x30 #-darwin #x28)
+                              (platform--frame-error "Truncated socket message.")))
+                          (when (zerop count)
+                            (if (and (not send-p) header-p (zerop offset))
+                                (error 'end-of-file)
+                                (platform--frame-error "Incomplete socket message.")))
+                          (incf offset count)))))
+           (setf complete t)
+           received)
+      (unless complete
+        (mapc #'sb-posix:close received)))))
+
+(defmethod platform-send-frame ((platform posix-platform) fd object &optional descriptors)
+  (unless (platform-supports-p platform ':fd-passing)
+    (platform--fd-unavailable))
+  (posix--call
+   ':frame nil
+   (lambda ()
+     (posix--control-check descriptors)
+     (let* ((payload (platform--frame-encode object))
+            (header  (make-array 5 :element-type '(unsigned-byte 8))))
+       (dotimes (index 4)
+         (setf (aref header index) (ldb (byte 8 (* 8 (- 3 index))) (length payload))))
+       (setf (aref header 4) (length descriptors))
+       (posix--message-transfer fd header :send-p t :descriptors descriptors)
+       (posix--message-transfer fd payload :send-p t)))))
+
+(defmethod platform-receive-frame ((platform posix-platform) fd)
+  (unless (platform-supports-p platform ':fd-passing)
+    (platform--fd-unavailable))
+  (posix--call
+   ':frame nil
+   (lambda ()
+     (let* ((header      (make-array 5 :element-type '(unsigned-byte 8)))
+            (descriptors (posix--message-transfer fd header :header-p t))
+            (complete    nil))
+       (unwind-protect
+            (let ((size (loop with length = 0
+                              for index below 4
+                              do (setf length (+ (ash length 8) (aref header index)))
+                              finally (return length))))
+              (unless (and (<= 1 size *platform-frame-byte-limit*)
+                           (= (aref header 4) (length descriptors)))
+                (platform--frame-error "Invalid frame size or descriptor count."))
+              (let ((payload (make-array size :element-type '(unsigned-byte 8))))
+                (posix--message-transfer fd payload)
+                (multiple-value-prog1 (values (platform--frame-decode payload) descriptors)
+                  (setf complete t))))
+         (unless complete
+           (mapc #'sb-posix:close descriptors)))))))
+
+
+;;;; -- Process Groups --
 
 (defmethod platform-process-group-alive-p ((platform posix-platform)
                                            process-group-id)

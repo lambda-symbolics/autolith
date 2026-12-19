@@ -24,6 +24,10 @@
     :initform      (make-hash-table :test #'equal)
     :reader        authority-broker-ledger
     :documentation "The grants by channel identifier for this session.")
+   (processes
+    :initform      (make-hash-table :test #'equal)
+    :reader        authority-broker-processes
+    :documentation "The supervised commands indexed by opaque handle.")
    (lock
     :initform      (make-lock "Sandbox grant ledger")
     :reader        authority-broker-lock

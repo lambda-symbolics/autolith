@@ -1,0 +1,197 @@
+(in-package #:autolith)
+
+;;;; -- Descriptor Transport --
+
+(-> test-platform-descriptor-handoff () null)
+(defun test-platform-descriptor-handoff ()
+  "Test that a transferred pipe retains its data and closes on exec."
+  (unless (platform-supports-p *platform* ':fd-passing)
+    (fiveam:skip "The host lacks descriptor passing.")
+    (return-from test-platform-descriptor-handoff nil))
+  (multiple-value-bind (sender receiver) (platform-socketpair *platform*)
+    (unwind-protect
+         (multiple-value-bind (reader writer) (platform-pipe *platform*)
+           (unwind-protect
+                (progn
+                  (dolist (descriptor (list sender receiver reader writer))
+                    (test-assert (platform-fd-cloexec-p *platform* descriptor)
+                                 "The control and pipe endpoints close on exec."))
+                  (dolist (descriptors (list (list sender) (make-list 4 :initial-element reader)))
+                    (test-assert (handler-case (progn (platform-send-frame *platform* sender nil descriptors) nil)
+                                   (platform-error ()
+                                     t))
+                                 "A sender cannot transfer control sockets or excess descriptors."))
+                  (let ((*platform-frame-byte-limit* 16))
+                    (test-assert (handler-case
+                                     (progn (platform-send-frame *platform* sender (make-string 17)) nil)
+                                   (platform-error ()
+                                     t))
+                                 "The sender rejects an oversized control frame before transmission."))
+                  (platform-send-frame *platform* sender '(:pipe "λ") (list reader))
+                  (platform-close-fd *platform* reader)
+                  (setf reader nil)
+                  (platform-send-frame *platform* sender '(:next 42))
+                  (multiple-value-bind (frame pipes) (platform-receive-frame *platform* receiver)
+                    (setf reader (first pipes))
+                    (test-assert (and (equal frame '(:pipe "λ")) (= (length pipes) 1)
+                                      (platform-fd-cloexec-p *platform* reader))
+                                 "The receiver owns one non-inheritable pipe.")
+                    (with-open-stream (output (platform-fd-stream *platform* writer ':output))
+                      (setf writer nil)
+                      (write-byte 231 output))
+                    (with-open-stream (input (platform-fd-stream *platform* reader ':input))
+                      (setf reader nil)
+                      (test-assert (and (= 231 (read-byte input)) (null (read-byte input nil)))
+                                   "The received endpoint reads directly from the original pipe.")))
+                  (test-assert (equal (multiple-value-list (platform-receive-frame *platform* receiver))
+                                      '((:next 42) nil))
+                               "The next frame has no descriptors."))
+             (broker--close-descriptors (remove nil (list reader writer)))))
+      (broker--close-descriptors (list sender receiver))))
+  nil)
+
+
+;;;; -- Channel Authority --
+
+(-> test-broker--connect (in-process-authority-broker string function) null)
+(defun test-broker--connect (broker channel function)
+  "Call FUNCTION with a remote endpoint for BROKER and join its CHANNEL server on exit."
+  (multiple-value-bind (server client) (platform-socketpair *platform*)
+    (let* ((remote    (make-instance 'remote-authority-broker :socket client))
+           (blacklist *tool-path-blacklist*)
+           (thread    (make-thread
+                       (lambda ()
+                         (let ((*tool-path-blacklist* blacklist))
+                           (handler-case (authority-broker-serve broker channel server)
+                             (error (condition)
+                               condition))))
+                       :name "Test broker server")))
+      (unwind-protect
+           (funcall function remote)
+        (remote-authority-broker-close remote)
+        (when-let ((failure (bt:join-thread thread)))
+          (error failure)))))
+  nil)
+
+(-> test-broker--call (function) null)
+(defun test-broker--call (function)
+  "Call FUNCTION with a broker, a channel identifier and a private workspace path."
+  (unless (and (platform-supports-p *platform* ':fd-passing) (application--command-sandbox-available-p))
+    (fiveam:skip "The host lacks a sandbox with descriptor passing.")
+    (return-from test-broker--call nil))
+  (with-test-configuration (base root)
+    (let* ((workspace     (ensure-directories-exist (merge-pathnames "workspace/" root)))
+           (private       (merge-pathnames "private/" workspace))
+           (configuration (configuration-copy base :working-directory workspace))
+           (conversation  (conversation-create configuration))
+           (provider      (make-instance 'model-provider))
+           (registry      (make-default-tool-registry :configuration configuration))
+           (agent         (agent-create :configuration configuration :provider provider
+                                        :conversation conversation :tool-registry registry :worker nil))
+           (application   (make-instance 'application :configuration configuration :provider provider
+                                                      :conversation conversation :tool-registry registry
+                                                      :agent agent :worker nil))
+           (backend       (cl-exec-sandbox:sandbox-capability-backend
+                           (cl-exec-sandbox:sandbox-filtered-capability :network ':isolated)))
+           (broker        (make-instance 'in-process-authority-broker :application application
+                                                                      :sandbox-backend backend))
+           (*tool-path-blacklist* (cons private *tool-path-blacklist*)))
+      (unwind-protect
+           (progn
+             (test-write-text (merge-pathnames "secret" private) "private data")
+             (setf (application-permission-mode application) ':sandboxed)
+             (funcall function broker (conversation-identifier conversation) private))
+        (tool-registry-close-runtime-state registry))))
+  nil)
+
+(-> test-remote-authority-broker () null)
+(defun test-remote-authority-broker ()
+  "Test that the server binds grants to one channel and applies its own blacklist."
+  (test-broker--call
+   (lambda (broker channel private)
+     (setf (application-permission-mode (authority-broker-application broker)) ':full-access)
+     (test-broker--connect
+      broker channel
+      (lambda (remote)
+        (flet ((request (scope &optional path)
+                 (authority-broker-request
+                  remote channel (list :read-roots nil :write-roots (when path (list path))
+                                       :network ':isolated :allow-metadata-write nil
+                                       :unrestricted-p nil :scope scope :reason "Run a build."))))
+          (test-assert (and (eq (authority-broker-permission-mode remote channel) ':full-access)
+                            (eq (authority-broker-sandbox-backend broker) (authority-broker-sandbox-backend remote)))
+                       "The client receives the actual mode and backend.")
+          (test-assert (handler-case (progn (request ':session (uiop:native-namestring private)) nil)
+                         (tool-authority-denied ()
+                           t))
+                       "Even full access cannot approve a blacklisted sandbox grant.")
+          (let ((session (request ':session))
+                (once    (request ':once)))
+            (test-assert (handler-case (progn (authority-broker-grants remote "another" :consume-once-p t) nil)
+                           (tool-authority-denied ()
+                             t))
+                         "A client cannot claim another channel.")
+            (test-assert (and (eq (getf once :scope) ':once) (eq (getf session :scope) ':session)
+                              (equal (authority-broker-grants remote channel) (list once session))
+                              (equal (authority-broker-grants remote channel :consume-once-p t) (list once session))
+                              (equal (authority-broker-grants remote channel) (list session)))
+                         "Only the explicit claim consumes a one-shot grant."))))))))
+
+(-> test-broker-process-handoff () null)
+(defun test-broker-process-handoff ()
+  "Test that the guest owns stdio and the broker reaps on exit, cancellation and disconnect."
+  (test-broker--call
+   (lambda (broker channel private)
+     (declare (ignore private))
+     (let ((cleanup (symbol-function 'cl-exec-sandbox:sandbox-plan-cleanup))
+           (cleaned 0))
+       (test-call-with-function-replacements
+        (list (list 'cl-exec-sandbox:sandbox-plan-cleanup
+                    (lambda (plan)
+                      (multiple-value-prog1 (funcall cleanup plan) (incf cleaned)))))
+        (lambda ()
+          (test-broker--connect
+           broker channel
+           (lambda (remote)
+             (test-assert (handler-case
+                              (progn (authority-broker-spawn-command remote channel "private/secret" nil) nil)
+                            (tool-authority-denied ()
+                              t))
+                          "A malformed launch does not desynchronize the control socket.")
+             (multiple-value-bind (handle pipes)
+                 (authority-broker-spawn-command
+                  remote channel "/bin/sh" '("-c" "if cat private/secret; then exit 1; fi; cat; exit 17"))
+               (unwind-protect
+                    (progn
+                      (with-open-stream (input (platform-fd-stream *platform* (first pipes) ':output))
+                        (setf (first pipes) nil)
+                        (write-byte 223 input))
+                      (with-open-stream (output (platform-fd-stream *platform* (second pipes) ':input))
+                        (setf (second pipes) nil)
+                        (test-assert (and (= 223 (read-byte output)) (null (read-byte output nil)))
+                                     "The child echoes guest input without reading the private file."))
+                      (with-open-stream (diagnostic (platform-fd-stream *platform* (third pipes) ':input))
+                        (setf (third pipes) nil)
+                        (test-assert (read-byte diagnostic nil) "The guest receives the denial on stderr."))
+                      (test-assert (and (= 17 (authority-broker-wait-process remote handle)) (= cleaned 1))
+                                   "The broker reports the exit code after cleanup."))
+                 (broker--close-descriptors (remove nil pipes))))
+             (dolist (cancel-p '(t nil))
+               (multiple-value-bind (handle pipes)
+                   (authority-broker-spawn-command remote channel "/bin/sh" '("-c" "exec sleep 30"))
+                 (broker--close-descriptors pipes)
+                 (when cancel-p
+                   (test-broker--connect
+                    broker channel
+                    (lambda (other)
+                      (test-assert (handler-case (progn (authority-broker-cancel-process other handle) nil)
+                                     (tool-authority-denied ()
+                                       t))
+                                   "A second connection cannot cancel the first command."))))
+                 (test-assert (null (authority-broker-wait-process remote handle :no-hang-p t))
+                              "A pending wait leaves the control plane available.")
+                 (when cancel-p
+                   (test-assert (and (integerp (authority-broker-cancel-process remote handle)) (= cleaned 2))
+                                "Cancellation reaps the command and releases its plan."))))))
+          (test-assert (and (= cleaned 3) (zerop (hash-table-count (authority-broker-processes broker))))
+                       "Disconnect releases the last process and its sandbox.")))))))
