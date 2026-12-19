@@ -12,7 +12,8 @@
     "share/aui/assets/fonts/cmu-typewriter-bold.ttf"
     "share/aui/assets/fonts/cmu-typewriter-italic.ttf"
     "share/aui/assets/fonts/cmu-typewriter-regular.ttf"
-    "share/aui/assets/icon.png" "share/aui/assets/mascot.png" "share/aui/manifest")
+    "share/aui/assets/icon.png" "share/aui/assets/mascot-dark.png"
+    "share/aui/assets/mascot.png" "share/aui/manifest")
   "The Linux file inventory of the upstream AUI stage.")
 
 (defparameter *release-aui-tests-targets*

@@ -61,6 +61,7 @@
         "share/aui/assets/fonts/cmu-typewriter-italic.ttf"
         "share/aui/assets/fonts/cmu-typewriter-regular.ttf"
         "share/aui/assets/icon.png"
+        "share/aui/assets/mascot-dark.png"
         "share/aui/assets/mascot.png"
         "share/aui/manifest"))
 
