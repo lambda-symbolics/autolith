@@ -58,7 +58,8 @@
                    (lode-activation-tests--fixture-directory "lode-basic"))))
          (unwind-protect
               (progn
-                (application--load-extension-configuration configuration)
+                  (test-assert (null (application--load-extension-configuration configuration))
+                               "startup reports no lode failures")
                 (test-assert (member "lode-basic"
                                      (lode-enabled-set configuration)
                                      :test #'string=)
@@ -130,6 +131,64 @@
               (test-assert (equal (lode-disabled-set configuration)
                                   (list "lode-basic"))
                            "disabled state persists after startup")))))))))
+
+(-> test-lode-startup-reports-declaration-failure () null)
+(defun test-lode-startup-reports-declaration-failure ()
+  "Test that startup reports failed declaration verification and leaves it disabled."
+  (let ((*lode-manager*        (make-instance 'autolith-manager:manager))
+        (*lode-runs*           (make-hash-table :test #'equal))
+        (*lode-installations*  (make-hash-table :test #'eq))
+        (*lode-skill-registry* (make-hash-table :test #'equal)))
+    (with-test-configuration (configuration)
+      (lode-declaration-tests--call-with-empty-registry
+       (lambda ()
+         (test-write-text
+          (configuration-user-init-path configuration)
+          (format nil "(declare-lode :system \"missing-lode\" :source '(:file ~S))"
+                  (namestring
+                   (merge-pathnames "absent-lode/"
+                                    (test-configuration-root configuration)))))
+         (let ((failures (application--load-extension-configuration configuration)))
+           (test-assert (= (length failures) 1)
+                        "startup reports the failed declaration")
+           (test-assert (string= (first (first failures)) "missing-lode")
+                        "the failure names the declared system")
+           (test-assert (null (lode-state configuration "missing-lode"))
+                        "the failed declaration is not enabled")
+           (test-assert (null (lode-run-for "missing-lode"))
+                        "the failed declaration is not activated")))))))
+
+(-> test-lode-startup-failure-document () null)
+(defun test-lode-startup-failure-document ()
+  "Test that startup lode failures render actionable error documents."
+  (let* ((report
+           (make-instance
+            'lode-verification-report
+            :system "name"
+            :steps  (list (make-instance 'lode-verification-step
+                                         :name   ':load
+                                         :status ':failed
+                                         :report "missing helper"))))
+         (verification-document
+           (application-lode-startup-failure-document (list "name" report)))
+         (verification-text (document-text verification-document))
+         (condition-document
+           (application-lode-startup-failure-document
+            (list "other" (make-condition 'simple-error
+                                          :format-control "activation failed"))))
+         (condition-text    (document-text condition-document)))
+    (test-assert (eq (getf verification-document :level) ':error)
+                 "the failure notice is an error")
+    (test-assert (eq (getf verification-document :subject) ':lode-startup)
+                 "the failure notice identifies the lode startup domain")
+    (test-assert (and (search "name" verification-text)
+                      (search "load" verification-text)
+                      (search "missing helper" verification-text))
+                 "the failure notice names the lode and failed verification step")
+    (test-assert (search "lode.install" verification-text)
+                 "the failure notice tells the user how to retry installation")
+    (test-assert (search "activation failed" condition-text)
+                 "a boot failure shows its condition report")))
 
 (-> test-lode-state-rejects-invalid-records () null)
 (defun test-lode-state-rejects-invalid-records ()

@@ -242,6 +242,10 @@ reason of the controller."
                                 (document-paragraph (document-span ':path (namestring (first failure))))
                                 (document-paragraph (princ-to-string (rest failure))))
                           :level ':error)))
+             (dolist (failure (application-lode-startup-failures application))
+               (application-present-document
+                application
+                (application-lode-startup-failure-document failure)))
              (when-let ((skips (application-replay-skips-document application)))
                (application-present-document application skips))
              (setf input-controller

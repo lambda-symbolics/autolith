@@ -125,6 +125,12 @@
                          :reader        world-server-mutation-replay-failures
                          :type          list
                          :documentation "The private image replay failures every hosted application reports.")
+                        (lode-startup-failures
+                         :initarg       :lode-startup-failures
+                         :initform      nil
+                         :reader        world-server-lode-startup-failures
+                         :type          list
+                         :documentation "Lode startup verification or activation failures every hosted application reports.")
                         (lease
                          :initform      nil
                          :accessor      world-server-lease
@@ -328,40 +334,44 @@
 LAUNCH-ID identifies this startup in the locator. CREATED-AT is the startup time.
 Fresh values are generated if these arguments are omitted. The management REPL
 and Slynk start with the server."
-  (let* ((failures     (application--prepare-process configuration
-                                                     :pristine-p *world-pristine-p*))
-         (bootstrapped (with-extension-registry-transaction
-                         (application--load-extension-configuration
-                          configuration :pristine-p *world-pristine-p*)
-                         (provider-bootstrap-configuration configuration)))
-         (server       (make-instance 'world-server
-                                      :configuration            bootstrapped
-                                      :permission-mode          permission-mode
-                                      :mutation-replay-failures failures))
-         (completed-p  nil))
-    (unwind-protect
-         (progn
-           (setf (world-server-lease server) (world-server--lease-acquire bootstrapped))
-           (application-client-upload-reap bootstrapped)
-           (world-server--fresh-catalogue server)
-           (setf (world-server-change-registration server)
-                 (world-change-listen bootstrapped
-                                      (lambda (domains) (world-server--publish server domains))))
-           (setf (world-server-annealing-registration server)
-                 (annealing-progress-listen
-                  (lambda (workspace) (world-server--publish-annealing server workspace))))
-           (world-compact-when-grown bootstrapped)
-           (world-server--reconcile bootstrapped)
-           (world-server--register-local server)
-           (world-startup-assert-startup-active)
-           (world-server--runtime-start server :launch-id launch-id :created-at created-at)
-           (world-startup-finish-startup)
-           (management-repl-start server)
-           (slynk-start bootstrapped :background-p t)
-           (setf completed-p t)
-           server)
-      (unless completed-p
-        (world-server--shutdown server)))))
+    (let* ((failures              (application--prepare-process
+                                   configuration
+                                   :pristine-p *world-pristine-p*))
+           (lode-startup-failures nil)
+           (bootstrapped          (with-extension-registry-transaction
+                                    (setf lode-startup-failures
+                                          (application--load-extension-configuration
+                                           configuration :pristine-p *world-pristine-p*))
+                                    (provider-bootstrap-configuration configuration)))
+           (server                (make-instance 'world-server
+                                                 :configuration            bootstrapped
+                                                 :permission-mode          permission-mode
+                                                 :mutation-replay-failures failures
+                                                 :lode-startup-failures    lode-startup-failures))
+           (completed-p           nil))
+     (unwind-protect
+          (progn
+            (setf (world-server-lease server) (world-server--lease-acquire bootstrapped))
+            (application-client-upload-reap bootstrapped)
+            (world-server--fresh-catalogue server)
+            (setf (world-server-change-registration server)
+                  (world-change-listen bootstrapped
+                                       (lambda (domains) (world-server--publish server domains))))
+            (setf (world-server-annealing-registration server)
+                  (annealing-progress-listen
+                   (lambda (workspace) (world-server--publish-annealing server workspace))))
+            (world-compact-when-grown bootstrapped)
+            (world-server--reconcile bootstrapped)
+            (world-server--register-local server)
+            (world-startup-assert-startup-active)
+            (world-server--runtime-start server :launch-id launch-id :created-at created-at)
+            (world-startup-finish-startup)
+            (management-repl-start server)
+            (slynk-start bootstrapped :background-p t)
+            (setf completed-p t)
+            server)
+       (unless completed-p
+         (world-server--shutdown server)))))
 
 (-> world-server--reconcile (configuration) null)
 (defun world-server--reconcile (configuration)
@@ -1881,6 +1891,8 @@ forgotten again when no thread could start."
                                 (world-server--permission-mode server (getf launch :permission-mode)))
                               :mutation-replay-failures
                               (world-server-mutation-replay-failures server)
+                              :lode-startup-failures
+                              (world-server-lode-startup-failures server)
                               :mark
                               (lambda (key)
                                 (setf (getf timings key) (get-internal-real-time)))

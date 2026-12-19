@@ -399,6 +399,8 @@
   test-lode-startup-installs-and-activates-declared
   test-lode-startup-pristine-skips
   test-lode-startup-skips-disabled-declaration
+  test-lode-startup-reports-declaration-failure
+  test-lode-startup-failure-document
   test-lode-state-rejects-invalid-records
   test-lode-rebuild-reports-missing-system
   test-lode-source-specifications

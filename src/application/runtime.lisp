@@ -242,6 +242,11 @@
     :accessor      application-mutation-replay-failures
     :type          list
     :documentation "Private replay scripts that failed at startup, with reasons.")
+   (lode-startup-failures
+    :initform      nil
+    :accessor      application-lode-startup-failures
+    :type          list
+    :documentation "Lode declarations that failed startup verification or activation.")
    (pristine-p
     :initarg       :pristine-p
     :initform      nil
@@ -549,19 +554,93 @@ Supply both when rolling back an application registry swap under the extension l
   (provider--registry-restore (getf snapshot :provider))
   nil)
 
+(-> application--lode-startup-failure-detail (t) string)
+(defun application--lode-startup-failure-detail (detail)
+  "Return a bounded diagnostic string for one lode startup failure DETAIL."
+  (bounded-string
+   (cond
+     ((typep detail 'autolith-manager:activation-run)
+      (format nil "activation ended as ~A~@[ (~A)~]"
+              (autolith-manager:run-status detail)
+              (autolith-manager:run-entry-error detail)))
+     (t
+      (handler-case
+          (princ-to-string detail)
+        (serious-condition ()
+          (string-downcase (symbol-name (type-of detail)))))))
+   :limit 2000))
+
+(-> application--lode-verification-issues (lode-verification-report) list)
+(defun application--lode-verification-issues (report)
+  "Return document blocks naming the failed verification steps of REPORT."
+  (let ((issues
+          (remove-if-not
+           (lambda (step)
+             (eq (lode-verification-step-status step) ':failed))
+           (lode-verification-report-steps report))))
+    (if issues
+        (list
+         (document-list
+          (mapcar
+           (lambda (step)
+             (let ((detail (lode-verification-step-report step)))
+               (document-item
+                (document-span
+                 ':code
+                 (string-downcase
+                  (symbol-name (lode-verification-step-name step))))
+                :detail
+                (and detail (bounded-string detail :limit 2000)))))
+           issues)))
+        (list
+         (document-paragraph
+          (document-span ':warning "Verification reported no failed step."))))))
+
+(-> application-lode-startup-failure-document (list) list)
+(defun application-lode-startup-failure-document (failure)
+  "Return the startup notice for one (SYSTEM DETAIL) lode startup failure."
+  (destructuring-bind (system detail) failure
+    (let ((verification-p (typep detail 'lode-verification-report)))
+      (document
+       (append
+        (list
+         (document-paragraph
+          (list "Lode "
+                (document-span ':identifier (format nil "~S" system))
+                (if verification-p
+                    " did not start because verification failed."
+                    " did not start."))))
+        (if verification-p
+            (application--lode-verification-issues detail)
+            (list
+             (document-paragraph
+              (document-span
+               ':failure
+               (application--lode-startup-failure-detail detail)))))
+        (list
+         (document-paragraph
+          (document-span
+           ':hint
+           (format nil "Fix the cause, then run lode.install for ~S or restart Autolith."
+                   system)))))
+       :level   ':error
+       :subject ':lode-startup))))
+
 (-> application--load-extension-configuration
     (configuration &key (:pristine-p boolean))
-    null)
-(defun application--load-extension-configuration
-    (configuration &key pristine-p)
+    list)
+(defun application--load-extension-configuration (configuration &key pristine-p)
   "Load native MCP and executable user configuration for CONFIGURATION.
 
-  PRISTINE-P skips executable initialization and lode startup."
+Return the lode startup failures as (SYSTEM DETAIL) entries. PRISTINE-P
+skips executable initialization and lode startup."
   (mcp-configuration-load configuration)
   (unless pristine-p
     (user-init-load configuration)
-    (lode-startup configuration))
-  nil)
+    (multiple-value-bind (runs failures)
+        (lode-startup configuration)
+      (declare (ignore runs))
+      failures)))
 
 (-> application--discard-connection-resources
     ((option application) (option tool-registry) t)
@@ -988,19 +1067,21 @@ AGENT, when supplied, retains its participant state and execution resources."
                         (:explicit-permission-mode (option keyword))
                         (:pristine-p boolean)
                         (:mutation-replay-failures list)
+                        (:lode-startup-failures list)
                         (:mark function)
                         (:tool-registry-function (option function))
                         (:mcp-pool (option mcp-manager-pool)))
     application)
 (defun application--build
     (configuration &key conversation-id (permission-mode ':ask) pristine-p
-                        explicit-permission-mode mutation-replay-failures
+                          explicit-permission-mode mutation-replay-failures lode-startup-failures
                         tool-registry-function mcp-pool (mark (constantly nil)))
   "Build one connected application on bootstrapped CONFIGURATION.
 
 Load CONVERSATION-ID if supplied; otherwise create a fresh conversation.
 Call MARK with a keyword after each startup milestone.
 MUTATION-REPLAY-FAILURES are the private image replay diagnostics to report.
+LODE-STARTUP-FAILURES are lode verification or boot failures to report.
 CLIENT-PANE is a plist of the :ROWS and :COLUMNS of the client a hosted
 channel opens for. Without it, use this process's terminal setup.
 TOOL-REGISTRY-FUNCTION receives the conversation configuration and target conversation.
@@ -1056,7 +1137,9 @@ MCP servers. Release acquired resources if construction fails."
                       :installation-provenance provenance
                       :update-availability     update)
                      (application-mutation-replay-failures application)
-                     mutation-replay-failures)
+                     mutation-replay-failures
+                     (application-lode-startup-failures application)
+                     lode-startup-failures)
               (funcall mark :application-created-at)
               (annealing-sync configuration)
               (funcall mark :annealing-synced-at)
@@ -1281,7 +1364,8 @@ commitment; later failures do not roll back the move."
          (failure                     nil)
          (failure-stage               ':tools)
          (rollback-failures           nil)
-         (extension-registry-snapshot nil))
+         (extension-registry-snapshot nil)
+         (lode-startup-failures       nil))
     (with-extension-registry-transaction
       (setf extension-registry-snapshot
             (application--extension-registry-snapshot))
@@ -1306,9 +1390,10 @@ commitment; later failures do not roll back the move."
                  (setf process-moved-p t
                        *default-pathname-defaults* directory)
                  (setf failure-stage ':tools)
-                 (application--load-extension-configuration
-                  configuration
-                  :pristine-p (application-pristine-p application))
+                 (setf lode-startup-failures
+                       (application--load-extension-configuration
+                        configuration
+                        :pristine-p (application-pristine-p application)))
                  (setf configuration
                        (provider-bootstrap-configuration configuration))
                  (application--validate-provider-registration
@@ -1396,6 +1481,12 @@ commitment; later failures do not roll back the move."
          :stage              failure-stage
          :cause              failure
          :rollback-cause     (nreverse rollback-failures)))
+      (setf (application-lode-startup-failures application)
+            lode-startup-failures)
+      (dolist (lode-failure lode-startup-failures)
+        (application-present-document
+         application
+         (application-lode-startup-failure-document lode-failure)))
       (application-clients-publish-state application)
       directory)))
 
