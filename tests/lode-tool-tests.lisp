@@ -157,6 +157,100 @@
                             "the inactive deactivation reports its code")))))))))
   nil)
 
+(-> test-lode-uninstall-tool () null)
+(defun test-lode-uninstall-tool ()
+  "Test that lode.uninstall removes deactivated or previously installed lodes."
+  (with-test-configuration (configuration)
+    (let ((*lode-manager*        (make-instance 'autolith-manager:manager))
+          (*lode-runs*           (make-hash-table :test #'equal))
+          (*lode-installations*  (make-hash-table :test #'eq))
+          (*lode-skill-registry* (make-hash-table :test #'equal)))
+      (lode-activation-tests--register-fixture "lode-basic")
+      (lode-status-tests--call-with-empty-registry
+       (lambda ()
+         (lode-status-tests--call-with-context
+          (lambda ()
+            (lode-tool-tests--declare-fixture "lode-basic")
+            (let ((registry (make-instance 'tool-registry)))
+              (lode-register-tools registry)
+              (let ((result (lode-tool-tests--call configuration registry
+                                                   :name "activate" :system "lode-basic")))
+                (test-assert (tool-result-success-p result)
+                             "the fixture lode activates"))
+              (let ((result (lode-tool-tests--call configuration registry
+                                                   :name "uninstall" :system "lode-basic")))
+                (test-assert (not (tool-result-success-p result))
+                             "an active lode cannot be uninstalled")
+                (test-assert (eq (tool-result-error-code result) ':active)
+                             "the active uninstall reports its code"))
+              (let ((result (lode-tool-tests--call configuration registry
+                                                   :name "deactivate" :system "lode-basic")))
+                (test-assert (tool-result-success-p result)
+                             "the fixture lode deactivates"))
+              (let ((checkout-root (lode-store-checkout-root configuration)))
+                (test-write-text
+                 (merge-pathnames "lode-basic-checkout/lode-basic.asd" checkout-root)
+                 "(asdf:defsystem \"lode-basic\")")
+                (test-write-text
+                 (merge-pathnames "other-checkout/other.asd" checkout-root)
+                 "(asdf:defsystem \"other-lode\")"))
+              (test-write-text
+               (merge-pathnames "current.sexp"
+                                (lode-change-root configuration "lode-basic"))
+               "(:lode-change-current :version 1 :id \"probe\")")
+              (setf (lode-state configuration "lode-basic") :enabled)
+              (let ((result (lode-tool-tests--call configuration registry
+                                                   :name "uninstall" :system "lode-basic")))
+                (test-assert (not (tool-result-success-p result))
+                             "an enabled lode cannot be uninstalled")
+                (test-assert (eq (tool-result-error-code result) ':not-deactivated)
+                             "the enabled uninstall reports its code"))
+              (setf (lode-state configuration "lode-basic") :disabled)
+              (let ((result (lode-tool-tests--call configuration registry
+                                                   :name "uninstall" :system "lode-basic")))
+                (test-assert (tool-result-success-p result)
+                             (format nil "lode.uninstall succeeds: ~A"
+                                     (tool-result-content result)))
+                (test-assert (null (lode-state configuration "lode-basic"))
+                             "uninstall removes the persisted lode state")
+                (test-assert (not (uiop:directory-exists-p
+                                   (uiop:ensure-directory-pathname
+                                    (lode-change-root configuration "lode-basic"))))
+                             "uninstall removes the lode change state")
+                (test-assert
+                 (not (uiop:directory-exists-p
+                       (merge-pathnames "lode-basic-checkout/"
+                                        (lode-store-checkout-root configuration))))
+                 "uninstall removes the lode checkout")
+                (test-assert
+                 (uiop:directory-exists-p
+                  (merge-pathnames "other-checkout/"
+                                   (lode-store-checkout-root configuration)))
+                 "uninstall keeps unrelated checkouts")
+                (test-assert (null (asdf:registered-system "lode-basic"))
+                             "uninstall clears the registered ASDF system"))
+              (let ((result (lode-tool-tests--call configuration registry
+                                                   :name "uninstall" :system "lode-basic")))
+                (test-assert (not (tool-result-success-p result))
+                             "a declared lode without state cannot be uninstalled")
+                (test-assert (eq (tool-result-error-code result) ':not-installed)
+                             "the uninstalled declaration reports its code"))
+              (setf (lode-state configuration "lode-basic") :enabled)
+              (lode--registry-restore nil)
+              (let ((result (lode-tool-tests--call configuration registry
+                                                   :name "uninstall" :system "lode-basic")))
+                (test-assert (tool-result-success-p result)
+                             "an undeclared previously installed lode uninstalls")
+                (test-assert (null (lode-state configuration "lode-basic"))
+                             "uninstall forgets the undeclared lode state"))
+              (let ((result (lode-tool-tests--call configuration registry
+                                                   :name "uninstall" :system "missing-lode")))
+                (test-assert (not (tool-result-success-p result))
+                             "an unknown lode cannot be uninstalled")
+                (test-assert (eq (tool-result-error-code result) ':unknown-lode)
+                             "the unknown uninstall reports its code")))))))))
+  nil)
+
 (-> lode-tool-tests--write-unregistered-lode (pathname string) pathname)
 (defun lode-tool-tests--write-unregistered-lode (directory system)
   "Write a lode SYSTEM that ASDF cannot discover into DIRECTORY."

@@ -439,6 +439,7 @@
   test-lode-install-tool-verifies-and-enables
   test-lode-activate-tool-contributes
   test-lode-deactivate-tool-drains
+  test-lode-uninstall-tool
   test-lode-activate-registers-declared-source
   test-lode-tool-parameters
   test-lode-info-tool

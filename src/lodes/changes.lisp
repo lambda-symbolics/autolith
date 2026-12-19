@@ -60,6 +60,17 @@
                            (lode-store--slug (lode-change--name system)))
                    (config :state-root configuration)))
 
+(-> lode-change-remove (configuration (or string symbol)) null)
+(defun lode-change-remove (configuration system)
+  "Delete the stored change state of SYSTEM and return NIL."
+  (let ((root (uiop:ensure-directory-pathname
+               (lode-change-root configuration system))))
+    (when (uiop:directory-exists-p root)
+      (platform-delete-directory-tree *platform* root
+                                      :validate          t
+                                      :if-does-not-exist ':ignore)))
+  nil)
+
 (-> lode-change--read (pathname) t)
 (defun lode-change--read (pathname)
   "Return the readable form that PATHNAME holds."

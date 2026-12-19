@@ -247,3 +247,16 @@
                                 system)
                     :disabled)
               (format nil "Deactivated ~A." system)))))))
+
+(define-lode-operation uninstall
+    (:group            :base
+     :tool-description "Uninstall one deactivated or previously installed undeclared lode. Removes its persisted state, installed definitions, stored changes, and fetched checkouts. An active or never-installed lode is rejected."
+     :parameters       (("system" "The ASDF system name of a deactivated or previously installed lode." t)))
+  (let ((system (getf arguments :system)))
+    (unless (non-empty-string-p system)
+      (lode-operation-fail "lode.uninstall requires a nonempty system name."
+                           :code ':invalid-arguments))
+    (lode-uninstall system
+                    :registry      (lode-operation-context-registry context)
+                    :configuration (lode-operation-context-configuration context))
+    (format nil "Uninstalled ~A." system)))
