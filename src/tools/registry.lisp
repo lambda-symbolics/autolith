@@ -733,71 +733,6 @@ ARGUMENTS is a proper alternating key/value list. Preserve caller-owned data."))
   "Leave an ordinary stateless TOOL unchanged."
   nil)
 
-(-> tool--argument-name-canonical-form (string) string)
-(defun tool--argument-name-canonical-form (name)
-  "Return NAME as one lowercase identifier without separator characters.
-
-A transport can deliver BASE_REVISION or startLine where the declared
-schema says BASE-REVISION or START-LINE. Lowercasing NAME and dropping
-its hyphen and underscore characters compares those spellings."
-  (string-downcase
-   (remove-if (lambda (character)
-                (member character '(#\- #\_) :test #'char=))
-              name)))
-
-(-> tool--equivalent-argument-name-p (string string) boolean)
-(defun tool--equivalent-argument-name-p (left right)
-  "Return true when LEFT and RIGHT name one tool argument.
-
-A transport can deliver BASE_REVISION or startLine where the declared
-schema says BASE-REVISION or START-LINE. Equal canonical forms name one
-argument."
-  (string= (tool--argument-name-canonical-form left)
-           (tool--argument-name-canonical-form right)))
-
-(-> tool--supplied-argument-value
-    (json-object string) (values t boolean))
-(defun tool--supplied-argument-value (arguments declared-name)
-  "Return the value ARGUMENTS supplies for DECLARED-NAME, when unambiguous.
-
-The transport can spell DECLARED-NAME with other case or with an
-underscore in place of a hyphen. An ambiguous spelling supplies no value."
-  (let ((candidates '()))
-    (maphash (lambda (name value)
-               (when (and (not (string= name declared-name))
-                          (tool--equivalent-argument-name-p name declared-name))
-                 (push (cons name value) candidates)))
-             arguments)
-    (if (= (length candidates) 1)
-        (values (rest (first candidates)) t)
-        (values nil nil))))
-
-(-> tool--declared-argument-object (tool t) t)
-(defun tool--declared-argument-object (tool arguments)
-  "Return ARGUMENTS with every property name TOOL declares bound.
-
-A transport can rename an argument. Copy such a value to the name TOOL
-declares, so required-name validation and argument lookup agree with
-TOOL's own schema. An ambiguous rename stays unbound."
-  (if (not (json-object-p arguments))
-      arguments
-      (let ((properties (json-get (tool-parameters tool) "properties"))
-            (declared   (json-object)))
-        (maphash (lambda (name value)
-                   (setf (gethash name declared) value))
-                 arguments)
-        (when (json-object-p properties)
-          (maphash
-           (lambda (name schema)
-             (declare (ignore schema))
-             (unless (nth-value 1 (gethash name declared))
-               (multiple-value-bind (value present-p)
-                   (tool--supplied-argument-value arguments name)
-                 (when present-p
-                   (setf (gethash name declared) value)))))
-           properties))
-        declared)))
-
 (-> tool-argument (json-object string &key (:required boolean)) t)
 (defun tool-argument (arguments name &key required)
   "Return NAME from ARGUMENTS, signaling TOOL-ERROR when REQUIRED and absent."
@@ -1392,43 +1327,6 @@ nested workers and accepts only compact, content-free phase descriptions."))
 (defun function-call-canonical-name (call)
   "Return the dotted or bare canonical name carried by function CALL."
   (cl-llm-provider-api:provider-call-canonical-name call))
-
-(-> tool--missing-required-names (tool json-object) list)
-(defun tool--missing-required-names (tool arguments)
-  "Return one unsatisfied required-name group for TOOL and ARGUMENTS."
-  (cl-llm-provider-api:provider-schema-missing-required-names
-   (tool-parameters tool) arguments))
-
-(-> tool--missing-arguments-result (tool json-object list) tool-result)
-(defun tool--missing-arguments-result (tool arguments missing-names)
-  "Return a mechanics result with a concrete retry skeleton for MISSING-NAMES."
-  (let* ((one-of-p           (eq (first missing-names) ':one-of))
-         (names              (if one-of-p (rest missing-names) missing-names))
-         (skeleton-names     (if one-of-p (list (first names)) names))
-         (skeleton-arguments (json-object))
-         (properties         (json-get (tool-parameters tool) "properties")))
-    (maphash
-     (lambda (name value)
-       (setf (gethash name skeleton-arguments) value))
-     arguments)
-    (dolist (name skeleton-names)
-      (setf (gethash name skeleton-arguments)
-            (cl-llm-provider-api:provider-schema-argument-placeholder
-             (and (json-object-p properties)
-                  (json-get properties name)))))
-    (tool-mechanics
-     (format nil
-             (if one-of-p
-                 "Tool ~A was not executed because exactly one of ~{~A~^ or ~} is required.~%Call skeleton: ~A"
-                 "Tool ~A was not executed because required arguments are missing: ~{~A~^, ~}.~%Call skeleton: ~A")
-             (tool-canonical-name tool)
-             names
-             (json-encode
-              (json-object
-               "namespace" (tool-namespace tool)
-               "name" (tool-name tool)
-               "arguments" skeleton-arguments)))
-     :code ':missing-required-arguments)))
 
 
 ;;;; -- Argument Name Correction --

@@ -399,7 +399,6 @@
   test-lode-startup-installs-and-activates-declared
   test-lode-startup-pristine-skips
   test-lode-startup-skips-disabled-declaration
-  test-lode-state-migrates-legacy-sets
   test-lode-state-rejects-invalid-records
   test-lode-image-cache-key
   test-lode-rebuild-reports-missing-system
@@ -1262,7 +1261,6 @@
   test-tool-registry
   test-tool-native-dispatch
   test-tool-native-result-boundaries
-  test-tool-argument-transport-names
   test-tool-argument-name-correction
   test-tool-result-overflow
   test-workspace-tools

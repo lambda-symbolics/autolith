@@ -135,7 +135,7 @@ For one command, use `(help 'open)`. For a tool, use `(help \"lisp.eval\")`."
       (format stream "- **~A** · `(help :~(~A~))`~%"
               (getf section :title) (getf section :topic)))
     (format stream "
-  Local Lisp: `(help :local)` · Tools: `(help :tools)` · Lodes: `(help :lodes)`
+Local Lisp: `(help :local)` · Tools: `(help :tools)` · Lodes: `(help :lodes)`
 
 Terminal keys: `(help :keybinds)`
 

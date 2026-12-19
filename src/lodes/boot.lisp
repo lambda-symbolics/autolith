@@ -5,26 +5,10 @@
 (defparameter *lode-state-file-name* "plugins.sexp"
   "The file that records persisted lode states.")
 
-(defparameter *lode-enabled-file-name* "enabled.sexp"
-  "The legacy file that recorded enabled lode systems.")
-
-(defparameter *lode-disabled-file-name* "disabled.sexp"
-  "The legacy file that recorded explicitly disabled lode systems.")
-
 (-> lode-state-file (configuration) pathname)
 (defun lode-state-file (configuration)
   "Return the persisted lode state file under CONFIGURATION's lode store."
   (merge-pathnames *lode-state-file-name* (lode-store-root configuration)))
-
-(-> lode-enabled-set-file (configuration) pathname)
-(defun lode-enabled-set-file (configuration)
-  "Return the legacy enabled set file under CONFIGURATION's lode store."
-  (merge-pathnames *lode-enabled-file-name* (lode-store-root configuration)))
-
-(-> lode-disabled-set-file (configuration) pathname)
-(defun lode-disabled-set-file (configuration)
-  "Return the legacy disabled set file under CONFIGURATION's lode store."
-  (merge-pathnames *lode-disabled-file-name* (lode-store-root configuration)))
 
 (-> lode-state--read-form (pathname string) t)
 (defun lode-state--read-form (file description)
@@ -38,31 +22,6 @@
              :message (format nil "The ~A ~A could not be read: ~A"
                               description (file-namestring file) condition)
              :field   :systems))))
-
-(-> lode--read-legacy-set
-    (pathname &key (:marker keyword) (:field keyword) (:description string))
-    list)
-(defun lode--read-legacy-set (file &key marker field description)
-  "Return the system names in legacy FILE, or NIL when FILE is absent."
-  (if (probe-file file)
-      (let ((form (lode-state--read-form file description)))
-        (unless (and (proper-list-p form)
-                     (eq (first form) marker)
-                     (proper-list-p (rest form))
-                     (evenp (length (rest form))))
-          (error 'lode-declaration-error
-                 :message (format nil "The ~A is not a ~S form."
-                                  description marker)
-                 :field   field))
-        (let ((systems (getf (rest form) :systems)))
-          (unless (and (proper-list-p systems)
-                       (every #'non-empty-string-p systems))
-            (error 'lode-declaration-error
-                   :message (format nil "The ~A must list nonempty system names."
-                                    description)
-                   :field   field))
-          (mapcar #'copy-seq systems)))
-      nil))
 
 (-> lode-state--read-entries (pathname) list)
 (defun lode-state--read-entries (file)
@@ -142,52 +101,12 @@
     (uiop:rename-file-overwriting-target temp file)
     entries))
 
-(-> lode-state--migrate (configuration) list)
-(defun lode-state--migrate (configuration)
-  "Migrate legacy enabled and disabled set files to the unified state file."
-  (let* ((enabled-file  (lode-enabled-set-file configuration))
-         (disabled-file (lode-disabled-set-file configuration))
-         (enabled       (lode--read-legacy-set enabled-file
-                                               :marker      :lode-enabled
-                                               :field       :enabled
-                                               :description "legacy enabled set file"))
-         (disabled      (lode--read-legacy-set disabled-file
-                                               :marker      :lode-disabled
-                                               :field       :disabled
-                                               :description "legacy disabled set file"))
-         (seen          (make-hash-table :test #'equal))
-         (entries       nil))
-    (dolist (system disabled)
-      (unless (gethash system seen)
-        (setf (gethash system seen) t)
-        (push (cons (copy-seq system) :disabled) entries)))
-    (dolist (system enabled)
-      (unless (gethash system seen)
-        (setf (gethash system seen) t)
-        (push (cons (copy-seq system) :enabled) entries)))
-    (let ((written (lode-state--write configuration entries)))
-      (dolist (file (list enabled-file disabled-file))
-        (when (probe-file file)
-          (let ((target (merge-pathnames
-                         (format nil "~A.migrated" (file-namestring file))
-                         (uiop:pathname-directory-pathname file))))
-            (uiop:rename-file-overwriting-target file target))))
-      written)))
-
 (-> lode-state-entries (configuration) list)
 (defun lode-state-entries (configuration)
-  "Return CONFIGURATION's persisted (SYSTEM . STATE) entries.
-
-  Migrate legacy enabled and disabled set files when the unified file is absent."
+  "Return CONFIGURATION's persisted (SYSTEM . STATE) entries."
   (let ((file (lode-state-file configuration)))
-    (cond
-      ((probe-file file)
-       (lode-state--read-entries file))
-      ((or (probe-file (lode-enabled-set-file configuration))
-           (probe-file (lode-disabled-set-file configuration)))
-       (lode-state--migrate configuration))
-      (t
-       nil))))
+    (when (probe-file file)
+      (lode-state--read-entries file))))
 
 (-> lode-state (configuration string) (option (member :enabled :disabled)))
 (defun lode-state (configuration system)
