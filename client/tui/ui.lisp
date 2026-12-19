@@ -2967,7 +2967,7 @@ NIL after delivering any other action."
   "Apply EVENT under UI's presentation lock and return its action and payload."
   (with-terminal-ui-locked (ui)
     (when (terminal-ui-fullscreen-state-event-p ui event)
-      (return-from terminal-ui--process-locked-event (values nil nil)))
+      (return-from terminal-ui--process-locked-event (values ':continue nil)))
     (when (terminal-ui-fullscreen-handle-event ui event)
       (return-from terminal-ui--process-locked-event (values ':changed nil)))
     (let* ((editor      (terminal-ui-editor ui))
