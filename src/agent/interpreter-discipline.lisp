@@ -1,46 +1,55 @@
 (in-package #:autolith)
 
-;;;; -- Shell Tool Discipline --
+;;;; -- Tool Request Discipline --
 
 (defparameter *interpreter-discipline-policy* (komissar:default-policy)
-  "The Komissar policy used for shell requests in the current turn.")
+  "The Komissar policy used for tool requests in the current turn.")
 
-(-> interpreter-discipline--shell-command (t) (option string))
-(defun interpreter-discipline--shell-command (item)
-  "Return the command of a shell.run ITEM, or NIL for other or malformed calls."
-  (when (and (json-object-p item)
-             (equal (json-get item "type") "function_call")
-             (equal (json-get item "namespace") "shell")
-             (equal (json-get item "name") "run"))
-    (let* ((encoded   (json-get item "arguments"))
+(-> interpreter-discipline--history-entries (json-object timestamp) list)
+(defun interpreter-discipline--history-entries (item timestamp)
+  "Return tool and parsed shell entries for a function-call ITEM at TIMESTAMP."
+  (when (equal (json-get item "type") "function_call")
+    (let* ((name      (function-call-canonical-name item))
+           (encoded   (json-get item "arguments"))
            (arguments (and (stringp encoded)
                            (handler-case (json-decode encoded)
                              (json-error () nil))))
-           (command   (and (json-object-p arguments) (json-get arguments "command"))))
-      (when (stringp command)
-        ;; A malformed request must not suppress advice for other calls in the turn.
-        (handler-case
-            (progn (komissar:parse-shell-command command) command)
-          (komissar:shell-parse-error () nil))))))
+           (command   (and (string= name "shell.run")
+                           (json-object-p arguments)
+                           (json-get arguments "command"))))
+      (cons (komissar:make-tool-request :name name :timestamp timestamp :arguments arguments)
+            (when (stringp command)
+              ;; A malformed shell request must not suppress advice for other calls.
+              (handler-case
+                  (list (komissar:make-shell-request
+                         :source command :commands (komissar:parse-shell-command command)))
+                (komissar:shell-parse-error () nil)))))))
 
-(-> interpreter-discipline--turn-commands (conversation) list)
-(defun interpreter-discipline--turn-commands (conversation)
-  "Return valid shell request sources in the current turn, in chronological order."
-  (let ((commands nil))
-    (dolist (item (reverse (conversation-input-items conversation)) commands)
-      (when (and (json-object-p item) (eq (item-role item) ':user))
-        (return commands))
-      (let ((command (interpreter-discipline--shell-command item)))
-        (when command
-          (push command commands))))))
+(-> interpreter-discipline--turn-history (conversation) list)
+(defun interpreter-discipline--turn-history (conversation)
+  "Return timestamped tool and parsed shell history in current-turn order."
+  (let ((history nil))
+    (block turn
+      (conversation-map-records-reverse
+       conversation
+       (lambda (record)
+         (when (conversation-replay--user-turn-record-p record)
+           (return-from turn nil))
+         (when (eq (first record) ':provider-item)
+           (let* ((fields (rest record))
+                  (item   (json-decode (getf fields :wire-json))))
+             (dolist (entry (reverse (interpreter-discipline--history-entries
+                                      item (getf fields :time))))
+               (push entry history)))))))
+    history))
 
 (-> interpreter-discipline-context (request-context) list)
 (defun interpreter-discipline-context (request)
   "Return turn-scoped context contributions from Komissar reprimands."
   (unless (request-context-compaction-p request)
     (loop for reprimand in
-          (komissar:inspect-commands
-           (interpreter-discipline--turn-commands (request-context-conversation request))
+          (komissar:inspect-history
+           (interpreter-discipline--turn-history (request-context-conversation request))
            :model   (config :model (request-context-configuration request))
            :context request
            :policy  *interpreter-discipline-policy*)

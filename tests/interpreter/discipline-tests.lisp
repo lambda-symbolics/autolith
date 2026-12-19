@@ -2,6 +2,16 @@
 
 ;;;; -- Shell Interpreter Discipline Tests --
 
+(-> interpreter-discipline-tests--job-call (string) json-object)
+(defun interpreter-discipline-tests--job-call (identifier)
+  "Return one durable job.get function call for IDENTIFIER."
+  (json-object
+   "type" "function_call"
+   "call_id" (make-identifier)
+   "name" "get"
+   "namespace" "job"
+   "arguments" (json-encode (json-object "id" identifier))))
+
 (-> interpreter-discipline-tests--shell-call (string) json-object)
 (defun interpreter-discipline-tests--shell-call (command)
   "Return one durable shell.run function call executing COMMAND."
@@ -103,6 +113,41 @@
        (null (context-delivery-contributions
               (context-resolve-request configuration conversation #())))
        "a new logical turn clears prior reprimands")
+      (conversation-append-provider-item
+       conversation (interpreter-discipline-tests--job-call "exec:1"))
+      (test-assert
+       (null (interpreter-discipline-tests--contribution
+              configuration conversation :identifier "job-polling-discipline"))
+       "one job inspection does not trigger polling advice")
+      (conversation-append-user-message conversation "An independent job completed." :automatic-p t)
+      (conversation-append-provider-item
+       conversation (interpreter-discipline-tests--shell-call "echo unrelated"))
+      (conversation-append-provider-item
+       conversation (interpreter-discipline-tests--job-call "exec:2"))
+      (let* ((delivery (context-resolve-request configuration conversation #()))
+             (history  (remove-if-not #'komissar:tool-request-p
+                                     (interpreter-discipline--turn-history conversation))))
+        (test-assert (null (context-delivery-failures delivery))
+                     "timestamped requests do not fail the context contributor")
+        (test-assert
+         (find "job-polling-discipline" (context-delivery-contributions delivery)
+               :key #'context-contribution-identifier :test #'string=)
+         "rapid inspections of different jobs trigger advice across automatic messages")
+        (test-assert
+         (and (equal (mapcar #'komissar:tool-request-name history)
+                     '("job.get" "shell.run" "job.get"))
+              (every (lambda (entry) (typep (komissar:tool-request-timestamp entry) 'timestamp)) history)
+              (equal (json-get (komissar:tool-request-arguments (first history)) "id") "exec:1"))
+         "Komissar receives ordered tool names, durable timestamps and parsed arguments"))
+      (test-assert
+       (null (context-delivery-contributions
+              (context-resolve-request configuration conversation #() :compaction-p t)))
+       "compaction omits polling advice")
+      (conversation-append-user-message conversation "Start another task.")
+      (test-assert
+       (null (interpreter-discipline-tests--contribution
+              configuration conversation :identifier "job-polling-discipline"))
+       "a new logical turn clears polling history")
       (let* ((rule
                (komissar:make-rule
                 :identifier  "history-policy"

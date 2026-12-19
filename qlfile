@@ -65,4 +65,4 @@ git setinka https://github.com/lambda-symbolics/setinka.git :ref 13185f1c367423e
 git lambda-debugger https://github.com/lambda-symbolics/lambda-debugger.git :ref caba059be24f285ceaa865f73b341bfa78c628a9
 git yolokuva https://github.com/lambda-symbolics/yolokuva.git :ref 5c9ce50452db35aedccd21eb7144be66bcd9b5f8
 git defingerprinter https://github.com/chakanysystems/defingerprinter.git :ref 20ff2c26a89ce18fad0dc8bb4fdfd97f3d98327d
-git komissar https://github.com/lambda-symbolics/komissar.git :ref 4595e033afa3d509442cd2e8584687f8f67b63a6
+git komissar https://github.com/lambda-symbolics/komissar.git :ref 041c5cd4c28a9ea3957e959ee4b06912a657d979
