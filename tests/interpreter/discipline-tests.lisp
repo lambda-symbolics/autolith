@@ -26,80 +26,129 @@
 
 (-> test-interpreter-discipline () null)
 (defun test-interpreter-discipline ()
-  "Test turn-scoped corrective advice for shell interpreters, searches and edits."
-  (let* ((configuration                 (test-configuration))
-         (conversation                  (conversation-create configuration
-                                                             :identifier "discipline-test"))
-         (*context-contributors*        nil)
-         (*context-last-deliveries*     (make-hash-table :test #'equal))
-         (*context-last-delivery-order* nil))
-    (register-context-contributor "interpreter-discipline"
-                                  'interpreter-discipline-context
-                                  :source ':built-in)
-    (conversation-append-user-message conversation "sum the report numbers")
-    (test-assert
-     (null (interpreter-discipline-tests--contribution configuration conversation))
-     "a turn without shell calls draws no interpreter rebuke")
-    (conversation-append-provider-item
-     conversation
-     (interpreter-discipline-tests--shell-call "ls -la"))
-    (test-assert
-     (null (interpreter-discipline-tests--contribution configuration conversation))
-     "an ordinary shell command draws no interpreter rebuke")
-    (conversation-append-provider-item
-     conversation
-     (json-object
-      "type" "function_call"
-      "call_id" (make-identifier)
-      "name" "eval"
-      "namespace" "lisp"
-      "arguments" (json-encode
-                   (json-object "forms" (vector "(print \"python3 -c\")")))))
-    (test-assert
-     (null (interpreter-discipline-tests--contribution configuration conversation))
-     "a non-shell tool call mentioning the fragment draws no rebuke")
-    (conversation-append-provider-item
-     conversation
-     (interpreter-discipline-tests--shell-call
-      "python3 -c 'print(40 + 2)'"))
-    (test-assert
-     (not (null (interpreter-discipline-tests--contribution
-                 configuration
-                 conversation)))
-     "a python3 -c shell call draws the interpreter rebuke")
-    (conversation-append-user-message conversation "carry on")
-    (test-assert
-     (null (interpreter-discipline-tests--contribution configuration conversation))
-     "a new logical turn clears the interpreter rebuke")
-    (conversation-append-provider-item
-     conversation
-     (interpreter-discipline-tests--shell-call
-      "python -c 'import sys; print(sys.platform)'"))
-    (test-assert
-     (not (null (interpreter-discipline-tests--contribution
-                 configuration
-                 conversation)))
-     "a python -c shell call draws the interpreter rebuke")
-    (dolist (case '(("rg --files" t)
-                    ("cat report | grep total" t)
-                    ("cd src && /usr/bin/sed -n '1,10p' runtime.lisp" t)
-                    ("echo 'rg grep sed'; printf '%s' merged" nil)
-                    ("cat sed.txt" nil)))
-      (conversation-append-user-message conversation "Inspect the workspace.")
-      (conversation-append-provider-item
-       conversation (interpreter-discipline-tests--shell-call (first case)))
+  "Test Komissar advice, turn boundaries, malformed requests and policy context."
+  (with-test-configuration (configuration)
+    (let ((conversation                    (conversation-create configuration
+                                                               :identifier "discipline-test"))
+          (*interpreter-discipline-policy* (komissar:default-policy))
+          (*context-contributors*          nil)
+          (*context-last-deliveries*       (make-hash-table :test #'equal))
+          (*context-last-delivery-order*   nil))
+      (register-context-contributor "interpreter-discipline"
+                                    'interpreter-discipline-context
+                                    :source ':built-in)
+      (conversation-append-user-message conversation "sum the report numbers")
       (test-assert
-       (eq (second case)
-           (not (null (interpreter-discipline-tests--contribution
-                       configuration conversation :identifier "search-resource-discipline"))))
-       "search and editing commands draw advice only in the turn where they occur"))
-    (conversation-append-provider-item
-     conversation (interpreter-discipline-tests--shell-call "rg pattern src/"))
-    (conversation-append-provider-item
-     conversation (interpreter-discipline-tests--shell-call "python3 -c 'print(42)'"))
-    (test-assert
-     (and (interpreter-discipline-tests--contribution configuration conversation)
-          (interpreter-discipline-tests--contribution
-           configuration conversation :identifier "search-resource-discipline"))
-     "both kinds of corrective advice can appear in the same turn"))
+       (null (interpreter-discipline-tests--contribution configuration conversation))
+       "a turn without shell calls draws no interpreter rebuke")
+      (conversation-append-provider-item
+       conversation
+       (json-object
+        "type" "function_call"
+        "call_id" (make-identifier)
+        "name" "eval"
+        "namespace" "lisp"
+        "arguments" (json-encode (json-object "forms" (vector "(print \"python3 -c\")")))))
+      (test-assert
+       (null (interpreter-discipline-tests--contribution configuration conversation))
+       "a non-shell tool call mentioning the fragment draws no rebuke")
+      (dolist (case
+               (list
+                '("ls -la" nil)
+                '("python3 -c 'print(42)'" ("interpreter-discipline"))
+                '("'/usr/bin/python' '-c' 'print(42)'" ("interpreter-discipline"))
+                '("echo 'python3 -c'" nil)
+                '("echo ok # python3 -c 'print(42)'" nil)
+                '("rg --files" ("search-resource-discipline"))
+                '("'rg' --files" ("search-resource-discipline"))
+                '("cat report | grep total" ("search-resource-discipline"))
+                '("cd src && /usr/bin/sed -n '1,10p' runtime.lisp" ("search-resource-discipline"))
+                '("echo 'rg grep sed'; printf '%s' merged" nil)
+                '("cat sed.txt" nil)
+                (list (format nil "cat <<'EOF'~%python3 -c 'print(42)'~%rg --files~%EOF~%") nil)))
+        (conversation-append-user-message conversation "Inspect the workspace.")
+        (conversation-append-provider-item
+         conversation (interpreter-discipline-tests--shell-call (first case)))
+        (let ((delivery (context-resolve-request configuration conversation #())))
+          (test-assert
+           (equal (second case)
+                  (mapcar #'context-contribution-identifier
+                          (context-delivery-contributions delivery)))
+           "Komissar distinguishes shell requests from quoted, commented and heredoc data")
+          (test-assert (null (context-delivery-failures delivery))
+                       "valid requests produce no contributor failures")))
+      (conversation-append-provider-item
+       conversation (interpreter-discipline-tests--shell-call "rg pattern src/"))
+      (conversation-append-provider-item
+       conversation (interpreter-discipline-tests--shell-call "python3 -c 'print(42)'"))
+      (conversation-append-provider-item
+       conversation (interpreter-discipline-tests--shell-call "rg --files"))
+      (let ((delivery (context-resolve-request configuration conversation #())))
+        (test-assert
+         (equal '("interpreter-discipline" "search-resource-discipline")
+                (mapcar #'context-contribution-identifier
+                        (context-delivery-contributions delivery)))
+         "both reprimands occur once per identifier across multiple requests")
+        (dolist (contribution (context-delivery-contributions delivery))
+          (test-assert (eq (context-contribution-lifetime contribution) ':turn)
+                       "reprimands have turn lifetime")
+          (test-assert (eq (context-contribution-class contribution) ':mandatory)
+                       "reprimands are mandatory context contributions")))
+      (test-assert
+       (null (context-delivery-contributions
+              (context-resolve-request configuration conversation #() :compaction-p t)))
+       "compaction requests omit discipline advice")
+      (conversation-append-user-message conversation "Start another task.")
+      (test-assert
+       (null (context-delivery-contributions
+              (context-resolve-request configuration conversation #())))
+       "a new logical turn clears prior reprimands")
+      (let* ((rule
+               (komissar:make-rule
+                :identifier  "history-policy"
+                :instruction "Review this request history."
+                :models      (list (config :model configuration))
+                :priority    17
+                :predicate
+                (lambda (history model context)
+                  (and (equal model (config :model configuration))
+                       (typep context 'request-context)
+                       (eq (request-context-conversation context) conversation)
+                       (equal (mapcar #'komissar:shell-request-source history)
+                              '("echo first" "echo second"))))))
+             (*interpreter-discipline-policy* (komissar:make-policy :rules (list rule rule))))
+        (conversation-append-provider-item
+         conversation (interpreter-discipline-tests--shell-call "echo first"))
+        (conversation-append-provider-item
+         conversation (interpreter-discipline-tests--shell-call "printf 'unterminated"))
+        (conversation-append-provider-item
+         conversation (json-object "type" "function_call" "call_id" (make-identifier)
+                                   "namespace" "shell" "name" "run" "arguments" "{}"))
+        (conversation-append-provider-item
+         conversation (interpreter-discipline-tests--shell-call "echo second"))
+        (let* ((delivery      (context-resolve-request configuration conversation #()))
+               (contributions (context-delivery-contributions delivery))
+               (contribution  (first contributions)))
+          (test-assert (null (context-delivery-failures delivery))
+                       "malformed calls do not fail the context contributor")
+          (test-assert (and (= (length contributions) 1)
+                            (string= (context-contribution-identifier contribution) "history-policy")
+                            (string= (context-contribution-instruction contribution)
+                                     (komissar:rule-instruction rule))
+                            (= (context-contribution-priority contribution)
+                               (komissar:rule-priority rule)))
+                       "Komissar receives ordered valid history, model and context and supplies the advice"))
+        (let ((*interpreter-discipline-policy*
+                (komissar:make-policy
+                 :rules (list (komissar:make-rule
+                               :identifier  "other-model"
+                               :instruction "Review this model."
+                               :models      '("another-model")
+                               :predicate   (lambda (history model context)
+                                              (declare (ignore history model context))
+                                              t))))))
+          (test-assert
+           (null (context-delivery-contributions
+                  (context-resolve-request configuration conversation #())))
+           "model-specific rules do not reprimand other models")))))
   nil)

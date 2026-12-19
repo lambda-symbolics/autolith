@@ -2,55 +2,56 @@
 
 ;;;; -- Shell Tool Discipline --
 
-(defparameter *interpreter-discipline-rules*
-    '(("interpreter-discipline" "python3? -c"
-       "A shell.run call in this logical turn executed an inline interpreter one-liner such as python3 -c. This violates tool policy: route ad hoc computation and text transformation through lisp.eval in a disposable SBCL worker instead of an external interpreter. Unless the user requested Python, the workspace is a Python project, or a required dependency makes Python appropriate, redo comparable work with lisp.eval and do not run further interpreter one-liners.")
-      ("search-resource-discipline"
-       "(?m)(?:^|[;&|()])[\\t ]*(?:[^\\s;&|()'\"]*/)?(?:rg|grep|sed)(?=[\\s;&|()]|$)"
-       "A shell.run call in this logical turn used rg, grep, or sed. Use search.content for content searches, search.files or search.glob for file discovery, resource.read for workspace file reads, and resource.edit for revision-gated edits. For comparable work during this turn, use these tools instead of shell search and editing commands."))
-  "Shell command patterns and the corrective advice injected after each match.")
+(defparameter *interpreter-discipline-policy* (komissar:default-policy)
+  "The Komissar policy used for shell requests in the current turn.")
 
 (-> interpreter-discipline--shell-command (t) (option string))
 (defun interpreter-discipline--shell-command (item)
   "Return the command of a shell.run ITEM, or NIL for other or malformed calls."
   (when (and (json-object-p item)
-             (string= (or (json-get item "type") "") "function_call")
-             (string= (or (json-get item "namespace") "") "shell")
-             (string= (or (json-get item "name") "") "run"))
+             (equal (json-get item "type") "function_call")
+             (equal (json-get item "namespace") "shell")
+             (equal (json-get item "name") "run"))
     (let* ((encoded   (json-get item "arguments"))
            (arguments (and (stringp encoded)
                            (handler-case (json-decode encoded)
                              (json-error () nil))))
            (command   (and (json-object-p arguments) (json-get arguments "command"))))
       (when (stringp command)
-        command))))
+        ;; A malformed request must not suppress advice for other calls in the turn.
+        (handler-case
+            (progn (komissar:parse-shell-command command) command)
+          (komissar:shell-parse-error () nil))))))
 
-(-> interpreter-discipline--turn-offense-p (conversation string) boolean)
-(defun interpreter-discipline--turn-offense-p (conversation pattern)
-  "Return true when a shell command in the current logical turn matches PATTERN."
-  (block nil
-    (dolist (item (reverse (conversation-input-items conversation)) nil)
-      (when (and (json-object-p item)
-                 (eq (item-role item) ':user))
-        (return nil))
+(-> interpreter-discipline--turn-commands (conversation) list)
+(defun interpreter-discipline--turn-commands (conversation)
+  "Return valid shell request sources in the current turn, in chronological order."
+  (let ((commands nil))
+    (dolist (item (reverse (conversation-input-items conversation)) commands)
+      (when (and (json-object-p item) (eq (item-role item) ':user))
+        (return commands))
       (let ((command (interpreter-discipline--shell-command item)))
-        (when (and command (cl-ppcre:scan pattern command))
-          (return t))))))
+        (when command
+          (push command commands))))))
 
 (-> interpreter-discipline-context (request-context) list)
 (defun interpreter-discipline-context (request)
-  "Return corrective advice for shell commands run during the current turn."
+  "Return turn-scoped context contributions from Komissar reprimands."
   (unless (request-context-compaction-p request)
-    (loop for (identifier pattern instruction) in *interpreter-discipline-rules*
-          when (interpreter-discipline--turn-offense-p
-                (request-context-conversation request) pattern)
-            collect (make-context-contribution
-                     :identifier        identifier
-                     :instruction       instruction
-                     :priority          40
-                     :lifetime          ':turn
-                     :class             ':mandatory
-                     :deduplication-key identifier))))
+    (loop for reprimand in
+          (komissar:inspect-commands
+           (interpreter-discipline--turn-commands (request-context-conversation request))
+           :model   (config :model (request-context-configuration request))
+           :context request
+           :policy  *interpreter-discipline-policy*)
+          for identifier = (komissar:reprimand-identifier reprimand)
+          collect (make-context-contribution
+                   :identifier        identifier
+                   :instruction       (komissar:reprimand-instruction reprimand)
+                   :priority          (komissar:reprimand-priority reprimand)
+                   :lifetime          ':turn
+                   :class             ':mandatory
+                   :deduplication-key identifier))))
 
 (register-context-contributor "interpreter-discipline"
                               'interpreter-discipline-context

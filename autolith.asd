@@ -70,6 +70,7 @@
                             #:image-daemon/eval
                             #:image-daemon/messages
                             #:ironclad/mac/siphash
+                            #:komissar
                             #:lambda-debugger
                             #:lisp-em
                             #:lisp-layout

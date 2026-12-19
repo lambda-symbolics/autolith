@@ -87,6 +87,13 @@ terminal prompt          local Lisp result       finalized scrollback
 - Local operations that don't conflict with a turn can run immediately
 - Modal, terminal-owning, authorization-gated, and similar actions wait for a safe point
 
+Komissar owns the advisory rules for shell command history. The context adapter in
+=src/agent/interpreter-discipline.lisp= supplies valid shell requests from the current
+logical turn, the configured model and the request context. It converts reprimands
+into mandatory turn-scoped contributions. The adapter omits malformed requests and
+does not contribute advice during compaction. =*interpreter-discipline-policy*=
+contains the Komissar policy.
+
 * Participant execution
 
 =participant-state= in =src/agent/runtime.lisp= holds the durable participant
