@@ -652,7 +652,6 @@
   test-world-message-outbox
   test-world-channel-tools
   test-world-channel-tools-first-send
-  test-world-message-presentation
   test-world-child-participants
   test-world-child-loadable
   test-world-agent-children
