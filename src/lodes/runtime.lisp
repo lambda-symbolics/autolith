@@ -114,6 +114,95 @@ Returns the cleanup failures that the manager collected."
                                     :registry registry)
         (remhash (string-downcase system) *lode-runs*))))
 
+(-> lode-uninstall--manifest-declares-system-p (pathname string) boolean)
+(defun lode-uninstall--manifest-declares-system-p (manifest system)
+  "Return true when MANIFEST declares SYSTEM in a top-level DEFSYSTEM form."
+  (handler-case
+      (with-standard-io-syntax
+        (with-open-file (stream manifest :direction :input)
+          (let ((*read-eval* nil))
+            (loop for form = (read stream nil nil)
+                  while form
+                  thereis (and (consp form)
+                               (symbolp (first form))
+                               (string-equal (symbol-name (first form)) "DEFSYSTEM")
+                               (second form)
+                               (string-equal (string (second form)) system))))))
+    (error () nil)))
+
+(-> lode-uninstall--checkout-declares-system-p (pathname string) boolean)
+(defun lode-uninstall--checkout-declares-system-p (directory system)
+  "Return true when DIRECTORY holds a manifest that declares SYSTEM."
+  (handler-case
+      (some (lambda (manifest)
+              (lode-uninstall--manifest-declares-system-p manifest system))
+            (lode--manifest-pathnames directory))
+    (error () nil)))
+
+(-> lode-uninstall--checkouts (configuration string) list)
+(defun lode-uninstall--checkouts (configuration system)
+  "Return materialized checkouts that declare SYSTEM."
+  (let ((root (lode-store-checkout-root configuration)))
+    (if (uiop:directory-exists-p root)
+        (loop for directory in (uiop:subdirectories root)
+              when (and (uiop:directory-exists-p directory)
+                        (lode-uninstall--checkout-declares-system-p directory system))
+                collect directory)
+        nil)))
+
+(-> lode-uninstall
+    ((or string symbol) &key (:registry (option tool-registry))
+     (:configuration (option configuration)))
+    null)
+(defun lode-uninstall (system &key registry configuration)
+  "Uninstall inactive SYSTEM and remove its persisted and stored artifacts.
+
+SYSTEM must be a declared lode that was deactivated, or an undeclared lode that
+was previously installed or activated. An active or never-installed lode is
+rejected."
+  (let* ((system (string system))
+         (name   (string-downcase system))
+         (run    (lode-run-for name)))
+    (unless (non-empty-string-p system)
+      (lode-operation-fail "lode.uninstall requires a nonempty system name."
+                           :code ':invalid-arguments))
+    (when (and run
+               (not (member (autolith-manager:run-status run)
+                            '(:failed :done))))
+      (lode-operation-fail
+       (format nil "The lode ~S is active. Deactivate it before uninstalling." system)
+       :code ':active))
+    (unless configuration
+      (lode-operation-fail "Uninstalling a lode needs a configuration."
+                           :code ':invalid-arguments))
+    (let ((declaration (lode-declaration-find name))
+          (state       (lode-state configuration name))
+          (loaded      (asdf:find-system name nil)))
+      (cond
+        ((and declaration (eq state :disabled)))
+        (declaration
+         (lode-operation-fail
+          (if state
+              (format nil "The lode ~S is still enabled. Deactivate it before uninstalling." system)
+              (format nil "The lode ~S has never been installed." system))
+          :code (if state ':not-deactivated ':not-installed)))
+        ((or state run (typep loaded 'autolith-asdf:system)))
+        (t
+         (lode-operation-fail
+          (format nil "No deactivated or previously installed lode names ~S." system)
+          :code ':unknown-lode))))
+    (lode-uninstall-definitions (lode-registration-source name) :registry registry)
+    (setf (lode-state configuration name) nil)
+    (lode-change-remove configuration name)
+    (dolist (checkout (lode-uninstall--checkouts configuration name))
+      (platform-delete-directory-tree *platform* checkout
+                                      :validate          t
+                                      :if-does-not-exist ':ignore))
+    (when (typep (asdf:find-system name nil) 'autolith-asdf:system)
+      (asdf:clear-system name))
+    (remhash name *lode-runs*)
+    nil))
+
 (-> lode-active-runs () list)
 (defun lode-active-runs ()
   "Return the manager's active lode runs."
