@@ -159,9 +159,13 @@
                                                (lode-verification-step-status step)
                                                (lode-verification-step-report step))))
                  :code ':verification-failed)
-                (let ((enabled (lode-enabled-set configuration)))
+                (let ((enabled  (lode-enabled-set configuration))
+                      (disabled (lode-disabled-set configuration)))
                   (setf (lode-enabled-set configuration)
                         (sort (adjoin system enabled :test #'string=) #'string<))
+                  (when (member system disabled :test #'string=)
+                    (setf (lode-disabled-set configuration)
+                          (remove system disabled :test #'string=)))
                   (format nil "Verified ~A and enabled it. Enabled systems: ~{~A~^, ~}."
                           system (lode-enabled-set configuration)))))
         (lode-verification-error (condition)
@@ -176,7 +180,7 @@
 
 (define-lode-operation activate
     (:group            :base
-     :tool-description "Activate one declared lode and install its tool and skill definitions into the calling registry. An undeclared or already active system is rejected."
+     :tool-description "Activate one declared lode and install its tool and skill definitions into the calling registry. Activation clears a persisted disabled mark. An undeclared or already active system is rejected."
      :parameters       (("system" "The ASDF system name declared by a lode declaration." t)))
   (let ((system (getf arguments :system)))
     (unless (non-empty-string-p system)
@@ -191,22 +195,28 @@
        (format nil "The lode ~S is already active." system)
        :code ':already-active))
     (handler-case
-        (let ((run (lode-activate system
-                                  :registry      (lode-operation-context-registry context)
-                                  :configuration (lode-operation-context-configuration context))))
+        (let* ((configuration (lode-operation-context-configuration context))
+               (run           (lode-activate system
+                                             :registry      (lode-operation-context-registry context)
+                                             :configuration configuration)))
           (if (eq (autolith-manager:run-status run) ':active)
-              (let* ((installation
-                       (lode-installation-for (lode-registration-source system)))
-                     (tools
-                       (and installation
-                            (mapcar #'autolith-asdf:definition-name
-                                    (lode-installation-tools installation))))
-                     (skills
-                       (and installation
-                            (mapcar #'autolith-asdf:definition-name
-                                    (lode-installation-skills installation)))))
-                (format nil "Activated ~A.~@[ Tools: ~{~A~^, ~}.~]~@[ Skills: ~{~A~^, ~}.~]"
-                        system tools skills))
+              (progn
+                (let ((disabled (lode-disabled-set configuration)))
+                  (when (member system disabled :test #'string=)
+                    (setf (lode-disabled-set configuration)
+                          (remove system disabled :test #'string=))))
+                (let* ((installation
+                        (lode-installation-for (lode-registration-source system)))
+                       (tools
+                        (and installation
+                             (mapcar #'autolith-asdf:definition-name
+                                     (lode-installation-tools installation))))
+                       (skills
+                        (and installation
+                             (mapcar #'autolith-asdf:definition-name
+                                     (lode-installation-skills installation)))))
+                  (format nil "Activated ~A.~@[ Tools: ~{~A~^, ~}.~]~@[ Skills: ~{~A~^, ~}.~]"
+                          system tools skills)))
               (lode-operation-fail
                (format nil "Activation of ~A ended as ~A~@[: ~A~]~@[; cleanup failures: ~{~A~^; ~}~]."
                        system
@@ -220,7 +230,7 @@
 
 (define-lode-operation deactivate
     (:group            :base
-     :tool-description "Deactivate one active lode, drain its registrations and remove its tool and skill definitions. An inactive system is rejected."
+     :tool-description "Deactivate one active lode, drain its registrations, remove its tool and skill definitions, and mark it disabled for future startup. An inactive system is rejected."
      :parameters       (("system" "The ASDF system name declared by a lode declaration." t)))
   (let ((system (getf arguments :system)))
     (unless (non-empty-string-p system)
@@ -239,4 +249,11 @@
              (format nil "Deactivation of ~A finished with cleanup failures: ~{~A~^; ~}."
                      system failures)
              :code ':cleanup-failed)
-            (format nil "Deactivated ~A." system))))))
+            (let* ((configuration (lode-operation-context-configuration context))
+                   (disabled      (lode-disabled-set configuration))
+                   (enabled       (lode-enabled-set configuration)))
+              (setf (lode-disabled-set configuration)
+                    (sort (adjoin system disabled :test #'string=) #'string<))
+              (setf (lode-enabled-set configuration)
+                    (remove system enabled :test #'string=))
+              (format nil "Deactivated ~A." system)))))))

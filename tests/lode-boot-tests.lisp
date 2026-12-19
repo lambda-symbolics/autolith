@@ -97,6 +97,46 @@
             (test-assert (null (lode-run-for "lode-basic"))
                          "pristine startup does not activate enabled lodes"))))))))
 
+(-> test-lode-startup-skips-disabled-declaration () null)
+(defun test-lode-startup-skips-disabled-declaration ()
+  "Test that startup skips an explicitly disabled declared lode."
+  (let ((*lode-manager*        (make-instance 'autolith-manager:manager))
+        (*lode-runs*           (make-hash-table :test #'equal))
+        (*lode-installations*  (make-hash-table :test #'eq))
+        (*lode-skill-registry* (make-hash-table :test #'equal)))
+    (lode-activation-tests--register-fixture "lode-basic")
+    (with-test-configuration (configuration)
+      (lode-declaration-tests--call-with-empty-registry
+       (lambda ()
+         (lode-declaration-tests--call-with-context
+          #P"/tmp/opencode/init.lisp"
+          (lambda ()
+            (declare-lode
+             :system "lode-basic"
+             :source (list :file
+                           (namestring
+                            (lode-activation-tests--fixture-directory "lode-basic"))))
+            (setf (lode-disabled-set configuration) (list "lode-basic"))
+            (multiple-value-bind (runs failures)
+                (lode-startup configuration)
+              (test-assert (null failures)
+                           "disabled startup reports no failures")
+              (test-assert (null runs)
+                           "startup does not activate a disabled lode")
+              (test-assert (null (lode-enabled-set configuration))
+                           "startup does not enable a disabled declaration")
+              (test-assert (null (lode-run-for "lode-basic"))
+                           "disabled lode remains inactive"))
+            (setf (lode-enabled-set configuration) (list "lode-basic"))
+            (multiple-value-bind (runs failures)
+                (lode-startup configuration)
+              (test-assert (null failures)
+                           "disabled boot reports no failures")
+              (test-assert (null runs)
+                           "disabled lode is skipped even when enabled state remains")
+              (test-assert (null (lode-run-for "lode-basic"))
+                           "disabled lode is not active after repeated startup")))))))))
+
 (-> test-lode-image-cache-key () null)
 (defun test-lode-image-cache-key ()
   "Test that the image layer key ignores the workspace path and changes with content."
