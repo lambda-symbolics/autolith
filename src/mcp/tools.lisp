@@ -2404,14 +2404,14 @@ Return NIL if the pattern contains an escape that cannot be converted safely."
                 (eq (mcp-managed-tool-manager candidate) manager)
                 (not (member (tool-canonical-name candidate) names
                              :test #'string=)))))
-          (dolist (name names)
-            (when-let ((tool (find name held :test #'string= :key #'tool-canonical-name)))
-              (tool-registry-register
-               registry tool
-               :source (mcp-server-runtime-registration-source
-                        (mcp-provider-tool-runtime tool)))))
-          (setf (mcp-registry-binding-selections binding)
-                (mcp-tool-registry-selections registry))))
+        (dolist (name names)
+          (when-let ((tool (find name held :test #'string= :key #'tool-canonical-name)))
+            (tool-registry-register
+             registry tool
+             :source (mcp-server-runtime-registration-source
+                      (mcp-provider-tool-runtime tool)))))
+        (setf (mcp-registry-binding-selections binding)
+              (mcp-tool-registry-selections registry))))
     registry))
 
 (-> mcp-tool-registry-activate-tools (tool-registry list) (option list))

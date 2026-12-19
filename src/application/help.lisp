@@ -82,7 +82,7 @@ commands before sections. Tool namespaces and command aliases are also accepted.
       (let* ((operations (application-operation-list application))
              (topics     (append (mapcar (lambda (entry) (getf entry :topic))
                                          *application-help-sections*)
-                                   '(:local :commands :tools :keybinds :lodes :all)))
+                                 '(:local :commands :tools :keybinds :lodes :all)))
              (namespaces (application-help--tool-namespaces operations)))
         (remove-duplicates
          (append
