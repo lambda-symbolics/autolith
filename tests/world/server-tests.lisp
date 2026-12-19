@@ -2618,17 +2618,15 @@ the version the client says it is, when it says one."
     (world-server-tests--call-with-server
      configuration
      (lambda (server)
-       (let* ((opened      (world-server-open server (list :directory (world-tests--workspace root "project"))))
-              (channel     (getf opened :channel-id))
-              (locator     (world-server-locator server))
-              (output      (symbol-function 'world-mux--output-item))
-              (flush       (symbol-function 'autolith-protocol::world-mux--flush-item))
-              (dispatch    (symbol-function 'autolith-protocol::world-mux--run-server-request))
-              (status-item nil)
-              (writing     (sb-thread:make-semaphore))
-              (release     (sb-thread:make-semaphore))
-              (handled     (sb-thread:make-semaphore))
-              (drained     (sb-thread:make-semaphore)))
+       (let* ((opened   (world-server-open server (list :directory (world-tests--workspace root "project"))))
+              (channel  (getf opened :channel-id))
+              (locator  (world-server-locator server))
+              (output   (symbol-function 'world-mux--output-item))
+              (dispatch (symbol-function 'autolith-protocol::world-mux--run-server-request))
+              (writing  (sb-thread:make-semaphore))
+              (release  (sb-thread:make-semaphore))
+              (handled  (sb-thread:make-semaphore))
+              (drained  (sb-thread:make-semaphore)))
          (test-assert (and channel (conversation-lease-busy-p configuration channel))
                       "The channel holds a lease before stopping.")
          (unwind-protect
@@ -2637,7 +2635,14 @@ the version the client says it is, when it says one."
                            (lambda (packet &optional after)
                              (case (getf (rest packet) :id)
                                (2
-                                (setf status-item (funcall output packet after)))
+                                 (let ((item (funcall output packet after)))
+                                   ;; The writer prepares the FIFO head before writing and keeps it through flush.
+                                   (setf (autolith-protocol::world-mux-item-prepare item)
+                                         (lambda ()
+                                           (sb-thread:signal-semaphore writing)
+                                           (sb-thread:wait-on-semaphore release)
+                                           item))
+                                   item))
                                (3
                                 (funcall output packet
                                          (lambda ()
@@ -2645,12 +2650,6 @@ the version the client says it is, when it says one."
                                            (sb-thread:signal-semaphore drained))))
                                (otherwise
                                 (funcall output packet after)))))
-                     (list 'autolith-protocol::world-mux--flush-item
-                           (lambda (stream item)
-                             (when (eq item status-item)
-                               (sb-thread:signal-semaphore writing)
-                               (sb-thread:wait-on-semaphore release))
-                             (funcall flush stream item)))
                      (list 'autolith-protocol::world-mux--run-server-request
                            (lambda (connection request)
                              (unwind-protect (funcall dispatch connection request)
