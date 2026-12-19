@@ -109,6 +109,7 @@
           (:sandboxed
            (platform-call-with-command-sandbox
             *platform* (config :working-directory configuration) #'run
+            :isolated-p t
             :writable-roots
             (remove-duplicates
              (append writable-roots

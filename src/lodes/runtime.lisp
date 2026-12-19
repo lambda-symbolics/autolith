@@ -13,6 +13,31 @@
 (defvar *lode-runs* (make-hash-table :test #'equal)
   "The current activation run of each lode system name.")
 
+(defvar *lode-guest-p* nil
+  "True in the sandboxed guest request loop.")
+
+(-> lode-guest-declaration (string) (option lode-declaration))
+(defun lode-guest-declaration (system)
+  "Return the guest declaration for SYSTEM without asking ASDF to discover it."
+  (find-if (lambda (declaration)
+             (and (eq (lode-declaration-trust declaration) ':guest)
+                  (string-equal system (lode-declaration-system declaration))))
+           (lode-declaration-list)))
+
+(-> lode-guest-unavailable (string &optional t) nil)
+(defun lode-guest-unavailable (system &optional reason)
+  "Report the missing guest execution context for SYSTEM and how to select one."
+  (error 'lode-declaration-error :system system :field ':trust
+         :message (format nil "A sandboxed Guest is required.~@[ ~A~] Enable :sandbox-guest-mode or explicitly set :trust ':host in init.lisp."
+                          reason)))
+
+(-> lode--check-residency (string) null)
+(defun lode--check-residency (system)
+  "Reject guest code before discovery or loading in the host image."
+  (when (and (not *lode-guest-p*) (lode-guest-declaration system))
+    (lode-guest-unavailable system))
+  nil)
+
 (-> lode-run-for ((or string symbol)) (option autolith-manager:activation-run))
 (defun lode-run-for (system)
   "Return the current activation run of SYSTEM, or NIL."
@@ -22,6 +47,16 @@
 (defun lode--active-run-p (run)
   "Return true if RUN represents an active lode."
   (and run (eq (autolith-manager:run-status run) ':active)))
+
+(-> lode--search-functions ((option function)) list)
+(defun lode--search-functions (lookup)
+  "Check dependency names before ASDF searches sibling manifests or its normal registry."
+  (let ((searches (if lookup
+                      (cons lookup asdf:*system-definition-search-functions*)
+                      asdf:*system-definition-search-functions*)))
+    (if *lode-guest-p*
+        searches
+        (cons #'lode--check-residency searches))))
 
 (-> lode--ensure-load-hook () t)
 (defun lode--ensure-load-hook ()
@@ -65,7 +100,9 @@ lose their component paths and a reload cannot prune them."
 An explicit declaration owns its manifest. For a directory, use ASDF's primary
 system filename convention. Sibling manifests are available on demand, while
 other lookups use normal ASDF discovery."
-  (let ((declaration (lode-declaration-find system)))
+  (lode--check-residency system)
+  (let ((declaration                              (lode-declaration-find system))
+        (asdf:*system-definition-search-functions* (lode--search-functions nil)))
     (unless declaration
       (return-from lode-register-declared-system
         (values (or (asdf:find-system system nil)
@@ -101,7 +138,7 @@ other lookups use normal ASDF discovery."
                            (lode--directory-manifests (uiop:pathname-directory-pathname manifest))))
              (search   (lode--manifest-lookup system manifest siblings))
              (asdf:*system-definition-search-functions*
-               (cons search asdf:*system-definition-search-functions*))
+               (lode--search-functions search))
              (resolved (handler-case (asdf:find-system system nil)
                          (error (condition)
                            (error 'lode-declaration-error
@@ -186,6 +223,7 @@ RESOLVED-SYSTEM and MANIFEST-LOOKUP from its dependency ordering pass."
          (failure       nil)
          (run           nil))
     (with-extension-registry-transaction
+      (lode--check-residency name)
       (multiple-value-bind (lode search)
           (if resolved-system
               (values resolved-system manifest-lookup)
@@ -213,9 +251,7 @@ RESOLVED-SYSTEM and MANIFEST-LOOKUP from its dependency ordering pass."
                   (lode--ensure-load-hook)
                   (let ((autolith-asdf::*current-lode* lode)
                         (asdf:*system-definition-search-functions*
-                          (if search
-                              (cons search asdf:*system-definition-search-functions*)
-                              asdf:*system-definition-search-functions*)))
+                        (lode--search-functions search)))
                     (asdf:load-system lode :force force-p)))
                 (when configuration
                   (lode-changes-apply configuration name))
@@ -346,7 +382,7 @@ rejected."
                            :code ':invalid-arguments))
     (let ((declaration (lode-declaration-find name))
           (state       (lode-state configuration name))
-          (loaded      (asdf:find-system name nil)))
+          (loaded      (asdf:registered-system name)))
       (cond
         ((and declaration (eq state :disabled)))
         (declaration
@@ -371,7 +407,7 @@ rejected."
       (platform-delete-directory-tree *platform* checkout
                                       :validate          t
                                       :if-does-not-exist ':ignore))
-    (when (typep (asdf:find-system name nil) 'autolith-asdf:system)
+    (when (typep (asdf:registered-system name) 'autolith-asdf:system)
       (asdf:clear-system name))
     (remhash name *lode-runs*)
     nil))

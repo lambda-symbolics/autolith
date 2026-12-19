@@ -344,7 +344,7 @@
              (terminal-ui-append-finalized
               ui (format nil "debugger-condition/~A" (getf (channel-view-interaction-descriptor entry) :id)) notice)))
          (when (and entry (eq (getf (channel-view-interaction-descriptor entry) :kind) ':approval)
-                    (eq (getf (getf (channel-view-interaction-descriptor entry) :content) :kind) ':external-tool))
+                    (channel-view--approval-card-p (getf (channel-view-interaction-descriptor entry) :content)))
            (terminal-ui-append-finalized
             ui (format nil "approval-request/~A" (getf (channel-view-interaction-descriptor entry) :id))
             (channel-view-interaction--approval-spans (getf (channel-view-interaction-descriptor entry) :content))))
@@ -359,14 +359,19 @@
 
 (-> channel-view-interaction--approval-spans (list) list)
 (defun channel-view-interaction--approval-spans (content)
-  "Return the external tool identity and complete arguments from CONTENT."
+  "Return styled spans for the permission header and complete fields in CONTENT."
   (let* ((fields (getf content :fields))
          (width  (min 24 (loop for field in fields
                              maximize (text-cell-width (sanitize-text (getf field :name) :single-line-p t)) into width
                              finally (return (or width 0))))))
     (append
-     (when (eq (getf content :kind) ':external-tool)
-       (list (terminal-span ':tool "◇ external tool permission") (terminal-span ':plain (string #\Newline))))
+     (when (channel-view--approval-card-p content)
+       (list (terminal-span ':tool (ecase (getf content :kind)
+                                     (:external-tool
+                                      "◇ external tool permission")
+                                     (:sandbox-grant
+                                      "◇ sandbox permission")))
+             (terminal-span ':plain (string #\Newline))))
      (if fields
          (loop for field in fields
                for label = (sanitize-text (getf field :name) :single-line-p t)

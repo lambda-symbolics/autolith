@@ -229,6 +229,7 @@
 
 The form must be one defun, defvar, or defparameter. A defun that replaces a
 recorded tool handler also replaces the handler in the definition record."
+  (lode--check-residency (lode-change--name system))
   (let* ((name    (lode-change--name system))
          (package (lode-change--package package-name))
          (form    (and package
@@ -277,7 +278,7 @@ recorded tool handler also replaces the handler in the definition record."
 (defun lode-change-reinstall (system registry)
   "Reinstall the definitions of SYSTEM into REGISTRY."
   (let* ((name (lode-change--name system))
-         (lode (asdf:find-system name nil)))
+         (lode (asdf:registered-system name)))
     (when lode
       (lode-install-definitions (lode-registration-source name)
                                 (autolith-asdf:lode-definitions lode)
@@ -288,6 +289,42 @@ recorded tool handler also replaces the handler in the definition record."
 
 ;;;; -- Change Operations --
 
+(-> lode-change--active-run (string keyword) autolith-manager:activation-run)
+(defun lode-change--active-run (name operation)
+  "Return the active local run of NAME or reject OPERATION before any writes."
+  (lode--check-residency name)
+  (let ((run (lode-run-for name)))
+    (unless (lode--active-run-p run)
+      (error 'lode-change-error :operation operation :system name
+             :message (format nil "The lode ~S is not active." name)))
+    run))
+
+(-> lode-change--transaction (string list function) t)
+(defun lode-change--transaction (name paths function)
+  "Call FUNCTION and restore the previous contents or absence of PATHS on failure."
+  (let ((previous (loop for path in paths
+                        collect (and (probe-file path)
+                                     (uiop:read-file-string path :external-format ':utf-8))))
+        (complete nil))
+    (unwind-protect
+         (prog1 (funcall function)
+           (setf complete t))
+      (unless complete
+        (let ((failures nil))
+          (loop for path in paths
+                for text in previous
+                do (handler-case
+                       (if text
+                           (snapshot-write-text path text :mode #o600)
+                           (when (probe-file path)
+                             (delete-file path)))
+                     (error (condition)
+                       (push condition failures))))
+          (when failures
+            (error 'lode-change-error :operation ':restore :system name
+                   :cause   (first failures)
+                   :message (format nil "Could not restore change files: ~{~A~^; ~}." failures))))))))
+
 (-> lode-change-stage
     (configuration (or string symbol)
      &key (:source string) (:package string)
@@ -296,21 +333,17 @@ recorded tool handler also replaces the handler in the definition record."
 (defun lode-change-stage (configuration system &key source package registry)
   "Apply one change SOURCE to the active lode SYSTEM and journal it as pending."
   (let ((name (lode-change--name system)))
-    (unless (lode-run-for name)
-      (error 'lode-change-error
-             :message   (format nil "The lode ~S is not active." name)
-             :operation ':stage
-             :system    name))
+    (lode-change--active-run name ':stage)
     (let ((form (lode-change-apply-form name source package)))
-     (lode-change-write-pending
-      configuration
-      name
-      (append (lode-change-pending configuration name)
-              (list (list ':id              (make-identifier)
-                           ':package         package
-                          ':form            source))))
-     (lode-change-reinstall name registry)
-     form)))
+      (lode-change-write-pending
+       configuration
+       name
+       (append (lode-change-pending configuration name)
+               (list (list ':id      (make-identifier)
+                           ':package package
+                           ':form    source))))
+      (lode-change-reinstall name registry)
+      form)))
 
 (-> lode-change-discard
     (configuration (or string symbol) &key (:registry (option tool-registry)))
@@ -318,16 +351,19 @@ recorded tool handler also replaces the handler in the definition record."
 (defun lode-change-discard (configuration system &key registry)
   "Remove the newest pending change of SYSTEM, then reload SYSTEM."
   (let ((name (lode-change--name system)))
+    (lode-change--active-run name ':discard)
     (let ((pending (lode-change-pending configuration name)))
       (unless pending
         (error 'lode-change-error
                :message   (format nil "The lode ~S has no pending change." name)
                :operation ':discard
                :system    name))
-      (let ((removed (first (last pending))))
-        (lode-change-write-pending configuration name (butlast pending))
-        (lode-reload name :registry registry :configuration configuration)
-        removed))))
+      (lode-change--transaction
+       name (list (lode-change-pending-pathname configuration name))
+       (lambda ()
+         (lode-change-write-pending configuration name (butlast pending))
+         (lode-reload name :registry registry :configuration configuration)
+         (first (last pending)))))))
 
 (-> lode-change-commit
     (configuration (or string symbol) &key (:title (option string)))
@@ -335,6 +371,7 @@ recorded tool handler also replaces the handler in the definition record."
 (defun lode-change-commit (configuration system &key title)
   "Store the pending changes of SYSTEM as one committed change set."
   (let ((name (lode-change--name system)))
+    (lode-change--active-run name ':commit)
     (let ((pending (lode-change-pending configuration name))
           (current (lode-change-current configuration name)))
       (unless pending
@@ -347,6 +384,8 @@ recorded tool handler also replaces the handler in the definition record."
                                  (mapcar (lambda (change) (getf change ':form))
                                          pending)))
              (identifier (make-identifier))
+             (file       (lode-change-commit-pathname configuration name identifier))
+             (selection  (lode-change-current-pathname configuration name))
              (commit     (list ':lode-change-commit
                                ':version *lode-change-version*
                                ':id      identifier
@@ -354,14 +393,16 @@ recorded tool handler also replaces the handler in the definition record."
                                ':title   (or title "Lode changes")
                                ':package (getf (first pending) ':package)
                                ':forms   forms)))
-        (lode-change--write (lode-change-commit-pathname configuration name identifier)
-                            commit)
-        (lode-change--write (lode-change-current-pathname configuration name)
-                            (list ':lode-change-current
-                                  ':version *lode-change-version*
-                                  ':id      identifier))
-        (lode-change-write-pending configuration name nil)
-        identifier))))
+        (lode-change--transaction
+         name (list selection (lode-change-pending-pathname configuration name) file)
+         (lambda ()
+           (lode-change--write file commit)
+           (lode-change--write selection
+                               (list ':lode-change-current
+                                     ':version *lode-change-version*
+                                     ':id      identifier))
+           (lode-change-write-pending configuration name nil)
+           identifier))))))
 
 (-> lode-change-rollback
     (configuration (or string symbol) &key (:registry (option tool-registry)))
@@ -369,21 +410,26 @@ recorded tool handler also replaces the handler in the definition record."
 (defun lode-change-rollback (configuration system &key registry)
   "Select the parent change set of SYSTEM, clear its pending changes, and reload it."
   (let ((name (lode-change--name system)))
+    (lode-change--active-run name ':rollback)
     (let ((current (lode-change-current configuration name)))
       (unless current
         (error 'lode-change-error
                :message   (format nil "The lode ~S has no committed change." name)
                :operation ':rollback
                :system    name))
-      (let ((parent (getf (rest (lode-change-read-commit configuration name current))
-                          ':parent)))
-        (lode-change--write (lode-change-current-pathname configuration name)
-                            (list ':lode-change-current
-                                  ':version *lode-change-version*
-                                  ':id      parent))
-        (lode-change-write-pending configuration name nil)
-        (lode-reload name :registry registry :configuration configuration)
-        parent))))
+      (let ((parent    (getf (rest (lode-change-read-commit configuration name current))
+                             ':parent))
+            (selection (lode-change-current-pathname configuration name)))
+        (lode-change--transaction
+         name (list selection (lode-change-pending-pathname configuration name))
+         (lambda ()
+           (lode-change--write selection
+                               (list ':lode-change-current
+                                     ':version *lode-change-version*
+                                     ':id      parent))
+           (lode-change-write-pending configuration name nil)
+           (lode-reload name :registry registry :configuration configuration)
+           parent))))))
 
 (-> lode-change-report (configuration (or string symbol)) string)
 (defun lode-change-report (configuration system)
@@ -414,8 +460,9 @@ recorded tool handler also replaces the handler in the definition record."
          (source   (lode-registration-source name))
          (previous (autolith-asdf:lode-definitions lode)))
     (handler-case
-        (let ((autolith-asdf::*current-lode*   lode)
-              (*extension-registration-source* source))
+        (let ((autolith-asdf::*current-lode*            lode)
+              (*extension-registration-source*          source)
+              (asdf:*system-definition-search-functions* (lode--search-functions nil)))
           (lode--ensure-load-hook)
           (asdf:load-system name :force t)
           (when configuration
@@ -433,10 +480,7 @@ recorded tool handler also replaces the handler in the definition record."
 (defun lode-reload (system &key registry (context nil context-p) configuration)
   "Reload active SYSTEM. Drain native runtimes before activating them again."
   (let* ((name    (lode-change--name system))
-         (old-run (lode-run-for name)))
-    (unless (and old-run (eq (autolith-manager:run-status old-run) ':active))
-      (error 'lode-change-error :operation ':reload :system name
-             :message (format nil "The lode ~S is not active." name)))
+         (old-run (lode-change--active-run name ':reload)))
     (handler-case
         (if (with-extension-registry-transaction
               (let ((source (lode-registration-source name)))

@@ -22,6 +22,7 @@
                             #:autolith-asdf
                             #:autolith-manager
                             #:autolith-protocol
+                            #:cffi
                             #:cl-base64
                             #:cl+ssl
                             #:cl-colorist
@@ -105,6 +106,9 @@
                                           (:file "core/version")
                                           (:file "core/bounded-text")
                                           (:file "core/platform")
+                                          (:file "core/control-frame")
+                                          (:file "core/sandbox-policy")
+                                          (:file "core/sandbox-launch")
                                           (:file "core/platform-posix")
                                           (:file "core/redaction")
                                           (:file "core/supervised-process")
@@ -240,6 +244,7 @@
                                           (:file "resource/papercut")
                                           (:file "tools/search")
                                           (:file "workers/search")
+                                          (:file "workers/sandbox")
                                           (:file "workers/lisp")
                                           (:file "workers/host-calls")
                                           (:file "workers/scratchpad")
@@ -367,6 +372,16 @@
                                           (:file "application/async-lisp-output")
                                           (:file "application/async-lisp")
                                           (:file "application/input-controller")
+                                          (:file "application/broker-proxy")
+                                          (:file "application/authority")
+                                          (:file "application/broker-process")
+                                          (:file "application/broker-transport")
+                                          (:file "application/broker-replies")
+                                          (:file "application/broker-provider")
+                                          (:file "application/broker-tools")
+                                          (:file "application/broker-lode-permissions")
+                                          (:file "application/broker-lodes")
+                                          (:file "application/broker-guest")
                                           (:file "application/client-operations")
                                           (:file "application/client-state")
                                           (:file "application/client-uploads")
@@ -672,6 +687,11 @@
                                           (:file "release/aui-tests")
                                           (:file "installer/checksum-tests")
                                           (:file "application/tests")
+                                          (:file "application/broker-proxy-tests")
+                                          (:file "application/broker-tests")
+                                          (:file "application/broker-guest-tests")
+                                          (:file "application/broker-lode-permissions-tests")
+                                          (:file "application/broker-lode-tests")
                                           (:file "application/tool-outcomes/tests")
                                           (:file "presentation/transcript-tests")
                                           (:file "input/work-tests")

@@ -431,7 +431,8 @@
     (agentcomms:acp-permission-option
      id (getf choice :label)
      (cond
-       ((member id '("once" "allow-once") :test #'equal)
+       ;; ACP has no session kind. Keep the session label and ID without promising persistence.
+       ((member id '("once" "allow-once" "session") :test #'equal)
         ':allow-once)
        ((member id '("deny" "reject-once") :test #'equal)
         ':reject-once)
@@ -469,7 +470,7 @@
             (setf (gethash "rawInput" report)
                   (agentcomms:json-object
                    "request" (channel-subscription-interaction-detail session approval :entry-only-p t))))
-          (when (eq (getf content :kind) ':external-tool)
+          (when (channel-view--approval-card-p content)
             (let ((request (channel-view--complete-request session approval)))
               (unless request
                 (return-from acp-session--approve nil))
@@ -506,16 +507,20 @@
 
 (-> acp-session--external-approval-text (list) string)
 (defun acp-session--external-approval-text (content)
-  "Return the external command arguments and warning from approval CONTENT."
+  "Return the permission header, fields, and any warning from approval CONTENT."
   (with-output-to-string (output)
-    (write-line "External tool permission" output)
+    (write-line (if (eq (getf content :kind) ':sandbox-grant)
+                    "Sandbox permission"
+                    "External tool permission")
+                output)
     (if-let ((fields (getf content :fields)))
       (dolist (field fields)
         (format output "~A: ~A~%"
                 (sanitize-text (getf field :name) :single-line-p t)
                 (sanitize-text (getf field :value))))
       (write-line (sanitize-text (or (getf content :entry) "")) output))
-    (write-string "External execution is not confined by the local command sandbox." output)))
+    (when (eq (getf content :kind) ':external-tool)
+      (write-string "External execution is not confined by the local command sandbox." output))))
 
 (-> acp-session--request-approval
     (acp-session &key (:id string) (:offer acp-approval-offer) (:report hash-table) (:choices list))

@@ -260,6 +260,310 @@ For each interaction, call SELECT with the offered choices and answer by label."
           (setf (client-hub-routes hub) (remove *application-client-route* (client-hub-routes hub)))))))
   nil)
 
+(-> test-sandbox-grant-prompts () null)
+(defun test-sandbox-grant-prompts ()
+  "Test that approval titles and fields distinguish the requested privileges."
+  (with-test-configuration (configuration)
+    (let ((application (make-instance 'application :configuration configuration))
+          (prompt      nil))
+      (test-call-with-function-replacements
+       (list (list 'application-select-approval
+                   (lambda (owner &rest arguments)
+                     (declare (ignore owner))
+                     (setf prompt arguments)
+                     ':once)))
+       (lambda ()
+         (dolist (case '((("write-paths" #("/build")) ("read & write access" "/build") "Read & write" "/build")
+                         (("read-paths" #("/docs")) ("read-only access" "/docs") "Read only" "/docs")
+                         (("allow-metadata-write" #(".git")) (".git" "metadata") "Metadata writes" ".git")
+                         (("domains" #("github.com" "*.pypi.org")) ("github.com" "*.pypi.org")
+                          "Domains (proxy)" "github.com, *.pypi.org")
+                         (("network" "enabled") ("unrestricted" "network") "Network (unrestricted)" "host and port")
+                         (("unrestricted" t) ("Disable" "sandbox") "Filesystem" "outside the workspace")
+                         (("write-paths" #("/build") "domains" #("github.com")) ("/build" "github.com")
+                          "Domains (proxy)" "github.com")))
+           (destructuring-bind (arguments fragments field expected) case
+             (let* ((grant   (sandbox-grant--parse (apply #'json-object "reason" "Build" arguments)))
+                    (result  (sandbox-grant--prompt application grant))
+                    (domains (getf grant :network-domains))
+                    (once    (find ':once (getf prompt :items) :key (lambda (item) (getf item :value))))
+                    (value   (getf (find field (getf prompt :fields) :test #'equal
+                                         :key (lambda (item) (getf item :name))) :value)))
+               (test-assert (every (lambda (text) (search text (getf prompt :title))) fragments)
+                            "The title identifies each requested change.")
+               (test-assert (and value (search expected value) (not (find #\( value)) (not (find #\" value)))
+                            "Fields display plain values instead of Lisp syntax.")
+               (test-assert (if domains (not (or once result)) (and once (eq result ':once)))
+                            "A shared proxy cannot accept a one-shot approval."))))))))
+  nil)
+
+(-> test-sandbox-grant-policy () null)
+(defun test-sandbox-grant-policy ()
+  "Test that grant restrictions apply before approval even with full access."
+  (with-test-configuration (base)
+    (let* ((configuration (configuration-copy base :sandbox-default-network ':proxy-only
+                                                   :sandbox-default-domains '("*.nixos.org")
+                                                   :sandbox-allow-full-network-p nil))
+           (conversation  (conversation-create configuration))
+           (application   (make-instance 'application :configuration configuration :conversation conversation))
+           (broker        (application-ensure-authority-broker application))
+           (channel       (conversation-identifier conversation)))
+      (setf (application-permission-mode application) ':full-access)
+      (test-assert (and (eq (config :sandbox-default-network base) ':isolated)
+                        (null (config :sandbox-default-domains base))
+                        (eq (config :sandbox-default-network configuration) ':proxy-only)
+                        (equal (config :sandbox-default-domains configuration) '("*.nixos.org")))
+                   "Proxy defaults apply only to the configured sandbox.")
+      (flet ((grant (&rest arguments)
+               (sandbox-grant--parse (apply #'json-object "reason" "Fetch dependencies" arguments))))
+        (dolist (bad '("" "*" "https://example.org" "foo/bar" "x y" "bad..name" "bad.*" "host:80"))
+          (test-assert (not (sandbox-grant-p (grant "domains" (vector bad))))
+                       "Malformed domains cannot enter the grant ledger."))
+        (test-assert (and (sandbox-grant-p (grant "domains" #("*.nixos.org" "github.com")))
+                          (not (sandbox-grant-p (grant "domains" #("github.com") "scope" "once")))
+                          (not (sandbox-grant-p (grant "domains" #("github.com") "network" "enabled"))))
+                     "Domain grants apply to sessions and cannot include full network access.")
+        (let ((request (grant "network" "enabled")))
+          (setf (getf request :network) ':isolated)
+          (test-assert (not (sandbox-grant-p request)) "Isolation is a baseline policy, not a grant."))
+        (let ((domains (grant "domains" #("z.example.org" "A.example.org" "a.example.org"))))
+          (test-assert (equal (getf (sandbox-grant-normalize domains configuration) :network-domains)
+                              '("a.example.org" "z.example.org"))
+                       "Normalized domains have a unique order and spelling."))
+        (dolist (request (list (grant "network" "enabled") (grant "unrestricted" t)))
+          (test-assert (handler-case (progn (authority-broker-request broker channel request) nil)
+                         (tool-authority-denied () t))
+                       "Disabling full network access also blocks unrestricted grants."))
+        (setf (config :sandbox-allow-full-network-p configuration) t
+              (config :sandbox-allow-unrestricted-p configuration) nil)
+        (test-assert (handler-case (progn (authority-broker-request broker channel (grant "unrestricted" t)) nil)
+                       (tool-authority-denied () t))
+                     "Unrestricted grants can be disabled independently.")
+        (test-assert (null (authority-broker-grants broker channel)) "Denied requests create no grants."))))
+  nil)
+
+(-> test-sandbox-grant-reuse () null)
+(defun test-sandbox-grant-reuse ()
+  "Test that session and saved grants cover matching requests under the current policy."
+  (with-test-configuration (configuration root)
+    (let* ((path         (ensure-directories-exist (merge-pathnames "output/" root)))
+           (conversation (conversation-create configuration))
+           (channel      (conversation-identifier conversation))
+           (application  (make-instance 'application :configuration configuration
+                                                     :conversation conversation :permission-mode ':ask))
+           (request      (sandbox-grant--parse
+                          (json-object "write-paths" (vector (uiop:native-namestring path))
+                                       "intended-command" "make install" "reason" "Install the build.")))
+           (prompts      0))
+      (test-call-with-function-replacements
+       (list (list 'application-approval-possible-p (constantly t))
+             (list 'platform-check-command-sandbox (constantly nil))
+             (list 'application-select-approval
+                   (lambda (owner &rest arguments)
+                     (declare (ignore owner))
+                     (incf prompts)
+                     (test-assert (equal "make install" (getf (first (getf arguments :fields)) :value))
+                                  "The request includes the intended command.")
+                     (if (= prompts 1) ':session ':always))))
+       (lambda ()
+         (flet ((request-access ()
+                  (authority-broker-request (application-ensure-authority-broker application) channel request)))
+           (test-assert (eq ':session (getf (request-access) :scope)) "The user approved session access.")
+           (let ((broker (application-ensure-authority-broker application))
+                 (inline (copy-list request)))
+             (setf (getf inline :scope) ':once
+                   (getf inline :intended-command) "make test"
+                   (getf inline :write-roots) (append (getf request :write-roots) (getf request :write-roots)))
+             (multiple-value-bind (grant interactive-p)
+                 (sandbox-grant--request broker channel inline :inline-p t)
+               (test-assert (and (eq ':session (getf grant :scope)) (not interactive-p)
+                                 (= prompts 1) (= 1 (authority-broker-clear-grants broker channel)))
+                            "Matching access does not approve the new command or duplicate the grant.")))
+           (test-assert (eq ':session (getf (request-access) :scope)) "A saved grant applies immediately.")
+           (setf (application-permission-state application) (permissions-load configuration)
+                 (application-authority-broker application) nil)
+           (test-assert (and (request-access) (= prompts 2)) "The new broker reuses saved access.")
+           (let ((*tool-path-blacklist* (cons path *tool-path-blacklist*)))
+             (test-assert (handler-case (progn (request-access) nil)
+                            (tool-authority-denied ()
+                              t))
+                          "A current blacklist overrides saved access.")))))))
+  nil)
+
+(-> test-application-sandbox-grant-requests () null)
+(defun test-application-sandbox-grant-requests ()
+  "Test that permission requests follow the application mode and approved scope."
+  (with-test-configuration (configuration root)
+    (let* ((workspace     (ensure-directories-exist (merge-pathnames "workspace/" root)))
+           (configuration (configuration-copy configuration :working-directory workspace))
+           (conversation  (conversation-create configuration))
+           (provider     (make-instance 'model-provider))
+           (registry     (make-default-tool-registry :configuration configuration))
+           (agent        (agent-create :configuration configuration :provider provider
+                                       :conversation conversation :tool-registry registry :worker nil))
+           (application  (make-instance 'application :configuration configuration :provider provider
+                                                     :conversation conversation :tool-registry registry
+                                                     :agent agent :worker nil))
+           (context      (application-tool-context application))
+           (private      (merge-pathnames "private/" root))
+           (preflight    #'platform-check-command-sandbox)
+           (instructions "Write the build output to the requested directory.")
+           (interactive-p t)
+           (choice       ':once)
+           (decision     ':allow)
+           (prompts      0)
+           (classified   0))
+      (ensure-directories-exist private)
+      (flet ((request (mode &rest arguments)
+               (setf (application-permission-mode application) mode)
+               (test-resource-call registry context :namespace "permission" :name "request"
+                                                    :arguments (list* "reason" instructions arguments)))
+
+             (scopes (&key consume-once-p)
+               (mapcar (lambda (grant) (getf grant :scope))
+                       (sandbox-active-grants context :consume-once-p consume-once-p))))
+        (unwind-protect
+             (test-call-with-function-replacements
+              (list (list 'platform-check-command-sandbox
+                          (lambda (grants &rest options)
+                            (when (sandbox-supported-p ':network-isolated)
+                              (apply preflight grants options))))
+                    (list 'application-approval-possible-p
+                          (lambda (owner) (declare (ignore owner)) interactive-p))
+                    (list 'application-select-approval
+                          (lambda (owner &rest arguments)
+                            (declare (ignore owner arguments))
+                            (incf prompts)
+                            choice))
+                    (list 'application--current-user-instructions
+                          (lambda (owner) (declare (ignore owner)) (values instructions nil)))
+                    (list 'permissions-model-classify-grant
+                          (lambda (grant &key provider configuration user-instructions)
+                            (declare (ignore grant provider configuration))
+                            (test-assert (equal instructions user-instructions)
+                                         "The classifier receives the current user instructions.")
+                            (incf classified)
+                            decision)))
+              (lambda ()
+                (let ((*tool-path-blacklist* (list private)))
+                  (dolist (mode '(:full-access :sandboxed :ask :auto))
+                    (dolist (field '("read-paths" "write-paths"))
+                    (dolist (path (list private root))
+                      (test-assert (tool-result-denied-p
+                                    (request mode field (vector (uiop:native-namestring path))))
+                                   "A blacklist covers the root and requests for its parent.")))))
+                (test-assert (and (zerop prompts) (zerop classified) (null (scopes)))
+                             "Blacklisted requests never reach approval or classification.")
+                (test-assert (tool-result-success-p (request ':full-access "network" "enabled"))
+                             "Full access grants the default session scope without approval.")
+                (test-assert (and (zerop prompts) (zerop classified) (equal (scopes) '(:session)))
+                             "Full access bypasses the classifier and approval prompt.")
+                (test-assert (tool-result-success-p (request ':sandboxed "allow-metadata-write" #(".git")))
+                             "Sandboxed users can restrict a session request to one command.")
+                (test-assert (and (= prompts 1) (member ':once (scopes)) (member ':session (scopes)))
+                             "The chosen one-shot scope applies alongside the session grant.")
+                (if (sandbox-supported-p ':network-isolated)
+                    (let ((metadata (merge-pathnames ".git/" (config :working-directory configuration))))
+                      (ensure-directories-exist metadata)
+                      (flet ((write-metadata ()
+                               (tool-result-success-p
+                                (test-resource-call registry context :namespace "shell" :name "run"
+                                                    :arguments '("command" "printf x > .git/grant-test")))))
+                        (test-assert (and (write-metadata) (not (write-metadata)))
+                                     "Only the next sandboxed command can write protected metadata.")))
+                    (progn
+                      (test-withheld ':command-sandbox "one-shot metadata writes")
+                      (scopes :consume-once-p t)))
+                (test-assert (equal (scopes :consume-once-p t) '(:session))
+                             "The session grant applies to later commands.")
+                (if (sandbox-supported-p ':network-isolated)
+                    (let ((child (ensure-directories-exist (merge-pathnames "child/" private))))
+                      (flet ((run-in-child ()
+                               (test-resource-call registry context :namespace "shell" :name "run"
+                                                   :arguments (list "command" "pwd" "directory"
+                                                                    (uiop:native-namestring child)))))
+                        (dolist (field '("read-paths" "write-paths"))
+                          (test-assert (tool-result-success-p
+                                        (request ':full-access field (vector (uiop:native-namestring private))
+                                                 "scope" "once"))
+                                       "Approve a one-shot root outside the workspace.")
+                          (setf (application-permission-mode application) ':sandboxed)
+                          (test-assert (and (tool-result-success-p (run-in-child))
+                                            (tool-result-denied-p (run-in-child)))
+                                       "Only the granted command may start in the external subtree."))))
+                    (test-withheld ':command-sandbox "one-shot external working directories"))
+                (setf choice ':deny)
+                (test-assert (and (tool-result-denied-p (request ':ask "unrestricted" t))
+                                  (= prompts 2) (zerop classified))
+                             "Ask mode respects an explicit denial.")
+                (test-assert (and (tool-result-success-p
+                                   (request ':auto "write-paths" (vector (uiop:native-namestring private))
+                                                   "scope" "once"))
+                                  (= prompts 2) (= classified 1) (member ':once (scopes :consume-once-p t)))
+                             "Auto mode accepts a narrow classified grant without a prompt.")
+                (test-assert (and (tool-result-denied-p (request ':auto "unrestricted" t))
+                                  (= prompts 3) (= classified 1))
+                             "Unrestricted requests always need approval in auto mode.")
+                (setf decision ':deny
+                      choice   ':session)
+                (test-assert (and (tool-result-success-p (request ':auto "allow-metadata-write" #(".git")))
+                                  (= prompts 4) (= classified 2) (equal (scopes) '(:session :session)))
+                             "An interactive user can approve an ambiguous request.")
+                (setf interactive-p nil)
+                (test-assert (and (tool-result-denied-p (request ':auto "unrestricted" t))
+                                  (= prompts 4) (equal (scopes) '(:session :session)))
+                             "Without an approver an unrestricted request fails closed.")))
+          (tool-registry-close-runtime-state registry)))))
+  nil)
+
+(-> test-channel-sandbox-grants () null)
+(defun test-channel-sandbox-grants ()
+  "Test that deleted grant roots do not block commands or prevent managing channel grants."
+  (test-broker--call
+   (lambda (broker channel private)
+     (declare (ignore private))
+     (let* ((application   (authority-broker-application broker))
+            (configuration (application-configuration application))
+            (workspace     (config :working-directory configuration))
+            (extra         (ensure-directories-exist (merge-pathnames "ephemeral/" workspace)))
+            (other         (ensure-directories-exist (merge-pathnames "other/" workspace)))
+            (name          (uiop:native-namestring extra))
+            (registry      (application-tool-registry application))
+            (output        nil))
+       (setf (application-authority-broker application) broker
+             (application-permission-mode application) ':full-access)
+       (let ((context (application-tool-context application)))
+         (flet ((request (path)
+                  (test-resource-call registry context :namespace "permission" :name "request"
+                                      :arguments (list "write-paths" (vector path) "reason" "Build files")))
+
+                (run ()
+                  (test-resource-call registry context :namespace "shell" :name "run"
+                                      :arguments '("command" "printf ready"))))
+           (test-assert (tool-result-success-p (request name)) "The existing directory can be granted.")
+           (platform-delete-directory-tree *platform* extra :validate t)
+           (test-assert (not (tool-result-success-p (request name))) "New requests require existing roots.")
+           (test-assert (tool-result-success-p (request (uiop:native-namestring other)))
+                        "A stale grant does not block a different request.")
+           (setf (application-permission-mode application) ':sandboxed)
+           (test-assert (tool-result-success-p (run)) "A deleted session root does not block shell.run.")
+           (let ((*tool-path-blacklist* (cons extra *tool-path-blacklist*)))
+             (test-assert (not (tool-result-success-p (run))) "Missing roots still undergo mandatory checks."))
+           (test-call-with-function-replacements
+            (list (list 'application-present-document
+                        (lambda (owner document &key transcript-p)
+                          (declare (ignore owner transcript-p))
+                          (setf output (document-text document))
+                          nil)))
+            (lambda ()
+              (application-run-lisp-input application "(sandbox-grants)")
+              (test-assert (and (search name output) (authority-broker-grants broker channel))
+                           "The command lists active grants without consuming them.")
+              (application-run-lisp-input application "(sandbox-grants :clear t)")
+              (test-assert (null (authority-broker-grants broker channel))
+                           "Clearing removes the active grants."))))))))
+  nil)
+
 (-> test-command-permission-modes () null)
 (defun test-command-permission-modes ()
   "Test session permission commands and fail-closed command authorization."
@@ -282,7 +586,7 @@ For each interaction, call SELECT with the offered choices and answer by label."
                               :results
                               (list (rlm-inference-test-result
                                      "classify-1"
-                                      "{\"decision\": \"full\", \"reason\": \"read-only inspection\"}"
+                                     "{\"decision\": \"sandboxed\", \"reason\": \"read-only inspection\"}"
                                      20)
                                     (rlm-inference-test-result
                                      "classify-2"
@@ -298,18 +602,21 @@ For each interaction, call SELECT with the offered choices and answer by label."
                (test-call-with-function-replacements
                 (list
                    (list 'permissions-model-classify-command
-                          (lambda (command directory &key provider configuration user-instructions)
-                            (declare (ignore command directory provider configuration))
+                          (lambda (command directory &key provider configuration
+                                                         kind sandbox-available-p
+                                                         user-instructions)
+                            (declare (ignore command directory provider
+                                             configuration kind sandbox-available-p))
                            (test-assert
                             (string= user-instructions
                                      "Fetch dependencies and inspect this workspace.")
                             "application classification receives current user instructions")
-                           (values ':full-access "read-only inspection"))))
+                           (values ':sandboxed "read-only inspection"))))
                 (lambda ()
                   (test-assert
                    (eq (application-authorize-command
                         application "printf unknown" root)
-                       ':full-access)
+                       ':sandboxed)
                    "ask mode classifies commands when no approval UI is available")
                   (test-assert
                    (eq (application-permission-mode application) ':ask)
@@ -327,8 +634,10 @@ For each interaction, call SELECT with the offered choices and answer by label."
                    (test-call-with-function-replacements
                     (list
                      (list 'permissions-model-classify-command
-                            (lambda (command directory &key provider configuration user-instructions)
-                              (declare (ignore command directory provider configuration))
+                            (lambda (command directory &key provider configuration
+                                                           kind sandbox-available-p user-instructions)
+                              (declare (ignore command directory provider configuration sandbox-available-p))
+                              (test-assert (eq kind ':command) "Shell commands use the local classifier.")
                              (test-assert
                               (string= user-instructions
                                        (format nil "Run the requested network check.~2%Please. Do not write to the remote host."))
@@ -336,8 +645,8 @@ For each interaction, call SELECT with the offered choices and answer by label."
                              (values ':full-access "explicitly requested"))))
                     (lambda ()
                       (test-assert
-                       (eq (application-authorize-command application "printf unknown" root) ':full-access)
-                       "changed user instructions trigger fresh classification")))))
+                       (eq (application-authorize-command application "printf unknown" root) ':deny)
+                       "Automatic classification cannot authorize an unsandboxed command.")))))
                (permissions-allow :configuration configuration
                                   :state         state
                                   :command       "printf saved"
@@ -392,8 +701,10 @@ For each interaction, call SELECT with the offered choices and answer by label."
                (test-assert
                 (eq (application-authorize-command
                      application "git status" root)
-                    ':full-access)
-                "auto mode allows inspection with full access")
+                    ':sandboxed)
+                "auto mode allows safe inspection inside the sandbox")
+               (test-assert (eq (application-authorize-command application "printf saved" root) ':sandboxed)
+                            "Auto mode confines previously approved commands.")
                (let* ((registry (make-default-tool-registry))
                       (shell    (tool-registry-find registry "shell" "run"))
                       (context  (make-instance 'tool-context :registry registry :configuration configuration
@@ -401,8 +712,8 @@ For each interaction, call SELECT with the offered choices and answer by label."
                                                :command-authorization-function
                                                (lambda (command directory)
                                                  (application-authorize-command application command directory)))))
-                (dolist (arguments (list (json-object "command" "printf example")
-                                         (json-object "command" "printf example" "session" "example")))
+                 (dolist (arguments (list (json-object "command" "printf example")
+                                          (json-object "command" "printf example" "session" "example")))
                    (let* ((result  (tool-execute shell context arguments))
                           (details (tool-result-details result)))
                      (test-assert (and (tool-result-denied-p result)
@@ -413,8 +724,11 @@ For each interaction, call SELECT with the offered choices and answer by label."
                (test-call-with-function-replacements
                 (list
                  (list 'permissions-model-classify-command
-                        (lambda (command directory &key provider configuration user-instructions)
-                          (declare (ignore command directory provider configuration user-instructions))
+                        (lambda (command directory &key provider configuration
+                                                       kind sandbox-available-p
+                                                       user-instructions)
+                          (declare (ignore command directory provider configuration
+                                           kind sandbox-available-p user-instructions))
                          (values ':pick "destructive change"))))
                 (lambda ()
                   (test-assert
@@ -440,17 +754,17 @@ For each interaction, call SELECT with the offered choices and answer by label."
                                      (declare (ignore capability))
                                      nil)))
                        (lambda ()
-                         (test-assert (eq (application-authorize-command application "git status" root) ':full-access)
-                                      "Auto mode uses the cached full-access decision without a sandbox.")
-                         (test-assert (eq (application-authorize-command application "printf saved" root) ':full-access)
-                                      "Auto mode honors saved commands without a sandbox.")
+                         (test-assert (eq (application-authorize-command application "git status" root) ':deny)
+                                      "Auto mode denies cached commands without containment.")
+                         (test-assert (eq (application-authorize-command application "printf saved" root) ':deny)
+                                      "Auto mode denies saved commands without containment.")
                          (setf (application-permission-mode application) ':ask)
                          (application-tests--call-with-choices
                           application
                           (lambda (choices)
                             (test-assert (equal (mapcar (lambda (item) (getf item :id)) choices)
-                                                '("auto" "once" "always" "full" "deny"))
-                                         "The approval choices exclude sandbox access if it is unavailable.")
+                                                '("once" "always" "full" "deny"))
+                                         "Local auto and sandbox choices require a sandbox.")
                             "once")
                           (lambda ()
                             (test-assert (eq (application-authorize-command application "git log" root) ':full-access)
@@ -458,6 +772,11 @@ For each interaction, call SELECT with the offered choices and answer by label."
                          (test-assert (and (eq (application-permission-mode application) ':ask)
                                            (not (permissions-allowed-p state "git log" root)))
                                       "A single approval preserves manual mode without saving the command.")
+                         (test-assert (and (eq (application--apply-command-authorization-choice
+                                                application "git log" root :choice ':auto)
+                                               ':deny)
+                                           (eq (application-permission-mode application) ':ask))
+                                      "A stale auto choice cannot change the mode without a sandbox.")
                          (test-assert (eq (application--apply-command-authorization-choice
                                            application "git log" root :choice ':always)
                                           ':full-access)
@@ -469,15 +788,19 @@ For each interaction, call SELECT with the offered choices and answer by label."
                (test-call-with-function-replacements
                 (list
                  (list 'permissions-model-classify-command
-                        (lambda (command directory &key provider configuration user-instructions)
-                          (declare (ignore command directory provider configuration user-instructions))
+                        (lambda (command directory &key provider configuration
+                                                       kind sandbox-available-p
+                                                       user-instructions)
+                          (declare (ignore command directory provider
+                                           configuration kind sandbox-available-p
+                                           user-instructions))
                          (values ':full-access "prints a literal"))))
                 (lambda ()
                   (test-assert
                    (eq (application--apply-command-authorization-choice
                         application "printf picked" root :choice ':auto)
-                       ':full-access)
-                   "auto classifies the pending command immediately")))
+                       ':deny)
+                   "Selecting auto rejects a full-access classifier response.")))
                (test-assert
                 (eq (application-permission-mode application) ':auto)
                 "auto stays the session permission mode like full and sandbox")

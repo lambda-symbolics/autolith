@@ -13,6 +13,11 @@
     :reader        callback-agent-observer-text-callback
     :type          (option function)
     :documentation "The optional function called with each assistant text delta.")
+   (authority-broker
+    :initarg       :authority-broker
+    :initform      nil
+    :reader        callback-agent-observer-authority-broker
+    :documentation "The optional broker for this channel.")
    (reasoning-callback
     :initarg       :reasoning-callback
     :initform      nil
@@ -439,6 +444,7 @@ recorded as automatic input that the transcript shows as that operation."
 
 (-> callback-agent-observer-create
     (&key
+     (:authority-broker t)
      (:text-callback (option function))
      (:reasoning-callback (option function))
      (:status-callback (option function))
@@ -450,11 +456,12 @@ recorded as automatic input that the transcript shows as that operation."
      (:client-evaluation-callback (option function)))
     callback-agent-observer)
 (defun callback-agent-observer-create
-    (&key text-callback reasoning-callback status-callback steering-callback
+    (&key authority-broker text-callback reasoning-callback status-callback steering-callback
        steering-persisted-callback pending-operations-callback
       command-authorization-callback tool-authorization-callback client-evaluation-callback)
   "Create an observer backed by optional presentation callbacks."
   (make-instance 'callback-agent-observer
+                 :authority-broker               authority-broker
                  :text-callback                  text-callback
                  :reasoning-callback             reasoning-callback
                  :status-callback                status-callback
@@ -1030,6 +1037,26 @@ knowledge of which store invariant a response broke."
              :output     message))))
   nil)
 
+(defvar *application-permission-turn* nil
+  "The permission scope shared by the turn observer, tool threads and broker requests.
+The scope pairs the conversation with its first message sequence. The sequence
+is NIL before the first message and :CLOSED after the turn.")
+(defvar *agent-guest-request* nil
+  "The channel request function for this turn and its tool threads.")
+
+(-> agent--execute-call (json-object tool-context &key (:resolved-tool (option tool))) tool-result)
+(defun agent--execute-call (call context &key resolved-tool)
+  "Execute CALL in the selected channel runtime with broker-owned CONTEXT."
+  (cond
+    ((and *agent-guest-request* (broker-guest-tool-p call))
+     (broker-guest-execute-tool *agent-guest-request* call context))
+    ((and *agent-guest-request* (equal (json-get call "namespace") "permission")
+          (equal (json-get call "name") "request"))
+     (broker-tool-result-decode (funcall *agent-guest-request* (list :tool (json-encode call)))))
+    (t
+     (tool-registry-execute-call (tool-context-registry context) call context
+                                 :resolved-tool resolved-tool))))
+
 (-> agent--execute-tool-plan
     (agent list &key (:observer agent-observer) (:tool-restriction-p boolean)
                      (:record-timings-p boolean))
@@ -1091,8 +1118,7 @@ knowledge of which store invariant a response broke."
                    (agent-observer-call-with-tool-execution
                     observer call-id
                     (lambda ()
-                      (tool-registry-execute-call
-                       (agent-tool-registry agent) call context :resolved-tool tool)))))))
+                      (agent--execute-call call context :resolved-tool tool)))))))
       (serious-condition (failure)
         (setf condition failure)))
     (list
@@ -1230,6 +1256,8 @@ worker results become explicit unknown outcomes so provider history stays valid.
 (defun agent--tool-thread-function (function)
   "Return FUNCTION wrapped with the current turn-scoped tool bindings."
   (let ((skill-logical-turn-state   *skill-logical-turn-state*)
+        (guest-request              *agent-guest-request*)
+        (permission-turn            *application-permission-turn*)
         (worker-host-tool-policy    (copy-tree *worker-host-tool-policy*))
         (telemetry-run              *telemetry-run*)
         (mission-admitted-operation *mission-admitted-operation*)
@@ -1237,6 +1265,8 @@ worker results become explicit unknown outcomes so provider history stays valid.
         (provider-tool-choice       *provider-tool-choice*))
     (lambda ()
       (let ((*skill-logical-turn-state*        skill-logical-turn-state)
+            (*agent-guest-request*             guest-request)
+            (*application-permission-turn*     permission-turn)
             (*worker-host-tool-policy*         worker-host-tool-policy)
             (*telemetry-run*                   telemetry-run)
             (*mission-admitted-operation*      mission-admitted-operation)
@@ -2147,17 +2177,21 @@ compaction before the user message."
                                         (not tool-restriction-p)
                                         (mcp-tool-registry-context-contributions (agent-tool-registry agent)))))
                             (flet ((generate (monitor)
-                                     (let ((callback (agent--provider-event-callback
-                                                      observer :conversation   conversation
-                                                               :request-number request-number)))
-                                       (provider-stream-turn
-                                        provider conversation
-                                        :tool-namespaces tool-namespaces
-                                        :event-callback
-                                        (lambda (event)
-                                          (funcall callback event)
-                                          (when monitor (funcall monitor event)))
-                                        :goal-context    goal-context)))
+                                     (let* ((base-callback (agent--provider-event-callback
+                                                            observer :conversation   conversation
+                                                                     :request-number request-number))
+                                            (callback      (lambda (event)
+                                                             (funcall base-callback event)
+                                                             (when monitor (funcall monitor event)))))
+                                       (flet ((stream-turn (event-callback)
+                                                (provider-stream-turn
+                                                 provider conversation
+                                                 :tool-namespaces tool-namespaces
+                                                 :event-callback  event-callback
+                                                 :goal-context    goal-context)))
+                                         (if *agent-guest-request*
+                                             (broker-guest-provider-turn *agent-guest-request* #'stream-turn callback)
+                                             (stream-turn callback)))))
                                    (instruction ()
                                      (setf recovery-used-p t)
                                      (incf request-number)

@@ -6,6 +6,8 @@
 
 (define-test-suite usage
   test-platform-usage
+  test-platform-command-sandbox
+  test-platform-network-policy
   test-usage-storage-union
   test-usage-storage-failures
   test-usage-storage-root-link
@@ -230,6 +232,7 @@
   test-shell-session-serialization
   test-shell-session-cancellation
   test-shell-session-sandbox
+  test-shell-inline-permissions
   test-shell-session-protocol-boundaries)
 
 (define-test-suite shell-log-resource
@@ -335,6 +338,7 @@
   test-lode-identity
   test-lode-store-paths
   test-lode-file-fetcher-digest
+  test-lode-http-unpack-sandbox
   test-lode-boot-activates-enabled-set
   test-lode-startup-installs-and-activates-declared
   test-lode-startup-pristine-skips
@@ -345,6 +349,8 @@
   test-lode-source-specifications
   test-lode-declarations
   test-lode-declaration-validation
+  test-lode-declaration-trust-and-permissions
+  test-lode-guest-disabled
   test-lode-declaration-outside-initialization
   test-lode-declaration-duplicates
   test-lode-declaration-reload-removal
@@ -767,6 +773,7 @@
 (define-test-suite client-interaction
   test-semantic-interaction-claims
   test-semantic-approval-admission
+  test-sandbox-approval-card
   test-semantic-restart-arguments)
 
 (define-test-suite terminal-channel-record
@@ -841,6 +848,7 @@
 
 (define-test-suite permissions
     test-command-permission-persistence
+    test-permissions-sandbox-grants
     test-command-permission-corruption
     test-command-permission-write-failure
     test-channel-permission-state
@@ -1230,6 +1238,7 @@
 (define-test-suite lisp-worker
   test-lisp-image-manifests
   test-lisp-worker-protocol
+  test-lisp-worker-sandbox
   test-lisp-execution-jobs
   test-lisp-busy-worker-operations
   test-lisp-scratchpad-tools
@@ -1492,6 +1501,22 @@
   test-fix-skipped-definitions-prompt
   test-application-git-branch
   test-command-permission-modes
+  test-application-sandbox-grant-requests
+  test-sandbox-grant-prompts
+  test-sandbox-grant-policy
+  test-sandbox-grant-reuse
+  test-channel-sandbox-grants
+  test-broker-proxy
+  test-broker-live-domains
+  test-platform-descriptor-handoff
+  test-remote-authority-broker
+  test-broker-process-handoff
+  test-broker-replies
+  test-broker-guest
+  test-broker-lode-permissions
+  test-broker-guest-lode
+  test-application-guest-selection
+  test-application-guest-turn
   test-end-of-input-open-instruction
   test-active-turn-interrupt-events
   test-cancellation-before-work-handler

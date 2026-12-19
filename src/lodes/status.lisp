@@ -16,6 +16,16 @@
     :reader        lode-status-entry-source
     :type          list
     :documentation "The detached generic source specification.")
+   (trust
+    :initarg       :trust
+    :reader        lode-status-entry-trust
+    :type          (member :guest :host)
+    :documentation "The declared trust tier.")
+   (permissions
+    :initarg       :permissions
+    :reader        lode-status-entry-permissions
+    :type          list
+    :documentation "The declared sandbox capabilities.")
    (declaration-pathname
     :initarg       :declaration-pathname
     :reader        lode-status-entry-declaration-pathname
@@ -26,6 +36,11 @@
     :reader        lode-status-entry-configuration-p
     :type          boolean
     :documentation "Whether the declaration carries a configuration hook.")
+   (active-p
+    :initarg       :active-p
+    :reader        lode-status-entry-active-p
+    :type          boolean
+    :documentation "Whether this system has an installation visible in the calling registry.")
    (load-state
     :initarg       :load-state
     :reader        lode-status-entry-load-state
@@ -37,11 +52,7 @@
     :reader        lode-status-entry-version
     :type          (option string)
     :documentation "The version of an already registered system, when it supplies one."))
-  (:documentation "One declaration joined with the registered ASDF load state.
-
-A status entry states what was declared and what ASDF already knows. It does
-not resolve a source, compare versions, approve activation, or count
-contributions."))
+  (:documentation "One declaration with its activation state and local ASDF load state."))
 
 (-> lode--registered-load-state (string) (member :unregistered :registered :loaded))
 (defun lode--registered-load-state (system-name)
@@ -58,12 +69,13 @@ The search does not discover or read an ASD file."
       (t
        ':registered))))
 
-(-> lode-status-entries (&key (:system (option string))) list)
-(defun lode-status-entries (&key system)
-  "Return one status entry per lode declaration, optionally filtered by SYSTEM.
+(-> lode-status-entries (&key (:system (option string)) (:registry (option tool-registry))) list)
+(defun lode-status-entries (&key system registry)
+  "Report activation in REGISTRY and local ASDF status for declarations that match SYSTEM.
 
 Duplicate declarations remain separate entries in declaration order."
-  (loop for declaration in (lode-declaration-list)
+  (loop with installations = (lode-installations registry)
+        for declaration in (lode-declaration-list)
         for name = (lode-declaration-system declaration)
         when (or (null system) (string= system name))
           collect
@@ -71,13 +83,26 @@ Duplicate declarations remain separate entries in declaration order."
             (make-instance 'lode-status-entry
                            :system     name
                            :source     (copy-tree (lode-declaration-source declaration))
+                           :trust      (lode-declaration-trust declaration)
+                           :permissions
+                           (lode-declaration-permissions declaration)
                            :declaration-pathname
                            (lode-declaration-pathname declaration)
                            :configuration-p
                            (not (null (lode-declaration-config declaration)))
+                           :active-p
+                           (not (null (find name installations
+                                            :test #'string= :key #'lode-installation-system)))
                            :load-state (lode--registered-load-state name)
                            :version    (and registered
                                             (asdf:component-version registered))))))
+
+(-> lode--policy-text ((member :guest :host) list) string)
+(defun lode--policy-text (trust permissions)
+  "Render the declared TRUST tier and PERMISSIONS on one line."
+  (let ((*print-case*   ':downcase)
+        (*print-pretty* nil))
+    (format nil "Trust: ~A  Permissions: ~S" trust permissions)))
 
 (-> lode-status-text (list) string)
 (defun lode-status-text (entries)
@@ -87,11 +112,14 @@ Duplicate declarations remain separate entries in declaration order."
       (bounded-string
        (with-output-to-string (stream)
          (dolist (entry entries)
-           (format stream "~A  ~A  ~A  ~A  ~A~:[~;  config~]~%"
+           (format stream "~A  ~A  ~:[inactive~;active~]  Local ASDF: ~A  ~A  ~A  ~A~:[~;  config~]~%"
                    (lode-status-entry-system entry)
                    (or (lode-status-entry-version entry) "-")
+                   (lode-status-entry-active-p entry)
                    (string-downcase
                     (symbol-name (lode-status-entry-load-state entry)))
+                   (lode--policy-text (lode-status-entry-trust entry)
+                                      (lode-status-entry-permissions entry))
                    (let ((*print-case*   ':downcase)
                          (*print-pretty* nil))
                      (write-to-string (lode-status-entry-source entry)

@@ -75,6 +75,116 @@
       (platform-delete-directory-tree *platform* root :validate t :if-does-not-exist ':ignore)))
   nil)
 
+(-> test-lisp-worker-sandbox () null)
+(defun test-lisp-worker-sandbox ()
+  "Test that worker processes enforce grants and release their plans when stopped."
+  (unless (and (platform-supports-p *platform* ':worker-sandbox) (application--command-sandbox-available-p))
+    (fiveam:skip "The host lacks a supported worker sandbox.")
+    (return-from test-lisp-worker-sandbox nil))
+  (with-test-configuration (base root)
+    (let* ((workspace     (ensure-directories-exist (merge-pathnames "workspace/" root)))
+           (configuration (configuration-copy base :working-directory workspace))
+           (private       (merge-pathnames "private/" workspace))
+           (secret        (merge-pathnames "secret" private))
+           (inside        (merge-pathnames "output" workspace))
+           (extra         (ensure-directories-exist (merge-pathnames "extra/" root)))
+           (outside       (merge-pathnames "output" extra))
+           (conversation  (conversation-create configuration))
+           (provider      (make-instance 'model-provider))
+           (registry      (make-default-tool-registry :configuration configuration))
+           (pool          (lisp-worker-pool-create configuration))
+           (agent         (agent-create :configuration configuration :provider provider
+                                        :conversation conversation :tool-registry registry :worker pool))
+           (application   (make-instance 'application :configuration configuration :provider provider
+                                                      :conversation conversation :tool-registry registry
+                                                      :agent agent :worker pool))
+           (context       (application-tool-context application))
+           (cleanup       (symbol-function 'cl-exec-sandbox:sandbox-plan-cleanup))
+           (cleaned       0)
+           (choice        ':once)
+           (*tool-path-blacklist* (cons private *tool-path-blacklist*)))
+      (labels ((invoke (name &rest arguments)
+                 (test-resource-call registry context :namespace "lisp" :name name
+                                                      :arguments (list* "repl" "confined" arguments)))
+
+               (run (name &rest arguments)
+                 (let ((result (apply #'invoke name arguments)))
+                   (test-assert (tool-result-success-p result)
+                                (format nil "lisp.~A failed: ~A" name (tool-result-content result)))
+                   (tool-result-content result)))
+
+               (grant (scope)
+                 (setf choice scope)
+                 (let ((result (test-resource-call
+                                registry context :namespace "permission" :name "request"
+                                :arguments (list "write-paths" (vector (uiop:native-namestring extra))
+                                                 "scope" (string-downcase scope) "reason" "Write build output."))))
+                   (test-assert (tool-result-success-p result) (tool-result-content result))))
+
+               (write-output (path)
+                 (run "eval" "forms"
+                      (vector (format nil "(handler-case (with-open-file (out ~S :direction :output :if-exists :supersede) (write-line \"worker-output\" out)) (file-error () :write-denied))"
+                                      path))))
+
+               (check-read-denial ()
+                 (test-assert (search "READ-DENIED"
+                                      (run "eval" "forms"
+                                           (vector (format nil "(handler-case (uiop:read-file-string ~S) (file-error () :read-denied))" secret))))
+                              "A blacklisted file inside the workspace cannot be read."))
+
+               (check-stale ()
+                 (test-assert (not (tool-result-success-p (invoke "eval" "forms" #("42"))))
+                              "A stale REPL cannot accept another command.")))
+        (unwind-protect
+             (test-call-with-function-replacements
+              (list (list 'cl-exec-sandbox:sandbox-plan-cleanup
+                          (lambda (plan)
+                            (multiple-value-prog1 (funcall cleanup plan) (incf cleaned))))
+                    (list 'application-approval-possible-p (lambda (owner) (declare (ignore owner)) t))
+                    (list 'application-select-approval
+                          (lambda (owner &rest arguments) (declare (ignore owner arguments)) choice)))
+              (lambda ()
+                (test-write-text secret "private")
+                (setf (application-permission-mode application) ':sandboxed)
+                (grant ':once)
+                (check-read-denial)
+                (write-output inside)
+                (test-assert (probe-file inside) "The worker can write in the workspace.")
+                (test-assert (and (search "WRITE-DENIED" (write-output outside)) (not (probe-file outside))
+                                  (find ':once (sandbox-active-grants context) :key (lambda (grant) (getf grant :scope))))
+                             "A persistent worker cannot use or consume a one-shot grant.")
+                (grant ':session)
+                (check-stale)
+                (run "reset")
+                (write-output outside)
+                (test-assert (probe-file outside) "The replacement worker receives the session grant.")
+                (run "eval" "forms" #("(defparameter *sandbox-saved-value* 314159)"))
+                (run "save-image" "image" "sandbox-test" "note" "Test saved worker scope.")
+                (run "reset" "image" "sandbox-test")
+                (check-read-denial)
+                (run "eval" "forms"
+                     #("(let ((cache (uiop:ensure-directory-pathname (uiop:getenv \"AUTOLITH_ASDF_CACHE\"))))
+                          (assert (uiop:subpathp cache (uiop:temporary-directory)))
+                          (ensure-directories-exist (merge-pathnames \"probe/\" cache)))"))
+                (let ((output (run "eval" "host-tools" #("resource.read") "forms"
+                                   #("(list *sandbox-saved-value* (getf (autolith:worker-tool-call \"resource.read\" \"{\\\"uri\\\":\\\"workspace:output\\\"}\") :content))"))))
+                  (test-assert (and (search "314159" output) (search "worker-output" output))
+                               "The saved worker retains heap state and can call an authorized host tool."))
+                (let ((before cleaned))
+                  (run "stop")
+                  (test-assert (= cleaned (1+ before)) "Stopping the worker releases its plan exactly once."))
+                (run "start")
+                (setf (application-permission-mode application) ':ask)
+                (check-stale)
+                (run "reset")
+                (check-read-denial)
+                (lisp-worker-manager-change-working-directory
+                 pool (configuration-copy configuration :working-directory extra))
+                (check-stale)))
+          (lisp-worker-manager-stop pool)
+          (tool-registry-close-runtime-state registry)))))
+  nil)
+
 (-> test-lisp-worker-protocol () null)
 (defun test-lisp-worker-protocol ()
   "Test portable worker request execution and condition reporting."

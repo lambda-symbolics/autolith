@@ -86,6 +86,55 @@
           (test-assert (string= "changed" (lode-changes-tests--echo registry))
                        "the committed change applies after a base reload"))))))
 
+(-> lode-changes-tests--failed-updates (configuration) null)
+(defun lode-changes-tests--failed-updates (configuration)
+  "Test that rejected updates and failures after publication preserve both files."
+  (let* ((name      "lode-basic")
+         (selection (lode-change-current-pathname configuration name))
+         (journal   (lode-change-pending-pathname configuration name))
+         (commits   (merge-pathnames *lode-change-commit-directory*
+                                     (lode-change-root configuration name)))
+         (files     (uiop:directory-files commits)))
+    (lode-change-write-pending configuration name
+                               '((:id "next" :package "lode-basic" :form "(defun next () 1)")))
+    (let ((current (uiop:read-file-string selection))
+          (pending (uiop:read-file-string journal)))
+      (flet ((check (operation expected)
+               (let ((failure (handler-case
+                                  (progn (funcall operation configuration name) nil)
+                                (error (condition) condition))))
+                 (test-assert (typep failure expected) "the change failed as expected")
+                 (test-assert (and (string= current (uiop:read-file-string selection))
+                                   (string= pending (uiop:read-file-string journal))
+                                   (equal files (uiop:directory-files commits)))
+                              "the selected commit, history and pending changes are intact"))))
+        (dolist (operation (list #'lode-change-discard #'lode-change-rollback #'lode-change-commit))
+          (let ((*lode-runs* (make-hash-table :test #'equal)))
+            (check operation 'lode-change-error))
+          (let ((*lode-declarations* nil)
+                (*user-init-loading-p* t))
+            (declare-lode :system name :source (list ':file (namestring (config :data-root configuration))))
+            (check operation 'lode-declaration-error)))
+        (test-call-with-function-replacements
+         (list (list 'lode-reload
+                     (lambda (system &key registry configuration context)
+                       (declare (ignore registry configuration context))
+                       (when (probe-file journal)
+                         (error "The failure must occur after journal removal."))
+                       (error 'lode-change-error :operation ':reload :system system
+                              :message "Injected reload failure."))))
+         (lambda ()
+           (check #'lode-change-discard 'lode-change-error)
+           (check #'lode-change-rollback 'lode-change-error)))
+        (test-call-with-function-replacements
+         (list (list 'lode-change-write-pending
+                     (lambda (configuration system changes)
+                       (declare (ignore configuration system changes))
+                       (error 'file-error :pathname journal))))
+         (lambda ()
+           (check #'lode-change-commit 'file-error))))))
+  nil)
+
 (-> test-lode-change-rollback () null)
 (defun test-lode-change-rollback ()
   "Test that a rollback selects the pristine source and restores the base handler."
@@ -102,6 +151,7 @@
                            :package  "lode-basic"
                            :registry registry)
         (lode-change-commit configuration "lode-basic" :title "test change")
+        (lode-changes-tests--failed-updates configuration)
         (let ((parent (lode-change-rollback configuration
                                             "lode-basic"
                                             :registry registry)))

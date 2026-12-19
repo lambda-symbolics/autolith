@@ -1662,9 +1662,13 @@ Publish the outcome if INPUT has a submission and the work was not deferred."
   (declare (ignore command))
   (let ((sandbox-available-p (and sandbox-available-p (not external-tool-p))))
     (append
+     (when (or sandbox-available-p external-tool-p)
+       (list (list :name "auto" :value ':auto :argument nil
+                   :description
+                   (if external-tool-p
+                       "classify external calls for this channel: allow or deny"
+                       "classify local commands for this channel: sandbox or deny"))))
      (list
-      (list :name "auto" :value ':auto :argument nil
-             :description "remember automatic classification for this channel: full access or deny")
       (list :name "once" :value ':once :argument nil
             :description
             (if external-tool-p
@@ -1704,14 +1708,22 @@ Publish the outcome if INPUT has a submission and the work was not deferred."
     (application-present-document application document :transcript-p (null call-key))))
 
 (-> application--apply-classified-command-permission
-    (application &key (:decision keyword) (:reason string))
+    (application &key (:decision keyword) (:reason string) (:kind keyword))
     (values keyword &optional list))
-(defun application--apply-classified-command-permission (application &key decision reason)
-  "Return DECISION and any classifier denial details."
+(defun application--apply-classified-command-permission (application &key decision reason (kind ':command))
+  "Apply DECISION, revalidating any sandbox grant, and return any denial details."
+  (unless (eq decision (application--automatic-command-decision decision kind))
+    (setf decision ':deny
+          reason "the classifier returned an invalid grant for this operation"))
+  (when (and (eq decision ':sandboxed) (not (application--command-sandbox-available-p)))
+    (setf decision ':deny
+          reason "the workspace sandbox became unavailable"))
   (application--present-permission-decision
    application
    (document-line (format nil "auto-permission ~A"
                           (ecase decision
+                            (:sandboxed
+                             "sandbox")
                             (:full-access
                              "full access")
                             (:deny
@@ -1795,18 +1807,25 @@ user messages."
       (clrhash cache))
     cache))
 
-(-> application--automatic-command-decision (t) keyword)
-(defun application--automatic-command-decision (decision)
-  "Return DECISION when automatic authorization may use it, otherwise :DENY."
-  (if (member decision '(:full-access :deny) :test #'eq)
+(-> application--automatic-command-decision (t keyword) keyword)
+(defun application--automatic-command-decision (decision kind)
+  "Return the only automatic grant valid for KIND or deny the operation."
+  (if (or (and (eq kind ':command) (eq decision ':sandboxed))
+          (and (eq kind ':external-tool) (eq decision ':full-access)))
       decision
       ':deny))
 
 (-> application--model-command-permission
-    (application string pathname)
+    (application string pathname &key (:kind (member :command :external-tool)) (:sandbox-available-p boolean))
     (values keyword string))
-(defun application--model-command-permission (application command directory)
+(defun application--model-command-permission
+    (application command directory
+     &key (kind ':command) (sandbox-available-p (and (eq kind ':command)
+                                                   (application--command-sandbox-available-p))))
   "Return the cached or freshly inferred automatic permission for COMMAND."
+  (when (and (eq kind ':command) (not sandbox-available-p))
+    (return-from application--model-command-permission
+      (values ':deny "the workspace sandbox is unavailable")))
   (unless (and (slot-boundp application 'provider)
                (application-provider application))
     (return-from application--model-command-permission
@@ -1817,33 +1836,25 @@ user messages."
         (values ':deny "the complete user instructions are unavailable")))
     (let* ((cache  (application--command-classification-cache application user-instructions))
            (key    (list (copy-seq *permissions-model-decision-guidance*)
-                         (copy-seq command) (namestring directory)))
+                         kind (copy-seq command) (namestring directory)))
            (cached (gethash key cache)))
-      (if cached
-          (let ((decision
-                  (application--automatic-command-decision (first cached))))
-            (values decision
-                    (if (and (eq decision (first cached))
-                             (non-empty-string-p (rest cached)))
-                        (rest cached)
-                        "the cached classifier decision was unusable")))
-          (multiple-value-bind (inferred-decision inferred-reason)
-              (flet ((classify ()
-                       (permissions-model-classify-command
-                        command directory
-                        :provider          (application-provider application)
-                        :configuration     (application-configuration application)
-                        :user-instructions user-instructions)))
+      (flet ((classify ()
+               (permissions-model-classify-command
+                command directory :kind                kind
+                                  :provider            (application-provider application)
+                                  :configuration       (application-configuration application)
+                                  :sandbox-available-p sandbox-available-p
+                                  :user-instructions   user-instructions)))
+        (multiple-value-bind (candidate explanation)
+            (if cached
+                (values (first cached) (rest cached))
                 (application-client-call-with-judgment application #'classify))
-            (let* ((decision
-                     (application--automatic-command-decision inferred-decision))
-                   (reason
-                     (if (and (eq inferred-decision decision)
-                              (non-empty-string-p inferred-reason))
-                         inferred-reason
-                         "the model returned an unavailable automatic grant")))
-              (setf (gethash key cache) (cons decision reason))
-              (values decision reason)))))))
+          (let* ((decision (application--automatic-command-decision candidate kind))
+                 (reason   (if (and (eq candidate decision) (non-empty-string-p explanation))
+                               explanation
+                               "the model returned an unavailable automatic grant")))
+            (setf (gethash key cache) (cons decision reason))
+            (values decision reason)))))))
 
 (-> application--apply-command-authorization-choice
     (application string pathname
@@ -1854,12 +1865,14 @@ user messages."
   "Return the permission for CHOICE and any denial source and reason."
   (case choice
     (:auto
+     (when (and (eq kind ':command) (not (application--command-sandbox-available-p)))
+       (return-from application--apply-command-authorization-choice ':deny))
      (application-set-channel-permission-mode application ':auto)
      (multiple-value-bind (decision reason)
-          (application--model-command-permission
-           application (if (eq kind ':external-tool) request command) directory)
+         (application--model-command-permission
+          application (if (eq kind ':external-tool) request command) directory :kind kind)
        (application--apply-classified-command-permission
-        application :decision decision :reason reason)))
+        application :kind kind :decision decision :reason reason)))
     (:full
      (application-set-channel-permission-mode application ':full-access)
      ':full-access)
@@ -1936,10 +1949,10 @@ External tools cannot receive a local command sandbox grant. ASK owns the UI."
 
              (classify ()
                (multiple-value-bind (decision reason)
-                    (application--model-command-permission
-                     application (if external-p request key) directory)
+                   (application--model-command-permission
+                    application (if external-p request key) directory :kind kind)
                  (application--apply-classified-command-permission
-                  application :decision decision :reason reason))))
+                  application :kind kind :decision decision :reason reason))))
       (case (application-permission-mode application)
         (:full-access
          ':full-access)
@@ -1950,7 +1963,15 @@ External tools cannot receive a local command sandbox grant. ASK owns the UI."
                  ':sandboxed
                  (funcall ask))))
         (:auto
-         (if (saved-p) ':full-access (classify)))
+         (cond
+           ((not (saved-p))
+            (classify))
+           (external-p
+            ':full-access)
+           ((application--command-sandbox-available-p)
+            ':sandboxed)
+           (t
+            ':deny)))
         (:ask
          (if (saved-p)
              ':full-access
@@ -1963,6 +1984,10 @@ External tools cannot receive a local command sandbox grant. ASK owns the UI."
 (-> application-authorize-command (application string pathname) (values keyword &optional list))
 (defun application-authorize-command (application command directory)
   "Return the permission for COMMAND and any denial source and reason."
+  (when (and (eq (first *shell-inline-authorization*) application)
+             (equal (rest *shell-inline-authorization*) command))
+    (setf *shell-inline-authorization* nil)
+    (return-from application-authorize-command ':sandboxed))
   (with-lock-held ((application-command-authorization-lock application))
     (application--authorize-operation
      application command directory

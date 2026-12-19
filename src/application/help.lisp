@@ -42,8 +42,8 @@
 (defun application-operation-help (application &optional topic)
   "Return a compact Markdown overview, a TOPIC section, or one operation's help.
 
-Keyword topics select sections before commands. Other symbols and strings select
-commands before sections. Tool namespaces and command aliases are also accepted."
+Keyword topics and the string \"lodes\" select sections before commands.
+Other symbols and strings select commands before sections."
   (if (null topic)
       (application-help--overview)
       (let* ((operations (application-operation-list application))
@@ -58,6 +58,8 @@ commands before sections. Tool namespaces and command aliases are also accepted.
                               (or section-p (null operation))
                               (application-help--topic-document name operations))))
         (cond
+          ((and (or (keywordp topic) (stringp topic)) (equal name "lodes"))
+           (application-help-lodes-document (application-tool-registry application)))
           ((and section-p section)
            section)
           (operation
@@ -165,8 +167,6 @@ All commands: `(help :commands)` · Full reference: `(help :all)`")))
                 "Local Lisp" (application-help--operations-of-kind operations ':local))
                (application-help--operation-list
                 "Tools" (application-help--operations-of-kind operations ':tool))))
-      ((string= name "lodes")
-       (application-help-lodes-document))
       ((find name (application-help--tool-namespaces operations) :test #'string-equal)
        (application-help--operation-list
         (format nil "~A tools" name)

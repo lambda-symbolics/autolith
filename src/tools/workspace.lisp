@@ -191,6 +191,64 @@ Other paths require full access through WORKSPACE-TOOL-AUTHORIZE-OUTSIDE-PATH."
                    (image-attachment-mime-type attachment))))
     (tool-success summary :content-blocks (list summary attachment))))
 
+(-> workspace-tool-check-shell-directory (tool-context pathname list) pathname)
+(defun workspace-tool-check-shell-directory (context directory grants)
+  "Check the resolved shell DIRECTORY against mandatory denies and GRANTS."
+  (let ((*configuration* (tool-context-configuration context)))
+    (when (workspace-tool--read-path-allowed-p directory (platform-command-sandbox-deny-roots *platform*))
+      (error 'tool-authority-denied :tool-name "shell.run"
+                                   :message "The working directory is protected by the command sandbox."))
+    (if (loop for grant in grants
+              thereis (or (getf grant :unrestricted-p)
+                          (loop for root in (append (getf grant :read-roots) (getf grant :write-roots))
+                                thereis (pathname-within-p directory (uiop:parse-native-namestring root)))))
+        directory
+        (workspace-tool-confined-path context (uiop:native-namestring directory)))))
+
+(defvar *shell-inline-authorization* nil
+  "The application and command that the user approved together with an inline grant.")
+
+(-> workspace-tool--claim-shell-grants (tool-context pathname list) list)
+(defun workspace-tool--claim-shell-grants (context directory inline)
+  "Check DIRECTORY before claiming grants. Keep INLINE private to this command."
+  (let ((snapshot (sandbox-active-grants context)))
+    (workspace-tool-check-shell-directory context directory (append inline snapshot))
+    (let ((claimed (sandbox-active-grants context :consume-once-p t)))
+      (unless (equal snapshot claimed)
+        (workspace-tool-check-shell-directory context directory (append inline claimed)))
+      (append inline claimed))))
+
+(-> workspace-tool-remote-broker (tool-context) t)
+(defun workspace-tool-remote-broker (context)
+  "Return the remote broker bound to CONTEXT, if any."
+  (let ((broker (agent-observer-authority-broker (tool-context-observer context))))
+    (and broker (typep broker (find-class 'remote-authority-broker)) broker)))
+
+(-> workspace-tool-authorize-shell (tool-context json-object pathname) (values keyword list &optional list))
+(defun workspace-tool-authorize-shell (context arguments directory)
+  "Return the command decision, any private inline grants, and any denial details."
+  (let ((command (tool-argument arguments "command" :required t))
+        (request (tool-argument arguments "request-permissions")))
+    (unless request
+      (multiple-value-bind (authorization denial)
+          (tool-context-authorize-command context command directory)
+        (return-from workspace-tool-authorize-shell
+          (values authorization nil denial))))
+    (when (workspace-tool-remote-broker context)
+      (error 'tool-authority-denied :tool-name "shell.run"
+                                    :message "Inline approval requires the original application context."))
+    (multiple-value-bind (grant *shell-inline-authorization*)
+        (sandbox-inline-request context request command)
+      (let ((once-p (eq (getf grant :scope) ':once)))
+        (when (and once-p (tool-argument arguments "session"))
+          (error 'tool-authority-denied :tool-name "shell.run"
+                                        :message "Omit session to run a command with a one-shot approval."))
+        (multiple-value-bind (authorization denial)
+            (tool-context-authorize-command context command directory)
+          (if (eq authorization ':deny)
+              (values ':deny nil denial)
+              (values ':sandboxed (when once-p (list grant)) nil)))))))
+
 (defmethod tool-execute ((tool shell-run-tool)
                          (context tool-context)
                          (arguments hash-table))
@@ -212,9 +270,9 @@ Other paths require full access through WORKSPACE-TOOL-AUTHORIZE-OUTSIDE-PATH."
     (unless (non-empty-string-p command)
       (error 'tool-error
              :message "shell.run requires a non-empty command."))
-    (multiple-value-bind (authorization denial)
+    (multiple-value-bind (authorization inline denial)
         (handler-case
-            (tool-context-authorize-command context command directory)
+            (workspace-tool-authorize-shell context arguments directory)
           (command-authorization-unavailable (condition)
             (return-from tool-execute
               (tool-failure (princ-to-string condition)
@@ -223,31 +281,44 @@ Other paths require full access through WORKSPACE-TOOL-AUTHORIZE-OUTSIDE-PATH."
       (if (eq authorization ':deny)
           (shell-command-denial-result denial)
           (let ((configuration (tool-context-configuration context))
-                (output-limit  *shell-maximum-output-characters*))
-            (when (eq authorization ':sandboxed)
-              (workspace-tool-confined-path context directory-argument))
-            (tool-execution-invoke
-             (tool-context-execution-runtime context)
-             (tool-context-agent context)
-             :tool-name      "shell.run"
-             :description    description
-             :summary        (format nil "~A in ~A" command directory)
-             :operation-function
-             (lambda ()
-               (flet ((run (policy environment)
-                        (workspace-tool-run-shell-command
-                         command directory
-                         :policy         policy
-                         :output-limit   output-limit
-                         :environment    environment
-                         :context        context
-                         :merge-output-p merge-output-p)))
-                 (ecase authorization
-                   (:sandboxed
-                    (platform-call-with-command-sandbox
-                      *platform* (config :working-directory configuration) #'run
-                      :writable-roots (task-worktree-command-writable-roots context)))
-                   (:full-access
-                    (run (external-sandbox-policy) nil)))))
-             :async-p        async-p
-             :parent-call-id (tool-context-call-id context)))))))
+                (output-limit  *shell-maximum-output-characters*)
+                (broker        (workspace-tool-remote-broker context)))
+            (when (and broker (not (equal directory (workspace-tool-resolve-path context nil))))
+              (error 'tool-authority-denied :tool-name "shell.run"
+                                            :message "Broker commands must start in the workspace directory."))
+            (let* ((local-p (and (null broker) (eq authorization ':sandboxed)))
+                   (backend (when local-p (sandbox-active-backend context)))
+                   ;; The broker claims its own grants when it starts the child.
+                   (grants  (when local-p (workspace-tool--claim-shell-grants context directory inline))))
+              (tool-execution-invoke
+               (tool-context-execution-runtime context)
+               (tool-context-agent context)
+               :tool-name      "shell.run"
+               :description    description
+               :summary        (format nil "~A in ~A" command directory)
+               :operation-function
+               (lambda ()
+                 (flet ((run (policy environment)
+                          (workspace-tool-run-shell-command
+                           command directory
+                           :broker         broker
+                           :policy         policy
+                           :output-limit   output-limit
+                           :environment    environment
+                           :context        context
+                           :merge-output-p merge-output-p)))
+                   (cond
+                     (broker
+                      (run nil nil))
+                     (local-p
+                      (let ((*configuration* configuration))
+                        (platform-call-with-command-sandbox
+                         *platform* (config :working-directory configuration) #'run
+                         :backend        backend
+                         :proxy-port     (shell-proxy-port context grants)
+                         :grants         grants
+                         :writable-roots (task-worktree-command-writable-roots context))))
+                     (t
+                      (run (external-sandbox-policy) nil)))))
+               :async-p        async-p
+               :parent-call-id (tool-context-call-id context))))))))

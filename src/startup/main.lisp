@@ -796,6 +796,8 @@ release and exits without starting a session.
                                      (third arguments)))
     ((equal arguments '("--telemetry-worker"))
      (telemetry--worker-main))
+    ((equal arguments '("--guest"))
+     (broker-guest-main))
     ((equal arguments '("--worker"))
      (worker-main))
     (t

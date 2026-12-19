@@ -81,6 +81,19 @@ A measured zero is distinct from an unavailable or disappeared process."))
 An available empty snapshot returns NIL and T. Failed snapshots return NIL and
 NIL; process creation, exit and reparenting can race with this observation."))
 
+(defgeneric platform-supports-p (platform capability)
+  (:documentation
+   "Return true when PLATFORM provides CAPABILITY.
+
+The capabilities are :LOCAL-SOCKETS, stream sockets addressed by a filesystem
+pathname; :PROCESS-GROUPS, signalling every process of a group at once;
+:DETACHED-SESSIONS, leaving the controlling session so a process outlives its
+terminal; :WORKER-SANDBOX, launching an isolated worker with a private environment;
+:FD-PASSING, transferring pipe descriptors over connected local sockets;
+and :FORKED-IMAGE-SAVER, saving an image from a forked copy of this
+process. Operations behind an absent capability signal
+PLATFORM-CAPABILITY-UNAVAILABLE."))
+
 (defgeneric platform-process-alive-p (platform process-id)
   (:documentation
    "Return true when PROCESS-ID names a live process.
@@ -457,31 +470,37 @@ validate that URL is an http or https URL before asking."))
     (error ()
       nil)))
 
-(defgeneric platform-call-with-command-sandbox (platform workspace function &key writable-roots)
+;;;; -- Command Sandboxes --
+
+(defgeneric platform-call-with-command-sandbox
+    (platform workspace function &key writable-roots read-roots grants backend proxy-port isolated-p)
   (:documentation
    "Call FUNCTION with a workspace sandbox policy and optional child environment.
 
-If WRITABLE-ROOTS is nonempty, allow writes to those directories and a private
-scratch directory instead of WORKSPACE. FUNCTION must wait for the command and
-its descendants before returning."))
+Own temporary scopes and serialize overlapping host ACL changes until FUNCTION
+returns or unwinds. Nonempty WRITABLE-ROOTS replace the default workspace write
+scope with explicit owned directories. READ-ROOTS add existing read-only directories
+on hosts that confine reads. FUNCTION accepts POLICY and ENVIRONMENT and must wait
+for its command and descendants before returning. GRANTS are permission plists.
+BACKEND optionally requires a particular filtered backend. PROXY-PORT belongs to
+the channel broker. ISOLATED-P keeps internal operations off the network."))
 
-(defmethod platform-call-with-command-sandbox ((platform platform) workspace function
-                                               &key writable-roots)
-  "Use explicit POSIX write scopes and private scratch space for owned operations."
-  (if writable-roots
-      (let ((temporary (platform-make-temporary-directory
-                        platform (uiop:temporary-directory) "autolith-command-")))
-        (unwind-protect
-             (funcall function
-                      (workspace-write-sandbox-policy
-                       :workspace-roots          (append writable-roots (list temporary))
-                       :protected-metadata-names '(".agents" ".codex")
-                       :write-tmpdir-p nil :write-slash-tmp-p nil)
-                      (loop for name in '("TMPDIR" "TMP" "TEMP")
-                            collect (format nil "~A=~A" name (namestring temporary))))
-          (platform-delete-directory-tree platform temporary
-                                          :validate t :if-does-not-exist ':ignore)))
-      (funcall function (workspace-write-sandbox-policy :workspace-roots (list workspace)) nil)))
+
+;;;; -- Broker Guest Launch --
+
+(defgeneric platform-launch-guest (platform plan fd)
+  (:documentation "Launch PLAN with only FD inherited beyond standard I/O.
+Return a UIOP process with input and output streams. The caller retains FD and PLAN."))
+
+(defgeneric platform-guest-fd (platform)
+  (:documentation "Consume AUTOLITH_BROKER_FD and return the close-on-exec control socket."))
+
+(defmethod platform-launch-guest ((platform platform) plan fd)
+  (declare (ignore plan fd))
+  (platform--fd-unavailable))
+
+(defmethod platform-guest-fd ((platform platform))
+  (platform--fd-unavailable))
 
 
 ;;;; -- Local Sockets --
@@ -491,6 +510,70 @@ its descendants before returning."))
    "Bind a private listening stream socket to filesystem PATHNAME.
 
 Return the socket with a queue of up to BACKLOG pending connections."))
+
+(defgeneric platform-socketpair (platform)
+  (:documentation "Return two close-on-exec control socket descriptors as separate values."))
+
+(defgeneric platform-pipe (platform)
+  (:documentation "Return the read and write descriptors of a close-on-exec pipe as separate values."))
+
+(defgeneric platform-read-pipe (platform fd buffer)
+  (:documentation "Set FD to nonblocking mode and read into the nonempty simple octet vector BUFFER.
+Return the byte count, zero at EOF or NIL if the caller should retry later."))
+
+(defmethod platform-read-pipe ((platform platform) fd buffer)
+  (declare (ignore fd buffer))
+  (platform--fd-unavailable))
+
+(defgeneric platform-close-fd (platform fd)
+  (:documentation "Close the owned descriptor FD and signal PLATFORM-ERROR on failure."))
+
+(defgeneric platform-fd-stream (platform fd direction)
+  (:documentation "Return a binary stream that owns FD on success. DIRECTION is :INPUT or :OUTPUT."))
+
+(defgeneric platform-fd-cloexec-p (platform fd)
+  (:documentation "Return true if FD will close on exec."))
+
+(defgeneric platform-send-frame (platform fd object &optional descriptors)
+  (:documentation "Send one control OBJECT and copies of up to three pipe DESCRIPTORS over FD.
+Serialize sends on each socket. Close the connection after any transport error."))
+
+(defgeneric platform-receive-frame (platform fd)
+  (:documentation "Return a control object and a list of owned pipe descriptors from FD.
+Signal END-OF-FILE between frames and PLATFORM-ERROR for malformed or incomplete frames."))
+
+(-> platform--fd-unavailable () nil)
+(defun platform--fd-unavailable ()
+  "Signal that the host lacks the descriptor transport."
+  (error 'platform-capability-unavailable
+         :capability ':fd-passing
+         :message    "Descriptor passing requires Linux or macOS."))
+
+(defmethod platform-socketpair ((platform platform))
+  (platform--fd-unavailable))
+
+(defmethod platform-pipe ((platform platform))
+  (platform--fd-unavailable))
+
+(defmethod platform-close-fd ((platform platform) fd)
+  (declare (ignore fd))
+  (platform--fd-unavailable))
+
+(defmethod platform-fd-stream ((platform platform) fd direction)
+  (declare (ignore fd direction))
+  (platform--fd-unavailable))
+
+(defmethod platform-fd-cloexec-p ((platform platform) fd)
+  (declare (ignore fd))
+  (platform--fd-unavailable))
+
+(defmethod platform-send-frame ((platform platform) fd object &optional descriptors)
+  (declare (ignore fd object descriptors))
+  (platform--fd-unavailable))
+
+(defmethod platform-receive-frame ((platform platform) fd)
+  (declare (ignore fd))
+  (platform--fd-unavailable))
 
 
 ;;;; -- Status Comparison --

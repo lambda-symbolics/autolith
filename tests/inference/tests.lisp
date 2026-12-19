@@ -1667,11 +1667,11 @@ A frame sends its shared views and its task as consecutive user messages."
                                       (config :reasoning-effort route)
                                       *telemetry-request-role*) requests))
                         (rlm-inference-test-result
-                          "route" "{\"decision\":\"full\",\"reason\":\"workspace build\"}" 20))))
+                          "route" "{\"decision\":\"sandboxed\",\"reason\":\"workspace build\"}" 20))))
           (lambda ()
             (dolist (selection '("" "selection-b/hf:zai-org/GLM-5.3-Flash"))
               (test-assert
-                (eq ':full-access
+                (eq ':sandboxed
                    (permissions-model-classify-command
                     "make" (config :working-directory configuration)
                     :provider      provider
@@ -1696,10 +1696,10 @@ A frame sends its shared views and its task as consecutive user messages."
               :user-instructions "Build the project in this workspace.")))
       (test-assert
        (equal (getf (second
-                     (first (getf *permissions-model-decision-contract*
+                     (first (getf (permissions--model-decision-contract ':command)
                                   ':properties)))
                     ':enum)
-              '("full" "deny"))
+              '("sandboxed" "deny"))
        "the model contract exposes only automatic permission outcomes")
       (test-assert (null (permissions--model-decision-keyword "ask"))
                    "the decision parser rejects manual ask output")
@@ -1712,7 +1712,7 @@ A frame sends its shared views and its task as consecutive user messages."
                (list
                 (rlm-inference-test-result
                  "context"
-                 "{\"decision\": \"full\", \"reason\": \"workspace build\"}"
+                 "{\"decision\": \"sandboxed\", \"reason\": \"workspace build\"}"
                  20)))))
         (test-assert
          (eq (permissions-model-classify-command
@@ -1720,8 +1720,8 @@ A frame sends its shared views and its task as consecutive user messages."
               :provider          provider
               :configuration     configuration
               :user-instructions "Build and test the current checkout.")
-             ':full-access)
-         "a valid full-access decision is returned")
+             ':sandboxed)
+         "a valid sandboxed decision is returned")
         (let* ((snapshot
                  (first
                   (rlm-inference-test-provider-input-snapshots provider)))
@@ -1733,11 +1733,45 @@ A frame sends its shared views and its task as consecutive user messages."
            (search "Build and test the current checkout." request-text)
            "classification forwards the current user instructions verbatim")))
       (multiple-value-bind (decision reason)
-          (classify "{\"decision\": \"full\", \"reason\": \"network\"}")
-        (test-assert (eq decision ':full-access)
-                     "full decisions map to the full-access grant")
-        (test-assert (string= reason "network")
+          (classify "{\"decision\": \"sandboxed\", \"reason\": \"local build\"}")
+        (test-assert (eq decision ':sandboxed)
+                     "sandboxed decisions map to the sandboxed grant")
+        (test-assert (string= reason "local build")
                      "the model's reason is passed through"))
+      (multiple-value-bind (decision reason)
+          (permissions-model-classify-command
+           "git status" #p"/root/project/"
+           :provider
+           (make-instance
+            'rlm-inference-test-provider
+            :results
+            (list
+             (rlm-inference-test-result
+              "unavailable-sandbox"
+              "{\"decision\": \"sandboxed\", \"reason\": \"read-only inspection\"}"
+              20)))
+           :configuration       configuration
+           :sandbox-available-p nil
+           :user-instructions   "Inspect the checkout.")
+        (test-assert (eq decision ':deny)
+                     "unavailable sandbox decisions are denied")
+        (test-assert (string= reason "the workspace sandbox is unavailable")
+                     "unavailable sandbox denial explains the missing grant"))
+      (test-assert
+       (eq (classify "{\"decision\": \"full\", \"reason\": \"network\"}")
+           ':deny)
+       "Local commands cannot receive full access.")
+      (test-assert
+       (eq (permissions-model-classify-command
+            "External tool call: list projects" #p"/root/project/"
+            :kind                ':external-tool
+            :sandbox-available-p nil
+            :configuration       configuration
+            :provider            (make-instance 'rlm-inference-test-provider
+                                                :results (list (rlm-inference-test-result
+                                                                "external" "{\"decision\":\"full\",\"reason\":\"authorized\"}" 20))))
+           ':full-access)
+       "External tools can receive approval without a local sandbox.")
       (test-assert
        (eq (classify "{\"decision\": \"deny\", \"reason\": \"wipe\"}")
            ':deny)

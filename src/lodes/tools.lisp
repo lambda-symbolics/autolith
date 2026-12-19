@@ -31,8 +31,15 @@
                                  (lode-operation-parameter-required-p parameter)))))
          (operation-context
            (make-instance 'lode-operation-context
+                          :application   (broker-lode-application context)
                           :configuration (tool-context-configuration context)
                           :registry      (tool-context-registry context))))
+    (unless (or (lode-operation-read-only-p operation)
+                (eq (tool-context-authorize-tool context tool arguments) ':allow))
+      (error 'tool-authority-denied
+             :tool-name (lode-operation-tool-name operation)
+             :message   (format nil "Authorization denied for ~A."
+                                (lode-operation-tool-name operation))))
     (handler-case
         (tool-success
          (funcall (lode-operation-handler operation)
@@ -72,6 +79,9 @@
   (unless (lode-declaration-find system)
     (lode-operation-fail (format nil "No lode declaration names the system ~S." system)
                          :code ':unknown-lode))
+  (when (lode-guest-declaration system)
+    (return-from lode--operation-activate
+      (broker-lode-operation context system (if install-p ':install ':activate))))
   (when (lode--active-run-p (lode-run-for system))
     (lode-operation-fail (format nil "The lode ~S is already active." system)
                          :code ':already-active))
@@ -94,9 +104,9 @@
     (if install-p
         (format nil "Activated ~A and enabled it for startup." system)
         (let* ((installation (lode-installation-for (lode-registration-source system)))
-               (tools        (and installation (mapcar #'autolith-asdf:definition-name
+               (tools        (and installation (mapcar #'tool-name
                                                         (lode-installation-tools installation))))
-               (skills       (and installation (mapcar #'autolith-asdf:definition-name
+               (skills       (and installation (mapcar #'lode-installed-skill-name
                                                         (lode-installation-skills installation)))))
           (format nil "Activated ~A.~@[ Tools: ~{~A~^, ~}.~]~@[ Skills: ~{~A~^, ~}.~]"
                   system tools skills)))))
@@ -107,21 +117,20 @@
 (define-lode-operation list
     (:group            :base
      :read-only-p      t
-     :tool-description "List every lode declaration with its source, declaration file, configuration hook, and registered ASDF load state.")
-  (declare (ignore context arguments))
-  (lode-status-text (lode-status-entries)))
+     :tool-description "List each lode with its trust tier, declared permissions, source, declaration file, configuration hook, activation and local ASDF load state.")
+  (declare (ignore arguments))
+  (lode-status-text (lode-status-entries :registry (lode-operation-context-registry context))))
 
 (define-lode-operation status
     (:group            :base
      :read-only-p      t
-     :tool-description "Report one declared lode system with its source and registered ASDF load state. An undeclared system is rejected."
+     :tool-description "Report the trust tier, declared permissions, source, activation and local ASDF load state of one declared lode."
      :parameters       (("system" "The ASDF system name declared by a lode declaration." t)))
-  (declare (ignore context))
   (let ((system (getf arguments :system)))
     (unless (non-empty-string-p system)
       (lode-operation-fail "lode.status requires a nonempty system name."
                            :code ':invalid-arguments))
-    (let ((entries (lode-status-entries :system system)))
+    (let ((entries (lode-status-entries :system system :registry (lode-operation-context-registry context))))
       (unless entries
         (lode-operation-fail
          (format nil "No lode declaration names the system ~S." system)
@@ -131,12 +140,12 @@
 (define-lode-operation info
     (:group            :base
      :read-only-p      t
-     :tool-description "List the commands and skills that one active lode provides."
+     :tool-description "Show the trust tier, declared permissions, commands and skills of one active lode."
      :parameters       (("system" "The ASDF system name of an active lode." t)))
-  (declare (ignore context))
   (let ((system (getf arguments :system)))
     (if (non-empty-string-p system)
-        (let ((installation (lode-installation-for (lode-registration-source system))))
+        (let ((installation (lode-installation-for (lode-registration-source system)
+                                                   (lode-operation-context-registry context))))
           (unless installation
             (lode-operation-fail
              (format nil "No active lode names the system ~S." system)
@@ -174,24 +183,23 @@
     (unless (non-empty-string-p system)
       (lode-operation-fail "lode.deactivate requires a nonempty system name."
                            :code ':invalid-arguments))
-    (let ((run (lode-run-for system)))
-      (unless (lode--active-run-p run)
+    (if (lode-guest-declaration system)
+        (broker-lode-operation context system ':deactivate)
+        (lode--operation-deactivate context system))))
+
+(-> lode--operation-deactivate (lode-operation-context string) string)
+(defun lode--operation-deactivate (context system)
+  "Deactivate the host run of SYSTEM for CONTEXT."
+  (let ((run (lode-run-for system)))
+    (unless (lode--active-run-p run)
+      (lode-operation-fail (format nil "The lode ~S is not active." system) :code ':not-active))
+    (let ((failures (lode-deactivate run :registry (lode-operation-context-registry context))))
+      (when failures
         (lode-operation-fail
-         (format nil "The lode ~S is not active." system)
-         :code ':not-active))
-      (let ((failures (lode-deactivate
-                       run
-                       :registry (lode-operation-context-registry context))))
-        (if failures
-            (lode-operation-fail
-             (format nil "Deactivation of ~A finished with cleanup failures: ~{~A~^; ~}."
-                     system failures)
-             :code ':cleanup-failed)
-            (progn
-              (setf (lode-state (lode-operation-context-configuration context)
-                                system)
-                    :disabled)
-              (format nil "Deactivated ~A." system)))))))
+         (format nil "Deactivation of ~A finished with cleanup failures: ~{~A~^; ~}." system failures)
+         :code ':cleanup-failed))
+      (setf (lode-state (lode-operation-context-configuration context) system) ':disabled)
+      (format nil "Deactivated ~A." system))))
 
 (define-lode-operation uninstall
     (:group            :base
