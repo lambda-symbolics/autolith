@@ -2,6 +2,9 @@
 
 ;;;; -- Broker Control Connection --
 
+(defvar *broker-guest-event-function* nil
+  "The current handler for guest events. It receives the frame and the send and receive functions.")
+
 (defclass remote-authority-broker (authority-broker)
   ((socket
     :initarg       :socket

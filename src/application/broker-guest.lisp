@@ -2,6 +2,12 @@
 
 ;;;; -- Guest Lifetime --
 
+(defstruct (broker-guest (:constructor broker-guest-create))
+  "The process, authority server and sandbox resources for one channel scope."
+  scope scratch plan process thread
+  (request-lock (bt:make-lock "Guest request and reply"))
+  (usable-p t))
+
 (-> broker-guest--command (configuration) list)
 (defun broker-guest--command (configuration)
   "Return a direct SBCL launch from a matching clean build, without a loader environment."
@@ -35,62 +41,148 @@
 (-> broker-guest--request (t list) t)
 (defun broker-guest--request (process request)
   "Exchange one REQUEST with PROCESS and return the guest result."
-  (broker-guest--send (uiop:process-info-input process) request)
-  (let ((reply (broker-guest--receive (uiop:process-info-output process))))
-    (unless (and (proper-list-p reply) (= (length reply) 2) (eq (first reply) ':ok))
-      (error 'broker-protocol-error :operation (first request)))
-    (second reply)))
+  (flet ((send (frame)
+           (broker-guest--send (uiop:process-info-input process) frame))
 
-(-> broker-guest-call (in-process-authority-broker string function) t)
-(defun broker-guest-call (broker channel function)
-  "Run FUNCTION with a synchronous guest request function for CHANNEL.
-The guest accepts (:turn text), (:shell command), (:request grant), (:mode)
-and (:eval forms). Only the supervising host writes the request pipe."
+         (receive ()
+           (broker-guest--receive (uiop:process-info-output process))))
+    (send request)
+    (loop for reply = (receive)
+          do (unless (and (proper-list-p reply) (= (length reply) 2))
+               (error 'broker-protocol-error :operation (first request)))
+             (cond
+               ((eq (first reply) ':ok)
+                (return (second reply)))
+               ((and (eq (first reply) ':event) *broker-guest-event-function*)
+                (funcall *broker-guest-event-function* (second reply) #'send #'receive))
+               (t
+                (error 'broker-protocol-error :operation (first request)))))))
+
+(-> broker-guest--scope (in-process-authority-broker string) list)
+(defun broker-guest--scope (broker channel)
+  "Return the channel and filesystem settings that determine guest isolation."
+  (let ((*configuration* (application-configuration (authority-broker-application broker))))
+    (list broker (copy-seq channel) *configuration*
+          (canonical-pathname (config :working-directory))
+          (platform-command-sandbox-deny-roots *platform*))))
+
+(-> broker-guest--stop (broker-guest) null)
+(defun broker-guest--stop (guest)
+  "Reap GUEST before joining its server and releasing the sandbox and scratch directory."
+  (let ((process (broker-guest-process guest))
+        (thread  (broker-guest-thread guest)))
+    (unwind-protect
+         (unwind-protect
+              (when process
+                (unwind-protect (broker-process--reap process)
+                  (supervised-process--close-streams process)))
+           (when thread
+             (when-let ((failure (bt:join-thread thread)))
+               (error failure))))
+      (broker-process--release (broker-guest-plan guest) (broker-guest-scratch guest))))
+  nil)
+
+(-> broker-guest--start (in-process-authority-broker string list) broker-guest)
+(defun broker-guest--start (broker channel scope)
+  "Start a guest for CHANNEL and release all resources if its handshake fails."
   (authority-broker-permission-mode broker channel)
   (let* ((configuration (application-configuration (authority-broker-application broker)))
          (command       (broker-guest--command configuration))
-         (blacklist     *tool-path-blacklist*)
-         (scratch       (platform-make-temporary-directory *platform* (uiop:temporary-directory) "autolith-guest-"))
+         (blacklist     (copy-list *tool-path-blacklist*))
+         (guest         (broker-guest-create :scope scope))
          (server        nil)
          (client        nil)
-         (plan          nil)
-         (process       nil)
-         (thread        nil))
+         (ready         nil))
     (unwind-protect
          (progn
+           (setf (broker-guest-scratch guest)
+                 (platform-make-temporary-directory *platform* (uiop:temporary-directory) "autolith-guest-"))
            (multiple-value-setq (server client) (platform-socketpair *platform*))
-           (setf plan    (platform-guest-plan :configuration configuration :command command
-                                              :scratch scratch :fd client)
-                 process (platform-launch-guest *platform* plan client))
-           (platform-close-fd *platform* client)
-           (setf client nil
-                 thread (make-thread
-                         (lambda ()
-                           (let ((*tool-path-blacklist* blacklist)
-                                 (*configuration* configuration))
-                             (handler-case (authority-broker-serve broker channel server)
-                               (error (condition)
-                                 condition))))
-                         :name "Guest authority server"))
-           (flet ((request (message)
-                    (broker-guest--request process message)))
-             (unless (eq (request (list :start channel)) ':ready)
-               (error 'broker-protocol-error :operation ':start))
-             (funcall function #'request)))
-      (unwind-protect
-           (unwind-protect
-                (when process
-                  (unwind-protect (broker-process--reap process)
-                    (supervised-process--close-streams process)))
-             (when client
-               (platform-close-fd *platform* client))
-             (cond
-               (thread
-                (when-let ((failure (bt:join-thread thread)))
-                  (error failure)))
-               (server
-                (platform-close-fd *platform* server))))
-        (broker-process--release plan scratch)))))
+           (setf (broker-guest-plan guest)
+                 (platform-guest-plan :configuration configuration :command command
+                                      :scratch (broker-guest-scratch guest) :fd client)
+                 (broker-guest-process guest)
+                 (platform-launch-guest *platform* (broker-guest-plan guest) client))
+           (platform-close-fd *platform* (shiftf client nil))
+           (setf (broker-guest-thread guest)
+                 (make-thread
+                  (lambda ()
+                    (let ((*tool-path-blacklist* blacklist)
+                          (*configuration*       configuration))
+                      (handler-case (authority-broker-serve broker channel server)
+                        (error (condition)
+                          condition))))
+                  :name "Guest authority server"))
+           (unless (eq (broker-guest--request (broker-guest-process guest) (list :start channel)) ':ready)
+             (error 'broker-protocol-error :operation ':start))
+           (setf ready t)
+           guest)
+      (unless ready
+        (unwind-protect
+             (unwind-protect
+                  (when client
+                    (platform-close-fd *platform* client))
+               (when (and server (not (broker-guest-thread guest)))
+                 (platform-close-fd *platform* server)))
+          (broker-guest--stop guest))))))
+
+(-> broker-guest--call (broker-guest function) t)
+(defun broker-guest--call (guest function)
+  "Call FUNCTION with a serialized request function. Invalidate GUEST on interrupted exchanges."
+  (flet ((request (message)
+           (with-lock-held ((broker-guest-request-lock guest))
+             (unless (broker-guest-usable-p guest)
+               (error 'broker-protocol-error :operation ':guest))
+             (setf (broker-guest-usable-p guest) nil)
+             (multiple-value-prog1 (broker-guest--request (broker-guest-process guest) message)
+               (setf (broker-guest-usable-p guest) t)))))
+    (funcall function #'request)))
+
+(-> broker-guest-call (in-process-authority-broker string function) t)
+(defun broker-guest-call (broker channel function)
+  "Call FUNCTION with a request function for a temporary CHANNEL guest."
+  (let ((guest (broker-guest--start broker channel (broker-guest--scope broker channel))))
+    (unwind-protect (broker-guest--call guest function)
+      (broker-guest--stop guest))))
+
+(-> application-guest-stop (application) null)
+(defun application-guest-stop (application)
+  "Detach and stop the current guest of APPLICATION, if present."
+  (with-lock-held ((application-guest-lock application))
+    (when-let ((guest (shiftf (application-guest application) nil)))
+      (broker-guest--stop guest)))
+  nil)
+
+(-> application-guest--ensure (application) broker-guest)
+(defun application-guest--ensure (application)
+  "Reuse a live guest or replace it when the channel or filesystem scope changes."
+  (with-lock-held ((application-guest-lock application))
+    (let* ((broker  (application-ensure-authority-broker application))
+           (channel (conversation-identifier (application-conversation application)))
+           (scope   (broker-guest--scope broker channel))
+           (guest   (application-guest application)))
+      (when (and guest
+                 (not (and (equal (broker-guest-scope guest) scope)
+                           (uiop:process-alive-p (broker-guest-process guest))
+                           (bt:thread-alive-p (broker-guest-thread guest)))))
+        (setf (application-guest application) nil)
+        (broker-guest--stop guest))
+      (or (application-guest application)
+          (setf (application-guest application) (broker-guest--start broker channel scope))))))
+
+(-> application-guest-call (application function) t)
+(defun application-guest-call (application function)
+  "Call FUNCTION with the channel request function. Never replay a failed request."
+  (let ((guest (application-guest--ensure application))
+        (done  nil))
+    (unwind-protect
+         (multiple-value-prog1 (broker-guest--call guest function)
+           (setf done t))
+      (unless done
+        (with-lock-held ((application-guest-lock application))
+          (when (eq guest (application-guest application))
+            (setf (application-guest application) nil)
+            (broker-guest--stop guest)))))))
 
 
 ;;;; -- Guest Request Loop --
@@ -98,15 +190,25 @@ and (:eval forms). Only the supervising host writes the request pipe."
 (defvar *broker-guest-context* nil
   "The current guest tool context during a host request.")
 
-(-> broker-guest--dispatch (tool-context list) t)
-(defun broker-guest--dispatch (context request)
+(-> broker-guest--dispatch (tool-context list &key (:input stream) (:output stream)) t)
+(defun broker-guest--dispatch (context request &key input output)
   "Run a host REQUEST against the guest agent in CONTEXT."
   (let* ((*broker-guest-context* context)
          (observer               (tool-context-observer context))
          (broker                 (agent-observer-authority-broker observer))
          (channel                (conversation-identifier (tool-context-conversation context)))
-         (argument               (second request)))
+         (argument               (second request))
+         (send-event             (lambda (frame) (broker-guest--send output (list :event frame))))
+         (receive-frame          (lambda () (broker-guest--receive input))))
     (ecase (first request)
+      (:provider-turn
+       (broker-guest-provider-request context send-event receive-frame))
+      (:tool
+       (let ((call (json-decode argument)))
+         (broker-tool-result-encode
+          (if (broker-guest-tool-p call)
+              (broker-guest-tool-call call send-event receive-frame)
+              (tool-registry-execute-call (tool-context-registry context) call context)))))
       (:mode
        (authority-broker-permission-mode broker channel))
       (:request
@@ -155,7 +257,9 @@ and (:eval forms). Only the supervising host writes the request pipe."
              (broker-guest--send output '(:ok :ready))
              (loop for request = (broker-guest--receive input)
                    do (broker-guest--send output
-                                          (handler-case (list :ok (broker-guest--dispatch context request))
+                                          (handler-case
+                                              (list :ok (broker-guest--dispatch context request
+                                                                                :input input :output output))
                                             (error ()
                                               '(:failed))))))
         (tool-registry-close-runtime-state registry)))))

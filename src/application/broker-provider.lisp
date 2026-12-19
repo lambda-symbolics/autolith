@@ -165,6 +165,73 @@
         (ignore-errors (remote-authority-broker--call broker ':provider-cancel channel handle))))))
 
 
+;;;; -- Application Turns --
+
+(-> broker-guest-provider-turn (function function function) provider-result)
+(defun broker-guest-provider-turn (request-function provider-function event-callback)
+  "Run one guest request with the provider and dynamic bindings of the application turn.
+Return the original result so that guest output cannot authorize a different tool call."
+  (let ((started-p nil)
+        (result    nil)
+        (failure   nil))
+    (flet ((start (frame send receive)
+             (unless (and (not started-p) (equal frame '(:provider-live)))
+               (error 'broker-protocol-error :operation ':provider-live))
+             (setf started-p t)
+             (flet ((observe (event)
+                      (let ((data (broker-provider--event event)))
+                        (cond
+                          (data
+                           ;; Drain each reply before the next write so neither pipe can fill.
+                           (funcall send (list :provider-event data))
+                           (let ((reply (funcall receive)))
+                             (unless (equal reply (list :event data))
+                               (error 'broker-protocol-error :operation ':provider-event))
+                             (funcall event-callback (broker-provider--decode-event (second reply)))))
+                          (t
+                           ;; Retry conditions and local status events belong to the broker.
+                           (funcall event-callback event))))))
+               ;; Complete the exchange before the broker compacts and retries a request.
+               (handler-case
+                   (setf result (funcall provider-function #'observe))
+                 (provider-context-budget-error (condition)
+                   (setf failure condition)))
+               (funcall send (if failure
+                                 '(:provider-abort nil)
+                                 (list :provider-end (broker-provider--result result)))))))
+      (let* ((*broker-guest-event-function* #'start)
+             (reply                        (funcall request-function '(:provider-turn))))
+        (when failure
+          (error failure))
+        (unless (and result
+                     (equal reply (mapcar (lambda (item) (json-get item "call_id"))
+                                          (remove-if-not #'function-call-item-p
+                                                         (provider-result-output-items result)))))
+          (error 'broker-protocol-error :operation ':provider-turn))
+        result))))
+
+(-> broker-guest-provider-request (tool-context function function) list)
+(defun broker-guest-provider-request (context send-event receive-frame)
+  "Forward live events and return the ordered tool call identifiers for the broker to verify."
+  (unless (typep (agent-provider (tool-context-agent context)) 'broker-model-provider)
+    (error 'broker-protocol-error :operation ':provider-turn))
+  (funcall send-event '(:provider-live))
+  (loop for frame = (funcall receive-frame)
+        do (destructuring-bind (operation data) frame
+             (ecase operation
+               (:provider-event
+                (funcall send-event (broker-provider--event (broker-provider--decode-event data))))
+               (:provider-abort
+                (return nil))
+               (:provider-end
+                (unless (eq (first data) ':result)
+                  (error 'broker-protocol-error :operation operation))
+                (let ((result (broker-provider--decode-result data)))
+                  (return (loop for item in (provider-result-output-items result)
+                                when (function-call-item-p item)
+                                  collect (json-get item "call_id")))))))))
+
+
 ;;;; -- Broker --
 
 (-> broker-provider--publish (broker-provider-turn list) null)

@@ -64,3 +64,128 @@
                               "One command is outstanding at shutdown."))))
             (test-assert (and (= cleaned 3) (zerop (hash-table-count (authority-broker-processes broker))))
                          "Shutdown cancels the last command and releases all three plans."))))))))
+
+(-> test-application-guest-selection () null)
+(defun test-application-guest-selection ()
+  "Test that automatic mode falls back and required mode fails closed."
+  (with-test-configuration (configuration)
+    (let ((application (make-instance 'application :configuration configuration)))
+      (setf (application-permission-mode application) ':sandboxed)
+      (test-assert (not (application--guest-active-p application))
+                   "Test applications opt out of guest execution by default.")
+      (test-call-with-function-replacements
+       (list (list 'active-image-current-core (constantly nil)))
+       (lambda ()
+         (setf (config :sandbox-guest-mode configuration) ':auto)
+         (test-assert (not (application--guest-active-p application))
+                      "Automatic mode falls back without a matching core.")
+         (setf (config :sandbox-guest-mode configuration) ':required)
+         (test-assert (handler-case (progn (application--guest-active-p application) nil)
+                        (configuration-error ()
+                          t))
+                      "Required mode fails closed without a matching core.")))))
+  nil)
+
+(-> test-guest--turn-results (application) list)
+(defun test-guest--turn-results (application)
+  "Return scripted calls that read and create a file before invoking the shell and Lisp."
+  (flet ((call (namespace name arguments)
+           (let ((identifier (format nil "~A-~A" namespace name)))
+             (agent-test-result identifier
+                                (list (agent-test-call :call-id identifier :namespace namespace
+                                                       :name name :arguments (json-encode arguments)))))))
+    (list (call "resource" "read" (json-object "uri" "workspace:note"))
+          (call "resource" "edit"
+                (json-object "uri" "workspace:note"
+                             "base-revision"
+                             (test-resource-field
+                              (tool-result-content
+                               (test-resource-call (application-tool-registry application)
+                                                   (application-tool-context application)
+                                                   :namespace "resource" :name "read"
+                                                   :arguments '("uri" "workspace:note")))
+                              "Revision: ")
+                             "operations" (vector (json-object "op" "replace-empty" "content" "edited"))))
+          (call "shell" "run" (json-object "command" "cat note > shell-result"))
+          (call "lisp" "eval"
+                (json-object "forms" (vector "(with-open-file (s \"lisp-result\" :direction :output) (write-string \"computed\" s))")))
+          (agent-test-result "finished" (list (agent-test-message "Finished.")))
+          (agent-test-result "again" (list (agent-test-message "Again."))))))
+
+(-> test-application-guest-turn () null)
+(defun test-application-guest-turn ()
+  "Test that two application turns share a guest and use broker tools and streaming."
+  (test-broker--call
+   (lambda (broker channel private)
+     (declare (ignore channel private))
+     (let* ((application   (authority-broker-application broker))
+            (configuration (application-configuration application))
+            (*configuration* configuration)
+            (workspace     (config :working-directory))
+            (provider      (make-instance 'scripted-provider :configuration configuration
+                                                             :results (test-guest--turn-results application)))
+            (deltas        nil)
+            (completed     nil)
+            (observer      (make-instance 'callback-agent-observer
+                                          :text-callback (lambda (text) (push text deltas))
+                                          :status-callback
+                                          (lambda (status details)
+                                            (when (eq status ':tool-call-completed)
+                                              (push (getf details :call-id) completed)))
+                                          :authority-broker broker
+                                          :command-authorization-callback (constantly ':sandboxed)))
+            (worker        (lisp-worker-pool-create configuration)))
+       (unwind-protect
+            (progn
+              (setf (config :sandbox-guest-mode configuration) ':auto)
+              (setf (application-permission-mode application) ':full-access)
+              (test-assert (not (application--guest-active-p application))
+                           "Full access uses the host in automatic mode.")
+              (setf (application-permission-mode application) ':sandboxed
+                    (application-authority-broker application) broker
+                    (application-provider application) provider
+                    (application-worker application) worker
+                    (application-agent application)
+                    (agent-create :configuration configuration :provider provider
+                                  :conversation (application-conversation application)
+                                  :tool-registry (application-tool-registry application) :worker worker))
+              (test-assert (application--guest-active-p application)
+                           "Automatic mode selects the guest with a matching core and sandbox.")
+              (application--run-agent-turn application "Use the tools." :observer observer)
+              (let* ((guest   (application-guest application))
+                     (process (broker-guest-process guest))
+                     (plan    (broker-guest-plan guest))
+                     (cleanup (symbol-function 'cl-exec-sandbox:sandbox-plan-cleanup))
+                     (cleaned nil))
+                (test-assert (and (equal (reverse completed)
+                                         '("resource-read" "resource-edit" "shell-run" "lisp-eval"))
+                                  (= 5 (count "delta" deltas :test #'equal))
+                                  (equal "edited" (uiop:read-file-string (merge-pathnames "note" workspace)))
+                                  (equal "edited" (uiop:read-file-string (merge-pathnames "shell-result" workspace)))
+                                  (equal "computed" (uiop:read-file-string (merge-pathnames "lisp-result" workspace))))
+                             "The host receives deltas and the broker performs all workspace writes.")
+                (application-guest-call
+                 application
+                 (lambda (request)
+                   (test-assert
+                    (equal '(":DENIED")
+                           (funcall request '(:eval ("(handler-case (with-open-file (s \"direct\" :direction :output) :written) (file-error () :denied))"))))
+                    "The same guest cannot write the workspace directly.")))
+                (application--run-agent-turn application "Again." :observer observer)
+                (test-assert (and (eq guest (application-guest application))
+                                  (uiop:process-alive-p process)
+                                  (null (scripted-provider-results provider)))
+                             "The next application turn reuses the process.")
+                (test-call-with-function-replacements
+                 (list (list 'cl-exec-sandbox:sandbox-plan-cleanup
+                             (lambda (candidate)
+                               (multiple-value-prog1 (funcall cleanup candidate)
+                                 (when (eq candidate plan)
+                                   (setf cleaned t))))))
+                 (lambda () (application-shutdown application)))
+                (test-assert (and cleaned (null (application-guest application))
+                                  (not (uiop:process-alive-p process))
+                                  (not (probe-file (broker-guest-scratch guest))))
+                             "Shutdown reaps the guest and releases its sandbox and scratch directory.")))
+         (unwind-protect (application-shutdown application)
+           (lisp-worker-manager-stop worker)))))))

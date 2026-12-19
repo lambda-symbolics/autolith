@@ -1536,6 +1536,8 @@
   test-remote-authority-broker
   test-broker-process-handoff
   test-broker-guest
+  test-application-guest-selection
+  test-application-guest-turn
   test-end-of-input-open-instruction
   test-active-turn-interrupt-events
   test-cancellation-before-work-handler

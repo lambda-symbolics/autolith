@@ -382,6 +382,7 @@
                                           (:file "application/broker-process")
                                           (:file "application/broker-transport")
                                           (:file "application/broker-provider")
+                                          (:file "application/broker-tools")
                                           (:file "application/broker-guest")
                                           (:file "application/client-operations")
                                           (:file "application/client-state")

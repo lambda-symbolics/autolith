@@ -1178,6 +1178,21 @@ If CREATE-P is true, add a missing slot initialized to NIL."
              (and selected (eq (getf plan :mcp-mode) ':native)
                   (not (stringp (rest (assoc selected (mcp-tool-registry-selections registry))))))))))))
 
+(defvar *agent-guest-request* nil
+  "The channel request function for this turn and its tool threads.")
+
+(-> agent--execute-call (json-object tool-context) tool-result)
+(defun agent--execute-call (call context)
+  "Execute CALL in the selected channel runtime with broker-owned CONTEXT."
+  (cond
+    ((and *agent-guest-request* (broker-guest-tool-p call))
+     (broker-guest-execute-tool *agent-guest-request* call context))
+    ((and *agent-guest-request* (equal (json-get call "namespace") "permission")
+          (equal (json-get call "name") "request"))
+     (broker-tool-result-decode (funcall *agent-guest-request* (list :tool (json-encode call)))))
+    (t
+     (tool-registry-execute-call (tool-context-registry context) call context))))
+
 (-> agent--execute-tool-plan
     (agent list &key (:observer agent-observer) (:tool-restriction-p boolean)
                      (:record-timings-p boolean))
@@ -1237,8 +1252,7 @@ If CREATE-P is true, add a missing slot initialized to NIL."
                    (agent-observer-call-with-tool-execution
                     observer call-id
                     (lambda ()
-                      (tool-registry-execute-call
-                       (agent-tool-registry agent) call context)))))))
+                      (agent--execute-call call context)))))))
       (serious-condition (failure)
         (setf condition failure)))
     (list
@@ -1376,6 +1390,7 @@ worker results become explicit unknown outcomes so provider history stays valid.
 (defun agent--tool-thread-function (function)
   "Return FUNCTION wrapped with the current turn-scoped tool bindings."
   (let ((skill-logical-turn-state   *skill-logical-turn-state*)
+        (guest-request              *agent-guest-request*)
         (worker-host-tool-policy    (copy-tree *worker-host-tool-policy*))
         (telemetry-run              *telemetry-run*)
         (shell-log-publications     *shell-log-publications*)
@@ -1384,6 +1399,7 @@ worker results become explicit unknown outcomes so provider history stays valid.
         (provider-tool-choice       *provider-tool-choice*))
     (lambda ()
       (let ((*skill-logical-turn-state*        skill-logical-turn-state)
+            (*agent-guest-request*             guest-request)
             (*worker-host-tool-policy*         worker-host-tool-policy)
             (*telemetry-run*                   telemetry-run)
             (*shell-log-publications*          shell-log-publications)
@@ -2321,15 +2337,17 @@ compaction before the user message."
                                   (when registration
                                     (list (provider-registration-name registration)
                                           (config :model (provider-configuration provider)))))
-                            (provider-stream-turn
-                             provider conversation
-                             :tool-namespaces tool-namespaces
-                             :event-callback
-                             (agent--provider-event-callback
-                              observer
-                              :conversation   conversation
-                              :request-number request-number)
-                             :goal-context    goal-context)))
+                            (flet ((stream-turn (callback)
+                                     (provider-stream-turn provider conversation
+                                                           :tool-namespaces tool-namespaces
+                                                           :event-callback  callback
+                                                           :goal-context    goal-context)))
+                              (let ((callback (agent--provider-event-callback
+                                               observer :conversation conversation
+                                                        :request-number request-number)))
+                                (if *agent-guest-request*
+                                    (broker-guest-provider-turn *agent-guest-request* #'stream-turn callback)
+                                    (stream-turn callback))))))
                      (provider-context-budget-error (condition)
                        ;; Mission supervision and zero-usage settlement have unwound.
                        (when recovery-used-p (error condition))

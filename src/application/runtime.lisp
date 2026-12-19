@@ -168,6 +168,14 @@
     :initform      nil
     :accessor      application-authority-broker
     :documentation "The broker shared by tool observers during this application session.")
+   (guest
+    :initform      nil
+    :accessor      application-guest
+    :documentation "The sandboxed process for the current channel.")
+   (guest-lock
+    :initform      (make-lock "Autolith channel guest")
+    :reader        application-guest-lock
+    :documentation "The lock for guest startup and retirement.")
    (permission-mode
     :initarg       :permission-mode
     :initform      ':ask
@@ -2423,6 +2431,44 @@ replaces only that name, once, and a process stops asking after
     :level ':error))
   nil)
 
+(-> application--guest-active-p (application) boolean)
+(defun application--guest-active-p (application)
+  "Return whether APPLICATION should use a guest. Signal missing required capabilities."
+  (let* ((*configuration* (application-configuration application))
+         (mode            (config :sandbox-guest-mode))
+         (reason
+           (cond
+             ((eq mode ':off)
+              (return-from application--guest-active-p nil))
+             ((eq (application-permission-mode application) ':full-access)
+              "Select a permission mode other than full access.")
+             ((not (platform-supports-p *platform* ':fd-passing))
+              "Use a host with descriptor passing.")
+             ((not (application--command-sandbox-available-p))
+              "Enable the command sandbox on this host.")
+             ((not (active-image-current-core *configuration*))
+              "Build a matching active image core."))))
+    (when (and reason (eq mode ':required))
+      (error 'configuration-error :message (format nil "A sandboxed guest is required. ~A" reason)))
+    (null reason)))
+
+(-> application-shutdown (application) null)
+(defun application-shutdown (application)
+  "Retire the channel guest before closing the tool registry."
+  (application-guest-stop application))
+
+(-> application--run-agent-turn (application (or string user-message-input) &rest t) t)
+(defun application--run-agent-turn (application content &rest options)
+  "Run a channel turn with broker-owned history and the selected execution policy."
+  (flet ((run (request)
+           (let ((*agent-guest-request* request))
+             (apply #'agent-run-user-turn (application-agent application) content options))))
+    (if (application--guest-active-p application)
+        (application-guest-call application #'run)
+        (progn
+          (application-guest-stop application)
+          (run nil)))))
+
 (-> application--run-turn
     (application (or string user-message-input)
      &key (:continuation-p boolean)
@@ -2459,8 +2505,8 @@ refusal, as a secondary value."
          (progn
            (application-set-activity application (application-thinking-label))
            (handler-case
-               (agent-run-user-turn
-                (application-agent application)
+               (application--run-agent-turn
+                application
                 content
                 :observer                  (let ((*application-permission-turn* permission-turn))
                                              (application-agent-observer

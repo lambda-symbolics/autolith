@@ -535,6 +535,15 @@ exist yet, and is only put in directory form."
   :scope                          :durable
   :default                        nil)
 
+(define-setting :sandbox-guest-mode (choice-setting)
+  :label                           "Sandboxed agent guest"
+  :group                           :behavior
+  :documentation                   "Choose whether channel turns require a sandboxed guest."
+  :scope                           :durable
+  :type                            '(member :off :auto :required)
+  :options                         '(:off :auto :required)
+  :default                         ':auto)
+
 (define-setting :permission-mode (choice-setting)
   :label                         "Saved permission mode"
   :group                         :behavior

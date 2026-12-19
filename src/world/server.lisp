@@ -2116,6 +2116,7 @@ shared server. A fatal error ends only this channel."
                  (handler-case (funcall function)
                    (serious-condition (condition) (push condition failures)))))
           (attempt (lambda () (world-terminal-stop application)))
+         (attempt (lambda () (application-shutdown application)))
          (attempt (lambda () (tool-registry-close-runtime-state (application-tool-registry application))))
          (attempt (lambda () (application-disconnect-task-presentation application)))
          (attempt (lambda ()
