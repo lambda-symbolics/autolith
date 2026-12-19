@@ -50,6 +50,54 @@
     (uiop:rename-file-overwriting-target temp file)
     systems))
 
+(defparameter *lode-disabled-file-name* "disabled.sexp"
+  "The file that records explicitly disabled lode systems.")
+
+(-> lode-disabled-set-file (configuration) pathname)
+(defun lode-disabled-set-file (configuration)
+  "Return the disabled set file under CONFIGURATION's lode store."
+  (merge-pathnames *lode-disabled-file-name* (lode-store-root configuration)))
+
+(-> lode-disabled-set (configuration) list)
+(defun lode-disabled-set (configuration)
+  "Return the explicitly disabled lode system names."
+  (let ((file (lode-disabled-set-file configuration)))
+    (if (probe-file file)
+        (with-standard-io-syntax
+          (with-open-file (stream file :direction :input)
+            (let ((form (read stream nil nil)))
+              (unless (and (consp form) (eq (first form) :lode-disabled))
+                (error 'lode-declaration-error
+                       :message "The disabled set file is not a lode disabled form."
+                       :field   :disabled))
+              (let ((systems (getf (rest form) :systems)))
+                (unless (and (proper-list-p systems)
+                             (every #'non-empty-string-p systems))
+                  (error 'lode-declaration-error
+                         :message "The disabled set must list nonempty system names."
+                         :field   :disabled))
+                (mapcar #'copy-seq systems)))))
+        nil)))
+
+(-> (setf lode-disabled-set) (list configuration) list)
+(defun (setf lode-disabled-set) (systems configuration)
+  "Write the explicitly disabled lode system names and return them."
+  (let* ((file (lode-disabled-set-file configuration))
+         (temp (merge-pathnames "disabled.sexp.tmp" (lode-store-root configuration))))
+    (ensure-directories-exist file)
+    (with-standard-io-syntax
+      (with-open-file (stream temp
+                              :direction         :output
+                              :if-exists         :supersede
+                              :if-does-not-exist :create)
+        (prin1 (list :lode-disabled
+                     :version 1
+                     :systems (mapcar #'copy-seq systems))
+               stream)
+        (terpri stream)))
+    (uiop:rename-file-overwriting-target temp file)
+    systems))
+
 (-> lode-declaration-find (string) (option lode-declaration))
 (defun lode-declaration-find (system)
   "Return the declaration of SYSTEM, or NIL."
@@ -89,29 +137,33 @@ manager's active-run check."
   Return the active runs and the failures. An already active lode is left
   active. A failed run or a failed config hook does not stop the remaining
   activations."
-  (let ((runs     nil)
-        (failures nil))
-    (dolist (system (lode-boot-order (lode-enabled-set configuration)))
-      (let ((existing (lode-run-for system)))
-        (unless (and existing
-                     (eq (autolith-manager:run-status existing) ':active))
-          (handler-case
-              (let ((run (lode-activate system
-                                        :registry      registry
-                                        :configuration configuration)))
-                (if (eq (autolith-manager:run-status run) ':active)
-                    (progn
-                      (push run runs)
-                      (let ((declaration (lode-declaration-find system)))
-                        (when (and declaration (lode-declaration-config declaration))
-                          (handler-case
-                              (funcall (lode-declaration-config declaration))
-                            (error (condition)
-                              (push (list system condition) failures))))))
-                    (push (list system run) failures)))
-            (error (condition)
-              (push (list system condition) failures))))))
-    (values (nreverse runs) (nreverse failures))))
+    (let* ((disabled (lode-disabled-set configuration))
+           (enabled  (remove-if (lambda (system)
+                                  (member system disabled :test #'string=))
+                                (lode-enabled-set configuration)))
+           (runs     nil)
+           (failures nil))
+      (dolist (system (lode-boot-order enabled))
+       (let ((existing (lode-run-for system)))
+         (unless (and existing
+                      (eq (autolith-manager:run-status existing) ':active))
+           (handler-case
+               (let ((run (lode-activate system
+                                         :registry      registry
+                                         :configuration configuration)))
+                 (if (eq (autolith-manager:run-status run) ':active)
+                     (progn
+                       (push run runs)
+                       (let ((declaration (lode-declaration-find system)))
+                         (when (and declaration (lode-declaration-config declaration))
+                           (handler-case
+                               (funcall (lode-declaration-config declaration))
+                             (error (condition)
+                               (push (list system condition) failures))))))
+                     (push (list system run) failures)))
+             (error (condition)
+               (push (list system condition) failures))))))
+     (values (nreverse runs) (nreverse failures))))
 
 (-> lode-install-declared (configuration) (values list list))
 (defun lode-install-declared (configuration)
@@ -120,28 +172,30 @@ manager's active-run check."
   Return the newly enabled system names and the install failures. Each
   declaration contributes at most one install attempt, and a blocking
   verification leaves the system disabled."
-  (let ((enabled   (lode-enabled-set configuration))
-        (seen      nil)
-        (installed nil)
-        (failures  nil))
-    (dolist (declaration (lode-declaration-list))
-      (let ((system (lode-declaration-system declaration)))
-        (unless (or (member system seen :test #'string=)
-                    (member system enabled :test #'string=))
-          (push system seen)
-          (handler-case
-              (let ((report (lode-declaration-verification-report
-                             configuration declaration)))
-                (if (lode-verification-blocking-p report)
-                    (push (list system report) failures)
-                    (progn
-                      (setf enabled
-                            (sort (adjoin system enabled :test #'string=) #'string<))
-                      (setf (lode-enabled-set configuration) enabled)
-                      (push system installed))))
-            (error (condition)
-              (push (list system condition) failures))))))
-    (values (nreverse installed) (nreverse failures))))
+    (let ((enabled   (lode-enabled-set configuration))
+          (disabled  (lode-disabled-set configuration))
+          (seen      nil)
+          (installed nil)
+          (failures  nil))
+      (dolist (declaration (lode-declaration-list))
+        (let ((system (lode-declaration-system declaration)))
+          (unless (or (member system seen :test #'string=)
+                      (member system enabled :test #'string=)
+                      (member system disabled :test #'string=))
+           (push system seen)
+           (handler-case
+               (let ((report (lode-declaration-verification-report
+                              configuration declaration)))
+                 (if (lode-verification-blocking-p report)
+                     (push (list system report) failures)
+                     (progn
+                       (setf enabled
+                             (sort (adjoin system enabled :test #'string=) #'string<))
+                       (setf (lode-enabled-set configuration) enabled)
+                       (push system installed))))
+             (error (condition)
+               (push (list system condition) failures))))))
+     (values (nreverse installed) (nreverse failures))))
 
 (-> lode-startup (configuration &key (:registry (option tool-registry)))
     (values list list))
