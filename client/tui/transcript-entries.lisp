@@ -672,7 +672,7 @@ MENTIONS are the Markdown bindings of the mentions in the text."
                                                (conversation-identifier-display
                                                 (or (getf message :source) (getf message :target) "?"))
                                                timestamp-text)
-                                       (format nil " [channel ~A]~@[ ~A~]" channel timestamp-text)))
+                                       (format nil " [to channel ~A]~@[ ~A~]" channel timestamp-text)))
               (terminal-span ':plain (string #\Newline)))
         :mentions mentions
         :footer   (when (eq kind ':notice)
