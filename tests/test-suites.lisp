@@ -6,6 +6,7 @@
 
 (define-test-suite usage
   test-platform-usage
+  test-platform-command-sandbox
   test-usage-storage-union
   test-usage-storage-failures
   test-usage-storage-root-link
@@ -1529,6 +1530,7 @@
   test-fix-skipped-definitions-prompt
   test-application-git-branch
   test-command-permission-modes
+  test-application-sandbox-grant-requests
   test-end-of-input-open-instruction
   test-active-turn-interrupt-events
   test-cancellation-before-work-handler

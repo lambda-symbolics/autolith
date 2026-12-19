@@ -212,6 +212,29 @@ Other paths require full access through WORKSPACE-TOOL-AUTHORIZE-OUTSIDE-PATH."
                    (image-attachment-mime-type attachment))))
     (tool-success summary :content-blocks (list summary attachment))))
 
+(-> workspace-tool-check-shell-directory (tool-context pathname list) pathname)
+(defun workspace-tool-check-shell-directory (context directory grants)
+  "Check the resolved shell DIRECTORY against mandatory denies and GRANTS."
+  (let ((*configuration* (tool-context-configuration context)))
+    (when (workspace-tool--read-path-allowed-p directory (platform-command-sandbox-deny-roots *platform*))
+      (error 'tool-authority-denied :tool-name "shell.run"
+                                   :message "The working directory is protected by the command sandbox."))
+    (if (loop for grant in grants
+              thereis (or (getf grant :unrestricted-p)
+                          (loop for root in (append (getf grant :read-roots) (getf grant :write-roots))
+                                thereis (pathname-within-p directory (uiop:parse-native-namestring root)))))
+        directory
+        (workspace-tool-confined-path context (uiop:native-namestring directory) :tool-name "shell.run"))))
+
+(-> workspace-tool--claim-shell-grants (tool-context pathname) list)
+(defun workspace-tool--claim-shell-grants (context directory)
+  "Check DIRECTORY before claiming grants. Recheck if a concurrent command changed the snapshot."
+  (let ((snapshot (sandbox-active-grants context)))
+    (workspace-tool-check-shell-directory context directory snapshot)
+    (let ((claimed (sandbox-active-grants context :consume-once-p t)))
+      (unless (equal snapshot claimed)
+        (workspace-tool-check-shell-directory context directory claimed))
+      claimed)))
 (defmethod tool-execute ((tool shell-run-tool)
                          (context tool-context)
                          (arguments hash-table))
@@ -245,10 +268,12 @@ Other paths require full access through WORKSPACE-TOOL-AUTHORIZE-OUTSIDE-PATH."
       (if (eq authorization ':deny)
           (shell-command-denial-result)
           (let ((configuration (tool-context-configuration context))
-                (output-limit  *shell-maximum-output-characters*))
-            (when (eq authorization ':sandboxed)
-              (workspace-tool-confined-path context directory-argument
-                                            :tool-name "shell.run"))
+                (output-limit  *shell-maximum-output-characters*)
+                (backend       (when (eq authorization ':sandboxed)
+                                 (sandbox-active-backend context)))
+                ;; Claim one-shot grants in submission order before any job handoff.
+                (grants        (when (eq authorization ':sandboxed)
+                                 (workspace-tool--claim-shell-grants context directory))))
             (tool-execution-invoke
              (tool-context-execution-runtime context)
              (tool-context-agent context)
@@ -267,9 +292,12 @@ Other paths require full access through WORKSPACE-TOOL-AUTHORIZE-OUTSIDE-PATH."
                          :merge-output-p merge-output-p)))
                  (ecase authorization
                    (:sandboxed
-                    (platform-call-with-command-sandbox
-                      *platform* (config :working-directory configuration) #'run
-                      :writable-roots (task-worktree-command-writable-roots context)))
+                    (let ((*configuration* configuration))
+                      (platform-call-with-command-sandbox
+                       *platform* (config :working-directory configuration) #'run
+                       :backend        backend
+                       :grants         grants
+                       :writable-roots (task-worktree-command-writable-roots context))))
                    (:full-access
                     (run (external-sandbox-policy) nil)))))
              :async-p        async-p

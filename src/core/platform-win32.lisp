@@ -535,26 +535,23 @@ System application directories are available through AppContainer's system acces
       (sb-ext:posix-environ)))))
 
 (defmethod platform-call-with-command-sandbox ((platform win32-platform) workspace function
-                                               &key writable-roots read-roots)
+                                               &key writable-roots read-roots grants backend)
   "Run FUNCTION with explicit workspace/tool scopes and a private Windows scratch directory."
-  (unless (sandbox-supported-p ':network-isolated)
-    (win32--unavailable ':command-sandbox
-                        "The native Windows sandbox helper is missing; rebuild or reinstall Autolith."))
   (win32--call-with-sandbox-lock
    (lambda ()
      (let ((temporary (platform-make-temporary-directory
                        platform (uiop:temporary-directory) "autolith-command-")))
        (unwind-protect
             (funcall function
-                     (cl-exec-sandbox:appcontainer-sandbox-policy
-                      :workspace-roots          (append (or writable-roots (list workspace))
-                                                        (list temporary))
-                      :protected-metadata-names (if writable-roots
-                                                    '(".agents" ".codex")
-                                                    '(".git" ".agents" ".codex"))
-                      :read-roots               (append (list workspace)
-                                                        (win32--sandbox-read-roots
-                                                         platform workspace :read-roots read-roots)))
+                     (platform--command-policy
+                      :workspace      workspace
+                      :writable-roots writable-roots
+                      :temporary      temporary
+                      :grants         grants
+                      :backend        backend
+                      :appcontainer-p t
+                      :read-roots     (cons workspace (win32--sandbox-read-roots
+                                                      platform workspace :read-roots read-roots)))
                      (win32--sandbox-environment temporary))
          (platform-delete-directory-tree platform temporary
                                          :validate t :if-does-not-exist ':ignore))))))

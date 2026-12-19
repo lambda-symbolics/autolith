@@ -88,7 +88,7 @@
 
 (-> shell-session--scope (tool-context keyword) list)
 (defun shell-session--scope (context authorization)
-  "Snapshot every permission and filesystem scope governing a shell lifetime."
+  "Return the permission and filesystem settings that can change while a command waits."
   (let ((configuration (tool-context-configuration context)))
     (list authorization (config :permission-mode configuration)
           (config :working-directory configuration)
@@ -104,6 +104,20 @@
 (defun shell-session--fail (message)
   "Signal a typed reusable shell lifecycle or scope failure."
   (error 'tool-error :tool-name "shell.run" :message message))
+
+(-> shell-session--scope-snapshot (tool-context keyword) list)
+(defun shell-session--scope-snapshot (context authorization)
+  "Capture the channel grants and backend before dispatch to a job thread."
+  (let* ((sandboxed-p (eq authorization ':sandboxed))
+         (grants      (when sandboxed-p (sandbox-active-grants context))))
+    (dolist (grant grants)
+      (when (eq (getf grant :scope) ':once)
+        (shell-session--fail "A one-shot grant is pending. Omit session for the next shell.run."))
+      (when (getf grant :unrestricted-p)
+        (shell-session--fail "Named shells require private staging. Omit session for unrestricted grants.")))
+    (list :settings (shell-session--scope context authorization)
+          :grants   grants
+          :backend  (when sandboxed-p (sandbox-active-backend context)))))
 
 (-> shell-session--require-capability () null)
 (defun shell-session--require-capability ()
@@ -167,6 +181,9 @@
                          *platform* (uiop:temporary-directory) "autolith-shell-"))
          (staging       (platform-make-temporary-directory
                          *platform* (uiop:temporary-directory) "autolith-shell-publish-"))
+         (grants        (getf (shell-session-scope session) :grants))
+         (writes        (loop for grant in grants
+                              append (mapcar #'uiop:parse-native-namestring (getf grant :write-roots))))
          (roots         (or (task-worktree-command-writable-roots context) (list workspace)))
          (exit-code     nil))
     (setf (shell-session-temporary session) temporary
@@ -176,7 +193,7 @@
                (some (lambda (root)
                        (or (pathname-within-p staging root)
                            (pathname-within-p (uiop:pathname-parent-directory-pathname temporary) root)))
-                     roots))
+                     (append writes roots)))
       (shell-session--stop session)
       (shell-session--fail "Named-shell private directories overlap a writable root; use a narrower workspace or a temporary directory outside its write scopes."))
     (setf (shell-session-thread session)
@@ -206,12 +223,16 @@
                                                  (cl-exec-sandbox:sandbox-result-error-output result)) :limit 1000))))))
                         (ecase authorization
                           (:sandboxed
+                         (let ((*configuration* configuration))
                            (platform-call-with-command-sandbox
-                            *platform* workspace #'run :writable-roots (append roots (list temporary))
-                            :read-roots                                (cons staging
-                                                                             (mapcar (lambda (entry)
-                                                                                       (uiop:pathname-directory-pathname (pathname (second entry))))
-                                                                                     programs))))
+                            *platform* workspace #'run
+                            :grants         grants
+                            :backend        (getf (shell-session-scope session) :backend)
+                            :writable-roots (append roots (list temporary))
+                            :read-roots     (cons staging
+                                                  (mapcar (lambda (entry)
+                                                            (uiop:pathname-directory-pathname (pathname (second entry))))
+                                                          programs)))))
                           (:full-access
                            (run (external-sandbox-policy) nil))))
                     (error (condition)
@@ -240,7 +261,8 @@
      &key directory authorization merge-output-p output-limit change-directory-p)
   "Run one serialized command without replay, using normal retained shell logs."
   (with-recursive-lock-held ((shell-session-lock session))
-    (unless (equal (shell-session-scope session) (shell-session--scope context authorization))
+    (unless (equal (getf (shell-session-scope session) :settings)
+                   (shell-session--scope context authorization))
       (shell-session--fail "Shell permissions or workspace scopes changed; use shell.reset."))
     (when (or (shell-session-dead-p session) (shell-session-stop-p session))
       (shell-session--fail "Shell is dead; use shell.reset before running another command."))
@@ -305,13 +327,16 @@
       (shell-session--fail "Named shells require a nonempty session name and command."))
     (when (eq authorization ':deny)
       (return-from shell-session-run (shell-command-denial-result)))
-    (when (eq authorization ':sandboxed)
-      (workspace-tool-confined-path context (uiop:native-namestring directory) :tool-name "shell.run"))
-    (with-lock-held (*shell-session-lock*)
-      (setf session
-            (values (ensure-gethash (shell-session--key context name) *shell-sessions*
-                                 (make-instance 'shell-session :name name :directory directory
-                                                :scope (shell-session--scope context authorization))))))
+    (let ((scope (shell-session--scope-snapshot context authorization)))
+      (when (eq authorization ':sandboxed)
+        (workspace-tool-check-shell-directory context directory (getf scope :grants)))
+      (with-lock-held (*shell-session-lock*)
+        (setf session
+              (values (ensure-gethash (shell-session--key context name) *shell-sessions*
+                                      (make-instance 'shell-session :name name :directory directory
+                                                                    :scope scope)))))
+      (unless (equal (shell-session-scope session) scope)
+        (shell-session--fail "Shell permissions or workspace scopes changed. Use shell.reset.")))
     (tool-execution-invoke
      (tool-context-execution-runtime context) (tool-context-agent context)
      :tool-name "shell.run" :description (tool-argument arguments "description")

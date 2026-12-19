@@ -13,6 +13,11 @@
     :reader        callback-agent-observer-text-callback
     :type          (option function)
     :documentation "The optional function called with each assistant text delta.")
+   (authority-broker
+    :initarg       :authority-broker
+    :initform      nil
+    :reader        callback-agent-observer-authority-broker
+    :documentation "The optional broker for this channel.")
    (reasoning-callback
     :initarg       :reasoning-callback
     :initform      nil
@@ -439,6 +444,7 @@ recorded as automatic input that the transcript shows as that operation."
 
 (-> callback-agent-observer-create
     (&key
+     (:authority-broker t)
      (:text-callback (option function))
      (:reasoning-callback (option function))
      (:status-callback (option function))
@@ -450,11 +456,12 @@ recorded as automatic input that the transcript shows as that operation."
      (:client-evaluation-callback (option function)))
     callback-agent-observer)
 (defun callback-agent-observer-create
-    (&key text-callback reasoning-callback status-callback steering-callback
+    (&key authority-broker text-callback reasoning-callback status-callback steering-callback
        steering-persisted-callback pending-operations-callback
       command-authorization-callback tool-authorization-callback client-evaluation-callback)
   "Create an observer backed by optional presentation callbacks."
   (make-instance 'callback-agent-observer
+                 :authority-broker               authority-broker
                  :text-callback                  text-callback
                  :reasoning-callback             reasoning-callback
                  :status-callback                status-callback

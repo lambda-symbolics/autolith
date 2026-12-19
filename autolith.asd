@@ -376,6 +376,7 @@
                                           (:file "application/async-lisp-output")
                                           (:file "application/async-lisp")
                                           (:file "application/input-controller")
+                                          (:file "application/authority")
                                           (:file "application/client-operations")
                                           (:file "application/client-state")
                                           (:file "application/client-uploads")

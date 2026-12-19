@@ -163,6 +163,11 @@
     :accessor      application-permission-state
     :type          permission-state
     :documentation "The exact command approvals loaded from private state.")
+   (authority-broker
+    :initarg       :authority-broker
+    :initform      nil
+    :accessor      application-authority-broker
+    :documentation "The broker shared by tool observers during this application session.")
    (permission-mode
     :initarg       :permission-mode
     :initform      ':ask
@@ -2016,6 +2021,7 @@ The sequence is NIL before the first message and :CLOSED after the turn.")
                (unwind-protect (application-transcript-finish application)
                  (setf request-output-p nil))))
       (callback-agent-observer-create
+       :authority-broker (application-ensure-authority-broker application)
        :text-callback
        (lambda (delta)
          (stream-call

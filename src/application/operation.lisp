@@ -753,7 +753,8 @@ wait for the serialized application boundary."
    :registry      (application-tool-registry application)
    :agent         (and (slot-boundp application 'agent)
                        (application-agent application))
-   :observer      (callback-agent-observer-create)
+   :observer      (callback-agent-observer-create
+                   :authority-broker (application-ensure-authority-broker application))
    :command-authorization-function
    (lambda (command directory)
      (application-authorize-command application command directory))

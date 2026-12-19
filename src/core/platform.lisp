@@ -510,7 +510,11 @@ validate that URL is an http or https URL before asking."))
     (error ()
       nil)))
 
-(defgeneric platform-call-with-command-sandbox (platform workspace function &key writable-roots read-roots)
+
+;;;; -- Command Sandboxes --
+
+(defgeneric platform-call-with-command-sandbox
+    (platform workspace function &key writable-roots read-roots grants backend)
   (:documentation
    "Call FUNCTION with a workspace sandbox policy and optional child environment.
 
@@ -518,26 +522,179 @@ Own temporary scopes and serialize overlapping host ACL changes until FUNCTION
 returns or unwinds. Nonempty WRITABLE-ROOTS replace the default workspace write
 scope with explicit owned directories. READ-ROOTS add existing read-only directories
 on hosts that confine reads. FUNCTION accepts POLICY and ENVIRONMENT and must wait
-for its command and descendants before returning."))
+for its command and descendants before returning. GRANTS are permission plists.
+BACKEND optionally requires a particular filtered backend."))
 
 (defmethod platform-call-with-command-sandbox ((platform platform) workspace function
-                                               &key writable-roots read-roots)
+                                               &key writable-roots read-roots grants backend)
   "Use explicit POSIX write scopes and private scratch space for owned operations."
   (declare (ignore read-roots))
-  (if writable-roots
-      (let ((temporary (platform-make-temporary-directory
-                        platform (uiop:temporary-directory) "autolith-command-")))
-        (unwind-protect
-             (funcall function
-                      (workspace-write-sandbox-policy
-                       :workspace-roots          (append writable-roots (list temporary))
-                       :protected-metadata-names '(".agents" ".codex")
-                       :write-tmpdir-p nil :write-slash-tmp-p nil)
-                      (loop for name in '("TMPDIR" "TMP" "TEMP")
-                            collect (format nil "~A=~A" name (namestring temporary))))
-          (platform-delete-directory-tree platform temporary
-                                          :validate t :if-does-not-exist ':ignore)))
-      (funcall function (workspace-write-sandbox-policy :workspace-roots (list workspace)) nil)))
+  (let ((temporary (when writable-roots
+                     (platform-make-temporary-directory
+                      platform (uiop:temporary-directory) "autolith-command-"))))
+    (unwind-protect
+         (funcall function
+                  (platform--command-policy
+                   :workspace      workspace
+                   :writable-roots writable-roots
+                   :temporary      temporary
+                   :grants         grants
+                   :backend        backend)
+                  (when temporary
+                    (loop for name in '("TMPDIR" "TMP" "TEMP")
+                          collect (format nil "~A=~A" name (namestring temporary)))))
+      (when temporary
+        (platform-delete-directory-tree platform temporary
+                                        :validate t :if-does-not-exist ':ignore)))))
+
+(-> platform-command-sandbox-deny-roots (platform) list)
+(defun platform-command-sandbox-deny-roots (platform)
+  "Return canonical blacklist and private directory roots for PLATFORM."
+  (remove-duplicates
+   (mapcar #'canonical-pathname
+           (append (tool-path-blacklist--roots)
+                   (list (platform-application-root platform ':config)
+                         (platform-application-root platform ':state))
+                   (when *configuration*
+                     (list (config :config-root) (config :state-root)))
+                   (loop for name in '(".ssh/" ".aws/" ".gnupg/")
+                         for path = (merge-pathnames name (user-homedir-pathname))
+                         when (uiop:directory-exists-p path)
+                           collect path)))
+   :test #'equal))
+
+(-> platform--sandbox-network (list) keyword)
+(defun platform--sandbox-network (grants)
+  "Return the union of the network permissions in GRANTS."
+  (if (loop for grant in grants
+            thereis (or (getf grant ':unrestricted-p) (eq (getf grant ':network) ':enabled)))
+      ':enabled
+      ':isolated))
+
+(-> platform--check-sandbox-path (pathname list) pathname)
+(defun platform--check-sandbox-path (path denied)
+  "Reject paths below DENIED because filtered backends apply narrower rules last."
+  (let ((canonical (canonical-pathname path)))
+    (when (some (lambda (root) (pathname-within-p canonical root)) denied)
+      (error 'platform-capability-unavailable
+             :capability ':command-sandbox
+             :message    (format nil "Choose a path outside the protected directory: ~A." path)))
+    canonical))
+
+(-> platform--sandbox-grant-paths (list keyword list) list)
+(defun platform--sandbox-grant-paths (grants key denied)
+  "Return the existing canonical paths for KEY in GRANTS outside DENIED."
+  (remove-duplicates
+   (loop for name in (loop for grant in grants append (getf grant key))
+         for path = (uiop:parse-native-namestring name)
+         unless (and (uiop:absolute-pathname-p path) (probe-file path))
+           do (error 'platform-capability-unavailable
+                     :capability ':command-sandbox
+                     :message    (format nil "Request an existing absolute path instead of ~A." name))
+          collect (let ((canonical (platform--check-sandbox-path path denied)))
+                    (unless (uiop:pathname-equal path canonical)
+                      (error 'platform-capability-unavailable
+                             :capability ':command-sandbox
+                             :message    (format nil "The grant target changed. Request its canonical path: ~A." canonical)))
+                    canonical))
+   :test #'equal))
+
+(-> platform-check-command-sandbox (list &key (:backend t)) list)
+(defun platform-check-command-sandbox (grants &key backend)
+  "Check the filtered BACKEND and GRANTS before approval. Return the effective scopes."
+  (let* ((network    (platform--sandbox-network grants))
+         (capability (cl-exec-sandbox:sandbox-filtered-capability :network network))
+         (host       (cl-exec-sandbox:sandbox-capability-backend capability))
+         (reason     (cl-exec-sandbox:sandbox-capability-reason capability)))
+    (unless (and (cl-exec-sandbox:sandbox-capability-available-p capability)
+                 (or (null backend) (eq backend host)))
+      (error 'platform-capability-unavailable
+             :capability ':command-sandbox
+             :message    (format nil "Cannot use ~S with ~S networking (host ~S, ~S). ~A"
+                                 (or backend host) network host reason
+                                 (if (eq reason ':unsupported-network)
+                                     "Request isolated networking without unrestricted access."
+                                     "Check the host sandbox installation and backend selection."))))
+    (let* ((denied       (platform-command-sandbox-deny-roots *platform*))
+           (reads        (platform--sandbox-grant-paths grants ':read-roots denied))
+           (writes       (platform--sandbox-grant-paths grants ':write-roots denied))
+           (unrestricted (some (lambda (grant) (getf grant ':unrestricted-p)) grants))
+           (metadata     (unless unrestricted
+                           (set-difference '(".git" ".agents" ".codex")
+                                           (loop for grant in grants
+                                                 append (getf grant ':allow-metadata-write))
+                                           :test #'string=))))
+      (dolist (path writes)
+        (when (intersection metadata (append (pathname-directory path) (list (file-namestring path)))
+                            :test #'string-equal)
+          (error 'platform-capability-unavailable
+                 :capability ':command-sandbox
+                 :message    "Request metadata access before writing protected metadata.")))
+      (when (eq host ':appcontainer)
+        (dolist (path (append denied reads writes))
+          (when (or (not (pathname-device path))
+                    (and (uiop:directory-pathname-p path) (equal (pathname-directory path) '(:absolute))))
+            (error 'platform-capability-unavailable
+                   :capability ':command-sandbox
+                   :message    "Request a local path below a drive root for AppContainer."))
+          (unless (probe-file path)
+            (error 'platform-capability-unavailable
+                   :capability ':command-sandbox
+                   :message    (format nil "Create ~A before requesting an AppContainer deny rule." path)))))
+      (list :denied denied :reads reads :writes writes :network network
+            :unrestricted-p unrestricted :metadata metadata))))
+
+(-> platform--command-policy
+    (&key (:workspace pathname) (:writable-roots list) (:temporary (option pathname))
+          (:read-roots list) (:grants list) (:backend t) (:appcontainer-p boolean))
+    cl-exec-sandbox:sandbox-policy)
+(defun platform--command-policy (&key workspace writable-roots temporary read-roots grants backend
+                                      appcontainer-p)
+  "Compile baseline scopes, GRANTS and mandatory denies into one filtered policy."
+  (let* ((scopes       (platform-check-command-sandbox grants :backend backend))
+         (denied       (getf scopes ':denied))
+         (unrestricted (getf scopes ':unrestricted-p))
+         (metadata     (getf scopes ':metadata))
+         (roots        (loop for path in (append (or writable-roots (list workspace))
+                                                 (when temporary (list temporary)))
+                             collect (platform--check-sandbox-path path denied)))
+         (scratch      (unless (or temporary appcontainer-p)
+                         (remove-duplicates
+                          (loop for path in (list #P"/tmp/" (uiop:temporary-directory))
+                                collect (platform--check-sandbox-path path denied))
+                          :test #'equal)))
+         (writes       (append roots scratch (getf scopes ':writes)))
+         (rules        (list (cl-exec-sandbox:make-filesystem-rule
+                              :kind ':special :path ':workspace-roots :access ':write))))
+    (flet ((add-path (path access)
+             (push (cl-exec-sandbox:make-filesystem-rule :kind ':path :path path :access access)
+                   rules)))
+      (unless appcontainer-p
+        (push (cl-exec-sandbox:make-filesystem-rule
+               :kind ':special :path ':root :access (if unrestricted ':write ':read)) rules)
+        (dolist (path scratch)
+          (add-path path ':write)))
+      (dolist (path read-roots)
+        (add-path (platform--check-sandbox-path path denied) ':read))
+      (unless unrestricted
+        (dolist (path (getf scopes ':writes))
+          (add-path path ':write))
+        ;; A nested read rule revokes writes on both Seatbelt and bubblewrap.
+        (dolist (path (getf scopes ':reads))
+          (unless (some (lambda (root) (or (equal root path)
+                                           (and (uiop:directory-pathname-p root)
+                                                (uiop:subpathp path root))))
+                        writes)
+            (add-path path ':read))))
+      (dolist (path denied)
+        (add-path path ':deny)))
+    (cl-exec-sandbox:make-sandbox-policy
+     :workspace-roots          roots
+     :filesystem-rules         (nreverse rules)
+     :protected-metadata-names (if writable-roots (remove ".git" metadata :test #'string=) metadata)
+     :network                  (getf scopes ':network)
+     :mount-proc-p             (not appcontainer-p)
+     :isolate-processes-p      (not appcontainer-p))))
 
 
 ;;;; -- Local Sockets --

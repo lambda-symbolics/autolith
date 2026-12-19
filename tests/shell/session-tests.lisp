@@ -240,7 +240,7 @@
 
 (-> test-shell-session-sandbox () null)
 (defun test-shell-session-sandbox ()
-  "Keep the sandbox's original workspace boundary for the entire shell lifetime."
+  "Test that a named shell requires a reset to adopt a session grant."
   (when (platform-shell-sessions-p *platform*)
     (with-test-configuration (configuration root)
       (let* ((workspace     (merge-pathnames "workspace/" root))
@@ -262,7 +262,36 @@
                               (uiop:escape-sh-token (namestring outside))))))
                (test-assert (not (tool-result-success-p result)) "Refuse writes beyond the original workspace")
                (test-assert (probe-file inside) "Allow writes inside the workspace")
-               (test-assert (not (probe-file outside)) "Retain the sandbox write boundary"))
+               (test-assert (not (probe-file outside)) "Retain the sandbox write boundary")
+               (let* ((extra  (merge-pathnames "extra/" root))
+                      (target (merge-pathnames "output" extra))
+                      (grant  (list :scope ':session :write-roots (list (uiop:native-namestring extra)))))
+                 (ensure-directories-exist extra)
+                 (test-call-with-function-replacements
+                  (list (list 'sandbox-active-grants
+                              (lambda (owner &key consume-once-p)
+                                (declare (ignore owner))
+                                (test-assert (not consume-once-p) "Named shells cannot claim one-shot grants.")
+                                (list grant))))
+                  (lambda ()
+                    (test-assert (handler-case (progn (shell-session-tests--run context "confined") nil)
+                                   (tool-error () t))
+                                 "A grant change invalidates a live shell.")
+                    (test-assert (tool-result-success-p
+                                  (tool-execute (tool-registry-find registry "shell" "reset") context
+                                                (json-object "session" "confined")))
+                                 "Reset starts a shell with the new grant.")
+                    (shell-session-tests--run context "confined" :command
+                                              (format nil "printf allowed > ~A"
+                                                      (uiop:escape-sh-token (namestring target))))
+                    (test-assert (probe-file target) "The new shell can write under the granted root.")
+                    (setf grant (list :scope ':once :write-roots (list (uiop:native-namestring extra))))
+                    (test-assert (handler-case (progn (shell-session-tests--run context "fresh") nil)
+                                   (tool-error () t))
+                                 "A one-shot grant cannot start a persistent shell.")))
+                 (test-assert (handler-case (progn (shell-session-tests--run context "confined") nil)
+                                (tool-error () t))
+                              "A shell with an expired grant cannot be reused.")))
           (tool-registry-close-runtime-state registry)))))
   nil)
 

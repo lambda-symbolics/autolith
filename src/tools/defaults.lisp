@@ -193,6 +193,21 @@ KNOWLEDGE-P enables proposition proofs and structured views in fact: resources."
     (default-tools--register
      registry (list 'shell-run-tool "shell" "run" description
                     (tool-object-schema properties '("command")) :session-pool pool))
+    (let ((paths (json-object "type" "array" "items" (json-object "type" "string" "minLength" 1))))
+      (default-tools--register
+       registry
+       (list 'permission-request-tool "permission" "request"
+             "Request more access for sandboxed shell.run commands in this channel. Name existing paths. For once, omit the shell session. Reset named shells after a grant change."
+             (tool-object-schema
+              (json-object
+               "write-paths" paths "read-paths" paths
+               "network" (json-object "type" "string" "enum" #("enabled"))
+               "allow-metadata-write" (json-object "type" "array" "items"
+                                                   (json-object "type" "string" "enum" #(".git" ".agents" ".codex")))
+               "unrestricted" (json-object "type" "boolean" "default" (json-false))
+               "scope" (json-object "type" "string" "enum" #("once" "session") "default" "session")
+               "reason" (tool-string-property "Explain why you need this access."))
+              '("reason")))))
     (when supported-p
       (dolist (operation '(:sessions :reset :close))
         (default-tools--register
