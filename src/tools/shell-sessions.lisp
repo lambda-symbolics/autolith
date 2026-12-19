@@ -313,6 +313,8 @@
 (-> shell-session-run (tool-context hash-table) tool-result)
 (defun shell-session-run (context arguments)
   "Authorize the current cwd, pin lifetime scopes, and invoke one named command."
+  (when (workspace-tool-remote-broker context)
+    (shell-session--fail "Broker commands cannot start a named shell. Omit session."))
   (shell-session--require-capability)
   (let* ((name               (tool-argument arguments "session" :required t))
          (command            (tool-argument arguments "command" :required t))

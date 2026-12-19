@@ -117,6 +117,69 @@
   (sb-sys:make-fd-stream fd :input (eq direction ':input) :output (eq direction ':output)
                          :element-type '(unsigned-byte 8) :buffering ':none :auto-close t))
 
+(defvar *posix-guest-launch-lock* (bt:make-lock "Guest descriptor inheritance")
+  "Serialize guest launches while the selected socket is inheritable.")
+
+(-> posix--guest-socket (integer) integer)
+(defun posix--guest-socket (fd)
+  "Return FD if it is a socket distinct from standard input, output and error."
+  (unless (and (<= 3 fd #x7fffffff)
+               (sb-posix:s-issock (sb-posix:stat-mode (sb-posix:fstat fd))))
+    (error 'platform-error :operation ':guest :message "Expected a broker control socket."))
+  fd)
+
+(defmethod platform-launch-guest ((platform posix-platform) plan fd)
+  (let ((command     (cons (uiop:native-namestring (cl-exec-sandbox:sandbox-plan-program plan))
+                           (cl-exec-sandbox:sandbox-plan-arguments plan)))
+        (directory   (cl-exec-sandbox:sandbox-plan-working-directory plan))
+        ;; Bubblewrap applies its own --clearenv and --setenv arguments.
+        (environment (cl-exec-sandbox:sandbox-plan-environment plan)))
+    (posix--call
+     ':guest nil
+     (lambda ()
+       (bt:with-lock-held (*posix-guest-launch-lock*)
+         (posix--guest-socket fd)
+         (unwind-protect
+              (progn
+                (sb-posix:fcntl fd sb-posix:f-setfd 0)
+               ;; Give the guest its own process group for supervised shutdown.
+                (uiop:launch-program command :directory directory :environment environment
+                                            :use-posix-spawn nil
+                                             :preserve-fds (list fd) :input ':stream :output ':stream
+                                             :element-type '(unsigned-byte 8)
+                                             :error-output ':interactive :wait nil))
+           (posix--fd-cloexec fd)))))))
+
+(defmethod platform-guest-fd ((platform posix-platform))
+  (let ((value (uiop:getenvp "AUTOLITH_BROKER_FD")))
+    (platform-unsetenv "AUTOLITH_BROKER_FD")
+    (unless (and value (<= (length value) 10) (every #'digit-char-p value))
+      (error 'platform-error :operation ':guest :message "Expected AUTOLITH_BROKER_FD."))
+    (posix--call
+     ':guest nil
+     (lambda ()
+       (let ((fd (posix--guest-socket (parse-integer value))))
+         (posix--fd-cloexec fd)
+         fd)))))
+
+(defmethod platform-read-pipe ((platform posix-platform) fd buffer)
+  (check-type buffer (simple-array (unsigned-byte 8) (*)))
+  (when (zerop (length buffer))
+    (error 'platform-error :operation ':read :message "A pipe read needs a nonempty buffer."))
+  (posix--call
+   ':read nil
+   (lambda ()
+     (let ((flags (sb-posix:fcntl fd sb-posix:f-getfl)))
+       (unless (logtest flags sb-posix:o-nonblock)
+         (sb-posix:fcntl fd sb-posix:f-setfl (logior flags sb-posix:o-nonblock))))
+     (sb-sys:with-pinned-objects (buffer)
+       (handler-case (sb-posix:read fd (sb-sys:vector-sap buffer) (length buffer))
+         (sb-posix:syscall-error (condition)
+           (if (member (sb-posix:syscall-errno condition)
+                       (list sb-posix:eagain sb-posix:ewouldblock sb-posix:eintr))
+               nil
+               (error condition))))))))
+
 (-> posix--descriptor-pair (platform keyword) (values integer integer))
 (defun posix--descriptor-pair (platform kind)
   "Return two close-on-exec socket or pipe descriptors as separate values."

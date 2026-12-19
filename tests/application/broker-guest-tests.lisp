@@ -1,0 +1,66 @@
+(in-package #:autolith)
+
+(-> test-broker-guest () null)
+(defun test-broker-guest ()
+  "Test that a guest can use the broker but cannot borrow its filesystem or environment."
+  (test-broker--call
+   (lambda (broker channel private)
+     (let* ((application   (authority-broker-application broker))
+            (configuration (application-configuration application))
+            (workspace     (config :working-directory configuration))
+            (credential    (configuration-api-keys-path configuration))
+            (cleanup       (symbol-function 'cl-exec-sandbox:sandbox-plan-cleanup))
+            (cleaned       0)
+            (provider      (make-instance 'scripted-provider :configuration configuration
+                                                             :results (list (agent-test-result
+                                                                             "answer" (list (agent-test-message "hello")))))))
+       (test-write-text credential "private fixture")
+       (setf (application-provider application) provider)
+       (with-test-environment (("OPENAI_API_KEY" "fixture") ("CL_SOURCE_REGISTRY" "fixture"))
+         (test-call-with-function-replacements
+          (list (list 'cl-exec-sandbox:sandbox-plan-cleanup
+                      (lambda (plan)
+                        (multiple-value-prog1 (funcall cleanup plan) (incf cleaned))))
+                (list 'application-approval-possible-p (constantly t))
+                (list 'application-select-approval (constantly ':once)))
+          (lambda ()
+            (broker-guest-call
+             broker channel
+             (lambda (request)
+               (flet ((evaluate (form)
+                        (first (funcall request (list :eval (list form))))))
+                 (test-assert (eq (funcall request '(:mode)) ':sandboxed)
+                              "The guest can query its channel over the inherited socket.")
+                 (test-assert (equal "T" (evaluate "(notany #'uiop:getenv '(\"OPENAI_API_KEY\" \"CL_SOURCE_REGISTRY\" \"AUTOLITH_BROKER_FD\"))"))
+                              "The guest has neither host settings nor an exported broker descriptor.")
+                 (dolist (path (list credential (merge-pathnames "secret" private)))
+                   (test-assert (equal ":DENIED" (evaluate (format nil "(handler-case (with-open-file (s ~S) (read-byte s nil)) (file-error () :denied))" path)))
+                                "The guest cannot open a host credential or blacklisted file."))
+                 (test-assert (equal ":DENIED" (evaluate "(handler-case (with-open-file (s \"direct\" :direction :output) :written) (file-error () :denied))"))
+                              "The guest cannot write the workspace directly.")
+                 (test-assert (eq (getf (funcall request '(:request (:read-roots nil :write-roots nil
+                                                                     :network :isolated :allow-metadata-write nil
+                                                                     :unrestricted-p nil :scope :once :reason "Run a build.")))
+                                        :scope)
+                                  ':once)
+                              "The broker approves a guest permission request.")
+                 (let ((result (funcall request '(:shell "printf output > artifact && cat artifact"))))
+                   (test-assert (and (first result) (search "output" (second result))
+                                     (probe-file (merge-pathnames "artifact" workspace))
+                                     (null (authority-broker-grants broker channel)))
+                                "The broker claims the grant and hands off the workspace command."))
+                 (test-assert (and (equal (funcall request '(:turn "Greet me.")) "hello")
+                                   (null (scripted-provider-results provider)))
+                              "The guest completes a turn using the provider in the host.")
+                 (funcall request '(:eval ("(in-package #:autolith)"
+                                           "(let* ((context *broker-guest-context*)
+                                                   (broker (agent-observer-authority-broker (tool-context-observer context)))
+                                                   (channel (conversation-identifier (tool-context-conversation context))))
+                                              (multiple-value-bind (handle pipes)
+                                                  (authority-broker-spawn-command broker channel \"/bin/sh\" '(\"-c\" \"exec sleep 30\"))
+                                                (declare (ignore handle))
+                                                (broker--close-descriptors pipes)))")))
+                 (test-assert (= 1 (hash-table-count (authority-broker-processes broker)))
+                              "One command is outstanding at shutdown."))))
+            (test-assert (and (= cleaned 3) (zerop (hash-table-count (authority-broker-processes broker))))
+                         "Shutdown cancels the last command and releases all three plans."))))))))

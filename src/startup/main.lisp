@@ -798,6 +798,8 @@ release and exits without starting a session.
      (model-catalog--worker-main))
     ((equal arguments '("--telemetry-worker"))
      (telemetry--worker-main))
+    ((equal arguments '("--guest"))
+     (broker-guest-main))
     ((equal arguments '("--worker"))
      (worker-main))
     (t

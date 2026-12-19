@@ -559,7 +559,11 @@ BACKEND optionally requires a particular filtered backend."))
                          (platform-application-root platform ':state))
                    (when *configuration*
                      (list (config :config-root) (config :state-root)))
-                   (loop for name in '(".ssh/" ".aws/" ".gnupg/")
+                  (when *configuration*
+                    (loop for key in '(:codex-auth-path :grok-bootstrap-auth-path)
+                          for file = (config key)
+                          when (and file (probe-file file)) collect file))
+                  (loop for name in '(".ssh/" ".aws/" ".gnupg/" ".codex/" ".grok/")
                          for path = (merge-pathnames name (user-homedir-pathname))
                          when (uiop:directory-exists-p path)
                            collect path)))
@@ -658,10 +662,12 @@ BACKEND optionally requires a particular filtered backend."))
          (denied       (getf scopes ':denied))
          (unrestricted (getf scopes ':unrestricted-p))
          (metadata     (getf scopes ':metadata))
-         (roots        (loop for path in (append (or writable-roots (list workspace))
-                                                 additional-writable-roots
-                                                 (when temporary (list temporary)))
-                             collect (platform--check-sandbox-path path denied)))
+         (roots        (remove-duplicates
+                        (loop for path in (append (or writable-roots (list workspace))
+                                                  additional-writable-roots
+                                                  (when temporary (list temporary)))
+                              collect (platform--check-sandbox-path path denied))
+                        :test #'equal))
          (scratch      (unless (or temporary appcontainer-p)
                          (remove-duplicates
                           (loop for path in (list #P"/tmp/" (uiop:temporary-directory))
@@ -769,6 +775,48 @@ BACKEND optionally requires a particular filtered backend."))
             (cl-exec-sandbox:sandbox-plan-arguments plan))))
 
 
+;;;; -- Broker Guest Launch --
+
+(defgeneric platform-launch-guest (platform plan fd)
+  (:documentation "Launch PLAN with only FD inherited beyond standard I/O.
+Return a UIOP process with input and output streams. The caller retains FD and PLAN."))
+
+(defgeneric platform-guest-fd (platform)
+  (:documentation "Consume AUTOLITH_BROKER_FD and return the close-on-exec control socket."))
+
+(defmethod platform-launch-guest ((platform platform) plan fd)
+  (declare (ignore plan fd))
+  (platform--fd-unavailable))
+
+(defmethod platform-guest-fd ((platform platform))
+  (platform--fd-unavailable))
+
+(-> platform-guest-plan
+    (&key (:configuration configuration) (:command list) (:scratch pathname) (:fd integer))
+    cl-exec-sandbox:sandbox-plan)
+(defun platform-guest-plan (&key configuration command scratch fd)
+  "Build a network-isolated plan for COMMAND with only private SCRATCH writable."
+  (unless (platform-supports-p *platform* ':fd-passing)
+    (platform--fd-unavailable))
+  (let* ((*configuration* configuration)
+         (workspace       (config :working-directory configuration))
+         (private         (platform-truename *platform* scratch))
+         (policy          (platform--command-policy :workspace private :temporary private))
+         (environment     (list "LANG=en_US.UTF-8" "PATH=/usr/bin:/bin"
+                                (format nil "HOME=~A" (uiop:native-namestring private))
+                                (format nil "TMPDIR=~A" (uiop:native-namestring private))
+                                (format nil "AUTOLITH_BROKER_FD=~D" fd))))
+    (when (or (pathname-within-p workspace private) (pathname-within-p private workspace))
+      (error 'platform-error :operation ':guest
+             :message "Choose a private guest directory outside the workspace."))
+    (cl-exec-sandbox:sandbox-build-plan
+     (first command) (rest command)
+     :working-directory   workspace
+     :policy              policy
+     :environment         environment
+     :clear-environment-p t)))
+
+
 ;;;; -- Local Sockets --
 
 (defgeneric platform-local-listener (platform pathname &key backlog)
@@ -783,6 +831,14 @@ PLATFORM-CAPABILITY-UNAVAILABLE without the :LOCAL-SOCKETS capability."))
 
 (defgeneric platform-pipe (platform)
   (:documentation "Return the read and write descriptors of a close-on-exec pipe as separate values."))
+
+(defgeneric platform-read-pipe (platform fd buffer)
+  (:documentation "Set FD to nonblocking mode and read into the nonempty simple octet vector BUFFER.
+Return the byte count, zero at EOF or NIL if the caller should retry later."))
+
+(defmethod platform-read-pipe ((platform platform) fd buffer)
+  (declare (ignore fd buffer))
+  (platform--fd-unavailable))
 
 (defgeneric platform-close-fd (platform fd)
   (:documentation "Close the owned descriptor FD and signal PLATFORM-ERROR on failure."))

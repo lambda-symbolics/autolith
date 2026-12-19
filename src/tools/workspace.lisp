@@ -235,6 +235,13 @@ Other paths require full access through WORKSPACE-TOOL-AUTHORIZE-OUTSIDE-PATH."
       (unless (equal snapshot claimed)
         (workspace-tool-check-shell-directory context directory claimed))
       claimed)))
+
+(-> workspace-tool-remote-broker (tool-context) t)
+(defun workspace-tool-remote-broker (context)
+  "Return the remote broker bound to CONTEXT, if any."
+  (let ((broker (agent-observer-authority-broker (tool-context-observer context))))
+    (and broker (typep broker (find-class 'remote-authority-broker)) broker)))
+
 (defmethod tool-execute ((tool shell-run-tool)
                          (context tool-context)
                          (arguments hash-table))
@@ -269,36 +276,42 @@ Other paths require full access through WORKSPACE-TOOL-AUTHORIZE-OUTSIDE-PATH."
           (shell-command-denial-result)
           (let ((configuration (tool-context-configuration context))
                 (output-limit  *shell-maximum-output-characters*)
-                (backend       (when (eq authorization ':sandboxed)
-                                 (sandbox-active-backend context)))
-                ;; Claim one-shot grants in submission order before any job handoff.
-                (grants        (when (eq authorization ':sandboxed)
-                                 (workspace-tool--claim-shell-grants context directory))))
-            (tool-execution-invoke
-             (tool-context-execution-runtime context)
-             (tool-context-agent context)
-             :tool-name      "shell.run"
-             :description    description
-             :summary        (format nil "~A in ~A" command directory)
-             :operation-function
-             (lambda ()
-               (flet ((run (policy environment)
-                        (workspace-tool-run-shell-command
-                         command directory
-                         :policy         policy
-                         :output-limit   output-limit
-                         :environment    environment
-                         :context        context
-                         :merge-output-p merge-output-p)))
-                 (ecase authorization
-                   (:sandboxed
-                    (let ((*configuration* configuration))
-                      (platform-call-with-command-sandbox
-                       *platform* (config :working-directory configuration) #'run
-                       :backend        backend
-                       :grants         grants
-                       :writable-roots (task-worktree-command-writable-roots context))))
-                   (:full-access
-                    (run (external-sandbox-policy) nil)))))
-             :async-p        async-p
-             :parent-call-id (tool-context-call-id context)))))))
+                (broker        (workspace-tool-remote-broker context)))
+            (when (and broker (not (equal directory (workspace-tool-resolve-path context nil))))
+              (error 'tool-authority-denied :tool-name "shell.run"
+                                            :message "Broker commands must start in the workspace directory."))
+            (let* ((local-p (and (null broker) (eq authorization ':sandboxed)))
+                   (backend (when local-p (sandbox-active-backend context)))
+                   ;; The broker claims its own grants when it starts the child.
+                   (grants  (when local-p (workspace-tool--claim-shell-grants context directory))))
+              (tool-execution-invoke
+               (tool-context-execution-runtime context)
+               (tool-context-agent context)
+               :tool-name      "shell.run"
+               :description    description
+               :summary        (format nil "~A in ~A" command directory)
+               :operation-function
+               (lambda ()
+                 (flet ((run (policy environment)
+                          (workspace-tool-run-shell-command
+                           command directory
+                           :broker         broker
+                           :policy         policy
+                           :output-limit   output-limit
+                           :environment    environment
+                           :context        context
+                           :merge-output-p merge-output-p)))
+                   (cond
+                     (broker
+                      (run nil nil))
+                     (local-p
+                      (let ((*configuration* configuration))
+                        (platform-call-with-command-sandbox
+                         *platform* (config :working-directory configuration) #'run
+                         :backend        backend
+                         :grants         grants
+                         :writable-roots (task-worktree-command-writable-roots context))))
+                     (t
+                      (run (external-sandbox-policy) nil)))))
+               :async-p        async-p
+               :parent-call-id (tool-context-call-id context))))))))

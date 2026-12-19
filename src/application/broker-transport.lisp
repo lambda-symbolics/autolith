@@ -102,9 +102,9 @@
 ;;;; -- Channel Server --
 
 (-> broker--dispatch (&key (:broker in-process-authority-broker) (:channel string)
-                           (:handles hash-table) (:request list))
+                           (:handles hash-table) (:turns hash-table) (:request list))
     (values t &optional list))
-(defun broker--dispatch (&key broker channel handles request)
+(defun broker--dispatch (&key broker channel handles turns request)
   "Dispatch REQUEST for CHANNEL. Return the result and any guest pipe ends."
   (let ((operation (first request))
         (argument  (second request)))
@@ -114,6 +114,11 @@
       (when (and (member operation '(:request :grants :mode :spawn)) (not (equal argument channel)))
         (error 'broker-protocol-error :operation operation))
       (case operation
+        ((:provider-start :provider-next :provider-cancel)
+         (unless (equal argument channel)
+           (error 'broker-protocol-error :operation operation))
+         (authority-broker-permission-mode broker channel)
+         (values (broker-provider-dispatch :broker broker :channel channel :turns turns :request request)))
         (:backend
          (require-request 1)
          (authority-broker-sandbox-backend broker))
@@ -148,7 +153,8 @@
 (-> authority-broker-serve (in-process-authority-broker string integer) null)
 (defun authority-broker-serve (broker channel socket)
   "Serve one trusted CHANNEL binding until disconnect. Own SOCKET and all outstanding handles."
-  (let ((handles (make-hash-table :test #'equal)))
+  (let ((handles (make-hash-table :test #'equal))
+        (turns   (make-hash-table :test #'equal)))
     (unwind-protect
          (handler-case
              (loop
@@ -163,7 +169,8 @@
                  (multiple-value-bind (reply pipes)
                      (handler-case
                          (multiple-value-bind (result descriptors)
-                             (broker--dispatch :broker broker :channel channel :handles handles :request request)
+                           (broker--dispatch :broker broker :channel channel :handles handles
+                                             :turns turns :request request)
                            (values (list :ok result) descriptors))
                        (error ()
                          (values '(:refused) nil)))
@@ -172,7 +179,9 @@
                      (broker--close-descriptors pipes)))))
            (end-of-file ()
              nil))
-      (unwind-protect (platform-close-fd *platform* socket)
+      (unwind-protect
+           (unwind-protect (platform-close-fd *platform* socket)
+             (broker-provider-close turns))
         (let ((failure nil))
           (loop for handle being the hash-keys of handles
                 do (handler-case (authority-broker-cancel-process broker handle)
