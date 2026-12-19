@@ -242,11 +242,11 @@ OPERATION is stored downcased, so declarations and lookups agree on one name."
 (-> lode-command--present (t lode-command-declaration string) keyword)
 (defun lode-command--present (application declaration content)
   "Present CONTENT for DECLARATION and return the command's continuation value."
-  (application-present
+  (application-present-document
    application
    (if (eq (lode-command-declaration-presentation declaration) ':markdown)
-       (application--markdown-body application content)
-       content))
+       (document (list (document-markdown content)))
+       (document-line content)))
   ':continue)
 
 (-> lode-command--handler (lode-operation lode-command-declaration) function)
@@ -261,9 +261,9 @@ OPERATION is stored downcased, so declarations and lookups agree on one name."
                   (lode-command--context application)
                   arguments))
       (lode-operation-error (condition)
-        (application-present
+        (application-present-document
          application
-         (application-failure-line (autolith-error-message condition)))
+         (document-line (autolith-error-message condition) :level ':error))
         ':continue))))
 
 (-> lode-register-commands () list)

@@ -207,16 +207,16 @@
                       filtered)
              "lode.status renders the shared filtered projection")
             (test-call-with-function-replacements
-             (list (list 'application-present
-                         (lambda (application entry &rest arguments)
+             (list (list 'application-present-document
+                         (lambda (application document &rest arguments)
                            (declare (ignore application arguments))
-                           (setf presented entry))))
+                           (setf presented document))))
              (lambda ()
                (test-assert
                 (eq (funcall (application-command-handler command) nil)
                     ':continue)
                 "the lodes command returns :continue")
-               (test-assert (string= presented expected)
+               (test-assert (string= (document-text presented) expected)
                             "(lodes) presents the shared status projection")))))))))
   nil)
 
