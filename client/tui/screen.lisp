@@ -347,22 +347,19 @@ panel shows it without a resize."
   (with-lock-held ((world-terminal-screen-lock screen))
     (shiftf (world-terminal-screen-resize-pending-p screen) nil)))
 
-(-> world-terminal-screen-filter-event (world-terminal-screen t &key (:preserve-interrupt-p boolean)) t)
-(defun world-terminal-screen-filter-event (screen event &key preserve-interrupt-p)
+(-> world-terminal-screen-filter-event (world-terminal-screen t) t)
+(defun world-terminal-screen-filter-event (screen event)
   "Route EVENT on SCREEN. Return an event for the session, a request from the panel, or NIL if consumed.
 
 The toggle key shows or hides the side panel. The focus key moves the keyboard
 between the panel and the session. A click gives focus to the panel or the
 session. Translate pointer coordinates for the session and clamp drags and
 releases over a docked panel to the edge of the session pane. Send ordinary
-keys and wheel events to the panel if it has focus.
-
-Return :INTERRUPT unchanged if PRESERVE-INTERRUPT-P is true, or as :DETACH
-otherwise."
+keys and wheel events to the panel if it has focus."
   (unless event
     (return-from world-terminal-screen-filter-event nil))
   (when (member event '(:interrupt :detach))
-    (return-from world-terminal-screen-filter-event (if preserve-interrupt-p event ':detach)))
+    (return-from world-terminal-screen-filter-event ':detach))
   (unless (world-terminal-screen-active-p screen)
     (return-from world-terminal-screen-filter-event event))
   (let* ((pointer-p (typep event '(cons (member :click :drag :release) (cons integer (cons integer null)))))

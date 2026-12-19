@@ -83,12 +83,11 @@ side panel takes."))
   "Return NIL: a pane shows frames, never plain output."
   nil)
 
-(-> pane-terminal--read-event (pane-terminal &key (:preserve-interrupt-p boolean)) t)
-(defun pane-terminal--read-event (terminal &key preserve-interrupt-p)
+(-> pane-terminal--read-event (pane-terminal) t)
+(defun pane-terminal--read-event (terminal)
   "Read and filter an event for TERMINAL with the effective keybindings."
   (let ((screen (pane-terminal-screen terminal)))
-    (world-terminal-screen-filter-event screen (world-terminal-screen-read-event screen)
-                                        :preserve-interrupt-p preserve-interrupt-p)))
+    (world-terminal-screen-filter-event screen (world-terminal-screen-read-event screen))))
 
 (defmethod terminal-input-ready-p ((terminal pane-terminal))
   "Return whether the screen's terminal has input."
@@ -1376,7 +1375,7 @@ During submission, leave composer input queued and never start a nested submissi
                         (not (channel-view-interactions-waiting-p dialogs))))
                  (terminal-input-ready-p pane))
       (return-from channel-view--read-input nil))
-    (let ((event (pane-terminal--read-event pane :preserve-interrupt-p t)))
+    (let ((event (pane-terminal--read-event pane)))
       (cond
         ((null event)
          nil)
@@ -1392,8 +1391,6 @@ During submission, leave composer input queued and never start a nested submissi
          nil)
         ((and (not dialog-only-p) (channel-view--tour-event view event))
          nil)
-        ((eq event ':interrupt)
-         (channel-view--finish view (list ':detached)))
         ((not dialog-only-p)
          (when (member event '(:complete :complete-previous))
            (channel-view--complete view :refresh-p t :paint-p nil))

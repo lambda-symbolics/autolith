@@ -107,17 +107,37 @@
 
 (-> test-terminal-control-z-decodes-as-detach () null)
 (defun test-terminal-control-z-decodes-as-detach ()
-  "Decode legacy and enhanced Ctrl-Z through the real terminal transport."
-  (dolist (text (list (string (code-char 26))
+  "Test that Ctrl-C and Ctrl-Z detach through the same path before composer or dialog input."
+  (dolist (text (list (string (code-char 3))
+                      (format nil "~C[99;5u" #\Escape)
+                      (format nil "~C[67;5u" #\Escape)
+                      (string (code-char 26))
                       (format nil "~C[122;5u" #\Escape)
                       (format nil "~C[90;5u" #\Escape)))
-    (let ((terminal (make-instance 'stream-terminal
-                                   :input-stream          (make-string-input-stream text)
-                                   :output-stream         (make-string-output-stream)
-                                   :input-file-descriptor -1)))
-      (setf (terminal-interactive-p terminal) t)
-      (test-assert (eq (terminal-read-event terminal) ':detach)
-                   "raw and enhanced Ctrl-Z have the same detach event")))
+    (dolist (dialog-p '(nil t))
+      (let* ((terminal (make-instance 'stream-terminal
+                                      :input-stream          (make-string-input-stream text)
+                                      :output-stream         (make-string-output-stream)
+                                      :input-file-descriptor -1))
+             (screen   (world-terminal-screen-create :terminal terminal))
+             (view     (channel-view-create nil "detach" screen))
+             (ui       (channel-view-ui view)))
+        (setf (terminal-interactive-p terminal) t)
+        (unwind-protect
+             (progn
+               (when dialog-p
+                 (with-terminal-ui-locked (ui)
+                   (channel-view-interactions-reset
+                    (channel-view-interactions view)
+                    '((:id "approval" :revision 1 :kind :approval :title "Confirm"
+                       :content       (:choices ((:id "allow" :label "Allow")))
+                       :actions       ((:id :choose :label "Choose") (:id :cancel :label "Dismiss"))
+                       :answer-schema ((:action :choose :schema (:type :string :enum ("allow")))
+                                       (:action :cancel :schema (:type :null))))))))
+               (test-assert (channel-view--read-input view) "The client reads the detach key.")
+               (test-assert (equal (channel-view-exit view) '(:detached))
+                            "Both keys detach before the composer or an approval consumes input."))
+          (world-terminal-client-screen-release screen)))))
   nil)
 
 (-> terminal-tests--csi-final-index (string integer) (option integer))
