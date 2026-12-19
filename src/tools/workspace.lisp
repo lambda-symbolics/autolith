@@ -309,6 +309,7 @@ Other paths require full access through WORKSPACE-TOOL-AUTHORIZE-OUTSIDE-PATH."
                         (platform-call-with-command-sandbox
                          *platform* (config :working-directory configuration) #'run
                          :backend        backend
+                         :proxy-port     (shell-proxy-port context grants)
                          :grants         grants
                          :writable-roots (task-worktree-command-writable-roots context))))
                      (t

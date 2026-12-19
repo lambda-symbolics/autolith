@@ -268,6 +268,8 @@ process-global fixture parent on exit; parallel runs need separate processes."
      :model                    "gpt-6.1-sol"
      :onboarding-p             nil
      :sandbox-guest-mode       ':off
+     :sandbox-default-network  ':isolated
+     :sandbox-default-domains  nil
      :data-root                (merge-pathnames "data/" root)
      :state-root               (merge-pathnames "state/" root)
      :cache-root               (merge-pathnames "cache/" root)

@@ -535,6 +535,62 @@ exist yet, and is only put in directory form."
   :scope                          :durable
   :default                        nil)
 
+(-> sandbox-domain-pattern-p (t) boolean)
+(defun sandbox-domain-pattern-p (value)
+  "Return true for an ASCII DNS name with an optional leading wildcard label."
+  (and (non-empty-string-p value)
+       (<= (length value) 253)
+       (not (string= value "*."))
+       (let ((name (if (uiop:string-prefix-p "*." value) (subseq value 2) value)))
+         (loop for label in (uiop:split-string name :separator ".")
+               always (and (<= 1 (length label) 63)
+                           (char/= #\- (char label 0))
+                           (char/= #\- (char label (1- (length label))))
+                           (every (lambda (character)
+                                    (or (char<= #\a character #\z)
+                                        (char<= #\A character #\Z)
+                                        (char<= #\0 character #\9)
+                                        (char= character #\-)))
+                                  label))))))
+
+(-> sandbox-domain-list-p (t) boolean)
+(defun sandbox-domain-list-p (value)
+  "Return true if VALUE is a proper list of sandbox domain patterns."
+  (and (proper-list-p value) (every #'sandbox-domain-pattern-p value)))
+
+(define-setting :sandbox-default-network (choice-setting)
+  :label         "Sandbox network policy"
+  :group         :behavior
+  :documentation "Choose the default network access for sandboxed commands and workers."
+  :scope         :durable
+  :type          '(member :isolated :proxy-only :enabled)
+  :options       '(:isolated :proxy-only :enabled)
+  :default       ':isolated)
+
+(define-setting :sandbox-default-domains (setting)
+  :label         "Sandbox proxy domains"
+  :group         :behavior
+  :documentation "Allow these DNS names and wildcard patterns through the channel proxy."
+  :scope         :durable
+  :type          '(satisfies sandbox-domain-list-p)
+  :default       nil)
+
+(define-setting :sandbox-allow-full-network-p (boolean-setting)
+  :label         "Allow full network grants"
+  :group         :behavior
+  :documentation "Allow requests for access to any host and port."
+  :scope         :durable
+  :type          'boolean
+  :default       t)
+
+(define-setting :sandbox-allow-unrestricted-p (boolean-setting)
+  :label         "Allow unrestricted grants"
+  :group         :behavior
+  :documentation "Allow requests to disable sandbox restrictions."
+  :scope         :durable
+  :type          'boolean
+  :default       t)
+
 (define-setting :sandbox-guest-mode (choice-setting)
   :label                           "Sandboxed agent guest"
   :group                           :behavior

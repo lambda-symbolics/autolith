@@ -70,13 +70,17 @@
          (channel         (and broker (conversation-identifier (tool-context-conversation context))))
          (mode            (if broker
                               (authority-broker-permission-mode broker channel)
-                              (or (config :permission-mode configuration) ':ask))))
+                             (or (config :permission-mode configuration) ':ask)))
+         (grants          (when broker
+                            (remove-if-not (lambda (grant) (eq (getf grant :scope) ':session))
+                                           (authority-broker-grants broker channel))))
+         (network         (unless (eq mode ':full-access) (platform--sandbox-network grants))))
     (list :mode mode :channel channel :workspace (config :working-directory configuration)
           :writable-roots (when context (task-worktree-command-writable-roots context))
           :denied (unless (eq mode ':full-access) (platform-command-sandbox-deny-roots *platform*))
-          :grants (when broker
-                    (remove-if-not (lambda (grant) (eq (getf grant :scope) ':session))
-                                   (authority-broker-grants broker channel)))
+          :network network
+          :proxy-port (when (and broker (eq network ':proxy-only)) (sandbox-proxy-port broker channel))
+          :grants (if network (platform-session-grants grants) grants)
           :backend (when broker (authority-broker-sandbox-backend broker)))))
 
 (-> lisp-worker--check-scope (sbcl-worker) null)
@@ -117,6 +121,7 @@
                                       :image-root     (configuration-lisp-image-root configuration)
                                       :writable-roots (getf scope :writable-roots)
                                       :grants         (getf scope :grants)
+                                      :proxy-port     (getf scope :proxy-port)
                                       :backend        (getf scope :backend)))
           (platform-worker-plan-command (scoped-lisp-worker-plan worker))))))
 

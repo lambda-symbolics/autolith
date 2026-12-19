@@ -113,10 +113,16 @@ Return NIL if NO-HANG-P is true and the command has not finished."))
          (policy      (platform--command-policy
                        :workspace workspace :temporary scratch
                        :grants (authority-broker-grants broker channel :consume-once-p t)
-                       :backend (authority-broker-sandbox-backend broker))))
-    (cl-exec-sandbox:sandbox-build-plan program arguments :working-directory workspace
-                                                          :policy policy :environment environment
-                                                          :clear-environment-p t)))
+                       :backend (authority-broker-sandbox-backend broker)))
+         (proxy       (when (eq (cl-exec-sandbox:sandbox-policy-network policy) ':proxy-only)
+                        (platform-proxy-environment policy (sandbox-proxy-port broker channel)))))
+    ;; The launcher supplies the entire environment. Preserve the proxy routes
+    ;; that the Linux helper adds before it starts Bubblewrap.
+    (cl-exec-sandbox:sandbox-build-plan program arguments
+                                        :working-directory   workspace
+                                        :policy              policy
+                                        :environment         (append proxy environment)
+                                        :clear-environment-p (null proxy))))
 
 (-> broker-process--close-pipes (list list) null)
 (defun broker-process--close-pipes (streams descriptors)

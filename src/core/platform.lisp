@@ -516,7 +516,7 @@ validate that URL is an http or https URL before asking."))
 ;;;; -- Command Sandboxes --
 
 (defgeneric platform-call-with-command-sandbox
-    (platform workspace function &key writable-roots read-roots grants backend)
+    (platform workspace function &key writable-roots read-roots grants backend proxy-port isolated-p)
   (:documentation
    "Call FUNCTION with a workspace sandbox policy and optional child environment.
 
@@ -525,26 +525,32 @@ returns or unwinds. Nonempty WRITABLE-ROOTS replace the default workspace write
 scope with explicit owned directories. READ-ROOTS add existing read-only directories
 on hosts that confine reads. FUNCTION accepts POLICY and ENVIRONMENT and must wait
 for its command and descendants before returning. GRANTS are permission plists.
-BACKEND optionally requires a particular filtered backend."))
+BACKEND optionally requires a particular filtered backend. PROXY-PORT belongs to
+the channel broker. ISOLATED-P keeps internal operations off the network."))
 
 (defmethod platform-call-with-command-sandbox ((platform platform) workspace function
-                                               &key writable-roots read-roots grants backend)
+                                               &key writable-roots read-roots grants backend proxy-port isolated-p)
   "Use explicit POSIX write scopes and private scratch space for owned operations."
   (declare (ignore read-roots))
   (let ((temporary (when writable-roots
                      (platform-make-temporary-directory
                       platform (uiop:temporary-directory) "autolith-command-"))))
     (unwind-protect
-         (funcall function
-                  (platform--command-policy
-                   :workspace      workspace
-                   :writable-roots writable-roots
-                   :temporary      temporary
-                   :grants         grants
-                   :backend        backend)
-                  (when temporary
-                    (loop for name in '("TMPDIR" "TMP" "TEMP")
-                          collect (format nil "~A=~A" name (namestring temporary)))))
+         (let* ((policy (platform--command-policy
+                         :workspace      workspace
+                         :writable-roots writable-roots
+                         :temporary      temporary
+                         :grants         grants
+                         :backend        backend
+                         :isolated-p     isolated-p))
+                (proxy  (platform-proxy-environment policy proxy-port)))
+           (funcall function policy
+                    (append proxy
+                            (when temporary
+                              (loop for name in '("TMPDIR" "TMP" "TEMP")
+                                    collect (format nil "~A=~A" name (namestring temporary))))
+                            (when proxy
+                              (list "LANG=en_US.UTF-8" (format nil "PATH=~A" (or (uiop:getenv "PATH") "/usr/bin:/bin")))))))
       (when temporary
         (platform-delete-directory-tree platform temporary
                                         :validate t :if-does-not-exist ':ignore)))))
@@ -571,11 +577,53 @@ BACKEND optionally requires a particular filtered backend."))
 
 (-> platform--sandbox-network (list) keyword)
 (defun platform--sandbox-network (grants)
-  "Return the union of the network permissions in GRANTS."
-  (if (loop for grant in grants
-            thereis (or (getf grant ':unrestricted-p) (eq (getf grant ':network) ':enabled)))
-      ':enabled
-      ':isolated))
+  "Return the network permission of GRANTS and the configured baseline."
+  (let ((network (if *configuration* (config :sandbox-default-network) ':isolated)))
+    (dolist (grant grants)
+      (let ((domains (getf grant :network-domains)))
+        (unless (and (proper-list-p domains) (every #'sandbox-domain-pattern-p domains))
+          (error 'platform-capability-unavailable :capability ':command-sandbox
+                                                  :message "Use valid domain names or wildcard subdomains."))
+        (when (and *configuration* (getf grant :unrestricted-p) (not (config :sandbox-allow-unrestricted-p)))
+          (error 'platform-capability-unavailable :capability ':command-sandbox
+                                                  :message "Unrestricted sandbox grants are disabled."))
+        (cond
+          ((or (getf grant :unrestricted-p) (eq (getf grant :network) ':enabled))
+           (when (and *configuration* (not (config :sandbox-allow-full-network-p)))
+             (error 'platform-capability-unavailable :capability ':command-sandbox
+                                                     :message "Full network grants are disabled. Request domains instead."))
+           (setf network ':enabled))
+          ((and (not (eq network ':enabled)) (or domains (eq (getf grant :network) ':proxy-only)))
+           (setf network ':proxy-only)))))
+    (when (and (eq network ':proxy-only) (not (sandbox-supported-p ':network-proxy-only)))
+      (error 'platform-capability-unavailable :capability ':command-sandbox
+                                              :message "Proxy-only networking requires Linux with Bubblewrap and the cl-exec-sandbox helper."))
+    network))
+
+(-> platform-session-grants (list) list)
+(defun platform-session-grants (grants)
+  "Snapshot launch permissions. Domain lists belong to the live proxy, not the process."
+  (let ((network (platform--sandbox-network grants)))
+    (append (loop for grant in grants
+                  if (not (getf grant :network-domains))
+                    collect grant
+                  else when (or (getf grant :read-roots) (getf grant :write-roots)
+                                (getf grant :allow-metadata-write))
+                         collect (list :read-roots (getf grant :read-roots)
+                                       :write-roots (getf grant :write-roots)
+                                       :allow-metadata-write (getf grant :allow-metadata-write)))
+            (when (eq network ':proxy-only)
+              (list '(:network :proxy-only))))))
+
+(-> platform-proxy-environment (cl-exec-sandbox:sandbox-policy (option integer)) list)
+(defun platform-proxy-environment (policy port)
+  "Return broker proxy bindings for POLICY. Require a live PORT for proxy-only plans."
+  (when (eq (cl-exec-sandbox:sandbox-policy-network policy) ':proxy-only)
+    (unless (typep port '(integer 1 65535))
+      (error 'platform-capability-unavailable :capability ':command-sandbox
+                                              :message "Proxy-only networking requires a channel broker."))
+    (loop for name in '("HTTP_PROXY" "HTTPS_PROXY" "ALL_PROXY" "http_proxy" "https_proxy" "all_proxy")
+          collect (format nil "~A=http://127.0.0.1:~D" name port))))
 
 (-> platform--check-sandbox-path (pathname list) pathname)
 (defun platform--check-sandbox-path (path denied)
@@ -605,10 +653,10 @@ BACKEND optionally requires a particular filtered backend."))
                     canonical))
    :test #'equal))
 
-(-> platform-check-command-sandbox (list &key (:backend t)) list)
-(defun platform-check-command-sandbox (grants &key backend)
+(-> platform-check-command-sandbox (list &key (:backend t) (:isolated-p boolean)) list)
+(defun platform-check-command-sandbox (grants &key backend isolated-p)
   "Check the filtered BACKEND and GRANTS before approval. Return the effective scopes."
-  (let* ((network    (platform--sandbox-network grants))
+  (let* ((network    (if isolated-p ':isolated (platform--sandbox-network grants)))
          (capability (cl-exec-sandbox:sandbox-filtered-capability :network network))
          (host       (cl-exec-sandbox:sandbox-capability-backend capability))
          (reason     (cl-exec-sandbox:sandbox-capability-reason capability)))
@@ -652,13 +700,13 @@ BACKEND optionally requires a particular filtered backend."))
 
 (-> platform--command-policy
     (&key (:workspace pathname) (:writable-roots list) (:additional-writable-roots list)
-          (:temporary (option pathname))
+          (:temporary (option pathname)) (:isolated-p boolean)
           (:read-roots list) (:grants list) (:backend t) (:appcontainer-p boolean))
     cl-exec-sandbox:sandbox-policy)
 (defun platform--command-policy (&key workspace writable-roots additional-writable-roots
-                                      temporary read-roots grants backend appcontainer-p)
+                                      temporary read-roots grants backend appcontainer-p isolated-p)
   "Compile baseline scopes, GRANTS and mandatory denies into one filtered policy."
-  (let* ((scopes       (platform-check-command-sandbox grants :backend backend))
+  (let* ((scopes       (platform-check-command-sandbox grants :backend backend :isolated-p isolated-p))
          (denied       (getf scopes ':denied))
          (unrestricted (getf scopes ':unrestricted-p))
          (metadata     (getf scopes ':metadata))
@@ -736,9 +784,9 @@ BACKEND optionally requires a particular filtered backend."))
 
 (-> platform-worker-plan
     (&key (:configuration configuration) (:command list) (:writable-roots list) (:grants list)
-          (:backend t) (:temporary pathname) (:image-root (option pathname)))
+          (:backend t) (:temporary pathname) (:image-root (option pathname)) (:proxy-port (option integer)))
     cl-exec-sandbox:sandbox-plan)
-(defun platform-worker-plan (&key configuration command writable-roots grants backend temporary image-root)
+(defun platform-worker-plan (&key configuration command writable-roots grants backend temporary image-root proxy-port)
   "Build a filtered worker plan for COMMAND. The caller owns TEMPORARY and the returned plan."
   (unless (platform-supports-p *platform* ':worker-sandbox)
     (error 'platform-capability-unavailable
@@ -752,7 +800,8 @@ BACKEND optionally requires a particular filtered backend."))
                            :additional-writable-roots writable-roots
                            :temporary                 scratch
                            :grants                    grants
-                           :backend                   backend)))
+                           :backend                   backend))
+         (proxy           (platform-proxy-environment policy proxy-port)))
     ;; POSIX policies already include host reads for SBCL, ASDF, and the Nix store.
     ;; Never add a narrower runtime allow under a mandatory deny.
     (when image-root
@@ -761,8 +810,10 @@ BACKEND optionally requires a particular filtered backend."))
      (first command) (rest command)
      :working-directory   workspace
      :policy              policy
-     :environment         (platform--worker-environment command scratch)
-     :clear-environment-p t)))
+     :environment         (append proxy (platform--worker-environment command scratch))
+     ;; The outer helper sets CL_EXEC_SANDBOX_PROXY_ROUTES after env -i.
+     ;; A second --clearenv inside Bubblewrap would erase the routing table.
+     :clear-environment-p (null proxy))))
 
 (-> platform-worker-plan-command (cl-exec-sandbox:sandbox-plan) list)
 (defun platform-worker-plan-command (plan)
@@ -801,7 +852,7 @@ Return a UIOP process with input and output streams. The caller retains FD and P
   (let* ((*configuration* configuration)
          (workspace       (config :working-directory configuration))
          (private         (platform-truename *platform* scratch))
-         (policy          (platform--command-policy :workspace private :temporary private))
+         (policy          (platform--command-policy :workspace private :temporary private :isolated-p t))
          (environment     (list "LANG=en_US.UTF-8" "PATH=/usr/bin:/bin"
                                 (format nil "HOME=~A" (uiop:native-namestring private))
                                 (format nil "TMPDIR=~A" (uiop:native-namestring private))

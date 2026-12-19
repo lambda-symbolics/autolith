@@ -95,10 +95,11 @@
        (format nil "[user]~%name = Default Identity~%"))
       (test-call-with-function-replacements
        (list (list 'platform-call-with-command-sandbox
-                   (lambda (platform workspace function &key writable-roots read-roots)
+                   (lambda (platform workspace function &key writable-roots read-roots isolated-p)
                      (test-assert (equal (list git-root) read-roots)
                                   "Git receives only its XDG subtree as an extra read scope")
                      (funcall sandbox platform workspace function
+                              :isolated-p isolated-p
                               :writable-roots writable-roots :read-roots read-roots))))
        (lambda ()
          (with-test-environment (("HOME" (uiop:native-namestring home))

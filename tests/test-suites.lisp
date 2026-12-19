@@ -7,6 +7,7 @@
 (define-test-suite usage
   test-platform-usage
   test-platform-command-sandbox
+  test-platform-network-policy
   test-usage-storage-union
   test-usage-storage-failures
   test-usage-storage-root-link
@@ -1532,6 +1533,10 @@
   test-application-git-branch
   test-command-permission-modes
   test-application-sandbox-grant-requests
+  test-sandbox-grant-prompts
+  test-sandbox-grant-policy
+  test-broker-proxy
+  test-broker-live-domains
   test-platform-descriptor-handoff
   test-remote-authority-broker
   test-broker-process-handoff

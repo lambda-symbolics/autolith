@@ -2454,8 +2454,11 @@ replaces only that name, once, and a process stops asking after
 
 (-> application-shutdown (application) null)
 (defun application-shutdown (application)
-  "Retire the channel guest before closing the tool registry."
-  (application-guest-stop application))
+  "Retire the channel guest and proxy listeners before closing the tool registry."
+  (unwind-protect (application-guest-stop application)
+    (when-let ((broker (application-authority-broker application)))
+      (when (typep broker (find-class 'in-process-authority-broker))
+        (authority-broker-shutdown broker)))))
 
 (-> application--run-agent-turn (application (or string user-message-input) &rest t) t)
 (defun application--run-agent-turn (application content &rest options)

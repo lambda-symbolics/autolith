@@ -105,19 +105,30 @@
   "Signal a typed reusable shell lifecycle or scope failure."
   (error 'tool-error :tool-name "shell.run" :message message))
 
+(-> shell-proxy-port (tool-context list) (option integer))
+(defun shell-proxy-port (context grants)
+  "Return the channel proxy port when the sandbox requires one."
+  (let ((*configuration* (tool-context-configuration context)))
+    (when (eq (platform--sandbox-network grants) ':proxy-only)
+      (when-let ((broker (agent-observer-authority-broker (tool-context-observer context))))
+        (sandbox-proxy-port broker (conversation-identifier (tool-context-conversation context)))))))
+
 (-> shell-session--scope-snapshot (tool-context keyword) list)
 (defun shell-session--scope-snapshot (context authorization)
   "Capture the channel grants and backend before dispatch to a job thread."
-  (let* ((sandboxed-p (eq authorization ':sandboxed))
-         (grants      (when sandboxed-p (sandbox-active-grants context))))
+  (let* ((*configuration* (tool-context-configuration context))
+         (sandboxed-p     (eq authorization ':sandboxed))
+         (grants          (when sandboxed-p (sandbox-active-grants context))))
     (dolist (grant grants)
       (when (eq (getf grant :scope) ':once)
         (shell-session--fail "A one-shot grant is pending. Omit session for the next shell.run."))
       (when (getf grant :unrestricted-p)
         (shell-session--fail "Named shells require private staging. Omit session for unrestricted grants.")))
-    (list :settings (shell-session--scope context authorization)
-          :grants   grants
-          :backend  (when sandboxed-p (sandbox-active-backend context)))))
+    (list :settings   (shell-session--scope context authorization)
+          :grants     (when sandboxed-p (platform-session-grants grants))
+          :network    (when sandboxed-p (platform--sandbox-network grants))
+          :proxy-port (when sandboxed-p (shell-proxy-port context grants))
+          :backend    (when sandboxed-p (sandbox-active-backend context)))))
 
 (-> shell-session--require-capability () null)
 (defun shell-session--require-capability ()
@@ -227,6 +238,7 @@
                            (platform-call-with-command-sandbox
                             *platform* workspace #'run
                             :grants         grants
+                            :proxy-port     (getf (shell-session-scope session) :proxy-port)
                             :backend        (getf (shell-session-scope session) :backend)
                             :writable-roots (append roots (list temporary))
                             :read-roots     (cons staging

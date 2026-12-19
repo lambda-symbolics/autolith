@@ -535,8 +535,9 @@ System application directories are available through AppContainer's system acces
       (sb-ext:posix-environ)))))
 
 (defmethod platform-call-with-command-sandbox ((platform win32-platform) workspace function
-                                               &key writable-roots read-roots grants backend)
+                                               &key writable-roots read-roots grants backend proxy-port isolated-p)
   "Run FUNCTION with explicit workspace/tool scopes and a private Windows scratch directory."
+  (declare (ignore proxy-port))
   (win32--call-with-sandbox-lock
    (lambda ()
      (let ((temporary (platform-make-temporary-directory
@@ -549,6 +550,7 @@ System application directories are available through AppContainer's system acces
                       :temporary      temporary
                       :grants         grants
                       :backend        backend
+                      :isolated-p     isolated-p
                       :appcontainer-p t
                       :read-roots     (cons workspace (win32--sandbox-read-roots
                                                       platform workspace :read-roots read-roots)))

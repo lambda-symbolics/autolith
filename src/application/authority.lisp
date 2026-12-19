@@ -24,6 +24,14 @@
     :initform      (make-hash-table :test #'equal)
     :reader        authority-broker-ledger
     :documentation "The grants by channel identifier for this session.")
+   (proxies
+    :initform      (make-hash-table :test #'equal)
+    :reader        authority-broker-proxies
+    :documentation "The live domain proxy for each channel.")
+   (closed-p
+    :initform      nil
+    :accessor      authority-broker-closed-p
+    :documentation "True after the broker has retired its listeners.")
    (processes
     :initform      (make-hash-table :test #'equal)
     :reader        authority-broker-processes
@@ -107,6 +115,43 @@
         (setf (application-authority-broker application)
               (make-instance 'in-process-authority-broker :application application)))))
 
+(-> sandbox-proxy-port (in-process-authority-broker string) (integer 1 65535))
+(defun sandbox-proxy-port (broker channel)
+  "Return the loopback port of the shared proxy for CHANNEL. Start it on first use."
+  (authority-broker-permission-mode broker channel)
+  (with-lock-held ((authority-broker-lock broker))
+    (when (authority-broker-closed-p broker)
+      (error 'tool-authority-denied :tool-name "permission.request" :message "The channel is closed."))
+    (let ((key     (copy-seq channel))
+          (proxies (authority-broker-proxies broker)))
+      (broker-proxy-port
+       (or (gethash key proxies)
+           (setf (gethash key proxies)
+                 (broker-proxy-start (lambda () (sandbox-proxy--domains broker key)))))))))
+
+(-> sandbox-proxy--domains (in-process-authority-broker string) list)
+(defun sandbox-proxy--domains (broker channel)
+  "Read current defaults and session grants for each new proxy request."
+  (let ((application (authority-broker-application broker)))
+    (with-lock-held ((authority-broker-lock broker))
+      (when (and (not (authority-broker-closed-p broker))
+                 (equal channel (conversation-identifier (application-conversation application))))
+        (append (config :sandbox-default-domains (application-configuration application))
+                (loop for grant in (gethash channel (authority-broker-ledger broker))
+                      append (getf grant :network-domains)))))))
+
+(-> authority-broker-shutdown (in-process-authority-broker) null)
+(defun authority-broker-shutdown (broker)
+  "Detach all listeners before joining clients that may be reading the grant ledger."
+  (let ((listeners
+          (with-lock-held ((authority-broker-lock broker))
+            (setf (authority-broker-closed-p broker) t)
+            (prog1 (loop for proxy being the hash-values of (authority-broker-proxies broker)
+                         collect proxy)
+              (clrhash (authority-broker-proxies broker))))))
+    (mapc #'broker-proxy-stop listeners))
+  nil)
+
 (-> sandbox-active-grants (tool-context &key (:consume-once-p boolean)) list)
 (defun sandbox-active-grants (context &key consume-once-p)
   "Return grants for CONTEXT and claim one-shot grants if CONSUME-ONCE-P is true."
@@ -127,9 +172,16 @@
 (defun sandbox-grant-p (grant)
   "Return true for a complete serializable grant with at least one requested change."
   (and (proper-list-p grant)
-       (= (length grant) 14)
-       (equal (loop for key in grant by #'cddr collect key)
-              '(:read-roots :write-roots :network :allow-metadata-write :unrestricted-p :scope :reason))
+       (member (loop for key in grant by #'cddr collect key)
+               '((:read-roots :write-roots :network :allow-metadata-write :unrestricted-p :scope :reason)
+                 (:read-roots :write-roots :network :network-domains :allow-metadata-write :unrestricted-p :scope :reason))
+               :test #'equal)
+       (evenp (length grant))
+       (let ((domains (getf grant :network-domains)))
+         (or (null domains)
+             (and (proper-list-p domains) (every #'sandbox-domain-pattern-p domains)
+                  (eq (getf grant :scope) ':session)
+                  (not (or (getf grant :network) (getf grant :unrestricted-p))))))
        (every (lambda (key)
                 (let ((paths (getf grant key)))
                   (and (proper-list-p paths) (every #'non-empty-string-p paths))))
@@ -139,7 +191,7 @@
        (typep (getf grant :unrestricted-p) 'boolean)
        (member (getf grant :scope) '(:once :session))
        (some (lambda (key) (getf grant key))
-             '(:read-roots :write-roots :network :allow-metadata-write :unrestricted-p))
+             '(:read-roots :write-roots :network :network-domains :allow-metadata-write :unrestricted-p))
        (non-empty-string-p (getf grant :reason))))
 
 (-> sandbox-grant--copy (sandbox-grant) sandbox-grant)
@@ -164,6 +216,7 @@
           (network (tool-argument arguments "network")))
       (list :read-roots (strings "read-paths") :write-roots (strings "write-paths")
             :network (and network (if (equal network "enabled") ':enabled ':invalid))
+            :network-domains (strings "domains")
             :allow-metadata-write (strings "allow-metadata-write")
             :unrestricted-p (tool-boolean-argument arguments "unrestricted" :tool-name "permission.request")
             :scope (cond
@@ -189,6 +242,16 @@
                 (tool-path-blacklist-check path :tool-name "permission.request" :recursive-p t)))))
       (dolist (key '(:read-roots :write-roots))
         (setf (getf request key) (mapcar #'resolve (getf request key)))))
+    (when (and (getf request :unrestricted-p) (not (config :sandbox-allow-unrestricted-p configuration)))
+      (error 'tool-authority-denied :tool-name "permission.request"
+                                    :message "Unrestricted sandbox grants are disabled by configuration."))
+    (when (and (or (getf request :unrestricted-p) (eq (getf request :network) ':enabled))
+               (not (config :sandbox-allow-full-network-p configuration)))
+      (error 'tool-authority-denied :tool-name "permission.request"
+                                    :message "Full network access is disabled. Request specific domains instead."))
+    (when-let ((domains (getf request :network-domains)))
+      (setf (getf request :network-domains)
+            (remove-duplicates (mapcar #'string-downcase domains) :test #'equal :from-end t)))
     request))
 
 
@@ -223,22 +286,69 @@
                                                        :configuration (application-configuration application)
                                                        :user-instructions instructions))))))))
 
+(-> sandbox-grant--summary (list) string)
+(defun sandbox-grant--summary (values)
+  "List up to two VALUES and report the remaining count for an approval title."
+  (if (cddr values)
+      (format nil "~A, ~A and ~D more" (first values) (second values) (length (cddr values)))
+      (format nil "~{~A~^, ~}" values)))
+
+(-> sandbox-grant--short-path (string) string)
+(defun sandbox-grant--short-path (path)
+  "Abbreviate the home directory in PATH for the title only."
+  (let ((home (uiop:native-namestring (user-homedir-pathname))))
+    (if (uiop:string-prefix-p home path)
+        (concatenate 'string "~/" (subseq path (length home)))
+        path)))
+
+(-> sandbox-grant--presentation (sandbox-grant) (values string list))
+(defun sandbox-grant--presentation (grant)
+  "Return a concise title and complete display fields for GRANT."
+  (let ((changes nil)
+        (fields  nil))
+    (flet ((field (name value)
+             (push (list :name name :value value) fields)))
+      (when-let ((paths (getf grant :write-roots)))
+        (push (format nil "writing to ~A" (sandbox-grant--summary (mapcar #'sandbox-grant--short-path paths))) changes)
+        (field "Write" (format nil "~{~A~^~%~}" paths)))
+      (when-let ((paths (getf grant :read-roots)))
+        (push (format nil "reading ~A" (sandbox-grant--summary (mapcar #'sandbox-grant--short-path paths))) changes)
+        (field "Read" (format nil "~{~A~^~%~}" paths)))
+      (when-let ((names (getf grant :allow-metadata-write)))
+        (push (format nil "writing to ~A metadata" (sandbox-grant--summary names)) changes)
+        (field "Metadata writes" (format nil "~{~A~^, ~}" names)))
+      (when-let ((domains (getf grant :network-domains)))
+        (push (format nil "network access to ~A" (sandbox-grant--summary domains)) changes)
+        (field "Domains (proxy)" (format nil "~{~A~^, ~}" domains)))
+      (cond
+        ((or (getf grant :unrestricted-p) (eq (getf grant :network) ':enabled))
+         (push "unrestricted network access" changes)
+         (field "Network (unrestricted)" "Any host and port are reachable."))
+        ((eq (getf grant :network) ':isolated)
+         (push "network isolation" changes)
+         (field "Network" "Isolated")))
+      (when (getf grant :unrestricted-p)
+        (field "Filesystem" "Allow writes outside the workspace, including protected metadata. Mandatory denies apply."))
+      (field "Scope" (if (eq (getf grant :scope) ':once) "Next command" "This session"))
+      (field "Reason" (getf grant :reason))
+      (values (if (getf grant :unrestricted-p)
+                  "Disable sandbox restrictions?"
+                  (format nil "Allow ~{~A~^ and ~}?" (nreverse changes)))
+              (nreverse fields)))))
+
 (-> sandbox-grant--prompt (application sandbox-grant) (option keyword))
 (defun sandbox-grant--prompt (application grant)
   "Show the exact change in GRANT and return the selected scope or NIL."
-  (let* ((fields (loop for (key name) in '((:write-roots "+write") (:read-roots "+read")
-                                           (:network "+network") (:allow-metadata-write "+metadata")
-                                           (:unrestricted-p "+unrestricted") (:scope "scope") (:reason "reason"))
-                       for value = (getf grant key)
-                       when value collect (list :name name :value (format nil "~S" value))))
-         (entry  (with-output-to-string (stream)
-                   (dolist (field fields)
-                     (format stream "~A: ~A~%" (getf field :name) (getf field :value)))))
-         (choice (application-select-approval
-                  application :kind ':sandbox-grant :title "Widen the shell sandbox?"
-                  :tool-name "permission.request" :entry entry :fields fields
-                  :items '((:name "Deny" :value :deny)
-                           (:name "Allow once" :value :once)
-                           (:name "Allow for this session" :value :session)))))
-    (when (member choice '(:once :session))
-      choice)))
+  (multiple-value-bind (title fields) (sandbox-grant--presentation grant)
+    (let* ((entry  (with-output-to-string (stream)
+                     (dolist (field fields)
+                       (format stream "~A: ~A~%" (getf field :name) (getf field :value)))))
+           (items  (append '((:name "Deny" :value :deny))
+                           (unless (getf grant :network-domains)
+                             '((:name "Allow once" :value :once)))
+                           '((:name "Allow for this session" :value :session))))
+           (choice (application-select-approval
+                    application :kind ':sandbox-grant :title title
+                    :tool-name "permission.request" :entry entry :fields fields :items items)))
+      (when (and (member choice '(:once :session)) (find choice items :key (lambda (item) (getf item :value))))
+        choice))))

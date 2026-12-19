@@ -197,11 +197,15 @@ KNOWLEDGE-P enables proposition proofs and structured views in fact: resources."
       (default-tools--register
        registry
        (list 'permission-request-tool "permission" "request"
-             "Request more access for sandboxed shell.run commands in this channel. Name existing paths. For once, omit the shell session. Reset named shells after a grant change."
+             "Request more access for sandboxed commands and workers in this channel. Name existing paths. For once, omit the shell session. Reset persistent processes after a scope change. An active proxy picks up new domains immediately."
              (tool-object-schema
               (json-object
                "write-paths" paths "read-paths" paths
-               "network" (json-object "type" "string" "enum" #("enabled"))
+               "domains" (json-object "type" "array" "minItems" 1
+                                      "items" (json-object "type" "string" "minLength" 1)
+                                      "description" "Request proxy access to hosts such as github.com or *.pypi.org for the session. Omit network and unrestricted.")
+               "network" (json-object "type" "string" "enum" #("enabled")
+                                      "description" "Request unrestricted network access to any host and port.")
                "allow-metadata-write" (json-object "type" "array" "items"
                                                    (json-object "type" "string" "enum" #(".git" ".agents" ".codex")))
                "unrestricted" (json-object "type" "boolean" "default" (json-false))

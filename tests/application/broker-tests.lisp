@@ -104,6 +104,39 @@
         (tool-registry-close-runtime-state registry))))
   nil)
 
+(-> test-broker-live-domains () null)
+(defun test-broker-live-domains ()
+  "Test that an approved grant changes the running channel proxy without replacing its listener."
+  (with-test-configuration (configuration)
+    (let* ((conversation (conversation-create configuration))
+           (channel      (conversation-identifier conversation))
+           (application  (make-instance 'application :configuration configuration
+                                                     :conversation conversation :permission-mode ':full-access))
+           (broker       (application-ensure-authority-broker application)))
+      (setf (config :sandbox-default-network configuration) ':proxy-only
+            (config :sandbox-default-domains configuration) '("baseline.example.org"))
+      (unwind-protect
+           (test-broker-proxy--with-origin
+            (lambda ()
+              (let ((port (sandbox-proxy-port broker channel)))
+                (test-assert (and (= 204 (test-broker-proxy--status port "baseline.example.org"))
+                                  (= 403 (test-broker-proxy--status port "new.example.org")))
+                             "The proxy applies the configured baseline before approval.")
+                ;; This test exercises the listener independently of the host sandbox backend.
+                (test-call-with-function-replacements
+                 (list (list 'platform-check-command-sandbox (constantly nil)))
+                 (lambda ()
+                   (authority-broker-request
+                    broker channel (sandbox-grant--parse
+                                    (json-object "domains" #("new.example.org") "reason" "Fetch a release")))))
+                (test-assert (and (= port (sandbox-proxy-port broker channel))
+                                  (= 204 (test-broker-proxy--status port "new.example.org"))
+                                  (= 204 (test-broker-proxy--status port "baseline.example.org"))
+                                  (= 403 (test-broker-proxy--status port "other.example.org")))
+                             "The original listener serves the union of approved and baseline domains."))))
+        (application-shutdown application))))
+  nil)
+
 (-> test-remote-authority-broker () null)
 (defun test-remote-authority-broker ()
   "Test that the server binds grants to one channel and applies its own blacklist."

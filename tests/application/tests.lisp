@@ -246,6 +246,81 @@ For each interaction, call SELECT with the offered choices and answer by label."
           (setf (client-hub-routes hub) (remove *application-client-route* (client-hub-routes hub)))))))
   nil)
 
+(-> test-sandbox-grant-prompts () null)
+(defun test-sandbox-grant-prompts ()
+  "Test that approval titles and fields distinguish the requested privileges."
+  (with-test-configuration (configuration)
+    (let ((application (make-instance 'application :configuration configuration))
+          (prompt      nil))
+      (test-call-with-function-replacements
+       (list (list 'application-select-approval
+                   (lambda (owner &rest arguments)
+                     (declare (ignore owner))
+                     (setf prompt arguments)
+                     ':once)))
+       (lambda ()
+         (dolist (case '((("write-paths" #("/build")) ("writing" "/build") "Write" "/build")
+                         (("read-paths" #("/docs")) ("reading" "/docs") "Read" "/docs")
+                         (("allow-metadata-write" #(".git")) (".git" "metadata") "Metadata writes" ".git")
+                         (("domains" #("github.com" "*.pypi.org")) ("github.com" "*.pypi.org")
+                          "Domains (proxy)" "github.com, *.pypi.org")
+                         (("network" "enabled") ("unrestricted" "network") "Network (unrestricted)" "host and port")
+                         (("unrestricted" t) ("Disable" "sandbox") "Filesystem" "outside the workspace")
+                         (("write-paths" #("/build") "domains" #("github.com")) ("/build" "github.com")
+                          "Domains (proxy)" "github.com")))
+           (destructuring-bind (arguments fragments field expected) case
+             (let* ((grant   (sandbox-grant--parse (apply #'json-object "reason" "Build" arguments)))
+                    (result  (sandbox-grant--prompt application grant))
+                    (domains (getf grant :network-domains))
+                    (once    (find ':once (getf prompt :items) :key (lambda (item) (getf item :value))))
+                    (value   (getf (find field (getf prompt :fields) :test #'equal
+                                         :key (lambda (item) (getf item :name))) :value)))
+               (test-assert (every (lambda (text) (search text (getf prompt :title))) fragments)
+                            "The title identifies each requested change.")
+               (test-assert (and value (search expected value) (not (find #\( value)) (not (find #\" value)))
+                            "Fields display plain values instead of Lisp syntax.")
+               (test-assert (if domains (not (or once result)) (and once (eq result ':once)))
+                            "A shared proxy cannot accept a one-shot approval."))))))))
+  nil)
+
+(-> test-sandbox-grant-policy () null)
+(defun test-sandbox-grant-policy ()
+  "Test that grant restrictions apply before approval even with full access."
+  (with-test-configuration (base)
+    (let* ((configuration (configuration-copy base :sandbox-default-network ':proxy-only
+                                                   :sandbox-default-domains '("*.nixos.org")
+                                                   :sandbox-allow-full-network-p nil))
+           (conversation  (conversation-create configuration))
+           (application   (make-instance 'application :configuration configuration :conversation conversation))
+           (broker        (application-ensure-authority-broker application))
+           (channel       (conversation-identifier conversation)))
+      (setf (application-permission-mode application) ':full-access)
+      (test-assert (and (eq (config :sandbox-default-network base) ':isolated)
+                        (null (config :sandbox-default-domains base))
+                        (eq (config :sandbox-default-network configuration) ':proxy-only)
+                        (equal (config :sandbox-default-domains configuration) '("*.nixos.org")))
+                   "Proxy defaults apply only to the configured sandbox.")
+      (flet ((grant (&rest arguments)
+               (sandbox-grant--parse (apply #'json-object "reason" "Fetch dependencies" arguments))))
+        (dolist (bad '("" "*" "https://example.org" "foo/bar" "x y" "bad..name" "bad.*" "host:80"))
+          (test-assert (not (sandbox-grant-p (grant "domains" (vector bad))))
+                       "Malformed domains cannot enter the grant ledger."))
+        (test-assert (and (sandbox-grant-p (grant "domains" #("*.nixos.org" "github.com")))
+                          (not (sandbox-grant-p (grant "domains" #("github.com") "scope" "once")))
+                          (not (sandbox-grant-p (grant "domains" #("github.com") "network" "enabled"))))
+                     "Domain grants apply to sessions and cannot include full network access.")
+        (dolist (request (list (grant "network" "enabled") (grant "unrestricted" t)))
+          (test-assert (handler-case (progn (authority-broker-request broker channel request) nil)
+                         (tool-authority-denied () t))
+                       "Disabling full network access also blocks unrestricted grants."))
+        (setf (config :sandbox-allow-full-network-p configuration) t
+              (config :sandbox-allow-unrestricted-p configuration) nil)
+        (test-assert (handler-case (progn (authority-broker-request broker channel (grant "unrestricted" t)) nil)
+                       (tool-authority-denied () t))
+                     "Unrestricted grants can be disabled independently.")
+        (test-assert (null (authority-broker-grants broker channel)) "Denied requests create no grants."))))
+  nil)
+
 (-> test-application-sandbox-grant-requests () null)
 (defun test-application-sandbox-grant-requests ()
   "Test that permission requests follow the application mode and approved scope."
@@ -281,9 +356,9 @@ For each interaction, call SELECT with the offered choices and answer by label."
         (unwind-protect
              (test-call-with-function-replacements
               (list (list 'platform-check-command-sandbox
-                          (lambda (grants &key backend)
+                          (lambda (grants &key backend isolated-p)
                             (when (and (platform-shell-sessions-p *platform*) (sandbox-supported-p ':network-isolated))
-                              (funcall preflight grants :backend backend))))
+                              (funcall preflight grants :backend backend :isolated-p isolated-p))))
                     (list 'application-approval-possible-p
                           (lambda (owner) (declare (ignore owner)) interactive-p))
                     (list 'application-select-approval

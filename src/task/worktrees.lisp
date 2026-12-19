@@ -124,6 +124,7 @@
           (:sandboxed
            (platform-call-with-command-sandbox
             *platform* (config :working-directory configuration) #'run
+             :isolated-p t
              :read-roots (task-worktree--git-read-roots)
             :writable-roots
             (remove-duplicates
