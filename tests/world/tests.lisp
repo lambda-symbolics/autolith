@@ -1305,7 +1305,7 @@
                                            (list (world-tests--delivery-record configuration delivery)) nil)
            (let ((text (first (channel-record-test--contents ui))))
              (test-assert (and (search (participant-name first-agent) text)
-                               (search "[channel b-secnd2]" text)
+                               (search "[to channel b-secnd2]" text)
                                (search "look at" text))
                           "a channel message shows its sender and channel, then its text"))))
         (test-assert (zerop (application-world-deliver application))
