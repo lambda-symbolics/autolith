@@ -37,7 +37,7 @@
                            (lambda (tool arguments) (declare (ignore tool arguments)) :deny)))
             (bodies       (test-telemetry-hooks--capture
                            configuration (lambda () (agent-run-user-turn agent "deny" :observer observer))))
-            (spans        (test-telemetry-hooks--kind (first bodies) "tool")))
+            (spans        (test-telemetry--select (first bodies) "execute_tool")))
        (test-assert (= (length spans) 1) "Denied execution is one completed attempt.")
        (test-assert (equal (test-telemetry--attribute (first spans) "error.type") "permission")
                     "Authorization failures export a permission category.")
@@ -129,7 +129,7 @@
                                  (lambda ()
                                    (handler-case (agent-run-user-turn agent "Probe then fall back." :observer observer)
                                      (application-turn-cancelled () (setf cancelled-p t))))))
-                  (spans        (test-telemetry-hooks--kind (first bodies) "tool")))
+                  (spans        (test-telemetry--select (first bodies) "execute_tool")))
              (test-assert (= 1 (length spans)) "The recovered attempt is exported.")
              (test-assert (eq cancelled-p (equal (first case) "cancelled")) "Cancellation retains its control condition.")
              (test-assert (equal (second case) (test-telemetry--attribute (first spans) "autolith.tool.outcome"))

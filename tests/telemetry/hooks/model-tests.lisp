@@ -61,7 +61,7 @@
                            (handler-case
                                (provider-stream-turn provider nil :event-callback #'identity)
                              (cl-llm-provider-api:provider-error (condition) (setf caught condition))))))
-              (model    (first (test-telemetry-hooks--kind (first bodies) "model"))))
+              (model    (first (test-telemetry--select (first bodies) "chat"))))
          (test-assert caught "The provider's terminal failure still reaches its caller.")
          (test-assert (equal (test-telemetry--attribute model "autolith.model.outcome") "error")
                       "A context-window terminal event exports a failed attempt.")
@@ -105,9 +105,9 @@
                          (setf (telemetry-test-stream-data provider)
                                (format nil "data: {\"type\":\"response.completed\",\"response\":{\"id\":\"third\",\"usage\":{}}}~%~%"))
                          (provider-stream-turn provider nil :event-callback #'identity))))
-              (first  (first (test-telemetry-hooks--kind (first bodies) "model")))
-              (second (first (test-telemetry-hooks--kind (second bodies) "model")))
-              (third  (first (test-telemetry-hooks--kind (third bodies) "model"))))
+              (first  (first (test-telemetry--select (first bodies) "chat")))
+              (second (first (test-telemetry--select (second bodies) "chat")))
+              (third  (first (test-telemetry--select (third bodies) "chat"))))
          (test-telemetry-hooks--assert-attributes
           first
           '((aliased-model "gen_ai.response.model" "model-b"
@@ -179,7 +179,7 @@
                                                                                     (format nil "data: [DONE]~%~%") ""))))
                   (body     (first (test-telemetry-hooks--capture
                                     configuration (lambda () (provider-stream-turn provider nil :event-callback #'identity)))))
-                  (span     (first (test-telemetry-hooks--kind body "model"))))
+                  (span     (first (test-telemetry--select body "chat"))))
              (test-assert (equal (test-telemetry--attribute span "gen_ai.usage.cache_write.input_tokens")
                                  (when writes (write-to-string writes)))
                           "Wire counters survive parsing; absent counters stay absent.")
@@ -213,11 +213,11 @@
                                                                    :tool-namespaces #() :event-callback #'identity)
                                            (authentication-error () (setf caught t))))))))
                 (test-assert caught "The real custom provider fails without credentials before network I/O.")
-                (dolist (kind '("run" "model"))
-                  (let ((span (first (test-telemetry-hooks--kind body kind))))
+                (dolist (kind '("autolith.run" "chat"))
+                  (let ((span (first (test-telemetry--select body kind))))
                     (test-assert (equal (test-telemetry--attribute span "gen_ai.request.model") "custom")
                                  "Local custom models export the private-model category.")
-                    (test-assert (not (json-true-p (test-telemetry--attribute span "autolith.model.known")))
+                    (test-assert (json-false-p (test-telemetry--attribute span "autolith.model.known"))
                                  "Local registration does not imply public catalog membership.")
                     (test-assert (equal (test-telemetry--attribute span "error.type") "authentication")
                                  "The failure category survives run and model export.")))
@@ -269,7 +269,7 @@
                                      (lambda ()
                                        (provider-stream-turn provider conversation
                                                              :tool-namespaces #() :event-callback #'identity)))))
-                     (models (test-telemetry-hooks--kind body "model"))
+                     (models (test-telemetry--select body "chat"))
                      (model  (first models)))
                 (test-assert (= (length models) 1)
                              (format nil "~A: Each real Responses request exports one model row." case-name))
@@ -302,7 +302,7 @@
                          (telemetry-call-with-run
                           configuration
                           (lambda () (agent-compact-conversation agent (make-instance 'agent-observer)))))))
-              (models (test-telemetry-hooks--kind (first bodies) "model")))
+              (models (test-telemetry--select (first bodies) "chat")))
          (test-assert (= (length models) 1) "The checkpoint request exports one attempt.")
          (test-assert (equal (test-telemetry--attribute (first models) "autolith.request.role")
                              "compaction")
@@ -341,7 +341,7 @@
                      "Fixture agent request")))))))
        (test-assert
         (equal (mapcar (lambda (span) (test-telemetry--attribute span "autolith.request.role"))
-                       (test-telemetry-hooks--kind (first bodies) "model"))
+                       (test-telemetry--select (first bodies) "chat"))
                '("permission_classifier" "inference" "title_generation" "agent"))
         "Public roles follow entry points and dynamic bindings restore after each request.")
        (test-telemetry--collector-fixture "native-roles.json" (json-decode (first bodies))))))

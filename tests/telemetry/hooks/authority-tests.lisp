@@ -125,7 +125,7 @@
                                           context)
                             do (telemetry-note-tool :tool "child.worktree" :outcome "error"
                                                     :error-code (tool-result-error-code result))))))))
-              (spans (test-telemetry-hooks--kind (first bodies) "tool")))
+              (spans (test-telemetry--select (first bodies) "execute_tool")))
          (test-telemetry-hooks--assert-failure (first spans) "permission_denied" "authority")
          (test-telemetry-hooks--assert-failure (second spans) "error" "invalid-arguments")))))
   nil)

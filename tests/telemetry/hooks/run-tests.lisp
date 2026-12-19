@@ -42,7 +42,7 @@
                    (test-assert (not (telemetry-run-active run)) "Owner cleanup disposes the run."))))))
        (test-assert (= (length bodies) 1) "The owner flushes exactly one root.")
        (test-assert (equal "success" (test-telemetry--attribute
-                                       (first (test-telemetry-hooks--kind (first bodies) "run"))
+                                       (first (test-telemetry--select (first bodies) "autolith.run"))
                                        "autolith.run.outcome"))
                     "A repeated finish does not rewrite the result."))))
   nil)
@@ -64,7 +64,7 @@
                           (lambda ()
                             (if (eq exit ':throw) (throw 'leave t) (error "Injected failure."))))
                        (error () nil))))))
-              (root (first (test-telemetry-hooks--kind (first bodies) "run"))))
+              (root (first (test-telemetry--select (first bodies) "autolith.run"))))
          (test-assert (= (length bodies) 1) "An unwinding owner flushes once.")
          (test-assert (equal "error" (test-telemetry--attribute root "autolith.run.outcome")) "Unwinding is an error.")
          (test-assert (equal "internal" (test-telemetry--attribute root "error.type")) "Unclassified exits are internal.")
@@ -89,9 +89,9 @@
         (lambda ()
           (let* ((bodies (test-telemetry-hooks--capture
                           configuration (lambda () (telemetry-call-with-run configuration (lambda () t)))))
-                 (root   (first (test-telemetry-hooks--kind (first bodies) "run"))))
-            (test-assert (and (null (test-telemetry-hooks--kind (first bodies) "model"))
-                              (null (test-telemetry-hooks--kind (first bodies) "tool"))
+                 (root   (first (test-telemetry--select (first bodies) "autolith.run"))))
+            (test-assert (and (null (test-telemetry--select (first bodies) "chat"))
+                              (null (test-telemetry--select (first bodies) "execute_tool"))
                               (equal (test-telemetry--attribute root "autolith.run.model_calls") "0")
                               (equal (test-telemetry--attribute root "autolith.run.tool_calls") "0"))
                          "Finalization freezes child admission and counters together.")))))))
@@ -116,7 +116,7 @@
                       (lambda ()
                         (handler-case (agent-run-user-turn agent "Exercise call identity.")
                           (agent-loop-error () (setf caught t))))))
-           (span     (first (test-telemetry-hooks--kind (first bodies) "run"))))
+           (span     (first (test-telemetry--select (first bodies) "invoke_agent"))))
        (test-assert (and caught
                          (equal (test-telemetry--attribute span "autolith.run.outcome") "error")
                          (equal (test-telemetry--attribute span "error.type") "protocol"))
@@ -145,8 +145,8 @@
                                                       :identifier "PRIVATE-JOB-ID"
                                                       :message    "PRIVATE-CANCELLATION-REPORT")))))
                            (job-aborted () (setf caught t))))))
-              (span   (first (test-telemetry-hooks--kind (first bodies) "run")))
-              (model  (first (test-telemetry-hooks--kind (first bodies) "model"))))
+              (span   (first (test-telemetry--select (first bodies) "autolith.run")))
+              (model  (first (test-telemetry--select (first bodies) "chat"))))
          (test-assert
           (and caught
                (equal (test-telemetry--attribute span "error.type") (second case))

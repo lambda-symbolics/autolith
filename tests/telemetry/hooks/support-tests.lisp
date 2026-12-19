@@ -31,13 +31,6 @@
           (when thread (bt:join-thread thread)))
         (values (nreverse bodies) results)))))
 
-(-> test-telemetry-hooks--kind (string string) list)
-(defun test-telemetry-hooks--kind (body kind)
-  "Select spans by operation or Autolith span name."
-  (loop for span across (test-telemetry--spans body)
-        when (equal (test-telemetry--event span) kind)
-          collect span))
-
 (-> test-telemetry-hooks--merge-bodies (list) (option string))
 (defun test-telemetry-hooks--merge-bodies (bodies)
   "Combine batches from one captured turn for projection assertions and collector fixtures."
@@ -49,11 +42,11 @@
             (coerce (loop for body in bodies append (coerce (test-telemetry--spans body) 'list)) 'vector))
       (json-encode envelope))))
 
-(-> test-telemetry-hooks--assert-attempts (string (integer 0)) null)
-(defun test-telemetry-hooks--assert-attempts (body count)
+(-> test-telemetry-hooks--assert-attempts (string (integer 0) &optional string) null)
+(defun test-telemetry-hooks--assert-attempts (body count &optional (root-operation "autolith.run"))
   "Require one span per actual attempt and an exact root counter."
-  (let ((models (test-telemetry-hooks--kind body "model"))
-        (root   (first (test-telemetry-hooks--kind body "run"))))
+  (let ((models (test-telemetry--select body "chat"))
+        (root   (first (test-telemetry--select body root-operation))))
     (test-assert (= (length models) count) "Every attempted request has one model span.")
     (test-assert (equal (test-telemetry--attribute root "autolith.run.model_calls")
                         (write-to-string count))
@@ -95,7 +88,7 @@
                :tool-restriction-p                          restricted-p
                :tool-allowlist                              (when restricted-p '("resource.read" "resource.edit")))))))
     (let ((body (test-telemetry-hooks--merge-bodies bodies)))
-      (values (test-telemetry-hooks--kind body "tool")
+      (values (test-telemetry--select body "execute_tool")
               (agent-test-tool-outputs conversation)
               body))))
 

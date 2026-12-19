@@ -39,8 +39,8 @@
                                  (test-assert (and duplicate-p (equal (papercut-identifier duplicate)
                                                                      (papercut-identifier report)))
                                               (format nil "~A: The repeated report reuses its durable incident." (first case))))))))))
-              (tool      (first (test-telemetry-hooks--kind (first bodies) "tool")))
-              (reports   (test-telemetry-hooks--kind (first (last bodies)) "report")))
+              (tool      (first (test-telemetry--select (first bodies) "execute_tool")))
+              (reports   (test-telemetry--select (first (last bodies)) "autolith.report")))
          (test-assert (= (length bodies) (if flushed-p 2 1))
                       (format nil "~A: Only an explicit mid-run flush splits the upload." (first case)))
          (test-assert (= (length reports) 1)
@@ -93,9 +93,9 @@
                                        (format nil "~A: The duplicate acquires an export ID." (first case)))
                           (test-assert (equal identity (papercut-telemetry-id (papercut-find configuration identifier)))
                                        (format nil "~A: The first link's identity is already durable." (first case)))))))))
-                (tool (first (test-telemetry-hooks--kind (first bodies) "tool")))
+                (tool (first (test-telemetry--select (first bodies) "execute_tool")))
                 (link (if flushed-p
-                          (first (test-telemetry-hooks--kind (second bodies) "report"))
+                          (first (test-telemetry--select (second bodies) "autolith.report"))
                           tool)))
            (test-assert (equal (test-telemetry--attribute link "autolith.incident.id") identity)
                         (format nil "~A: The first exported link uses the persisted incident identity." (first case)))
@@ -115,8 +115,8 @@
                         (test-papercut-assess configuration identifier :verdict ':improved :note "Private assessment.")
                         (papercut-mark-closed configuration identifier :resolution "Private closure."))))))
                 (body (first bodies)))
-           (dolist (kind '("assessment" "closure"))
-             (test-assert (equal (test-telemetry--attribute (first (test-telemetry-hooks--kind body kind))
+           (dolist (kind '("autolith.assessment" "autolith.closure"))
+             (test-assert (equal (test-telemetry--attribute (first (test-telemetry--select body kind))
                                                            "autolith.incident.id")
                                  identity)
                           (format nil "~A: Later incident events retain the first link's identity after restart." (first case)))))))))
@@ -144,8 +144,8 @@
                                       :conversation (conversation-create configuration)
                                       :tool-registry registry :worker :unused))
             (body       (first (test-telemetry-hooks--capture configuration (lambda () (agent-run-user-turn agent "Read then report.")))))
-            (tools      (test-telemetry-hooks--kind body "tool"))
-            (report     (first (test-telemetry-hooks--kind body "report")))
+            (tools      (test-telemetry--select body "execute_tool"))
+            (report     (first (test-telemetry--select body "autolith.report")))
             (identifier (test-telemetry--attribute report "autolith.report.id")))
        (test-assert (telemetry--report-id-p identifier) "A real papercut is filed.")
        (test-assert (test-telemetry--links-tool-p report (second tools))
@@ -183,8 +183,8 @@
                     (papercut-report configuration :title "Another fixture issue"
                                      :content             "An independent issue must not claim the same attempt."
                                      :tool "resource.read" :issue-kind ':other))))))
-            (tool    (first (test-telemetry-hooks--kind (first bodies) "tool")))
-            (reports (test-telemetry-hooks--kind (second bodies) "report"))
+            (tool    (first (test-telemetry--select (first bodies) "execute_tool")))
+            (reports (test-telemetry--select (second bodies) "autolith.report"))
             (report  (first reports)))
        (test-assert (= (length bodies) 2) "The tool is uploaded before the reports.")
        (test-assert (equal (test-telemetry--attribute tool "autolith.tool.outcome") "error")
@@ -207,7 +207,7 @@
                                   (papercut-report configuration :title "Later run fixture issue"
                                                    :content             "Do not link a previous run's failure."
                                                    :tool "resource.read" :issue-kind ':other))))))
-              (later-report (first (test-telemetry-hooks--kind (first later) "report"))))
+              (later-report (first (test-telemetry--select (first later) "autolith.report"))))
          (test-assert (zerop (length (json-get later-report "links")))
                       "Failure identities never cross runs."))
        (test-telemetry--collector-fixture "native-flushed-tool-report.json"
@@ -246,9 +246,9 @@
                                               :verdict ':improved :note "Private fixture assessment.")
                         (papercut-mark-closed configuration (papercut-identifier papercut)
                                               :resolution "Private fixture closure.")))))))
-            (reports    (test-telemetry-hooks--kind (first bodies) "report"))
-            (assessment (first (test-telemetry-hooks--kind (first bodies) "assessment")))
-            (closure    (first (test-telemetry-hooks--kind (first bodies) "closure"))))
+            (reports    (test-telemetry--select (first bodies) "autolith.report"))
+            (assessment (first (test-telemetry--select (first bodies) "autolith.assessment")))
+            (closure    (first (test-telemetry--select (first bodies) "autolith.closure"))))
         (test-assert (equal (mapcar (lambda (span) (test-telemetry--attribute span "autolith.issue.kind")) reports)
                             '("authorization" "broken_tool")) "Reports emit their classified issue kinds.")
         (test-assert (equal (mapcar (lambda (span) (test-telemetry--attribute span "gen_ai.tool.name")) reports)
@@ -295,16 +295,16 @@
                    (telemetry-call-with-run
                     configuration
                     (lambda () (papercut-mark-closed configuration first-id :resolution "Fixture resolved."))))))
-              (reports   (test-telemetry-hooks--kind first-body "report"))
+              (reports   (test-telemetry--select first-body "autolith.report"))
               (report-id (test-telemetry--attribute (first reports) "autolith.report.id")))
          (test-assert (not (equal report-id (test-telemetry--attribute (second reports) "autolith.report.id")))
                       "Two issues in a single run have independent telemetry identities.")
          (test-assert (not (equal report-id (remove #\- first-id))) "Local papercut IDs are not reused on the wire.")
          (loop for body in later-bodies
-               for kind in '("assessment" "closure")
+               for kind in '("autolith.assessment" "autolith.closure")
                do (test-assert (equal report-id
                                       (test-telemetry--attribute
-                                       (first (test-telemetry-hooks--kind body kind)) "autolith.report.id"))
+                                       (first (test-telemetry--select body kind)) "autolith.report.id"))
                                "Later incident events retain identity across fresh runs.")
                   (test-assert (not (search first-id body)) "Local issue identifiers stay private."))
          (test-assert (papercut-find configuration second-id) "The unrelated issue remains open."))

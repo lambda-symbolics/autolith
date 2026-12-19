@@ -25,48 +25,6 @@ BACKGROUND-UPLOADS-P selects the real scheduler for upload lifecycle tests."
         (telemetry-shutdown)
         (platform-delete-directory-tree *platform* root :validate t :if-does-not-exist ':ignore)))))
 
-(-> test-telemetry--spans (string) vector)
-(defun test-telemetry--spans (body)
-  "Decode the projected spans of a captured mock upload."
-  (let* ((envelope (json-decode body))
-         (resource (aref (json-get envelope "resourceSpans") 0))
-         (scope    (aref (json-get resource "scopeSpans") 0)))
-    (json-get scope "spans")))
-
-(-> test-telemetry--strings (hash-table) list)
-(defun test-telemetry--strings (array)
-  "Decode an OTLP array of strings."
-  (map 'list (lambda (item) (json-get item "stringValue")) (json-get array "values")))
-
-(-> test-telemetry--attribute (hash-table string) t)
-(defun test-telemetry--attribute (span name)
-  "Return a captured OTLP scalar or list of strings."
-  (let* ((attribute (find name (json-get span "attributes")
-                          :key (lambda (entry) (json-get entry "key")) :test #'string=))
-         (value     (and attribute (json-get attribute "value"))))
-    (when value
-      (or (json-get value "stringValue") (json-get value "intValue")
-          (json-get value "boolValue")
-          (when (json-get value "arrayValue")
-            (test-telemetry--strings (json-get value "arrayValue")))))))
-
-(-> test-telemetry--event (hash-table) (option string))
-(defun test-telemetry--event (span)
-  "Identify an operation or a named Autolith span in a captured trace."
-  (let ((operation (test-telemetry--attribute span "gen_ai.operation.name"))
-        (name      (json-get span "name")))
-    (cond
-      ((equal operation "invoke_agent")
-       "run")
-      ((equal operation "chat")
-       "model")
-      ((equal operation "execute_tool")
-       "tool")
-      ((and (null operation)
-            (member name '("autolith.run" "autolith.report" "autolith.repair" "autolith.check"
-                           "autolith.assessment" "autolith.closure") :test #'equal))
-       (subseq name (length "autolith."))))))
-
 (-> test-telemetry--collector-fixture (string t) null)
 (defun test-telemetry--collector-fixture (name value)
   "Optionally emit actual native OTLP for the collector's cross-repository contract tests."
@@ -149,9 +107,10 @@ The caller owns termination. Keep startup stderr beside READY-PATH for failures.
             (telemetry-note-tool :tool "resource.read" :outcome "permission_denied"
                                  :error-code ':access-denied))))
        (loop for span across (test-telemetry--spans (first bodies))
-             for kind = (test-telemetry--event span)
+             for operation = (test-telemetry--operation span)
+             collect operation into operations
              do (cond
-                  ((equal kind "tool")
+                  ((equal operation "execute_tool")
                    (test-assert (and (equal (json-get span "name") "execute_tool resource.read")
                                      (eql (json-get span "kind") 1))
                                 "Public tool calls use internal execute_tool spans.")
@@ -170,7 +129,7 @@ The caller owns termination. Keep startup stderr beside READY-PATH for failures.
                            (when (equal (test-telemetry--attribute span "autolith.tool.outcome") "permission_denied")
                              "permission"))
                     "Successful tools omit error types; failed tools keep their real category."))
-                  ((equal kind "model")
+                  ((equal operation "chat")
                    (test-assert (null (test-telemetry--attribute span "gen_ai.tool.name"))
                                 "Model spans omit the non-applicable tool attribute.")
                    (test-assert (equal (test-telemetry--attribute span "autolith.request.role") "agent")
@@ -178,7 +137,9 @@ The caller owns termination. Keep startup stderr beside READY-PATH for failures.
                    (test-assert (equal (test-telemetry--attribute span "gen_ai.request.model") "custom")
                                 "Model requests keep their projected model category.")
                    (test-assert (equal (test-telemetry--attribute span "error.type") "authentication")
-                                "Failed model requests keep their applicable error type.")))))))
+                               "Failed model requests keep their applicable error type.")))
+             finally (test-assert (equal operations '("chat" "execute_tool" "execute_tool" "autolith.run"))
+                                  "The helper run includes a model request and both tool calls.")))))
   nil)
 
 (-> test-telemetry-run-finalization-once () null)
@@ -238,16 +199,16 @@ The caller owns termination. Keep startup stderr beside READY-PATH for failures.
                                                  :issue-kind ':other :repair-kind ':other
                                                  :outcome ':verified :verified t))))))
             (body   (first bodies))
-            (models (test-telemetry-hooks--kind body "model"))
-            (checks (test-telemetry-hooks--kind body "check")))
+            (models (test-telemetry--select body "chat"))
+            (checks (test-telemetry--select body "autolith.check")))
        (loop for span in models for case in cases
              do (test-assert (equal (test-telemetry--attribute span "gen_ai.response.finish_reasons")
                                     (when (second case) (list (second case))))
                              "Finish reasons use normalized catalog spellings."))
        (dolist (span (append models
-                            (test-telemetry-hooks--kind body "tool")
-                            (test-telemetry-hooks--kind body "report")
-                            (test-telemetry-hooks--kind body "repair")
+                            (test-telemetry--select body "execute_tool")
+                            (test-telemetry--select body "autolith.report")
+                            (test-telemetry--select body "autolith.repair")
                             (list (first checks))))
          (dolist (key '("autolith.model.outcome" "autolith.tool.outcome" "autolith.request.role"
                         "error.type" "gen_ai.provider.name" "gen_ai.request.model" "gen_ai.response.model"
@@ -292,13 +253,13 @@ The caller owns termination. Keep startup stderr beside READY-PATH for failures.
                                                                :verified verified))))))))
             (spans      (remove-if-not
                          (lambda (span)
-                           (member (test-telemetry--event span) '("check" "repair") :test #'equal))
+                           (member (test-telemetry--operation span) '("autolith.check" "autolith.repair") :test #'equal))
                          (coerce (test-telemetry--spans body) 'list))))
        (test-assert (= (length spans) (length cases)) "Every verification case exports a span.")
        (loop for span in spans
              for (kind scope nil nil expected) in cases
-             do (test-assert (eq (json-true-p (test-telemetry--attribute span "autolith.repair.verified"))
-                                expected)
+             do (test-assert (eq (test-telemetry--attribute span "autolith.repair.verified")
+                                 (json-boolean expected))
                              "Verification requires a passing check, an explicit verdict and real scope.")
                 (test-assert (equal (test-telemetry--attribute span "autolith.verification.scope")
                                     (and (eq kind ':check)
@@ -330,7 +291,7 @@ The caller owns termination. Keep startup stderr beside READY-PATH for failures.
                         (lambda ()
                           (dolist (reason '("stop" "catalog-reload" "completed"))
                             (telemetry-note-model :finish-reason reason))))))))
-            (spans (test-telemetry-hooks--kind body "model")))
+            (spans (test-telemetry--select body "chat")))
        (test-assert (= (length spans) 3) "All model requests reach the exporter.")
        (loop for span in spans
              for expected in '(("STOP") ("RELOADED") nil)
@@ -383,10 +344,10 @@ The caller owns termination. Keep startup stderr beside READY-PATH for failures.
                                      (json-get fixture "request_model"))
                               (equal (test-telemetry--attribute span "gen_ai.response.model")
                                      (json-get fixture "response_model"))
-                              (eq (json-true-p (test-telemetry--attribute span "autolith.model.known"))
-                                  (not request-p))
-                              (eq (json-true-p (test-telemetry--attribute span "autolith.model.response_known"))
-                                  request-p))
+                              (eq (test-telemetry--attribute span "autolith.model.known")
+                                  (gethash "request_known" fixture))
+                              (eq (test-telemetry--attribute span "autolith.model.response_known")
+                                  (gethash "response_known" fixture)))
                          "Model and run spans distinguish public IDs from private categories."))
                (push fixture fixtures)))))
        (test-telemetry--collector-fixture "native-models.json" (coerce (nreverse fixtures) 'vector)))))
@@ -436,7 +397,7 @@ The caller owns termination. Keep startup stderr beside READY-PATH for failures.
               (telemetry-note-model :provider       "openai"
                                     :request-model  (first case)
                                     :response-model (first case))))))
-       (let ((models (test-telemetry-hooks--kind (first bodies) "model")))
+       (let ((models (test-telemetry--select (first bodies) "chat")))
          (test-assert (= (length models) (length cases)) "Every model attempt is exported.")
          (loop for span in models
                for (name expected known-p) in cases
@@ -444,7 +405,7 @@ The caller owns termination. Keep startup stderr beside READY-PATH for failures.
                     (test-assert (equal (test-telemetry--attribute span attribute) expected)
                                  (format nil "Model ~S projects as ~A for ~A." name expected attribute)))
                   (dolist (attribute '("autolith.model.known" "autolith.model.response_known"))
-                    (test-assert (eq (json-true-p (test-telemetry--attribute span attribute)) known-p)
+                    (test-assert (eq (test-telemetry--attribute span attribute) (json-boolean known-p))
                                  "Public membership and explicit aliases determine the known flags.")))))))
   nil)
 
@@ -475,7 +436,7 @@ The caller owns termination. Keep startup stderr beside READY-PATH for failures.
                       (dolist (attempt (first case))
                         (telemetry-note-model :provider "openai" :request-model (first attempt)
                                               :response-model (second attempt) :role (third attempt))))))))
-              (root (first (test-telemetry-hooks--kind (first bodies) "run"))))
+              (root (first (test-telemetry--select (first bodies) "autolith.run"))))
          (loop for key in '("gen_ai.provider.name" "gen_ai.request.model" "gen_ai.response.model")
                for expected in (rest case)
                do (test-assert (equal (test-telemetry--attribute root key) expected)
@@ -512,7 +473,7 @@ The caller owns termination. Keep startup stderr beside READY-PATH for failures.
                         ("gen_ai.request.model" "stringValue" "model-a")
                         ("gen_ai.response.model" "stringValue" "custom")
                         ("autolith.model.known" "boolValue" t)
-                        ("autolith.model.response_known" "boolValue" nil)))
+                        ("autolith.model.response_known" "boolValue" :json-false)))
             (expected
               (list
                (append chat
@@ -551,21 +512,7 @@ The caller owns termination. Keep startup stderr beside READY-PATH for failures.
                     "A failed request has error status.")
        (loop for span across spans
              for attributes in expected
-             do (test-assert
-                 (equal (loop for attribute across (json-get span "attributes")
-                              for encoded = (json-get attribute "value")
-                              append (loop for type being the hash-keys of encoded
-                                           using (hash-value value)
-                                           collect (list (json-get attribute "key") type
-                                                        (cond
-                                                          ((equal type "boolValue")
-                                                           (json-true-p value))
-                                                          ((equal type "arrayValue")
-                                                           (test-telemetry--strings value))
-                                                          (t
-                                                           value)))))
-                        attributes)
-                 "The ordered attribute names, types and values match the golden export.")))))
+             do (test-telemetry--assert-attributes span attributes)))))
   nil)
 
 (-> test-telemetry-default-on () null)
@@ -737,7 +684,7 @@ The caller owns termination. Keep startup stderr beside READY-PATH for failures.
               (second-root        (aref (test-telemetry--spans (first bodies)) 1))
               (model (aref spans 0)) (tool (aref spans 3)) (root (aref spans 6)))
          (loop for span across spans
-               when (equal (test-telemetry--event span) "tool")
+               when (equal (test-telemetry--operation span) "execute_tool")
                  do (loop for attribute across (json-get span "attributes")
                           for name = (json-get attribute "key")
                           do (test-assert (not (or (uiop:string-prefix-p "autolith.issue." name)
@@ -752,7 +699,7 @@ The caller owns termination. Keep startup stderr beside READY-PATH for failures.
                       "Trusted aliases take precedence.")
          (test-assert (string= (test-telemetry--attribute model "gen_ai.response.model") "custom")
                       "Unmapped models export the private-model category.")
-         (test-assert (not (json-true-p (test-telemetry--attribute model "autolith.model.response_known")))
+         (test-assert (json-false-p (test-telemetry--attribute model "autolith.model.response_known"))
                       "An unlisted returned identity is explicitly unknown to the catalog.")
          (test-assert (null (test-telemetry--attribute (aref spans 1) "gen_ai.provider.name"))
                       "Unknown providers are not exposed.")
@@ -1185,7 +1132,7 @@ The caller owns termination. Keep startup stderr beside READY-PATH for failures.
                       "Explicit real model integration succeeds.")
          (test-assert (not (search "Alice Smith" body)) "Actual model removes the person's name.")
          (test-assert (search "remains incomplete" body) "Actual native redaction retains the end of a long explanation.")
-         (let ((report (first (test-telemetry-hooks--kind body "report"))))
+         (let ((report (first (test-telemetry--select body "autolith.report"))))
            (test-assert (> (length (test-telemetry--attribute report "autolith.diagnostic.summary")) 1024)
                         "The actual native pipeline exports a complete long explanation."))))))
   nil)

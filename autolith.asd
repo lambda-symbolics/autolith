@@ -703,6 +703,7 @@
                                           (:file "test-runner")
                                           (:file "fixture-tests")
                                           (:file "test-runner-tests")
+                                          (:file "telemetry/wire-support")
                                           (:file "telemetry/tests")
                                           (:file "telemetry/upload-tests")
                                           (:file "telemetry/process-tests")
