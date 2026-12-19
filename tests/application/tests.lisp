@@ -535,10 +535,10 @@ For each interaction, call SELECT with the offered choices and answer by label."
                 (list
                    (list 'permissions-model-classify-command
                          (lambda (command directory &key provider configuration
-                                                         sandbox-available-p
+                                                         kind sandbox-available-p
                                                          user-instructions)
                            (declare (ignore command directory provider
-                                            configuration sandbox-available-p))
+                                            configuration kind sandbox-available-p))
                            (test-assert
                             (string= user-instructions
                                      "Fetch dependencies and inspect this workspace.")
@@ -567,8 +567,9 @@ For each interaction, call SELECT with the offered choices and answer by label."
                     (list
                      (list 'permissions-model-classify-command
                            (lambda (command directory &key provider configuration
-                                                           sandbox-available-p user-instructions)
+                                                           kind sandbox-available-p user-instructions)
                              (declare (ignore command directory provider configuration sandbox-available-p))
+                             (test-assert (eq kind ':command) "Shell commands use the local classifier.")
                              (test-assert
                               (string= user-instructions
                                        (format nil "Run the requested network check.~2%Please. Do not write to the remote host."))
@@ -576,8 +577,8 @@ For each interaction, call SELECT with the offered choices and answer by label."
                              (values ':full-access "explicitly requested"))))
                     (lambda ()
                       (test-assert
-                       (eq (application-authorize-command application "printf unknown" root) ':full-access)
-                       "changed user instructions trigger fresh classification")))))
+                       (eq (application-authorize-command application "printf unknown" root) ':deny)
+                       "Automatic classification cannot authorize an unsandboxed command.")))))
                (permissions-allow :configuration configuration
                                   :state         state
                                   :command       "printf saved"
@@ -636,6 +637,8 @@ For each interaction, call SELECT with the offered choices and answer by label."
                      application "git status" root)
                     ':sandboxed)
                 "auto mode allows safe inspection inside the sandbox")
+               (test-assert (eq (application-authorize-command application "printf saved" root) ':sandboxed)
+                            "Auto mode confines previously approved commands.")
                (test-assert
                 (eq (application-authorize-command
                      application "sudo ls" root)
@@ -645,10 +648,10 @@ For each interaction, call SELECT with the offered choices and answer by label."
                 (list
                  (list 'permissions-model-classify-command
                        (lambda (command directory &key provider configuration
-                                                       sandbox-available-p
+                                                       kind sandbox-available-p
                                                        user-instructions)
                          (declare (ignore command directory provider configuration
-                                          sandbox-available-p user-instructions))
+                                          kind sandbox-available-p user-instructions))
                          (values ':pick "destructive change"))))
                 (lambda ()
                   (test-assert
@@ -707,10 +710,10 @@ For each interaction, call SELECT with the offered choices and answer by label."
                                      (declare (ignore capability))
                                      nil)))
                        (lambda ()
-                         (test-assert (eq (application-authorize-command application "git status" root) ':full-access)
-                                      "Sandbox availability separates cached auto decisions.")
-                         (test-assert (eq (application-authorize-command application "printf saved" root) ':full-access)
-                                      "Auto mode reclassifies saved commands without a sandbox.")
+                         (test-assert (eq (application-authorize-command application "git status" root) ':deny)
+                                      "Auto mode denies cached commands without containment.")
+                         (test-assert (eq (application-authorize-command application "printf saved" root) ':deny)
+                                      "Auto mode denies saved commands without containment.")
                          (setf (application-permission-mode application) ':ask)
                          (application-tests--call-with-choices
                           application
@@ -737,18 +740,18 @@ For each interaction, call SELECT with the offered choices and answer by label."
                 (list
                  (list 'permissions-model-classify-command
                        (lambda (command directory &key provider configuration
-                                                       sandbox-available-p
+                                                       kind sandbox-available-p
                                                        user-instructions)
                          (declare (ignore command directory provider
-                                          configuration sandbox-available-p
+                                          configuration kind sandbox-available-p
                                           user-instructions))
                          (values ':full-access "prints a literal"))))
                 (lambda ()
                   (test-assert
                    (eq (application--apply-command-authorization-choice
                         application "printf picked" root :choice ':auto)
-                       ':full-access)
-                   "auto classifies the pending command immediately")))
+                       ':deny)
+                   "Selecting auto rejects a full-access classifier response.")))
                (test-assert
                 (eq (application-permission-mode application) ':auto)
                 "auto stays the session permission mode like full and sandbox")

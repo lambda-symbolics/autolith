@@ -308,10 +308,10 @@
                 choice))
         (list 'permissions-model-classify-command
               (lambda (request directory &key provider configuration
-                                             sandbox-available-p user-instructions)
+                                             kind sandbox-available-p user-instructions)
                 (declare (ignore directory provider configuration user-instructions))
                 (incf classify-count)
-                (test-assert (and (not sandbox-available-p)
+                (test-assert (and (eq kind ':external-tool) (not sandbox-available-p)
                                   (search "External tool call" request)
                                   (search "one" request))
                              "auto classifies the external identity and arguments without sandbox")
@@ -384,9 +384,9 @@
                    (lambda (application) (declare (ignore application)) instructions))
              (list 'permissions-model-classify-command
                    (lambda (command directory &key provider configuration
-                                                   sandbox-available-p user-instructions)
+                                                   kind sandbox-available-p user-instructions)
                      (declare (ignore command directory provider configuration
-                                      sandbox-available-p user-instructions))
+                                      kind sandbox-available-p user-instructions))
                      (incf classify-count)
                      (values ':sandboxed "test policy"))))
        (lambda ()
@@ -396,6 +396,11 @@
            (classify "make")
            (classify "make")
            (test-assert (= 1 classify-count) "one instruction reuses a command's decision")
+           (maphash (lambda (key value)
+                      (declare (ignore key))
+                      (setf (first value) ':full-access))
+                    (application-command-classifications application))
+           (test-assert (eq (classify "make") ':deny) "Cached full access cannot bypass the sandbox.")
            (setf instructions "Run the tests.")
            (classify "make")
            (test-assert (= 2 classify-count) "a new instruction asks again")

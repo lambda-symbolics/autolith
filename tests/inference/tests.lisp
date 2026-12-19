@@ -1653,10 +1653,10 @@ A frame sends its shared views and its task as consecutive user messages."
               :user-instructions "Build the project in this workspace.")))
       (test-assert
        (equal (getf (second
-                     (first (getf *permissions-model-decision-contract*
+                     (first (getf (permissions--model-decision-contract ':command)
                                   ':properties)))
                     ':enum)
-              '("sandboxed" "full" "deny"))
+              '("sandboxed" "deny"))
        "the model contract exposes only automatic permission outcomes")
       (test-assert (null (permissions--model-decision-keyword "ask"))
                    "the decision parser rejects manual ask output")
@@ -1717,8 +1717,19 @@ A frame sends its shared views and its task as consecutive user messages."
                      "unavailable sandbox denial explains the missing grant"))
       (test-assert
        (eq (classify "{\"decision\": \"full\", \"reason\": \"network\"}")
+           ':deny)
+       "Local commands cannot receive full access.")
+      (test-assert
+       (eq (permissions-model-classify-command
+            "External tool call: list projects" #p"/root/project/"
+            :kind                ':external-tool
+            :sandbox-available-p nil
+            :configuration       configuration
+            :provider            (make-instance 'rlm-inference-test-provider
+                                                :results (list (rlm-inference-test-result
+                                                                "external" "{\"decision\":\"full\",\"reason\":\"authorized\"}" 20))))
            ':full-access)
-       "full decisions map to the full-access grant")
+       "External tools can receive approval without a local sandbox.")
       (test-assert
        (eq (classify "{\"decision\": \"deny\", \"reason\": \"wipe\"}")
            ':deny)
