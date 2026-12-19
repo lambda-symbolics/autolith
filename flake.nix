@@ -5,7 +5,7 @@
   # sbcl.version names the bundled release; sbcl-minimum.version sets the
   # independent minimum accepted from nixpkgs or the host.
   inputs = {
-    nixpkgs.url = "github:NixOS/nixpkgs/d482ef84049d9b7276b83a06e4e4d76983830097";
+    nixpkgs.url = "github:NixOS/nixpkgs/nixpkgs-unstable";
 
     # This rev must equal the defingerprinter rev in qlfile.lock. Evaluation
     # fails while they differ.
