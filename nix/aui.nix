@@ -16,7 +16,7 @@ let
     inherit repo rev hash;
     name = "${repo}-${rev}-source";
   };
-  auiSource = fetchSource "aui" auiRevision "sha256-LBDTYBrD92SJsQ4qG5ouBsS+Dkn7ryPk6+1fNMV2w2M=";
+  auiSource = fetchSource "aui" auiRevision "sha256-BSoKxvh3Is88TU6o9vABNoPwFSfxVgbSwfkQlFNcXS0=";
   lightfastSource = fetchSource "lightfast" lightfastRevision "sha256-SgnlHGOjlveFWwqAdFcJgeZjjvw0gBrliqqSCpzIhTU=";
   bridge = pkgs.callPackage ./aui-bridge.nix {
     src = lightfastSource;
@@ -110,7 +110,7 @@ pkgs.runCommand "autolith-${version}" {
     --replace-fail 'set -euo pipefail' ${lib.escapeShellArg launcherSetup}
 
   cp -r "${auiSource}/assets/fonts" "$out/share/aui/assets/"
-  cp "${auiSource}/assets/"{mascot,icon}.png "$out/share/aui/assets/"
+  cp "${auiSource}/assets/"{mascot,mascot-dark,icon}.png "$out/share/aui/assets/"
   cp "${auiSource}/LICENSE.lisp" "$out/share/aui/"
   mkdir -p "$out/share/licenses"
   ln -s "${bridge}/share/licenses/lightfast" "$out/share/licenses/lightfast"
