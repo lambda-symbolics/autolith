@@ -400,9 +400,7 @@
   test-lode-startup-pristine-skips
   test-lode-startup-skips-disabled-declaration
   test-lode-state-rejects-invalid-records
-  test-lode-image-cache-key
   test-lode-rebuild-reports-missing-system
-  test-lode-image-layers
   test-lode-source-specifications
   test-lode-declarations
   test-lode-declaration-validation

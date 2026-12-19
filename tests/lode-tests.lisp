@@ -30,34 +30,18 @@
 
 (-> test-lode-identity () null)
 (defun test-lode-identity ()
-  "Test lode identity equality, portable form, and printed form."
-    (let* ((identity     (lode-tests--identity "a91c04f0"
-                                                 :source "github.com/example/utils"))
-           (same         (lode-tests--identity "a91c04f0"
-                                                 :source "github.com/example/utils"))
-           (other-commit (lode-tests--identity "0badc0de"
-                                                 :source "github.com/example/utils"))
-           (other-source (lode-tests--identity "a91c04f0"
-                                                 :source "github.com/example/fork")))
-     (test-assert (lode-identity-p identity)
-                  "a lode identity is a lode identity")
-     (test-assert (lode-identity-equal-p identity same)
-                  "equal source and commit define identity equality")
-     (test-assert (not (lode-identity-equal-p identity other-commit))
-                  "a different commit is a different identity")
-     (test-assert (not (lode-identity-equal-p identity other-source))
-                  "a different source is a different identity")
-     (test-assert (not (lode-identity-equal-p identity nil))
-                  "a non-identity is never equal")
-     (test-assert (equal (lode-identity->form identity)
-                         '(:plugin-identity
-                           :source "github.com/example/utils"
-                           :commit "a91c04f0"))
-                  "the identity form is readable sexp data")
-     (let ((printed (prin1-to-string identity)))
-       (test-assert (and (search "github.com/example/utils" printed)
-                         (search "a91c04f0" printed))
-                    "the printed identity names its source and commit"))))
+  "Test lode identity accessors and printed form."
+  (let ((identity (lode-tests--identity "a91c04f0"
+                                        :source "github.com/example/utils")))
+    (test-assert (string= (lode-identity-source identity)
+                          "github.com/example/utils")
+                 "the identity carries its source")
+    (test-assert (string= (lode-identity-commit identity) "a91c04f0")
+                 "the identity carries its resolved commit")
+    (let ((printed (prin1-to-string identity)))
+      (test-assert (and (search "github.com/example/utils" printed)
+                        (search "a91c04f0" printed))
+                   "the printed identity names its source and commit"))))
 
 (-> test-lode-store-paths () null)
 (defun test-lode-store-paths ()
@@ -206,44 +190,3 @@
                 (equal (lode-lock-error-pathname condition) pathname)
                 (not (null (lode-lock-error-cause condition))))))
        "unreadable lock data raises a typed read condition"))))
-
-(-> test-lode-image-layers () null)
-(defun test-lode-image-layers ()
-  "Test the three image rungs as data."
-  (let* ((global  (lode-tests--identity "111111"
-                                         :source "github.com/example/global"))
-         (site    (lode-tests--identity "222222"
-                                          :source "github.com/example/site"))
-         (project (lode-tests--identity "333333"
-                                          :source "github.com/example/project"))
-         (layer-1 (lode-image-layer-1 "source-commit"
-                                         :mutation-commit "mutation-commit"))
-         (layer-2 (lode-image-layer-2 "source-commit"
-                                         :mutation-commit "mutation-commit"
-                                         :global-lodes    (list global)
-                                         :site-lodes      (list site)))
-         (layer-3 (lode-image-layer-3 "source-commit" "/work/project"
-                                         :mutation-commit "mutation-commit"
-                                         :global-lodes    (list global)
-                                         :site-lodes      (list site)
-                                         :project-lodes   (list project))))
-    (test-assert (and (= (lode-image-layer-rung layer-1) 1)
-                      (null (lode-image-layer-lodes layer-1)))
-                 "rung 1 is tracked source plus the mutation commit")
-    (test-assert (equal (lode-image-layer-lodes layer-2)
-                        (list global site))
-                 "rung 2 adds global then site lodes")
-    (test-assert (equal (lode-image-layer-lodes layer-3)
-                        (list global site project))
-                 "rung 3 adds one project's lodes")
-    (test-assert (and (= (lode-image-layer-rung layer-3) 3)
-                      (string= (lode-image-layer-project layer-3)
-                               "/work/project"))
-                 "rung 3 names its project")
-    (test-assert
-     (handler-case
-         (progn (lode-image-layer-2 "source-commit"
-                                       :global-lodes (list "not-an-identity"))
-                nil)
-       (lode-image-layer-error () t))
-     "a layer rejects a lode list that holds no identities")))

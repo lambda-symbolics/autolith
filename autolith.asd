@@ -278,7 +278,6 @@
                                                         (:file "status")
                                                         (:file "lock")
                                                         (:file "resolve")
-                                                        (:file "layers")
                                                         (:file "git")
                                                         (:file "preflight")
                                                         (:file "verify")
