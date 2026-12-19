@@ -396,6 +396,8 @@
   test-lode-environment-resolution
   test-lode-file-fetcher-digest
   test-lode-boot-activates-enabled-set
+  test-lode-startup-installs-and-activates-declared
+  test-lode-startup-pristine-skips
   test-lode-image-cache-key
   test-lode-rebuild-reports-missing-system
   test-lode-image-layers

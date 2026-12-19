@@ -818,4 +818,5 @@ socket."
       (funcall (fdefinition 'debug-register-default-tools) registry))
     (when immutable-p
       (default-tools--remove-mutable-self-tools registry))
+    (lode-apply-installations registry)
     registry))

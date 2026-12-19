@@ -554,10 +554,13 @@ Supply both when rolling back an application registry swap under the extension l
     null)
 (defun application--load-extension-configuration
     (configuration &key pristine-p)
-  "Load native MCP and executable user configuration for CONFIGURATION."
+  "Load native MCP and executable user configuration for CONFIGURATION.
+
+  PRISTINE-P skips executable initialization and lode startup."
   (mcp-configuration-load configuration)
   (unless pristine-p
-    (user-init-load configuration))
+    (user-init-load configuration)
+    (lode-startup configuration))
   nil)
 
 (-> application--discard-connection-resources

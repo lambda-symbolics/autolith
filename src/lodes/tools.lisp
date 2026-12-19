@@ -67,6 +67,26 @@
   "Register the base lode tools in REGISTRY."
   (lode--register-operation-tools registry :base))
 
+(-> lode-declaration-verification-report
+    (configuration lode-declaration)
+    lode-verification-report)
+(defun lode-declaration-verification-report (configuration declaration)
+  "Fetch DECLARATION's source and verify its system in a disposable worker."
+  (let* ((system    (lode-declaration-system declaration))
+         (source    (lode-declaration-source declaration))
+         (record    (lode-source-fetch source :configuration configuration))
+         (directory (let ((pathname (lode-source-record-pathname record)))
+                      (if (uiop:directory-pathname-p pathname)
+                          (uiop:ensure-directory-pathname pathname)
+                          (uiop:pathname-directory-pathname pathname))))
+         (checkout  (make-instance 'lode-checkout
+                                   :identity  (make-instance 'lode-identity
+                                                             :source (lode-source-record-location record)
+                                                             :commit (lode-source-record-digest record))
+                                   :source    (copy-tree source)
+                                   :directory directory)))
+    (lode-verify configuration checkout system)))
+
 
 ;;;; -- Base Operations --
 
@@ -127,19 +147,8 @@
          :code ':unknown-lode))
       (handler-case
           (let* ((configuration (lode-operation-context-configuration context))
-                 (source        (lode-declaration-source declaration))
-                 (record        (lode-source-fetch source :configuration configuration))
-                 (directory     (let ((pathname (lode-source-record-pathname record)))
-                                  (if (uiop:directory-pathname-p pathname)
-                                      (uiop:ensure-directory-pathname pathname)
-                                      (uiop:pathname-directory-pathname pathname))))
-                 (checkout      (make-instance 'lode-checkout
-                                               :identity  (make-instance 'lode-identity
-                                                                         :source (lode-source-record-location record)
-                                                                         :commit (lode-source-record-digest record))
-                                               :source    (copy-tree source)
-                                               :directory directory))
-                 (report        (lode-verify configuration checkout system)))
+                 (report        (lode-declaration-verification-report
+                                 configuration declaration)))
             (if (lode-verification-blocking-p report)
                 (lode-operation-fail
                  (format nil "Verification blocked ~A: ~{~A~^; ~}."
