@@ -19,51 +19,33 @@
 (defparameter *telemetry-instrumentation-version* 9
   "The revision of the Autolith instrumentation scope and its extensions.")
 
-(defparameter *telemetry-field-catalogs*
-  '(("autolith.run.outcome" . *telemetry-outcomes*)
-    ("autolith.model.outcome" . *telemetry-outcomes*)
-    ("autolith.tool.outcome" . *telemetry-tool-outcomes*)
-    ("error.type" . *telemetry-error-types*)
-    ("gen_ai.provider.name" . *telemetry-providers*)
-    ("gen_ai.request.model" . *telemetry-model-categories*)
-    ("gen_ai.response.model" . *telemetry-model-categories*)
-    ("autolith.request.role" . *telemetry-request-roles*)
-    ("gen_ai.response.finish_reasons" . *telemetry-finish-reasons*)
-    ("autolith.issue.kind" . *telemetry-issue-kinds*)
-    ("autolith.repair.kind" . *telemetry-repair-kinds*)
-    ("autolith.repair.outcome" . *telemetry-repair-outcomes*)
-    ("autolith.verification.scope" . *telemetry-verification-scopes*))
-  "Map projected categorical fields to symbols whose current values define wire vocabularies.")
+(-> telemetry--category ((option keyword) list) (option string))
+(defun telemetry--category (value catalog)
+  "Return the wire spelling of a known category, including any case override."
+  (let ((entry (assoc value catalog)))
+    (or (third entry) (second entry))))
 
 (-> telemetry--tool (t) (option string))
 (defun telemetry--tool (name)
   "Return a catalog tool name or NIL when no public identity is available."
   (when (stringp name) (find name *telemetry-tool-catalog* :test #'string=)))
 
-(-> telemetry--wire-value (string t) t)
-(defun telemetry--wire-value (name value)
-  "Translate categorical keywords only at export, retaining catalog-required casing."
-  (let ((catalog-symbol (rest (assoc name *telemetry-field-catalogs* :test #'string=))))
-    (if (and catalog-symbol (keywordp value))
-        (let ((entry (assoc value (symbol-value catalog-symbol))))
-          (or (third entry) (second entry)))
-        value)))
-
 (-> telemetry--attribute (cons) hash-table)
 (defun telemetry--attribute (pair)
-  "Encode a projected OTLP attribute. Each attempt has at most one finish reason."
-  (let* ((name  (first pair))
-         (value (telemetry--wire-value name (rest pair))))
-    (json-object "key" name "value"
-                 (cond ((string= name "gen_ai.response.finish_reasons")
-                        (json-object "arrayValue"
-                                     (json-object "values" (json-array (json-object "stringValue" value)))))
-                       ((stringp value)
-                        (json-object "stringValue" value))
-                       ((integerp value)
-                        (json-object "intValue" (write-to-string value :base 10 :radix nil)))
-                       (t
-                        (json-object "boolValue" value))))))
+  "Encode a projected scalar or a vector of strings as an OTLP attribute."
+  (let ((value (rest pair)))
+    (json-object
+     "key" (first pair) "value"
+     (etypecase value
+       (string
+        (json-object "stringValue" value))
+       (integer
+        (json-object "intValue" (write-to-string value :base 10 :radix nil)))
+       ((or (satisfies json-true-p) (satisfies json-false-p))
+        (json-object "boolValue" value))
+       (vector
+        (let ((items (map 'vector (lambda (item) (json-object "stringValue" (the string item))) value)))
+          (json-object "arrayValue" (json-object "values" items))))))))
 
 (-> telemetry--diagnostic-attributes ((option string)) list)
 (defun telemetry--diagnostic-attributes (safe)
@@ -77,101 +59,119 @@
   "The maximum number of spans in the queue.
 Adding a new span to a full queue drops the oldest span.")
 
-(-> telemetry--span-name (keyword (option string) (option string)) string)
-(defun telemetry--span-name (event operation target)
-  "Name a GenAI operation with its public target or a local event with its catalog name."
-  (if operation
-      (format nil "~A~@[ ~A~]" operation target)
-      (concatenate 'string "autolith." (second (assoc event *telemetry-event-kinds*)))))
+(-> telemetry--enqueue (telemetry-controller hash-table) hash-table)
+(defun telemetry--enqueue (controller span)
+  "Queue a completed span under the consent lock and return it for incident linkage."
+  (unless (telemetry-controller-closing controller)
+    (let ((queue (telemetry-controller-queue controller)))
+      (when (>= (length queue) *telemetry-queue-limit*)
+        (setf queue (rest queue)))
+      (setf (telemetry-controller-queue controller) (nconc queue (list span)))
+      (telemetry--schedule-upload controller)))
+  span)
 
-(-> telemetry--enqueue
-    (telemetry-run keyword &key (:operation (option string)) (:target (option string))
-                   (:outcome (option keyword)) (:linked-span-id (option string))
+(-> telemetry--span-fields
+    (telemetry-run keyword &key (:attributes list) (:outcome (option keyword)))
+    (values string integer list))
+(defun telemetry--span-fields (run event &key attributes outcome)
+  "Return the span name, OTLP kind and attributes for one event.
+OTLP encodes CLIENT as 3 and INTERNAL as 1. Only public attributes supply targets."
+  (flet ((operation (kind name target-key)
+           (let ((target (rest (assoc target-key attributes :test #'string=))))
+             (values (format nil "~A~@[ ~A~]" name target) kind
+                     (acons "gen_ai.operation.name" name attributes))))
+
+         (local-span ()
+           (values (concatenate 'string "autolith." (telemetry--category event *telemetry-event-kinds*))
+                   1 attributes)))
+    (ecase event
+      (:run
+       (push (cons "autolith.run.outcome" (telemetry--category outcome *telemetry-outcomes*)) attributes)
+       (if (telemetry-run-agent-p run)
+           (progn
+             (push (cons "gen_ai.agent.name" "autolith") attributes)
+             (operation 1 "invoke_agent" "gen_ai.agent.name"))
+           (local-span)))
+      (:model
+       (push (cons "autolith.model.outcome" (telemetry--category outcome *telemetry-outcomes*)) attributes)
+       (operation 3 "chat" "gen_ai.request.model"))
+      (:tool
+       (push (cons "autolith.tool.outcome" (telemetry--category outcome *telemetry-tool-outcomes*)) attributes)
+       (operation 1 "execute_tool" "gen_ai.tool.name"))
+      ((:report :repair :check :assessment :closure)
+       (local-span)))))
+
+(-> telemetry--export-span
+    (telemetry-run keyword &key (:outcome (option keyword)) (:linked-span-id (option string))
                    (:attributes list) (:duration-ms t)) hash-table)
-(defun telemetry--enqueue (run event &key operation target outcome linked-span-id attributes duration-ms)
-  "Queue and return a projected span under the consent lock, discarding oldest on overflow."
-  (let* ((attributes (if operation
-                         (acons "gen_ai.operation.name" operation attributes)
-                         attributes))
-         (controller (telemetry-run-controller run))
-         (end        (telemetry--now))
-         (duration   (if (typep duration-ms '(integer 0 86400000)) duration-ms 0))
-         (root-p     (eq event ':run))
-         (span       (json-object
+(defun telemetry--export-span (run event &key outcome linked-span-id attributes duration-ms)
+  "Build and queue one span under the consent lock. Return the span for incident linkage."
+  (multiple-value-bind (name kind fields)
+      (telemetry--span-fields run event :attributes attributes :outcome outcome)
+    (let* ((end      (telemetry--now))
+           (duration (if (typep duration-ms '(integer 0 86400000)) duration-ms 0))
+           (root-p   (eq event ':run))
+           (start    (if root-p (telemetry-run-start run) (- end (* duration 1000000))))
+           (span     (json-object
                       "traceId" (telemetry-run-trace-id run)
                       "spanId" (if root-p (telemetry-run-span-id run) (telemetry--id 8))
-                      "name" (telemetry--span-name event operation target)
-                      ;; OTLP encodes CLIENT as 3 and INTERNAL as 1.
-                      "kind" (if (eq event ':model) 3 1)
-                      "startTimeUnixNano" (write-to-string (if root-p (telemetry-run-start run)
-                                                              (- end (* duration 1000000))) :base 10 :radix nil)
+                      "name" name "kind" kind
+                      "startTimeUnixNano" (write-to-string start :base 10 :radix nil)
                       "endTimeUnixNano" (write-to-string (max end (telemetry-run-start run)) :base 10 :radix nil)
-                      "attributes"
-                      (map 'vector #'telemetry--attribute (remove-if-not #'rest attributes)))))
-    (unless root-p
-      (setf (gethash "parentSpanId" span) (telemetry-run-span-id run)))
-    (when (member outcome '(:error :permission-denied))
-      (setf (gethash "status" span) (json-object "code" 2)))
-    (when linked-span-id
-      (setf (gethash "links" span)
-            (json-array (json-object "traceId" (telemetry-run-trace-id run) "spanId" linked-span-id))))
-    (unless (telemetry-controller-closing controller)
-      (let ((queue (telemetry-controller-queue controller)))
-        (when (>= (length queue) *telemetry-queue-limit*) (setf queue (rest queue)))
-        (setf (telemetry-controller-queue controller) (nconc queue (list span)))
-        (telemetry--schedule-upload controller)))
-    span))
+                      "attributes" (map 'vector #'telemetry--attribute (remove-if-not #'rest fields)))))
+      (unless root-p
+        (setf (gethash "parentSpanId" span) (telemetry-run-span-id run)))
+      (when (member outcome '(:error :permission-denied))
+        (setf (gethash "status" span) (json-object "code" 2)))
+      (when linked-span-id
+        (setf (gethash "links" span)
+              (json-array (json-object "traceId" (telemetry-run-trace-id run) "spanId" linked-span-id))))
+      (telemetry--enqueue (telemetry-run-controller run) span))))
+
+(-> telemetry--model-name ((or null string keyword)) (option string))
+(defun telemetry--model-name (model)
+  "Return a public model ID or the wire spelling of its category."
+  (if (stringp model) model (telemetry--category model *telemetry-model-categories*)))
 
 (-> telemetry--model-attributes ((option telemetry-model)) list)
 (defun telemetry--model-attributes (model)
   "Build the shared model identity attributes only at the export boundary."
   (when model
-    (list (cons "gen_ai.provider.name" (telemetry-model-provider model))
-          (cons "gen_ai.request.model" (telemetry-model-request-model model))
-          (cons "gen_ai.response.model" (telemetry-model-response-model model))
+    (list (cons "gen_ai.provider.name" (telemetry--category (telemetry-model-provider model) *telemetry-providers*))
+          (cons "gen_ai.request.model" (telemetry--model-name (telemetry-model-request-model model)))
+          (cons "gen_ai.response.model" (telemetry--model-name (telemetry-model-response-model model)))
           (cons "autolith.model.known" (json-boolean (telemetry-model-request-known-p model)))
           (cons "autolith.model.response_known" (json-boolean (telemetry-model-response-known-p model))))))
 
 (-> telemetry--export-model (telemetry-run telemetry-model t) hash-table)
 (defun telemetry--export-model (run model duration-ms)
   "Export one projected attempt, preserving zero counters and omitting unreported ones."
-  (telemetry--enqueue
-   run ':model
-   :operation   "chat"
-   :target      (telemetry--wire-value "gen_ai.request.model" (telemetry-model-request-model model))
-   :outcome     (telemetry-model-outcome model)
-   :attributes  (append (list (cons "gen_ai.request.stream" (when (telemetry-model-stream-p model)
-                                                             (json-boolean t)))
-                              (cons "gen_ai.usage.cache_write.input_tokens"
-                                    (telemetry-model-cache-write-tokens model))
-                              (cons "gen_ai.usage.cache_read.input_tokens"
-                                    (telemetry-model-cache-read-tokens model))
-                              (cons "gen_ai.usage.output_tokens" (telemetry-model-output-tokens model))
-                              (cons "gen_ai.usage.input_tokens" (telemetry-model-input-tokens model)))
-                        (telemetry--model-attributes model)
-                        (list (cons "autolith.request.role" (telemetry-model-role model))
-                              (cons "autolith.model.outcome" (telemetry-model-outcome model))
-                              (cons "gen_ai.response.finish_reasons" (telemetry-model-finish-reason model))
-                              (cons "error.type" (telemetry-model-error-type model))))
-   :duration-ms duration-ms))
+  (let ((reason (telemetry--category (telemetry-model-finish-reason model) *telemetry-finish-reasons*))
+        (role   (telemetry--category (telemetry-model-role model) *telemetry-request-roles*))
+        (error  (telemetry--category (telemetry-model-error-type model) *telemetry-error-types*)))
+    (telemetry--export-span
+     run ':model :outcome (telemetry-model-outcome model) :duration-ms duration-ms
+     :attributes
+     (append (telemetry--model-attributes model)
+             (list (cons "gen_ai.request.stream" (when (telemetry-model-stream-p model) (json-boolean t)))
+                   (cons "gen_ai.usage.cache_write.input_tokens" (telemetry-model-cache-write-tokens model))
+                   (cons "gen_ai.usage.cache_read.input_tokens" (telemetry-model-cache-read-tokens model))
+                   (cons "gen_ai.usage.output_tokens" (telemetry-model-output-tokens model))
+                   (cons "gen_ai.usage.input_tokens" (telemetry-model-input-tokens model))
+                   (cons "autolith.request.role" role)
+                   (cons "gen_ai.response.finish_reasons" (when reason (vector reason)))
+                   (cons "error.type" error))))))
 
 (-> telemetry--export-run (telemetry-run (option keyword) (option keyword)) hash-table)
 (defun telemetry--export-run (run outcome error-type)
   "Export the aggregate identity and terminal run counters."
-  (telemetry--enqueue
-   run ':run
-   :operation   (when (telemetry-run-agent-p run) "invoke_agent")
-   :target      (when (telemetry-run-agent-p run) "autolith")
-   :outcome     outcome
-   :attributes  (append (when (telemetry-run-agent-p run)
-                          (list (cons "gen_ai.agent.name" "autolith")))
-                        (telemetry--model-attributes (telemetry-run-model-identity run))
-                        (list (cons "autolith.run.outcome" outcome)
-                              (cons "autolith.run.error_code" (telemetry-run-error-code run))
-                              (cons "error.type" error-type)
-                              (cons "autolith.run.tool_calls" (telemetry-run-tools run))
-                              (cons "autolith.run.model_calls" (telemetry-run-models run))))
-   :duration-ms 0))
+  (telemetry--export-span
+   run ':run :outcome outcome
+   :attributes (append (telemetry--model-attributes (telemetry-run-model-identity run))
+                       (list (cons "autolith.run.error_code" (telemetry-run-error-code run))
+                             (cons "error.type" (telemetry--category error-type *telemetry-error-types*))
+                             (cons "autolith.run.tool_calls" (telemetry-run-tools run))
+                             (cons "autolith.run.model_calls" (telemetry-run-models run))))))
 
 (-> telemetry--export-tool
     (telemetry-run &key (:tool (option string)) (:outcome (option keyword))
@@ -181,17 +181,13 @@ Adding a new span to a full queue drops the oldest span.")
 (defun telemetry--export-tool (run &key tool outcome error-code exit-code error-type
                                       same-p corrects-previous-p duration-ms)
   "Export a projected tool completion and return its queued span for issue linkage."
-  (telemetry--enqueue
-   run ':tool
-   :operation   "execute_tool"
-   :target      tool
-   :outcome     outcome
+  (telemetry--export-span
+   run ':tool :outcome outcome
    :attributes  (list (cons "autolith.tool.error_code" error-code)
                       (cons "process.exit.code" exit-code)
-                      (cons "error.type" error-type)
+                      (cons "error.type" (telemetry--category error-type *telemetry-error-types*))
                       (cons "gen_ai.tool.name" tool)
                       (cons "autolith.tool.sequence" (telemetry-run-tools run))
-                      (cons "autolith.tool.outcome" outcome)
                       (cons "autolith.tool.same_as_previous" (json-boolean same-p))
                       (cons "autolith.tool.corrects_previous" (json-boolean corrects-previous-p)))
    :duration-ms duration-ms))
@@ -202,15 +198,14 @@ Adding a new span to a full queue drops the oldest span.")
                    (:safe (option string))) hash-table)
 (defun telemetry--export-report (run &key identifier tool issue-kind tool-span-id safe)
   "Export an admitted incident and its optional failed-tool link and scrubbed summary."
-  (telemetry--enqueue
+  (telemetry--export-span
    run ':report
    :linked-span-id tool-span-id
    :attributes  (append (list (cons "autolith.report.id" identifier)
                               (cons "autolith.incident.id" identifier)
                               (cons "gen_ai.tool.name" tool)
-                              (cons "autolith.issue.kind" issue-kind))
-                        (telemetry--diagnostic-attributes safe))
-   :duration-ms 0))
+                              (cons "autolith.issue.kind" (telemetry--category issue-kind *telemetry-issue-kinds*)))
+                        (telemetry--diagnostic-attributes safe))))
 
 (-> telemetry--export-report-link (hash-table string) vector)
 (defun telemetry--export-report-link (span report-id)
@@ -230,21 +225,21 @@ Adding a new span to a full queue drops the oldest span.")
 (defun telemetry--export-repair (run &key event-kind report-id target operation issue-kind
                                         repair-kind outcome scope verified-p incident-id attempt-id safe)
   "Export a projected repair lifecycle event and its validated issue identities."
-  (telemetry--enqueue
+  (telemetry--export-span
    run event-kind
-   :attributes  (append (list (cons "autolith.report.id" report-id)
-                              (cons "gen_ai.tool.name" target)
-                              (cons "autolith.issue.kind" issue-kind)
-                              (cons "autolith.repair.target" target)
-                              (cons "autolith.repair.operation" operation)
-                              (cons "autolith.repair.kind" repair-kind)
-                              (cons "autolith.repair.outcome" outcome)
-                              (cons "autolith.verification.scope" scope)
-                              (cons "autolith.repair.verified" (json-boolean verified-p))
-                              (cons "autolith.incident.id" incident-id)
-                              (cons "autolith.repair.attempt.id" attempt-id))
-                        (telemetry--diagnostic-attributes safe))
-   :duration-ms 0))
+   :attributes
+   (append (list (cons "autolith.report.id" report-id)
+                 (cons "gen_ai.tool.name" target)
+                 (cons "autolith.issue.kind" (telemetry--category issue-kind *telemetry-issue-kinds*))
+                 (cons "autolith.repair.target" target)
+                 (cons "autolith.repair.operation" operation)
+                 (cons "autolith.repair.kind" (telemetry--category repair-kind *telemetry-repair-kinds*))
+                 (cons "autolith.repair.outcome" (telemetry--category outcome *telemetry-repair-outcomes*))
+                 (cons "autolith.verification.scope" (telemetry--category scope *telemetry-verification-scopes*))
+                 (cons "autolith.repair.verified" (json-boolean verified-p))
+                 (cons "autolith.incident.id" incident-id)
+                 (cons "autolith.repair.attempt.id" attempt-id))
+           (telemetry--diagnostic-attributes safe))))
 
 (-> telemetry--envelope (telemetry-controller list) hash-table)
 (defun telemetry--envelope (controller spans)
