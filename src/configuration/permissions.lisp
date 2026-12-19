@@ -15,7 +15,7 @@
     :initarg       :kind
     :initform      ':command
     :reader        command-permission-kind
-    :type          (member :command :external-tool)
+    :type          (member :command :external-tool :sandbox-grant)
     :documentation "The operation domain, separating shell and external requests.")
    (directory
     :initarg       :directory
@@ -60,7 +60,7 @@
                                                    :required  t)
                                              (list :indicator ':kind
                                                    :validate  (lambda (value)
-                                                                (member value '(:command :external-tool)))))
+                                                                (member value '(:command :external-tool :sandbox-grant)))))
                      :allow-other-keys nil)
        t))
 
@@ -168,7 +168,7 @@
 (defun permissions-allow (&key configuration state command directory (kind ':command))
   "Permanently approve exact COMMAND of KIND in DIRECTORY unless already present."
   (unless (and (non-empty-string-p command)
-               (member kind '(:command :external-tool)))
+               (member kind '(:command :external-tool :sandbox-grant)))
     (error 'permissions-error
            :message   "Cannot approve an empty operation or an unknown permission kind."
            :pathname  (configuration-permissions-path configuration)
@@ -214,9 +214,42 @@
                :cause     cause))))
   nil)
 
+(-> permissions--sandbox-key (list) non-empty-string)
+(defun permissions--sandbox-key (grant)
+  "Encode the privileges of a normalized GRANT independently of request order and presentation."
+  (flet ((entries (key)
+           (sort (remove-duplicates (copy-list (getf grant key)) :test #'equal) #'string<)))
+    (with-standard-io-syntax
+      (write-to-string (list :read-roots           (entries ':read-roots)
+                             :write-roots          (entries ':write-roots)
+                             :network              (getf grant :network)
+                             :network-domains      (entries ':network-domains)
+                             :allow-metadata-write (entries ':allow-metadata-write))
+                       :readably nil :escape t))))
+
+(-> permissions-sandbox-allowed-p (permission-state list (or pathname string)) boolean)
+(defun permissions-sandbox-allowed-p (state grant directory)
+  "Return true if STATE contains the exact normalized privileges of GRANT in DIRECTORY."
+  (and (not (getf grant :unrestricted-p))
+       (permissions-allowed-p state (permissions--sandbox-key grant) directory :kind ':sandbox-grant)))
+
+(-> permissions-allow-sandbox
+    (&key (:configuration configuration) (:state permission-state)
+          (:grant list) (:directory (or pathname string)))
+    null)
+(defun permissions-allow-sandbox (&key configuration state grant directory)
+  "Save the privileges of the normalized GRANT in DIRECTORY. Reject unrestricted access."
+  (when (getf grant :unrestricted-p)
+    (error 'permissions-error
+           :message   "Unrestricted sandbox grants cannot be saved."
+           :pathname  (configuration-permissions-path configuration)
+           :operation ':validate
+           :cause     nil))
+  (permissions-allow :configuration configuration :state state :directory directory
+                     :kind ':sandbox-grant :command (permissions--sandbox-key grant)))
 (-> permissions-clear (configuration permission-state) null)
 (defun permissions-clear (configuration state)
-  "Remove every permanently approved shell command."
+  "Remove all saved approvals."
   (let ((pathname    (configuration-permissions-path configuration))
         (replacement (make-instance 'permission-state)))
     (handler-case

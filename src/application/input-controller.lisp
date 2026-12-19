@@ -1998,6 +1998,10 @@ External tools cannot receive a local command sandbox grant. ASK owns the UI."
 
 (defun application-authorize-command (application command directory)
   "Return the session, saved, classified, or interactively selected permission."
+  (when (and (eq (first *shell-inline-authorization*) application)
+             (equal (rest *shell-inline-authorization*) command))
+    (setf *shell-inline-authorization* nil)
+    (return-from application-authorize-command ':sandboxed))
   (with-lock-held ((application-command-authorization-lock application))
     (application--authorize-operation
      application command directory

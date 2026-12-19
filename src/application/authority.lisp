@@ -82,19 +82,62 @@
       (mapcar #'sandbox-grant--copy grants))))
 
 (defmethod authority-broker-request ((broker in-process-authority-broker) (channel string) grant)
+  (values (sandbox-grant--request broker channel grant)))
+
+(-> sandbox-inline-request (tool-context json-object string) (values sandbox-grant (option cons)))
+(defun sandbox-inline-request (context permissions command)
+  "Return the grant for COMMAND and its interactive approval, if any."
+  (let* ((broker  (agent-observer-authority-broker (tool-context-observer context)))
+         (channel (conversation-identifier (tool-context-conversation context)))
+         (request (sandbox-grant--parse permissions :command command)))
+    (when (typep broker 'in-process-authority-broker)
+      (multiple-value-bind (grant interactive-p)
+          (sandbox-grant--request broker channel request :inline-p t)
+        (when grant
+          (return-from sandbox-inline-request
+            (values grant (when interactive-p (cons (authority-broker-application broker) command)))))))
+    (error 'tool-authority-denied :tool-name "shell.run"
+                                  :message "The sandbox request for this command was not approved.")))
+
+(-> sandbox-grant--request
+    (in-process-authority-broker string list &key (:inline-p boolean))
+    (values (option sandbox-grant) &optional boolean))
+(defun sandbox-grant--request (broker channel grant &key inline-p)
+  "Validate and approve GRANT. Return the grant and whether the user approved it interactively."
   (let ((application (authority-broker-application broker)))
     (with-lock-held ((application-command-authorization-lock application))
       (unless (equal channel (conversation-identifier (application-conversation application)))
-        (return-from authority-broker-request nil))
+        (return-from sandbox-grant--request nil))
       (let* ((*configuration* (application-configuration application))
              (request         (sandbox-grant--normalize grant *configuration*)))
         (platform-check-command-sandbox (cons request (authority-broker-grants broker channel))
                                         :backend (authority-broker-sandbox-backend broker))
-        (when-let ((scope (sandbox-grant--authorize application request)))
-          (setf (getf request :scope) scope)
-          (with-lock-held ((authority-broker-lock broker))
-            (push (sandbox-grant--copy request) (gethash channel (authority-broker-ledger broker))))
-          request)))))
+        (multiple-value-bind (scope interactive-p)
+            (sandbox-grant--authorize application request :inline-p inline-p)
+          (when scope
+            (when (eq scope ':always)
+              (permissions-allow-sandbox :configuration *configuration*
+                                         :state         (application-permission-state application)
+                                         :grant         request
+                                         :directory     (config :working-directory))
+              (setf scope ':session))
+            (setf (getf request :scope) scope)
+            (unless (and inline-p (eq scope ':once))
+              (with-lock-held ((authority-broker-lock broker))
+                (let ((ledger (authority-broker-ledger broker)))
+                  (if (eq scope ':once)
+                      (push (sandbox-grant--copy request) (gethash channel ledger))
+                      (pushnew (sandbox-grant--copy request) (gethash channel ledger)
+                               :test #'equal :key #'sandbox-grant--session-key)))))
+            (values request interactive-p)))))))
+
+(-> sandbox-grant--session-key (sandbox-grant) (option string))
+(defun sandbox-grant--session-key (grant)
+  "Compare session privileges independently of the command and reason for each request."
+  (when (eq (getf grant :scope) ':session)
+    (if (getf grant :unrestricted-p)
+        "unrestricted"
+        (permissions--sandbox-key grant))))
 
 (defmethod tool-execute ((tool permission-request-tool) (context tool-context) arguments)
   (let* ((broker (agent-observer-authority-broker (tool-context-observer context)))
@@ -174,9 +217,12 @@
   (and (proper-list-p grant)
        (member (loop for key in grant by #'cddr collect key)
                '((:read-roots :write-roots :network :allow-metadata-write :unrestricted-p :scope :reason)
-                 (:read-roots :write-roots :network :network-domains :allow-metadata-write :unrestricted-p :scope :reason))
+                 (:read-roots :write-roots :network :network-domains :allow-metadata-write :unrestricted-p :scope :reason)
+                 (:read-roots :write-roots :network :network-domains :allow-metadata-write :unrestricted-p :scope :reason
+                  :intended-command))
                :test #'equal)
        (evenp (length grant))
+       (typep (getf grant :intended-command) '(option non-empty-string))
        (let ((domains (getf grant :network-domains)))
          (or (null domains)
              (and (proper-list-p domains) (every #'sandbox-domain-pattern-p domains)
@@ -204,15 +250,17 @@
               (t value)))
           grant))
 
-(-> sandbox-grant--parse (json-object) list)
-(defun sandbox-grant--parse (arguments)
+(-> sandbox-grant--parse (json-object &key (:command (option string))) list)
+(defun sandbox-grant--parse (arguments &key command)
   "Convert tool ARGUMENTS to the plain broker request format."
   (flet ((strings (name)
            (let ((items (tool-argument arguments name)))
              (unless (or (null items) (and (vectorp items) (not (stringp items))))
                (error 'tool-error :tool-name "permission.request" :message "Expected an array of strings."))
              (coerce items 'list))))
-    (let ((scope   (gethash "scope" arguments "session"))
+    (let ((scope   (if command
+                       (if (tool-argument arguments "domains") "session" "once")
+                       (gethash "scope" arguments "session")))
           (network (tool-argument arguments "network")))
       (list :read-roots (strings "read-paths") :write-roots (strings "write-paths")
             :network (and network (if (equal network "enabled") ':enabled ':invalid))
@@ -224,7 +272,8 @@
                       ':session)
                      ((equal scope "once")
                       ':once))
-            :reason (tool-argument arguments "reason" :required t)))))
+            :reason (tool-argument arguments "reason" :required t)
+            :intended-command (or command (tool-argument arguments "intended-command"))))))
 
 (-> sandbox-grant--normalize (t configuration) sandbox-grant)
 (defun sandbox-grant--normalize (grant configuration)
@@ -257,20 +306,29 @@
 
 ;;;; -- Approval --
 
-(-> sandbox-grant--authorize (application sandbox-grant) (option keyword))
-(defun sandbox-grant--authorize (application grant)
-  "Return the approved scope for GRANT or NIL if no approval was obtained."
+(-> sandbox-grant--authorize (application sandbox-grant &key (:inline-p boolean))
+    (values (option keyword) boolean))
+(defun sandbox-grant--authorize (application grant &key inline-p)
+  "Return the approved scope and whether the user explicitly chose it for this request."
   (let ((mode (application-permission-mode application)))
-    (if (or (eq mode ':full-access)
-            (and (eq mode ':auto) (not (getf grant :unrestricted-p))
-                 (sandbox-grant--classified-p application grant)))
-        (getf grant :scope)
-        (when (application-approval-possible-p application)
-          (let ((controller (application-input-controller application)))
-            (if controller
-                (application-input-controller-call-with-exclusive-input
-                 controller (lambda () (sandbox-grant--prompt application grant)))
-                (sandbox-grant--prompt application grant)))))))
+    (cond
+      ((and (not (getf grant :unrestricted-p))
+            (permissions-sandbox-allowed-p (application-permission-state application) grant
+                                           (config :working-directory (application-configuration application))))
+       (values ':session nil))
+      ((or (eq mode ':full-access)
+           (and (eq mode ':auto) (not (getf grant :unrestricted-p))
+                (sandbox-grant--classified-p application grant)))
+       (values (getf grant :scope) nil))
+      ((application-approval-possible-p application)
+       (let ((controller (application-input-controller application)))
+         (values (if controller
+                     (application-input-controller-call-with-exclusive-input
+                      controller (lambda () (sandbox-grant--prompt application grant :inline-p inline-p)))
+                     (sandbox-grant--prompt application grant :inline-p inline-p))
+                 t)))
+      (t
+       (values nil nil)))))
 
 (-> sandbox-grant--classified-p (application sandbox-grant) boolean)
 (defun sandbox-grant--classified-p (application grant)
@@ -301,19 +359,23 @@
         (concatenate 'string "~/" (subseq path (length home)))
         path)))
 
-(-> sandbox-grant--presentation (sandbox-grant) (values string list))
-(defun sandbox-grant--presentation (grant)
+(-> sandbox-grant--presentation (sandbox-grant &key (:inline-p boolean)) (values string list))
+(defun sandbox-grant--presentation (grant &key inline-p)
   "Return a concise title and complete display fields for GRANT."
   (let ((changes nil)
         (fields  nil))
     (flet ((field (name value)
              (push (list :name name :value value) fields)))
+      (when-let ((command (getf grant :intended-command)))
+        (field "Command" command))
       (when-let ((paths (getf grant :write-roots)))
-        (push (format nil "writing to ~A" (sandbox-grant--summary (mapcar #'sandbox-grant--short-path paths))) changes)
-        (field "Write" (format nil "~{~A~^~%~}" paths)))
+        (push (format nil "read & write access to ~A"
+                      (sandbox-grant--summary (mapcar #'sandbox-grant--short-path paths))) changes)
+        (field "Read & write" (format nil "~{~A~^~%~}" paths)))
       (when-let ((paths (getf grant :read-roots)))
-        (push (format nil "reading ~A" (sandbox-grant--summary (mapcar #'sandbox-grant--short-path paths))) changes)
-        (field "Read" (format nil "~{~A~^~%~}" paths)))
+        (push (format nil "read-only access to ~A"
+                      (sandbox-grant--summary (mapcar #'sandbox-grant--short-path paths))) changes)
+        (field "Read only" (format nil "~{~A~^~%~}" paths)))
       (when-let ((names (getf grant :allow-metadata-write)))
         (push (format nil "writing to ~A metadata" (sandbox-grant--summary names)) changes)
         (field "Metadata writes" (format nil "~{~A~^, ~}" names)))
@@ -329,26 +391,35 @@
          (field "Network" "Isolated")))
       (when (getf grant :unrestricted-p)
         (field "Filesystem" "Allow writes outside the workspace, including protected metadata. Mandatory denies apply."))
-      (field "Scope" (if (eq (getf grant :scope) ':once) "Next command" "This session"))
+      (field "Scope" (if (eq (getf grant :scope) ':once)
+                         (if inline-p "This command" "Next command")
+                         "This session"))
       (field "Reason" (getf grant :reason))
       (values (if (getf grant :unrestricted-p)
                   "Disable sandbox restrictions?"
                   (format nil "Allow ~{~A~^ and ~}?" (nreverse changes)))
               (nreverse fields)))))
 
-(-> sandbox-grant--prompt (application sandbox-grant) (option keyword))
-(defun sandbox-grant--prompt (application grant)
+(-> sandbox-grant--prompt (application sandbox-grant &key (:inline-p boolean)) (option keyword))
+(defun sandbox-grant--prompt (application grant &key inline-p)
   "Show the exact change in GRANT and return the selected scope or NIL."
-  (multiple-value-bind (title fields) (sandbox-grant--presentation grant)
+  (multiple-value-bind (title fields) (sandbox-grant--presentation grant :inline-p inline-p)
     (let* ((entry  (with-output-to-string (stream)
                      (dolist (field fields)
                        (format stream "~A: ~A~%" (getf field :name) (getf field :value)))))
-           (items  (append '((:name "Deny" :value :deny))
+           (items  (append '((:name "Deny" :value :deny :description "Decline this request."))
                            (unless (getf grant :network-domains)
-                             '((:name "Allow once" :value :once)))
-                           '((:name "Allow for this session" :value :session))))
+                             '((:name "Allow once" :value :once
+                                :description "Grant access for one sandboxed command.")))
+                           '((:name "Allow for this session" :value :session
+                              :description "Grant access until this channel closes."))
+                           (unless (getf grant :unrestricted-p)
+                             '((:name "Allow always" :value :always
+                                :description "Save this access for matching requests in this workspace.")))))
            (choice (application-select-approval
                     application :kind ':sandbox-grant :title title
-                    :tool-name "permission.request" :entry entry :fields fields :items items)))
-      (when (and (member choice '(:once :session)) (find choice items :key (lambda (item) (getf item :value))))
+                    :tool-name (if inline-p "shell.run" "permission.request")
+                    :entry entry :fields fields :items items)))
+      (when (and (member choice '(:once :session :always))
+                 (find choice items :key (lambda (item) (getf item :value))))
         choice))))

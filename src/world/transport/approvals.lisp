@@ -1,11 +1,16 @@
 (in-package #:autolith)
 
+(-> channel-view--approval-card-p (list) boolean)
+(defun channel-view--approval-card-p (content)
+  "Return true if CONTENT has a structured permission card."
+  (not (null (member (getf content :kind) '(:external-tool :sandbox-grant)))))
+
 (-> channel-view--complete-request (channel-subscription list) list)
 (defun channel-view--complete-request (view descriptor)
-  "Read complete external arguments before taking the UI lock. Skip obsolete revisions."
+  "Read complete approval fields before taking the UI lock. Skip obsolete revisions."
   (let ((content (getf descriptor :content)))
     (if (and (eq (getf descriptor :kind) ':approval)
-             (eq (getf content :kind) ':external-tool) (getf content :fields-cut-p))
+             (channel-view--approval-card-p content) (getf content :fields-cut-p))
         (handler-case
             (let ((copy (copy-list descriptor))
                   (full (copy-list content)))

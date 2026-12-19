@@ -226,21 +226,45 @@ Other paths require full access through WORKSPACE-TOOL-AUTHORIZE-OUTSIDE-PATH."
         directory
         (workspace-tool-confined-path context (uiop:native-namestring directory) :tool-name "shell.run"))))
 
-(-> workspace-tool--claim-shell-grants (tool-context pathname) list)
-(defun workspace-tool--claim-shell-grants (context directory)
-  "Check DIRECTORY before claiming grants. Recheck if a concurrent command changed the snapshot."
+(defvar *shell-inline-authorization* nil
+  "The application and command that the user approved together with an inline grant.")
+
+(-> workspace-tool--claim-shell-grants (tool-context pathname list) list)
+(defun workspace-tool--claim-shell-grants (context directory inline)
+  "Check DIRECTORY before claiming grants. Keep INLINE private to this command."
   (let ((snapshot (sandbox-active-grants context)))
-    (workspace-tool-check-shell-directory context directory snapshot)
+    (workspace-tool-check-shell-directory context directory (append inline snapshot))
     (let ((claimed (sandbox-active-grants context :consume-once-p t)))
       (unless (equal snapshot claimed)
-        (workspace-tool-check-shell-directory context directory claimed))
-      claimed)))
+        (workspace-tool-check-shell-directory context directory (append inline claimed)))
+      (append inline claimed))))
 
 (-> workspace-tool-remote-broker (tool-context) t)
 (defun workspace-tool-remote-broker (context)
   "Return the remote broker bound to CONTEXT, if any."
   (let ((broker (agent-observer-authority-broker (tool-context-observer context))))
     (and broker (typep broker (find-class 'remote-authority-broker)) broker)))
+
+(-> workspace-tool-authorize-shell (tool-context json-object pathname) (values keyword list))
+(defun workspace-tool-authorize-shell (context arguments directory)
+  "Return the command decision and any grants private to this shell invocation."
+  (let ((command (tool-argument arguments "command" :required t))
+        (request (tool-argument arguments "request-permissions")))
+    (unless request
+      (return-from workspace-tool-authorize-shell
+        (values (tool-context-authorize-command context command directory) nil)))
+    (when (workspace-tool-remote-broker context)
+      (error 'tool-authority-denied :tool-name "shell.run"
+                                    :message "Inline approval requires the original application context."))
+    (multiple-value-bind (grant *shell-inline-authorization*)
+        (sandbox-inline-request context request command)
+      (let ((once-p (eq (getf grant :scope) ':once)))
+        (when (and once-p (tool-argument arguments "session"))
+          (error 'tool-authority-denied :tool-name "shell.run"
+                                        :message "Omit session to run a command with a one-shot approval."))
+        (if (eq (tool-context-authorize-command context command directory) ':deny)
+            (values ':deny nil)
+            (values ':sandboxed (when once-p (list grant))))))))
 
 (defmethod tool-execute ((tool shell-run-tool)
                          (context tool-context)
@@ -264,14 +288,14 @@ Other paths require full access through WORKSPACE-TOOL-AUTHORIZE-OUTSIDE-PATH."
       (error 'tool-error
              :message   "shell.run requires a non-empty command."
              :tool-name "shell.run"))
-    (let ((authorization
-            (handler-case
-                (tool-context-authorize-command context command directory)
-              (command-authorization-unavailable (condition)
-                (return-from tool-execute
-                  (tool-failure (princ-to-string condition)
-                                :denied-p t
-                                :details  (list :shell-invocation-diagnostic-p t)))))))
+    (multiple-value-bind (authorization inline)
+        (handler-case
+            (workspace-tool-authorize-shell context arguments directory)
+          (command-authorization-unavailable (condition)
+            (return-from tool-execute
+              (tool-failure (princ-to-string condition)
+                            :denied-p t
+                            :details  (list :shell-invocation-diagnostic-p t)))))
       (if (eq authorization ':deny)
           (shell-command-denial-result)
           (let ((configuration (tool-context-configuration context))
@@ -283,7 +307,7 @@ Other paths require full access through WORKSPACE-TOOL-AUTHORIZE-OUTSIDE-PATH."
             (let* ((local-p (and (null broker) (eq authorization ':sandboxed)))
                    (backend (when local-p (sandbox-active-backend context)))
                    ;; The broker claims its own grants when it starts the child.
-                   (grants  (when local-p (workspace-tool--claim-shell-grants context directory))))
+                   (grants  (when local-p (workspace-tool--claim-shell-grants context directory inline))))
               (tool-execution-invoke
                (tool-context-execution-runtime context)
                (tool-context-agent context)

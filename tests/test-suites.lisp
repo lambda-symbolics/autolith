@@ -232,6 +232,7 @@
   test-shell-session-serialization
   test-shell-session-cancellation
   test-shell-session-sandbox
+  test-shell-inline-permissions
   test-shell-session-protocol-boundaries)
 
 (define-test-suite shell-log-resource
@@ -812,6 +813,7 @@
 (define-test-suite client-interaction
   test-semantic-interaction-claims
   test-semantic-approval-admission
+  test-sandbox-approval-card
   test-semantic-restart-arguments)
 
 (define-test-suite terminal-channel-record
@@ -885,6 +887,7 @@
 
 (define-test-suite permissions
     test-command-permission-persistence
+    test-permissions-sandbox-grants
     test-command-permission-corruption
     test-command-permission-write-failure
     test-channel-permission-state
@@ -1535,6 +1538,7 @@
   test-application-sandbox-grant-requests
   test-sandbox-grant-prompts
   test-sandbox-grant-policy
+  test-sandbox-grant-reuse
   test-broker-proxy
   test-broker-live-domains
   test-platform-descriptor-handoff

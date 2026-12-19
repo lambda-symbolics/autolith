@@ -136,6 +136,34 @@ Test that disconnect preserves an accepted durable answer."
                     "an acknowledged interaction cannot reopen after disconnect"))))
   nil)
 
+(-> test-sandbox-approval-card () null)
+(defun test-sandbox-approval-card ()
+  "Test that a sandbox approval shows the complete command and the access it requests."
+  (let* ((command (concatenate 'string "printf " (make-string 8192 :initial-element #\x) " > output"))
+         (grant   (sandbox-grant--parse
+                   (json-object "write-paths" #("output") "read-paths" #("source")
+                                "allow-metadata-write" #(".git") "domains" #("example.org")
+                                "intended-command" command "reason" "Build the report.")))
+         (view    (make-instance 'channel-subscription :identifier "test" :connection nil :topics nil)))
+    (multiple-value-bind (title fields) (sandbox-grant--presentation grant)
+      (test-assert (search "read & write access" title) "The title identifies both access modes.")
+      (test-call-with-function-replacements
+       (list (list 'channel-subscription-interaction-detail
+                   (lambda (subscription descriptor &key field-index)
+                     (declare (ignore subscription descriptor))
+                     (nth field-index fields))))
+       (lambda ()
+         (let* ((preview (list :kind ':sandbox-grant :fields-cut-p t :field-count (length fields)))
+                (request (channel-view--complete-request view (list :kind ':approval :content preview)))
+                (spans   (channel-view-interaction--approval-spans (getf request :content)))
+                (text    (terminal--spans-text spans)))
+           (test-assert (every (lambda (part) (search part text))
+                               (list "◇ sandbox permission" "Command" command "Read & write" "output"
+                                     "Read only" "source" "Metadata writes" ".git" "Domains (proxy)"
+                                     "example.org" "Scope" "Reason" "Build the report."))
+                        "The full card includes every field and the unabridged command."))))))
+  nil)
+
 (-> test-semantic-approval-admission () null)
 (defun test-semantic-approval-admission ()
   "Test that eligible approvers can see and answer a shared approval.

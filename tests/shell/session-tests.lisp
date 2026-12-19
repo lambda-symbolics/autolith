@@ -238,6 +238,74 @@
          (tool-registry-close-runtime-state registry)))))
   nil)
 
+(-> test-shell-inline-permissions () null)
+(defun test-shell-inline-permissions ()
+  "Test that one approval covers the exact command and that only longer grants survive it."
+  (unless (and (platform-shell-sessions-p *platform*) (application--command-sandbox-available-p))
+    (fiveam:skip "The host lacks a supported POSIX shell sandbox.")
+    (return-from test-shell-inline-permissions nil))
+  (with-test-configuration (base root)
+    (let* ((workspace     (ensure-directories-exist (merge-pathnames "workspace/" root)))
+           (configuration (configuration-copy base :working-directory workspace))
+           (conversation  (conversation-create configuration))
+           (provider      (make-instance 'model-provider))
+           (registry      (default-tools--register-shell (make-instance 'tool-registry)))
+           (agent         (agent-create :configuration configuration :provider provider
+                                        :conversation conversation :tool-registry registry :worker nil))
+           (application   (make-instance 'application :configuration configuration :conversation conversation
+                                                      :permission-state (permissions-load configuration)
+                                                      :provider provider :agent agent :tool-registry registry :worker nil))
+           (context       (application-tool-context application))
+           (choice        ':once)
+           (prompts       nil))
+      (unwind-protect
+           (test-call-with-function-replacements
+            (list (list 'application-approval-possible-p (constantly t))
+                  (list 'application-select-approval
+                        (lambda (owner &rest arguments)
+                          (declare (ignore owner))
+                          (push arguments prompts)
+                          choice)))
+            (lambda ()
+              (dolist (scope '(:once :session :always))
+                (let* ((extra   (ensure-directories-exist (merge-pathnames (format nil "~(~A~)/" scope) root)))
+                        (metadata (ecase scope (:once ".git") (:session ".agents") (:always ".codex")))
+                        (path    (merge-pathnames "output" (ensure-directories-exist
+                                                           (merge-pathnames (format nil "~A/" metadata) workspace))))
+                       (command (format nil "printf approved > ~A" (uiop:escape-sh-token (namestring path))))
+                       (request (json-object "write-paths" (vector (uiop:native-namestring extra))
+                                              "allow-metadata-write" (vector metadata)
+                                             "reason" "Write the requested artifact.")))
+                  (flet ((run (&rest options)
+                           (test-resource-call registry context :namespace "shell" :name "run"
+                                                                :arguments (list* "command" command options))))
+                    (setf (application-permission-mode application) ':ask
+                          choice scope
+                          prompts nil)
+                    (when (eq scope ':once)
+                      (test-assert (and (tool-result-denied-p (run "request-permissions" request "session" "build"))
+                                        (not (probe-file path)) (null (sandbox-active-grants context)))
+                                   "A named shell cannot retain a one-shot approval.")
+                      (setf prompts nil))
+                    (let ((result (run "request-permissions" request)))
+                      (test-assert (tool-result-success-p result) (tool-result-content result)))
+                    (let ((fields (getf (first prompts) :fields)))
+                      (test-assert (and (= (length prompts) 1) (probe-file path)
+                                        (equal command (getf (find "Command" fields :test #'equal
+                                                                   :key (lambda (field) (getf field :name))) :value))
+                                        (find "Read & write" fields :test #'equal :key (lambda (field) (getf field :name))))
+                                   "One approval covers the command and its read and write grant."))
+                    (delete-file path)
+                    (setf (application-permission-mode application) ':sandboxed)
+                    (if (eq scope ':once)
+                        (test-assert (and (null (sandbox-active-grants context))
+                                          (not (tool-result-success-p (run))) (not (probe-file path)))
+                                     "The next command cannot claim an inline one-shot grant.")
+                        (test-assert (and (tool-result-success-p (run)) (probe-file path))
+                                     "Session and durable grants apply to subsequent commands.")))))))
+        (tool-registry-close-runtime-state registry))))
+  nil)
+
 (-> test-shell-session-sandbox () null)
 (defun test-shell-session-sandbox ()
   "Test that a named shell requires a reset to adopt a session grant."

@@ -165,6 +165,29 @@ KNOWLEDGE-P enables proposition proofs and structured views in fact: resources."
      '("path"))))
   registry)
 
+(-> default-tools--sandbox-request-schema (&key (:inline-p boolean)) json-object)
+(defun default-tools--sandbox-request-schema (&key inline-p)
+  "Return the permission request schema. Inline requests use the actual shell command."
+  (let* ((paths (json-object "type" "array" "items" (json-object "type" "string" "minLength" 1)))
+         (properties
+           (json-object
+            "write-paths" paths "read-paths" paths
+            "domains" (json-object "type" "array" "minItems" 1
+                                   "items" (json-object "type" "string" "minLength" 1)
+                                   "description" "Request proxy access to hosts such as github.com or *.pypi.org for the session. Omit network and unrestricted.")
+            "network" (json-object "type" "string" "enum" #("enabled")
+                                   "description" "Request unrestricted network access to any host and port.")
+            "allow-metadata-write" (json-object "type" "array" "items"
+                                                (json-object "type" "string" "enum" #(".git" ".agents" ".codex")))
+            "unrestricted" (json-object "type" "boolean" "default" (json-false))
+            "reason" (tool-string-property "Explain why you need this access."))))
+    (unless inline-p
+      (setf (gethash "scope" properties)
+            (json-object "type" "string" "enum" #("once" "session") "default" "session")
+            (gethash "intended-command" properties)
+            (tool-string-property "Show the command you intend to run in the approval prompt.")))
+    (tool-object-schema properties '("reason"))))
+
 (-> default-tools--register-shell (tool-registry) tool-registry)
 (defun default-tools--register-shell (registry)
   "Register external commands and supported owner-local reusable shells."
@@ -179,6 +202,7 @@ KNOWLEDGE-P enables proposition proofs and structured views in fact: resources."
          (properties
            (json-object
             "command" (tool-string-property "The shell command line to execute.")
+            "request-permissions" (default-tools--sandbox-request-schema :inline-p t)
             "description" (tool-string-property "An optional short description used to label the live command row.")
             "directory" (tool-string-property "The working directory; defaults to the workspace.")
             "separate-output" (tool-boolean-property "Capture stdout/stderr separately; defaults to false (merged output). Separate streams have no reconstructed interleaving.")
@@ -193,25 +217,11 @@ KNOWLEDGE-P enables proposition proofs and structured views in fact: resources."
     (default-tools--register
      registry (list 'shell-run-tool "shell" "run" description
                     (tool-object-schema properties '("command")) :session-pool pool))
-    (let ((paths (json-object "type" "array" "items" (json-object "type" "string" "minLength" 1))))
-      (default-tools--register
-       registry
-       (list 'permission-request-tool "permission" "request"
-             "Request more access for sandboxed commands and workers in this channel. Name existing paths. For once, omit the shell session. Reset persistent processes after a scope change. An active proxy picks up new domains immediately."
-             (tool-object-schema
-              (json-object
-               "write-paths" paths "read-paths" paths
-               "domains" (json-object "type" "array" "minItems" 1
-                                      "items" (json-object "type" "string" "minLength" 1)
-                                      "description" "Request proxy access to hosts such as github.com or *.pypi.org for the session. Omit network and unrestricted.")
-               "network" (json-object "type" "string" "enum" #("enabled")
-                                      "description" "Request unrestricted network access to any host and port.")
-               "allow-metadata-write" (json-object "type" "array" "items"
-                                                   (json-object "type" "string" "enum" #(".git" ".agents" ".codex")))
-               "unrestricted" (json-object "type" "boolean" "default" (json-false))
-               "scope" (json-object "type" "string" "enum" #("once" "session") "default" "session")
-               "reason" (tool-string-property "Explain why you need this access."))
-              '("reason")))))
+    (default-tools--register
+     registry
+     (list 'permission-request-tool "permission" "request"
+           "Request more access for sandboxed commands and workers in this channel. Name existing paths. For once, omit the shell session. Reset persistent processes after a scope change. An active proxy picks up new domains immediately."
+           (default-tools--sandbox-request-schema)))
     (when supported-p
       (dolist (operation '(:sessions :reset :close))
         (default-tools--register
