@@ -207,7 +207,7 @@
            (directory  (image-commit--directory configuration identifier))
            (script     (merge-pathnames "reconstruct.lisp" directory))
            (manifest   (merge-pathnames "manifest.sexp" directory))
-           (entries    (list (list :kind   :legacy
+           (entries    (list (list :kind   :set
                                    :id     "missing-system"
                                    :target "lode-rebuild-test"
                                    :source "(asdf:load-system \"autolith-missing-system\")"))))

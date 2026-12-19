@@ -1246,28 +1246,29 @@ so direct adapter calls never accumulate notes in the global value.")
 The registry records each tool's source, so a plugin removes its own tools as a
 group. An existing name keeps its presentation position."
   (with-extension-registry-transaction
-    (let* ((name       (tool-canonical-name tool))
-           (key        (string-downcase name))
-           (callable-p (tool-user-callable-p tool))
-           (map        (tool-registry-tool-map registry))
-           (source-map (tool-registry-source-map registry))
-           (index      (tool-registry--callable-tools registry))
-           (previous   (ordered-map-get map name))
-           (existing   (gethash key index)))
-      (when callable-p
-        (when (and existing (not (eq existing previous)))
-          (error 'configuration-error
-                 :message (format nil "Registered user operations repeat canonical name ~S." key)))
-        (when (fboundp 'application-operation--validate-tool-registration)
-          (application-operation--validate-tool-registration registry key)))
-      (prog1 (ordered-map-set map name tool)
-        (ordered-map-set source-map name (registration-source-coerce source))
-        (cond
-          (callable-p
-           (setf (gethash key index) tool))
-          ((eq existing previous)
-           (remhash key index)))
-        (extension-registry--advance-generation)))))
+      (let* ((name       (tool-canonical-name tool))
+             (key        (string-downcase name))
+             (callable-p (tool-user-callable-p tool))
+             (source     (registration-source-coerce source))
+             (map        (tool-registry-tool-map registry))
+             (source-map (tool-registry-source-map registry))
+             (index      (tool-registry--callable-tools registry))
+             (previous   (ordered-map-get map name))
+             (existing   (gethash key index)))
+        (when callable-p
+          (when (and existing (not (eq existing previous)))
+            (error 'configuration-error
+                   :message (format nil "Registered user operations repeat canonical name ~S." key)))
+          (when (fboundp 'application-operation--validate-tool-registration)
+            (application-operation--validate-tool-registration registry key)))
+        (prog1 (ordered-map-set map name tool)
+          (ordered-map-set source-map name source)
+         (cond
+           (callable-p
+            (setf (gethash key index) tool))
+           ((eq existing previous)
+            (remhash key index)))
+         (extension-registry--advance-generation)))))
 
 (-> tool-registry-source (tool-registry tool) (option registration-source-designator))
 (defun tool-registry-source (registry tool)
