@@ -1067,17 +1067,17 @@ so direct adapter calls never accumulate notes in the global value.")
     :type     ordered-map
     :documentation
     "Canonical dotted tool names mapped to tools in presentation order.")
-     (sources
-      :initform (make-ordered-map :test #'equal)
-      :reader   tool-registry-source-map
-      :type     ordered-map
-      :documentation
-      "Canonical dotted tool names mapped to the registration source that added them.")
-     (callable-tools
-      :initform      (make-hash-table :test #'equal)
-      :reader        tool-registry--callable-tools
-      :type          hash-table
-      :documentation "Lowercase canonical names of tools callable from local Lisp.")
+   (sources
+    :initform (make-ordered-map :test #'equal)
+    :reader   tool-registry-source-map
+    :type     ordered-map
+    :documentation
+    "Canonical dotted tool names mapped to the registration source that added them.")
+   (callable-tools
+    :initform      (make-hash-table :test #'equal)
+    :reader        tool-registry--callable-tools
+    :type          hash-table
+    :documentation "Lowercase canonical names of tools callable from local Lisp.")
    (namespace-descriptions
     :initform (make-hash-table :test #'equal)
     :reader   tool-registry-namespace-descriptions
@@ -1287,6 +1287,7 @@ group. An existing name keeps its presentation position."
          (push tool removed)
          t)))
     (nreverse removed)))
+
 (-> tool-registry-delete-if (tool-registry function) tool-registry)
 (defun tool-registry-delete-if (registry predicate)
   "Delete every tool satisfying PREDICATE from REGISTRY and return REGISTRY."
@@ -1665,36 +1666,36 @@ signals with the candidate canonical names."
               (error 'tool-error
                      :message   (format nil "Unknown tool ~A." canonical-name)
                      :tool-name canonical-name))
-              (when (typep tool 'web-run-tool)
-                (web--search-route context))
-              (let* ((source
-                      (if native-p
-                          (multiple-value-bind (value present-p) (gethash "arguments" call)
-                            (if present-p value (json-object)))
-                          (or (json-get call "arguments") "{}")))
-                    (arguments (if native-p
-                                   (tool-decode-native-arguments tool source)
-                                   (tool-decode-arguments tool source))))
-                (unless (json-object-p arguments)
-                  (error 'tool-error
-                         :message   (format nil "Arguments for ~A are not a JSON object."
-                                            canonical-name)
-                         :tool-name canonical-name))
-                (setf arguments (tool--corrected-arguments (tool-parameters tool) arguments))
-                (let ((problem (tool--argument-problem tool arguments)))
-                  (if problem
-                      problem
-                      (progn
-                        (when (tool-correction-metadata-p tool)
-                          (multiple-value-bind (value present-p) (gethash "corrects_previous" arguments)
-                            (when (and present-p (not (or (json-true-p value) (json-false-p value))))
-                              (error 'tool-error :tool-name canonical-name
-                                                :message    "corrects_previous must be a boolean."))
-                            (when *telemetry-tool-capture-p*
-                              (setf *telemetry-tool-corrects-previous-p* (and present-p (json-true-p value))))
-                            (remhash "corrects_previous" arguments)))
-                        (when *telemetry-tool-capture-p* (setf *telemetry-tool-arguments* arguments))
-                        (tool-execute-with-contracts tool context arguments)))))))
+            (when (typep tool 'web-run-tool)
+              (web--search-route context))
+            (let* ((source
+                    (if native-p
+                        (multiple-value-bind (value present-p) (gethash "arguments" call)
+                          (if present-p value (json-object)))
+                        (or (json-get call "arguments") "{}")))
+                   (arguments (if native-p
+                                  (tool-decode-native-arguments tool source)
+                                  (tool-decode-arguments tool source))))
+              (unless (json-object-p arguments)
+                (error 'tool-error
+                       :message   (format nil "Arguments for ~A are not a JSON object."
+                                          canonical-name)
+                       :tool-name canonical-name))
+              (setf arguments (tool--corrected-arguments (tool-parameters tool) arguments))
+              (let ((problem (tool--argument-problem tool arguments)))
+                (if problem
+                    problem
+                    (progn
+                      (when (tool-correction-metadata-p tool)
+                        (multiple-value-bind (value present-p) (gethash "corrects_previous" arguments)
+                          (when (and present-p (not (or (json-true-p value) (json-false-p value))))
+                            (error 'tool-error :tool-name canonical-name
+                                              :message    "corrects_previous must be a boolean."))
+                          (when *telemetry-tool-capture-p*
+                            (setf *telemetry-tool-corrects-previous-p* (and present-p (json-true-p value))))
+                          (remhash "corrects_previous" arguments)))
+                      (when *telemetry-tool-capture-p* (setf *telemetry-tool-arguments* arguments))
+                      (tool-execute-with-contracts tool context arguments)))))))
       (active-image-corruption (condition)
         (error condition))
       (error (condition)

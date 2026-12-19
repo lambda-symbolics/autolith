@@ -26,10 +26,10 @@
   :version                 (:read-file-line "VERSION")
   :default-component-class autolith-source-file
   :serial                  t
-    :depends-on              (#:argo
-                              #:autolith-asdf
-                              #:autolith-manager
-                              #:autolith-protocol
+    :depends-on            (#:argo
+                            #:autolith-asdf
+                            #:autolith-manager
+                            #:autolith-protocol
                             #:cl-base64
                             #:cl+ssl
                             #:cl-colorist
@@ -268,26 +268,26 @@
                                           (:file "state/durable-mutations")
                                           (:file "state/image-commits")
                                           (:file "startup/user-init")
-                                           (:module     "lodes"
-                                            :serial     t
-                                            :components ((:file "identity")
-                                                         (:file "source")
-                                                         (:file "store")
-                                                         (:file "fetchers")
-                                                         (:file "declaration")
-                                                         (:file "status")
-                                                         (:file "lock")
-                                                         (:file "resolve")
-                                                         (:file "layers")
-                                                         (:file "git")
-                                                         (:file "preflight")
-                                                         (:file "verify")
-                                                         (:file "operations")
-                                                         (:file "tools")
-                                                         (:file "installation")
-                                                         (:file "changes")
-                                                         (:file "runtime")
-                                                         (:file "boot")))
+                                          (:module     "lodes"
+                                           :serial     t
+                                           :components ((:file "identity")
+                                                        (:file "source")
+                                                        (:file "store")
+                                                        (:file "fetchers")
+                                                        (:file "declaration")
+                                                        (:file "status")
+                                                        (:file "lock")
+                                                        (:file "resolve")
+                                                        (:file "layers")
+                                                        (:file "git")
+                                                        (:file "preflight")
+                                                        (:file "verify")
+                                                        (:file "operations")
+                                                        (:file "tools")
+                                                        (:file "installation")
+                                                        (:file "changes")
+                                                        (:file "runtime")
+                                                        (:file "boot")))
                                           (:file "self/status")
                                           (:file "self/discard")
                                           (:file "self/exercise")
@@ -363,9 +363,9 @@
                                           (:file "application/recovery")
                                           (:file "application/context-presentation")
                                           (:file "application/retention")
-                                           (:file "application/spans")
-                                           (:file "application/interactions")
-                                           (:file "lodes/commands")
+                                          (:file "application/spans")
+                                          (:file "application/interactions")
+                                          (:file "lodes/commands")
                                           (:file "application/commands")
                                           (:file "application/channel-deletion")
                                           (:file "application/fact-commands")
@@ -582,18 +582,18 @@
                                           (:file "idle-autocompaction/compaction-tests")
                                           (:file "permissions/tests")
                                           (:file "context/tests")
-                                           (:file "registration-source-tests")
-                                           (:file "lode-tests")
-                                           (:file "lode-distribution-tests")
-                                           (:file "lode-verification-tests")
-                                           (:file "lode-boot-tests")
-                                           (:file "lode-declaration-tests")
-                                           (:file "lode-status-tests")
-                                           (:file "lode-git-tests")
-                                           (:file "lode-preflight-tests")
-                                           (:file "lode-activation-tests")
-                                           (:file "lode-tool-tests")
-                                           (:file "lode-changes-tests")
+                                          (:file "registration-source-tests")
+                                          (:file "lode-tests")
+                                          (:file "lode-distribution-tests")
+                                          (:file "lode-verification-tests")
+                                          (:file "lode-boot-tests")
+                                          (:file "lode-declaration-tests")
+                                          (:file "lode-status-tests")
+                                          (:file "lode-git-tests")
+                                          (:file "lode-preflight-tests")
+                                          (:file "lode-activation-tests")
+                                          (:file "lode-tool-tests")
+                                          (:file "lode-changes-tests")
                                           (:file "interpreter/discipline-tests")
                                           (:file "resume/context-tests")
                                           (:file "self/review-tests")
