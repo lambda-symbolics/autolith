@@ -399,6 +399,8 @@
   test-lode-startup-installs-and-activates-declared
   test-lode-startup-pristine-skips
   test-lode-startup-skips-disabled-declaration
+  test-lode-state-migrates-legacy-sets
+  test-lode-state-rejects-invalid-records
   test-lode-image-cache-key
   test-lode-rebuild-reports-missing-system
   test-lode-image-layers

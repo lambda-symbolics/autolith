@@ -159,13 +159,8 @@
                                                (lode-verification-step-status step)
                                                (lode-verification-step-report step))))
                  :code ':verification-failed)
-                (let ((enabled  (lode-enabled-set configuration))
-                      (disabled (lode-disabled-set configuration)))
-                  (setf (lode-enabled-set configuration)
-                        (sort (adjoin system enabled :test #'string=) #'string<))
-                  (when (member system disabled :test #'string=)
-                    (setf (lode-disabled-set configuration)
-                          (remove system disabled :test #'string=)))
+                (progn
+                  (setf (lode-state configuration system) :enabled)
                   (format nil "Verified ~A and enabled it. Enabled systems: ~{~A~^, ~}."
                           system (lode-enabled-set configuration)))))
         (lode-verification-error (condition)
@@ -201,22 +196,20 @@
                                              :configuration configuration)))
           (if (eq (autolith-manager:run-status run) ':active)
               (progn
-                (let ((disabled (lode-disabled-set configuration)))
-                  (when (member system disabled :test #'string=)
-                    (setf (lode-disabled-set configuration)
-                          (remove system disabled :test #'string=))))
-                (let* ((installation
-                        (lode-installation-for (lode-registration-source system)))
-                       (tools
-                        (and installation
-                             (mapcar #'autolith-asdf:definition-name
-                                     (lode-installation-tools installation))))
-                       (skills
-                        (and installation
-                             (mapcar #'autolith-asdf:definition-name
-                                     (lode-installation-skills installation)))))
-                  (format nil "Activated ~A.~@[ Tools: ~{~A~^, ~}.~]~@[ Skills: ~{~A~^, ~}.~]"
-                          system tools skills)))
+                (when (eq (lode-state configuration system) :disabled)
+                  (setf (lode-state configuration system) nil))
+               (let* ((installation
+                       (lode-installation-for (lode-registration-source system)))
+                      (tools
+                       (and installation
+                            (mapcar #'autolith-asdf:definition-name
+                                    (lode-installation-tools installation))))
+                      (skills
+                       (and installation
+                            (mapcar #'autolith-asdf:definition-name
+                                    (lode-installation-skills installation)))))
+                 (format nil "Activated ~A.~@[ Tools: ~{~A~^, ~}.~]~@[ Skills: ~{~A~^, ~}.~]"
+                         system tools skills)))
               (lode-operation-fail
                (format nil "Activation of ~A ended as ~A~@[: ~A~]~@[; cleanup failures: ~{~A~^; ~}~]."
                        system
@@ -249,11 +242,8 @@
              (format nil "Deactivation of ~A finished with cleanup failures: ~{~A~^; ~}."
                      system failures)
              :code ':cleanup-failed)
-            (let* ((configuration (lode-operation-context-configuration context))
-                   (disabled      (lode-disabled-set configuration))
-                   (enabled       (lode-enabled-set configuration)))
-              (setf (lode-disabled-set configuration)
-                    (sort (adjoin system disabled :test #'string=) #'string<))
-              (setf (lode-enabled-set configuration)
-                    (remove system enabled :test #'string=))
+            (progn
+              (setf (lode-state (lode-operation-context-configuration context)
+                                system)
+                    :disabled)
               (format nil "Deactivated ~A." system)))))))
