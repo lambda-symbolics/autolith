@@ -8,13 +8,13 @@ class Autolith < Formula
 
   on_macos do
     on_arm do
-      url "https://github.com/lambda-symbolics/autolith/releases/download/v0.77.5/autolith-v0.77.5-arm64-darwin.tar.gz"
-      sha256 "dcef49d2b2d17cffe5950343db43e5dd71260c98dffa3a096d895495e8c186a2"
+      url "https://github.com/lambda-symbolics/autolith/releases/download/v0.77.6/autolith-v0.77.6-arm64-darwin.tar.gz"
+      sha256 "9456ff4d3291975c275723992f6e97fdd10b3211f3ec12f0c07df9c8b4954137"
     end
 
     on_intel do
-      url "https://github.com/lambda-symbolics/autolith/releases/download/v0.77.5/autolith-v0.77.5-x86_64-darwin.tar.gz"
-      sha256 "cd8e17174aeb433b0a0ca394f3bf4cabcd28019894ba2d9057a1c3bcb1eedaa8"
+      url "https://github.com/lambda-symbolics/autolith/releases/download/v0.77.6/autolith-v0.77.6-x86_64-darwin.tar.gz"
+      sha256 "13d75070c062cd49a7917fd8688bc6b99fde86d98d1aa587d08f44bb49a05ec9"
     end
   end
 
