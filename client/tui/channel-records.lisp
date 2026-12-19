@@ -437,7 +437,8 @@ The text, the ranges and the links are not charged."
   (+ (length (terminal-channel-records--text (terminal-channel-block-record block)))
      (terminal-channel-block-metadata-characters block)
      (length (or (terminal-channel-block-sanitized-buffer block) ""))
-     (length (getf (getf cache :state) :pending ""))))
+     (length (when-let ((stream (getf (getf cache :state) :stream)))
+               (termdown:markdown-stream-pending stream)))))
 
 (-> terminal-channel-records--message-header (transcript-presenter list) list)
 (defun terminal-channel-records--message-header (application record)
@@ -481,28 +482,37 @@ The text, the ranges and the links are not charged."
                                                         :append-only-p t
                                                         :mentions      (terminal-channel-records--mention-bindings
                                                                         (getf data :mentions)))))
-    (multiple-value-bind (rows tail state reuse-p)
+    (multiple-value-bind (rows tail state reuse-p retained)
         (terminal-ui--markdown-advance publication width :state         (when (and (equal prefix (getf cache :prefix))
                                                                                  (equal header-key (getf cache :header))
                                                                                  (equal context (getf cache :context)))
                                                                           (getf cache :state))
                                                         :base-directory (terminal-ui--completion-root ui))
-      (let* ((start        (when reuse-p (getf cache :text-end)))
-             (head-text    (if reuse-p "" (concatenate 'string prefix (terminal--spans-text header))))
-             (head-display (if reuse-p "" (concatenate 'string prefix
-                                                       (terminal--render-spans (terminal-ui-terminal ui) header))))
-             (head-regions (unless reuse-p
-                             (termdown:shift-regions (termdown:widget-regions header) (length prefix)))))
+      (let* ((committed-end (if reuse-p (getf cache :text-end) 0))
+             (start         (when reuse-p
+                              (if (zerop retained)
+                                  committed-end
+                                  ;; Only the previous replacement can contain newly retained rows.
+                                  (+ (getf cache :preview-start)
+                                     (nth (- retained (getf cache :preview-retained))
+                                          (getf cache :preview-offsets))))))
+             (head-text     (if reuse-p "" (concatenate 'string prefix (terminal--spans-text header))))
+             (head-display  (if reuse-p "" (concatenate 'string prefix
+                                                          (terminal--render-spans (terminal-ui-terminal ui) header))))
+             (head-regions  (unless reuse-p
+                              (termdown:shift-regions (termdown:widget-regions header) (length prefix)))))
         (multiple-value-bind (text display regions) (terminal-ui--stream-output (terminal-ui-terminal ui) rows)
-          (multiple-value-bind (tail-text tail-display tail-regions)
-              (terminal-ui--stream-output (terminal-ui-terminal ui) tail)
-            (let ((offset (+ (length head-text) (length text))))
+          (multiple-value-bind (tail-text tail-display tail-regions tail-ends)
+              (terminal-ui--stream-output (terminal-ui-terminal ui) tail :row-ends-p t)
+            (let* ((offset        (+ (length head-text) (length text)))
+                   (preview-start (+ (or start 0) offset)))
               (values (concatenate 'string head-text text tail-text)
                       (concatenate 'string head-display display tail-display)
                       (append head-regions (termdown:shift-regions regions (length head-text))
                               (termdown:shift-regions tail-regions offset))
                       start
-                      (list :state state :prefix prefix :text-end (+ (or start 0) offset)
+                      (list :state state :prefix prefix :text-end (if (zerop retained) preview-start committed-end)
+                            :preview-start preview-start :preview-retained retained :preview-offsets (cons 0 tail-ends)
                             :raw-end (getf data :end) :role (getf data :role)
                             :header header-key :context context)))))))))
 

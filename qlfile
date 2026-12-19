@@ -33,7 +33,7 @@ git clasted https://github.com/lambda-symbolics/clasted.git :ref 18df0948f9726d4
 git daphne https://github.com/lambda-symbolics/daphne.git :ref cb4b557628b65d854c964bea1639e6c7963b4d45
 git datalisp https://github.com/lambda-symbolics/datalisp.git :ref a2514e98cd7230193a989ad73d47b66bfa8c83f0
 git cl-skills https://github.com/lambda-symbolics/cl-skills.git :ref 46bb7b82e2146cf0d033d3055634aff0837372a4
-git cl-termdown https://github.com/lambda-symbolics/cl-termdown.git :ref c75e3dfe2a74c2176c1a3befe7e51b151e68443b
+git cl-termdown https://github.com/lambda-symbolics/cl-termdown.git :ref 8cecc038d9ad0b5a0bc4e238e0a5ee716fb7f328
 git cl-worktree https://github.com/lambda-symbolics/cl-worktree.git :ref f0cacf3e525fc6093228d67b773d2f43c9379948
 git cl-exec-sandbox https://github.com/lambda-symbolics/cl-exec-sandbox.git :ref f66a68297a856a8503c003782be2fbf4d4fb1319
 git cl-hashline https://github.com/lambda-symbolics/cl-hashline.git :ref 539f02e2eb333b97af0c8c7b9626683d06203bf4

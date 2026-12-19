@@ -120,13 +120,14 @@ Each entry in MENTIONS contains a name, a style, and optionally a participant ID
   (list #'terminal-markdown-renderer #'terminal-ui--markdown-renderer #'terminal-ui--markdown-advance
         #'terminal-ui--mention-decorator #'terminal--markdown-link-url #'highlight-lines
         #'termdown:markdown-renderer-create #'termdown:markdown-render-chunk #'termdown:markdown-render-line
-        #'termdown:markdown-render-partial #'termdown:markdown-render-finish))
+        #'termdown:markdown-render-partial #'termdown:markdown-render-finish
+        #'termdown:markdown-stream-create #'termdown:markdown-stream-feed))
 
 (-> terminal-ui--markdown-compatible-p
     (list integer &key (:mentions list) (:base-directory pathname)) boolean)
 (defun terminal-ui--markdown-compatible-p (state width &key mentions (base-directory (uiop:getcwd)))
   "Return true when STATE has the same parser configuration as the next publication."
-  (and (getf state :renderer)
+  (and (getf state :stream)
        (eql width (getf state :width))
        (equal mentions (getf state :mentions))
        (equal base-directory (getf state :base-directory))
@@ -141,34 +142,35 @@ Right trimming may remove the pending suffix or exactly one final LF. Other
 changes to consumed logical lines require a fresh renderer. Invalidate STATE
 before consuming its parser so a failed finalization cannot be retried on it."
   (let* ((renderer (getf state :renderer))
-         (pending  (getf state :pending ""))
+         (stream   (getf state :stream))
+         (pending  (if stream (termdown:markdown-stream-pending stream) ""))
          (length   (getf state :source-length))
          (boundary (and length (- length (length pending))))
          (end      (1+ (or (position-if-not (lambda (character)
                                              (find character '(#\Space #\Tab #\Newline #\Return)))
                                            source :from-end t)
                           -1))))
-    (unless (and renderer length (= length (length source))
+    (unless (and stream renderer length (= length (length source))
                  (<= 0 boundary length)
                  (string= pending source :start2 boundary))
       (return-from terminal-ui--markdown-seal (values nil nil)))
     (cond
       ((>= end boundary)
-       (setf (getf state :renderer) nil)
+       (setf (getf state :stream) nil (getf state :renderer) nil)
        (values (termdown:markdown-render-chunk renderer (subseq pending 0 (- end boundary))
                                               :finished-p t :trailing-empty-p t)
                t))
       ((and (zerop (length pending)) (plusp length) (= end (1- length))
             (char= (char source end) #\Newline))
-       (setf (getf state :renderer) nil)
+       (setf (getf state :stream) nil (getf state :renderer) nil)
        (values (termdown:markdown-render-finish renderer) t))
       (t
        (values nil nil)))))
 
 (-> terminal-ui--markdown-advance
-    (list integer &key (:state list) (:base-directory pathname)) (values list list list boolean))
+    (list integer &key (:state list) (:base-directory pathname)) (values list list list boolean (integer 0)))
 (defun terminal-ui--markdown-advance (publication width &key state (base-directory (uiop:getcwd)))
-  "Return newly committed rows, speculative rows, reusable state and whether state was reused."
+  "Return committed rows, new preview rows, parser state, reuse and retained preview row count."
   (let* ((stream-p        (getf publication :stream-p))
          (finished-p      (getf publication :finished-p))
          (source          (getf publication :source))
@@ -192,19 +194,20 @@ before consuming its parser so a failed finalization cannot be retried on it."
                              (subseq source previous-length))
                             (t
                              source))))
-    ;; A failed render may have advanced the renderer. Retry from source in that case.
-    (setf (getf state :renderer) nil)
-    (multiple-value-bind (rows tail pending)
-        (termdown:markdown-render-chunk renderer text
-                                        :pending          (if reuse-p (getf state :pending) "")
-                                        :finished-p       finished-p
-                                        :trailing-empty-p (not stream-p))
-      (values rows tail
-              (when (and stream-p (not finished-p))
-                (list :width width :source source :source-length length :mentions mentions
-                      :highlighter #'highlight-lines :context (terminal-ui--markdown-context)
-                      :base-directory base-directory :renderer renderer :pending pending))
-              (not (null reuse-p))))))
+    (if (and stream-p (not finished-p))
+        (let ((stream (if reuse-p (getf state :stream) (termdown:markdown-stream-create renderer))))
+          ;; Relinquish ownership before advancing. Retry from source if publication fails.
+          (setf (getf state :stream) nil (getf state :renderer) nil)
+          (multiple-value-bind (rows retained tail) (termdown:markdown-stream-feed stream text)
+            (values rows tail
+                    (list :width width :source source :source-length length :mentions mentions
+                          :highlighter #'highlight-lines :context (terminal-ui--markdown-context)
+                          :base-directory base-directory :renderer renderer :stream stream)
+                    (not (null reuse-p)) retained)))
+        (multiple-value-bind (rows tail)
+            (termdown:markdown-render-chunk renderer text :finished-p      finished-p
+                                                         :trailing-empty-p (not stream-p))
+          (values rows tail nil nil 0)))))
 
 (-> terminal-ui--markdown-render (list integer &key (:base-directory pathname)) list)
 (defun terminal-ui--markdown-render (publication width &key (base-directory (uiop:getcwd)))

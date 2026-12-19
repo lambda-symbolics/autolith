@@ -696,7 +696,11 @@
 (-> test-terminal-channel-record-incremental-markdown () null)
 (defun test-terminal-channel-record-incremental-markdown ()
   "Test that incremental Markdown matches replay across retention, unsafe text and resizing."
-  (dolist (pieces (list (list "# Heading" (format nil "~%~%a **bold") (format nil " phrase**~%") "@reader")
+  (dolist (pieces (list (list "Alphabet and ordinary words " (make-string 120 :initial-element #\x)
+                              "  " (make-string 65 :initial-element #\Space) "More words")
+                        (list "Alphabet and early words " (make-string 120 :initial-element #\a)
+                              " **late" " bold** and [link" "](https://example.test/)")
+                        (list "# Heading" (format nil "~%~%a **bold") (format nil " phrase**~%") "@reader")
                        (list (format nil "```lisp~%(+ 1") (format nil " 2)~%```~%") "tail")
                        (list "wide 猫" (format nil "~Ctab~Cline" #\Tab #\Return) (format nil "~%next~C" (code-char 27)))
                        (list (format nil "four~C" #\Return) "" (format nil "~%**after")
@@ -711,7 +715,8 @@
            (seed     (channel-record-test--record 1 "" :active-p t :format ':markdown))
            (leading  (channel-record-test--record 0 "before the stream"))
            (source   "")
-           (start    0))
+           (start    0)
+           (prose-p  (string= (first pieces) "Alphabet and ordinary words ")))
       (terminal-channel-records-reset renderer (list leading) (list seed))
       (dolist (piece pieces)
         (let* ((offset (length source))
@@ -727,13 +732,22 @@
           (setf (getf (getf record :data) :start) start
                 (getf (getf record :data) :end) (length source))
           (terminal-channel-records-reset replay (list leading) (list record))
-          (test-assert (equal (channel-record-test--rows ui) (channel-record-test--rows fresh))
-                       "Incremental styled rows match a fresh render.")))
+          (test-assert (and (equal (channel-record-test--rows ui) (channel-record-test--rows fresh))
+                            (equal (channel-record-test--contents ui) (channel-record-test--contents fresh)))
+                       "Incremental plain and styled output matches a fresh render.")
+          (when prose-p
+            (test-assert (= (clinedi:transcript-viewport-resident-characters (fullscreen-terminal-ui-viewport ui))
+                            (+ (length source)
+                               (clinedi:transcript-viewport-resident-characters (fullscreen-terminal-ui-viewport fresh))))
+                         "The incremental viewport charges its retained prose line in addition to the fresh render."))))
       (let* ((block     (gethash (getf seed :id) (terminal-channel-records-streams renderer)))
              (record    (gethash (getf seed :id) (fullscreen-terminal-ui-presentation-records ui)))
              (offset    (getf (terminal-channel-block-layout block) :text-end))
              (before    (channel-record-test--rows ui))
-             (piece     (format nil "~%~%A committed paragraph.~%~%"))
+             (piece     (if prose-p
+                            " and another preview fragment"
+                            (format nil "~%~%A committed paragraph.~%~%")))
+             (cut       nil)
              (reached-p nil))
         (test-assert
          (handler-case
@@ -741,8 +755,8 @@
                (test-call-with-function-replacements
                 (list (list 'clinedi:transcript-viewport-replace
                             (lambda (&rest arguments)
-                              (declare (ignore arguments))
-                              (setf reached-p t)
+                                (setf cut (getf (cddr arguments) :start)
+                                      reached-p t)
                               (error "Publication failed."))))
                 (lambda ()
                   (terminal-channel-records-apply
@@ -751,6 +765,8 @@
                nil)
            (error () t))
          "A failed publication unwinds the update.")
+        (when prose-p
+          (test-assert (and cut (> cut offset)) "The failed prose publication retained earlier preview rows."))
         (setf source (concatenate 'string source piece))
         (test-assert (and reached-p (= offset (getf (terminal-channel-block-layout block) :text-end))
                           (equal before (channel-record-test--rows ui)))
@@ -759,8 +775,9 @@
                      "A publication retry rebuilds from source.")
         (terminal-channel-records-reset replay (list leading)
                                         (list (channel-record-test--record 1 source :active-p t :format ':markdown)))
-        (test-assert (equal (channel-record-test--rows ui) (channel-record-test--rows fresh))
-                     "Styled rows after a retry match a fresh render."))
+        (test-assert (and (equal (channel-record-test--rows ui) (channel-record-test--rows fresh))
+                          (equal (channel-record-test--contents ui) (channel-record-test--contents fresh)))
+                     "Plain and styled output after a retry matches a fresh render."))
       (setf start (min 5 (length source)))
       (terminal-channel-records-apply renderer (list :op ':append :id (getf seed :id)
                                                    :offset (length source) :text "" :retain-from start))

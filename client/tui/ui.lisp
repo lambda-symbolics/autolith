@@ -2117,15 +2117,17 @@ compaction label and annealing progress are right-aligned, in that order."
          (values (cons prompt-spans (terminal-ui--completion-rows ui columns))
                  0 cursor-offset))))))
 
-(-> terminal-ui--stream-output (terminal list) (values string string list))
-(defun terminal-ui--stream-output (terminal rows)
+(-> terminal-ui--stream-output (terminal list &key (:row-ends-p boolean)) (values string string list list))
+(defun terminal-ui--stream-output (terminal rows &key row-ends-p)
   "Return streamed ROWS as plain output, styled output, and click regions.
 
-Every row ends on a fresh line and regions index the plain output."
+Every row ends on a fresh line and regions index the plain output. When ROW-ENDS-P,
+return the plain offset after each row as a fourth value."
   (let* ((styled-p       (terminal-styled-p terminal))
          (plain-stream   (make-string-output-stream))
          (display-stream (when styled-p (make-string-output-stream)))
          (regions        nil)
+         (row-ends       nil)
          (offset         0))
     (dolist (row rows)
       (let* ((safe-row
@@ -2141,11 +2143,14 @@ Every row ends on a fresh line and regions index the plain output."
         (when (some #'termdown:widget-p safe-row)
           (dolist (region (termdown:widget-regions safe-row :start offset))
             (push region regions)))
-        (incf offset (1+ (length plain)))))
+        (incf offset (1+ (length plain)))
+        (when row-ends-p
+          (push offset row-ends))))
     (let ((plain (get-output-stream-string plain-stream)))
       (values plain
               (if display-stream (get-output-stream-string display-stream) plain)
-              (nreverse regions)))))
+              (nreverse regions)
+              (nreverse row-ends)))))
 
 (-> terminal-ui--expire-notice-at (terminal-ui (option real)) boolean)
 (defun terminal-ui--expire-notice-at (ui now)
