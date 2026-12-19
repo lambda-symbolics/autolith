@@ -949,23 +949,20 @@
 
              (create-resource (authority uri content)
                "Create missing scratchpad URI with exact CONTENT."
-               (edit-resource
-                authority
-                (read-resource authority uri)
-                (workspace-resource-tests--operation
-                 "replace-empty" "content" content))))
+               (call-resource
+                authority "edit"
+                "uri" uri
+                "create-new" (json-boolean t)
+                "operations" (vector (workspace-resource-tests--operation
+                                      "replace-empty" "content" content)))))
       (unwind-protect
            (progn
              (lisp-worker-manager-start pool "scratch" "pristine")
              (test-assert
               (tool-registry-find registry "lisp" "scratchpad-run")
               "lisp.scratchpad-run is registered")
-             (let* ((other-root (read-resource other-context "scratchpad:."))
-                    (replacement
-                      (edit-resource
-                       other-context other-root
-                       (workspace-resource-tests--operation
-                        "replace-empty" "content" "not a directory"))))
+             (let* ((other-root  (read-resource other-context "scratchpad:."))
+                    (replacement (create-resource other-context "scratchpad:." "not a directory")))
                (test-assert
                 (and (not (tool-result-success-p other-root))
                      (eq (tool-result-error-code other-root) ':not-found)
@@ -987,7 +984,11 @@
                      (probe-file (merge-pathnames
                                   "program.lisp"
                                   (lisp-scratchpad-root context))))
-                "resource.edit creates a missing conversation scratchpad file"))
+                "create a scratchpad file without a read or a revision"))
+             (test-assert
+              (not (tool-result-success-p
+                    (create-resource context "scratchpad:program.lisp" "(error \"Overwrite\")")))
+              "refuse to overwrite a scratchpad file in create mode")
              (let* ((observed (read-resource context "scratchpad:program.lisp"))
                     (edited
                       (edit-resource

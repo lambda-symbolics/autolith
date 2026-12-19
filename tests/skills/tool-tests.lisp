@@ -96,7 +96,7 @@
 
 (-> test-skill-source-resource () null)
 (defun test-skill-source-resource ()
-  "Exercise revisioned creation, validation, atomic publication and native precedence."
+  "Test that global skill sources support validated creation and revisioned edits."
   (with-test-configuration (configuration)
     (let* ((registry     (make-default-tool-registry))
            (conversation (conversation-create configuration))
@@ -118,14 +118,21 @@
                                                   :arguments (list "uri" uri "base-revision" base
                                                                    "operations" (vector operation))))
 
+               (create (content)
+                 (test-resource-call
+                  registry context :namespace "resource" :name "edit"
+                  :arguments (list "uri" uri "create-new" (json-boolean t)
+                                   "operations" (vector (json-object "op" "replace-empty" "content" content)))))
+
                (replace-line (line content)
                  (json-object "op" "replace-lines" "start-line" line "end-line" line "content" content)))
-        (let* ((missing (read-source))
-               (base    (revision missing))
-               (create  (json-object "op" "replace-empty" "content" initial)))
-          (test-assert (not (tool-result-success-p missing)) "observe missing source before creation")
-          (test-assert (tool-result-success-p (edit base create)) "create a validated Markdown skill")
-          (test-assert (not (tool-result-success-p (edit base create))) "refuse stale creation"))
+        (test-assert (and (not (tool-result-success-p (create "invalid frontmatter")))
+                          (not (probe-file pathname)))
+                     "invalid Markdown creation leaves no skill source")
+        (test-assert (tool-result-success-p (create initial))
+                     "create a validated Markdown skill without a read or a revision")
+        (test-assert (not (tool-result-success-p (create (concatenate 'string initial "Other body."))))
+                     "refuse to overwrite the skill in create mode")
         (let* ((read (read-source))
                (base (revision read))
                (line (position "First body." (text--split-lines initial) :test #'string=)))

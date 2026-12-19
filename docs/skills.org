@@ -49,9 +49,10 @@ corrupt cache is regenerated from =SKILL.md=.
 Read =skill-source:NAME= with =resource.read= to get the source lines and
 revision under the configured user-global =skills/NAME/= directory. Then pass
 that revision to =resource.edit= with line edits against the observed lines.
-To create a Markdown skill, read an unused name first and use =replace-empty=
-with the missing source's revision and the complete =SKILL.md= definition.
-If =SKILL.sexp= exists, read and edit it instead of =SKILL.md=.
+To create a Markdown skill, call =resource.edit= on =skill-source:NAME= with
+=create-new: true= and one =replace-empty= operation containing the complete
+=SKILL.md= definition. Omit =base-revision=. If =SKILL.sexp= exists, read and
+edit it instead of creating =SKILL.md=.
 Autolith validates the complete prospective definition before atomic publication.
 This resource is available to top-level agents.
 

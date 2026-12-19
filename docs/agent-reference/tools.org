@@ -26,11 +26,10 @@ Use patterns for several literal alternatives.
 
 ** Files
 
-| Tool                        | Use                                                                                   |
-|-----------------------------+---------------------------------------------------------------------------------------|
-| =resource.read=               | Workspace files and directories. Read a missing workspace: URI before creating it.    |
-| =resource.edit=               | Revision-gated. Address original observed line numbers and stay within that revision. |
-| =resource.edit= =replace-empty= | Create after reading a missing workspace: URI.                                        |
+- Use =resource.read= to read files and directories.
+- Use =resource.edit= with =base-revision= to edit existing files against the
+  observed revision and original lines.
+- Use =resource.edit= with =create-new: true= to create absent files.
 
 Directory resources are read-only.
 Unless the user enables full access for the session, approved commands
@@ -44,7 +43,7 @@ an object with an =op= string. The tables list the other fields. Use only
 fields listed for that operation. For revision-gated edits, use the URI and
 =base-revision= from =resource.read=.
 
-*** Files and scratchpad
+*** Files, scratchpads, and global skill sources
 
 | op | Required | Optional |
 |----+----------+----------|
@@ -61,8 +60,13 @@ fields listed for that operation. For revision-gated edits, use the URI and
 - Copy the four hexadecimal digits printed next to a line for the anchor.
   A unique nearby match can correct a small line number offset.
 - Use string =content=. It can be empty for =replace-lines=. For insertions
-  and =replace-empty=, supply nonempty text. Use =replace-empty= after a read
-  of a missing or empty file.
+  and =replace-empty=, supply nonempty text. Use a revision to fill an observed
+  empty file.
+- To create an absent file at a =workspace:=, =scratchpad:=, or =skill-source:=
+  URI, set top-level =create-new= to =true=. Send exactly one =replace-empty=
+  operation with nonempty =content=. Skip the preliminary read and omit
+  =base-revision=. Autolith refuses creation if the target already exists.
+  The usual path confinement and content validation apply.
 - Send =scratchpad-delete= alone to delete an observed scratchpad file or
   directory. Workspace directories are read-only.
 - After source edits, check the result for a possible delimiter warning.

@@ -16,7 +16,13 @@
     :initarg       :pathname
     :reader        workspace-file-resource-pathname
     :type          pathname
-    :documentation "The canonical pathname represented by this resource."))
+    :documentation "The canonical pathname represented by this resource.")
+   (requested-pathname
+    :initarg       :requested-pathname
+    :initform      nil
+    :reader        workspace-file-resource-requested-pathname
+    :type          (option pathname)
+    :documentation "The original pathname whose final entry must be absent for creation."))
   (:documentation "An existing or potential file addressed by a workspace URI."))
 
 (defclass workspace-file-resolver (resource-resolver)
@@ -133,12 +139,14 @@
     ((resolver workspace-file-resolver) identifier context)
   "Resolve IDENTIFIER without granting authority to the resulting workspace path."
   (declare (ignore resolver))
-  (let ((path (workspace-tool-resolve-path
-               context (workspace-file--decode-identifier
-                        "workspace" identifier))))
+  (let* ((requested (merge-pathnames
+                     (uiop:parse-native-namestring (workspace-file--decode-identifier "workspace" identifier))
+                     (config :working-directory (tool-context-configuration context))))
+         (path      (workspace-tool-resolve-path context (uiop:native-namestring requested))))
     (make-instance 'workspace-file-resource
-                   :uri      (workspace-file--canonical-uri context path)
-                   :pathname path)))
+                   :uri                (workspace-file--canonical-uri context path)
+                   :pathname           path
+                   :requested-pathname requested)))
 
 (defmethod resource-capabilities
     ((resource workspace-file-resource) (context tool-context))
@@ -147,7 +155,7 @@
   (let ((path (workspace-file-resource-pathname resource)))
     (if (member (workspace-file--path-kind path) '(:directory :other))
         '(:read)
-        '(:read :edit :stage :transaction))))
+        '(:read :edit :create-new :stage :transaction))))
 
 
 ;;;; -- Snapshot Observation --
@@ -302,6 +310,18 @@ Return NIL when NAME disappears during enumeration."
   (declare (ignore resource context))
   nil)
 
+(-> workspace-file--make-observation (workspace-file-resource keyword string) workspace-file-observation)
+(defun workspace-file--make-observation (resource kind content)
+  "Return an exact filesystem observation with KIND and CONTENT for RESOURCE."
+  (make-instance 'workspace-file-observation
+                 :uri             (resource-uri resource)
+                 :revision        (workspace-file--snapshot-revision kind content)
+                 :content         content
+                 :metadata        (list ':pathname (workspace-file-resource-pathname resource) ':kind kind)
+                 :kind            kind
+                 :line-ending     (cl-hashline:line-ending content)
+                 :final-newline-p (cl-hashline:final-newline-p content)))
+
 (-> workspace-file--observe-path
     (workspace-file-resource tool-context)
     workspace-file-observation)
@@ -323,15 +343,7 @@ Return NIL when NAME disappears during enumeration."
                (workspace-file--directory-content path))
               (:missing
                ""))))
-      (make-instance 'workspace-file-observation
-                     :uri             (resource-uri resource)
-                     :revision        (workspace-file--snapshot-revision
-                                       kind content)
-                     :content         content
-                     :metadata        (list ':pathname path ':kind kind)
-                     :kind            kind
-                     :line-ending     (cl-hashline:line-ending content)
-                     :final-newline-p (cl-hashline:final-newline-p content)))))
+      (workspace-file--make-observation resource kind content))))
 
 (defmethod resource-observe
     ((resource workspace-file-resource) (context tool-context))
@@ -528,6 +540,36 @@ would print as a drive prefix, and NTFS reads NAME:REST as a named stream."
   (declare (ignore base-revision operations))
   (with-recursive-lock-held (*workspace-file-mutation-lock*)
     (call-next-method)))
+
+(defmethod text-resource-create ((resource workspace-file-resource) (context tool-context) operations)
+  "Create RESOURCE through its validated edit pipeline and atomic no-overwrite publication."
+  (with-recursive-lock-held (*workspace-file-mutation-lock*)
+    (workspace-file-check-path resource context)
+    (let* ((path      (workspace-file-resource-pathname resource))
+           (requested (or (workspace-file-resource-requested-pathname resource) path)))
+      (when (uiop:directory-pathname-p requested)
+        (error 'tool-error :message "Create-new requires a file pathname, not a directory pathname." :tool-name "resource.edit"))
+      (when (platform-path-status *platform* requested :follow-links-p nil)
+        (error 'tool-error :message (format nil "Cannot create ~A because the path already exists." (resource-uri resource))
+                          :code ':already-exists :tool-name "resource.edit"))
+      (let* ((parent (tool-path-blacklist-check (uiop:pathname-directory-pathname requested) :tool-name "resource.edit"))
+             (entry  (make-pathname :name (pathname-name requested) :type (pathname-type requested)
+                                   :version (pathname-version requested) :defaults parent)))
+        (unless (uiop:pathname-equal path entry)
+          (error 'tool-error :message "The creation pathname changed during resolution. Retry creation."
+                            :code ':already-exists :tool-name "resource.edit"))))
+    (let* ((conversation                           (tool-context-conversation context))
+           (base                                   (workspace-file--make-observation resource ':missing ""))
+           (state                                  (make-instance 'workspace-file-observation-state
+                                                                  :alias (format nil "C~A" (daemon-random-token))
+                                                                  :observation base :visible-ranges nil))
+           (*workspace-file-proposal-observations* (make-hash-table :test #'equal)))
+      (setf (gethash (list conversation (resource-uri resource) (resource-observation-state-alias state))
+                     *workspace-file-proposal-observations*)
+            state)
+      (resource-apply-operations resource context
+                                 :base-revision (resource-observation-state-alias state)
+                                 :operations    operations))))
 
 (defmethod text-resource-edit-state ((resource workspace-file-resource) conversation revision)
   "Include guarded workspace proposal baselines when locating a file revision."

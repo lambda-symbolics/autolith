@@ -205,11 +205,12 @@ filters in =constraints= or inline in the query.
 
 ** Files
 
-Read missing workspace resources before creation. Use revision-gated edits
-against the observed revision and original line numbers. Directories are
-read-only. Unless the user enables full access, approved commands run with
-isolated networking, a read-only host and writes limited to the workspace and
-temporary directories.
+To create an absent file, use =resource.edit= with =create-new: true= and one
+=replace-empty= operation with nonempty content. Omit =base-revision= and skip
+the preliminary read. For existing files, use revision-gated edits against the
+observed revision and original line numbers. Directories are read-only. Unless
+the user enables full access, approved commands run with isolated networking, a
+read-only host and writes limited to the workspace and temporary directories.
 
 ** Jobs
 

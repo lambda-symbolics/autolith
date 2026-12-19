@@ -1148,7 +1148,8 @@
 
 (define-test-suite workspace-resource
   test-workspace-file-resources
-  test-workspace-resource-ergonomics)
+  test-workspace-resource-ergonomics
+  test-workspace-resource-create-new)
 
 (define-test-suite tool-path-blacklist
   test-tool-path-blacklist-resources

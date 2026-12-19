@@ -62,12 +62,12 @@
 (defmethod resource-resolver-read-documentation ((resolver skill-source-resolver))
   "Document bounded reads of global sources."
   (declare (ignore resolver))
-  "skill-source:NAME reads the user-global skill source as revisioned lines, selecting SKILL.sexp ahead of SKILL.md. Read an unused name to observe a missing Markdown source before creating it.")
+  "Read the user-global skill source at skill-source:NAME as revisioned lines. SKILL.sexp takes precedence over SKILL.md.")
 
 (defmethod resource-resolver-edit-documentation ((resolver skill-source-resolver))
-  "Document revisioned global skill authoring."
+  "Document edits and creation of global skill sources."
   (declare (ignore resolver))
-  "skill-source:NAME accepts original-line operations and replace-empty for a missing source. Autolith validates the complete result before publishing it.")
+  "Edit observed lines at skill-source:NAME using a revision. To create a Markdown source at an unused name, send create-new: true and one replace-empty operation with the complete definition. Omit base-revision. Autolith validates the definition before publication.")
 
 (defmethod resource-resolver-edit-schema ((resolver skill-source-resolver))
   "Return the operations and properties for skill source edits."
@@ -125,9 +125,9 @@
         (error 'tool-error :message "The effective skill source changed. Reread the skill source before editing.")))))
 
 (defmethod resource-capabilities ((resource skill-source-resource) (context tool-context))
-  "Allow only direct observation and validated revisioned edits."
+  "Allow reads, revisioned edits, and validated creation."
   (declare (ignore resource context))
-  '(:read :edit))
+  '(:read :edit :create-new))
 
 (defmethod resource-observe :around ((resource skill-source-resource) (context tool-context))
   "Read through the skill root rather than the workspace roots."

@@ -138,15 +138,16 @@
     ((resolver scratchpad-resolver) identifier (context tool-context))
   "Resolve IDENTIFIER beneath CONTEXT's conversation scratchpad."
   (declare (ignore resolver))
-  (let* ((root (workspace-tool--canonical-path
-                (lisp-scratchpad-root context)))
-         (path (lisp-scratchpad-path
-                context (workspace-file--decode-identifier
-                         "scratchpad" identifier))))
+  (let* ((root     (workspace-tool--canonical-path (lisp-scratchpad-root context)))
+         (relative (workspace-file--decode-identifier "scratchpad" identifier))
+         (path     (lisp-scratchpad-path context relative)))
     (make-instance 'scratchpad-resource
-                   :uri      (scratchpad-resource--canonical-uri root path)
-                   :pathname path
-                   :root     root)))
+                   :uri                (scratchpad-resource--canonical-uri root path)
+                   :pathname           path
+                   :requested-pathname (if (string= relative ".")
+                                           root
+                                           (merge-pathnames (uiop:parse-native-namestring relative) root))
+                   :root               root)))
 
 (defmethod resource-capabilities
     ((resource scratchpad-resource) (context tool-context))
@@ -156,7 +157,7 @@
            (workspace-file-resource-pathname resource))
           ':other)
       '(:read)
-      '(:read :edit)))
+      '(:read :edit :create-new)))
 
 (defmethod resource-observe :around
     ((resource scratchpad-resource) (context tool-context))

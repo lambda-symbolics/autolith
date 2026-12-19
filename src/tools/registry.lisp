@@ -809,8 +809,11 @@ ARGUMENTS is a proper alternating key/value list. Preserve caller-owned data."))
           (json-object
            "uri" (load-time-value (json-object "type" "string") t)
            "base-revision" (load-time-value
-                            (tool-string-property "Use the revision from resource.read. Omit for writable fact collections.")
-                            t)
+                             (tool-string-property "Use the revision from resource.read. Omit for create-new or writable fact collections.")
+                             t)
+           "create-new" (load-time-value
+                         (tool-boolean-property "Create an absent file without a prior read or base-revision. Send one replace-empty operation. Never overwrite an existing path.")
+                         t)
            "operations" (json-object "type" "array" "minItems" 1
                                      "items" (resource-registry-edit-operation-schema
                                               (resource-tool-resource-registry tool))))))
@@ -856,9 +859,16 @@ ARGUMENTS is a proper alternating key/value list. Preserve caller-owned data."))
 (defmethod resource-tool-edit :around
     ((resource resource) (tool resource-edit-tool)
      (context tool-context) (arguments hash-table))
-  "Reject model-facing edits excluded by RESOURCE's explicit capabilities."
-  (declare (ignore tool arguments))
+  "Validate creation mode and require the capabilities used by this edit."
+  (declare (ignore tool))
   (resource-tool--ensure-capability resource context ':edit)
+  (multiple-value-bind (create-new supplied-p) (gethash "create-new" arguments)
+    (unless (or (not supplied-p) (json-true-p create-new) (json-false-p create-new))
+      (error 'tool-error :message "Resource edit create-new must be a Boolean." :tool-name "resource.edit"))
+    (when (json-true-p create-new)
+      (resource-tool--ensure-capability resource context ':create-new)
+      (when (nth-value 1 (gethash "base-revision" arguments))
+        (error 'tool-error :message "Omit base-revision with create-new." :tool-name "resource.edit"))))
   (call-next-method))
 
 (defmethod resource-tool-edit

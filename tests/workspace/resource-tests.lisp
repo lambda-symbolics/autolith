@@ -125,6 +125,167 @@
                          "a start line past the end shows the last window with a note"))))))
   nil)
 
+(-> test-workspace-resource-create-new () null)
+(defun test-workspace-resource-create-new ()
+  "Test that create-new publishes an absent file and refuses invalid or conflicting creation."
+  (with-test-configuration (base-configuration root)
+    (let* ((workspace     (merge-pathnames "workspace/" root))
+           (configuration (configuration-copy base-configuration :working-directory workspace))
+           (registry      (make-default-tool-registry))
+           (context       (make-instance 'tool-context :configuration configuration
+                                                       :worker        nil
+                                                       :conversation  (conversation-create configuration)))
+           (create-flag   (json-boolean t))
+           (replacement   (vector (workspace-resource-tests--operation "replace-empty" "content" "created"))))
+      (labels ((call (name &rest arguments)
+                 "Call resource.NAME with ARGUMENTS in the test conversation."
+                 (test-resource-call registry context :namespace "resource" :name name
+                                                      :arguments arguments))
+
+               (create-file (uri)
+                 "Request creation at URI without a prior read."
+                 (call "edit" "uri" uri "create-new" create-flag "operations" replacement)))
+        (let* ((path    (merge-pathnames "nested/path/new.txt" workspace))
+               (created (create-file "workspace:nested/path/new.txt")))
+          (test-assert (and (tool-result-success-p created)
+                            (string= "created" (uiop:read-file-string path)))
+                       "create a nested workspace file without a read or a revision")
+          (when (tool-result-success-p created)
+            (let* ((content (tool-result-content created))
+                   (edited  (call "edit" "uri" (test-resource-field content "URI: ")
+                                  "base-revision" (test-resource-field content "Revision: ")
+                                  "operations" (vector (workspace-resource-tests--operation
+                                                        "replace-lines" "start-line" 1 "end-line" 1
+                                                        "content" "edited")))))
+              (test-assert (and (tool-result-success-p edited)
+                                (string= "edited" (uiop:read-file-string path)))
+                           "use the creation result as the observation for a guarded edit"))))
+        (dolist (case '(("empty.txt" "") ("nonempty.txt" "keep") ("directory/" nil)))
+          (destructuring-bind (relative contents) case
+            (let ((path (merge-pathnames relative workspace)))
+              (if contents
+                  (test-write-text path contents)
+                  (ensure-directories-exist path))
+              (test-assert (and (not (tool-result-success-p (create-file (concatenate 'string "workspace:" relative))))
+                                (if contents
+                                    (string= contents (uiop:read-file-string path))
+                                    (uiop:directory-exists-p path)))
+                           (format nil "refuse creation over the existing entry ~A" relative)))))
+        (with-test-fixture (':symbolic-links "create-new refuses final symbolic links")
+          (dolist (case '(("linked.txt" "nonempty.txt" "keep") ("dangling.txt" "absent.txt" nil)))
+            (destructuring-bind (relative referent contents) case
+              (let ((path   (merge-pathnames relative workspace))
+                    (target (merge-pathnames referent workspace)))
+                (test-fixture-make-symbolic-link *platform* (namestring target) (namestring path))
+                (unwind-protect
+                     (test-assert
+                      (and (not (tool-result-success-p (create-file (concatenate 'string "workspace:" relative))))
+                           (let ((status (platform-path-status *platform* path :follow-links-p nil)))
+                             (and status (eq (platform-file-status-kind status) ':symbolic-link)))
+                           (if contents
+                               (string= contents (uiop:read-file-string target))
+                               (not (probe-file target))))
+                      (format nil "refuse creation over ~A without modifying its referent" relative))
+                  (when (platform-path-status *platform* path :follow-links-p nil)
+                   (test-fixture-remove-link *platform* (namestring path)))))))
+          (dolist (remove-link-p '(nil t))
+            (let* ((relative (if remove-link-p "removed-link.txt" "newly-dangling.txt"))
+                   (uri      (concatenate 'string "workspace:" relative))
+                   (path     (merge-pathnames relative workspace))
+                   (target   (merge-pathnames "resolved-target.txt" workspace)))
+              (test-write-text target "original referent")
+              (test-fixture-make-symbolic-link *platform* (namestring target) (namestring path))
+              (unwind-protect
+                   (let ((resource (resource-registry-resolve
+                                    (tool-registry-resource-registry registry) uri context)))
+                     (platform-delete-file *platform* target)
+                     (when remove-link-p
+                       (test-fixture-remove-link *platform* (namestring path)))
+                     (let* ((tool      (tool-registry-find registry "resource" "edit"))
+                            (arguments (json-object "uri" uri "create-new" create-flag "operations" replacement))
+                            (refused-p (handler-case
+                                           (not (tool-result-success-p (resource-tool-edit resource tool context arguments)))
+                                         (tool-error () t)))
+                            (status    (platform-path-status *platform* path :follow-links-p nil)))
+                       (test-assert (and refused-p
+                                         (not (platform-path-status *platform* target :follow-links-p nil))
+                                         (if remove-link-p
+                                             (null status)
+                                             (and status (eq (platform-file-status-kind status) ':symbolic-link))))
+                                    (if remove-link-p
+                                        "refuse creation after both the resolved link and its referent disappear"
+                                        "refuse creation after the resolved link becomes dangling"))))
+                (when (platform-path-status *platform* path :follow-links-p nil)
+                  (test-fixture-remove-link *platform* (namestring path)))))))
+        (let ((uri  "workspace:invalid.txt")
+              (path (merge-pathnames "invalid.txt" workspace)))
+          (dolist (case (list (list "a string flag" "yes" replacement)
+                              (list "a missing operation" create-flag #())
+                              (list "two operations" create-flag (concatenate 'vector replacement replacement))
+                              (list "a line edit" create-flag
+                                    (vector (workspace-resource-tests--operation "delete-lines" "start-line" 1 "end-line" 1)))
+                              (list "empty content" create-flag
+                                    (vector (workspace-resource-tests--operation "replace-empty" "content" "")))
+                              (list "a base revision" create-flag replacement "base-revision" "unobserved")))
+            (destructuring-bind (description flag operations &rest arguments) case
+              (test-assert (and (not (tool-result-success-p
+                                      (apply #'call "edit" "uri" uri "create-new" flag
+                                                   "operations" operations arguments)))
+                                (not (probe-file path)))
+                           (format nil "refuse creation with ~A without writing a file" description)))))
+        (let* ((uri      "workspace:null-flag.txt")
+               (path     (merge-pathnames "null-flag.txt" workspace))
+               (read     (call "read" "uri" uri))
+               (revision (test-resource-field (tool-result-content read) "Revision: "))
+               (result   (call "edit" "uri" uri "create-new" ':null
+                               "base-revision" revision "operations" replacement)))
+          (test-assert (and (not (tool-result-success-p result))
+                            (not (probe-file path)))
+                       "refuse explicit JSON null rather than use the supplied revision"))
+        (let* ((path   (merge-pathnames "absent-directory" workspace))
+               (result (create-file "workspace:absent-directory/")))
+          (test-assert (and (not (tool-result-success-p result))
+                            (not (platform-path-status *platform* path :follow-links-p nil)))
+                       "refuse a directory-form target without creating an entry"))
+        (let* ((uri       "agenda:current")
+               (before    (call "read" "uri" uri))
+               (operation (workspace-resource-tests--operation "agenda-add" "text" "Unexpected create-new agenda item"))
+               (result    (call "edit" "uri" uri "create-new" create-flag
+                                "base-revision" (test-resource-field (tool-result-content before) "Revision: ")
+                                "operations" (vector operation)))
+               (after     (call "read" "uri" uri)))
+          (test-assert (and (not (tool-result-success-p result))
+                            (eq (tool-result-error-code result) ':operation-unsupported)
+                            (tool-result-success-p before)
+                            (tool-result-success-p after)
+                            (string= (tool-result-content before) (tool-result-content after)))
+                       "refuse create-new on a writable collection before mutating it"))
+        (dolist (racing-p '(t nil))
+          (let* ((relative (if racing-p "racing.txt" "failed.txt"))
+                 (path     (merge-pathnames relative workspace))
+                 (publish  *workspace-file-resource-create-function*)
+                 (staged   nil)
+                 (*workspace-file-resource-create-function*
+                   (lambda (source target)
+                     (setf staged (probe-file source))
+                     (if racing-p
+                         (progn
+                           (test-write-text target "concurrent")
+                           (funcall publish source target))
+                         (error 'file-error :pathname target))))
+                 (result   (create-file (concatenate 'string "workspace:" relative))))
+            (test-assert (and (not (tool-result-success-p result))
+                              (if racing-p
+                                  (and (eq (tool-result-error-code result) ':already-exists)
+                                       (string= "concurrent" (uiop:read-file-string path)))
+                                  (not (probe-file path)))
+                              staged
+                              (not (probe-file staged)))
+                         (if racing-p
+                             "preserve a concurrently created file and remove the staged file"
+                             "remove the staged file after failed publication")))))))
+  nil)
+
 (-> test-workspace-file-resources () null)
 (defun test-workspace-file-resources ()
   "Test revision-gated workspace files, directories, missing paths, and tools."

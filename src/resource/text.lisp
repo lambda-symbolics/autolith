@@ -57,6 +57,9 @@
 (defgeneric text-resource-check-edit-base (resource context base)
   (:documentation "Authorize BASE and check backend-specific edit preconditions."))
 
+(defgeneric text-resource-create (resource context operations)
+  (:documentation "Create an absent RESOURCE and return its observation, normalized edits and visible ranges."))
+
 (defgeneric text-resource-commit (resource context &key base content)
   (:documentation "Commit CONTENT only while RESOURCE still matches BASE; return its observation."))
 
@@ -265,16 +268,25 @@ An edit may produce an overlong line; its successful publication is still report
     ((resource text-resource) (tool resource-edit-tool) (context tool-context) (arguments hash-table))
   "Apply original-line edits and render their successor observation."
   (declare (ignore tool))
-  (let ((uri             (tool-argument arguments "uri" :required t))
-        (base-revision   (tool-argument arguments "base-revision" :required t))
-        (operation-array (tool-argument arguments "operations" :required t)))
-    (unless (non-empty-string-p base-revision)
+  (let* ((uri             (tool-argument arguments "uri" :required t))
+         (create-new      (let ((value (gethash "create-new" arguments)))
+                           (or (eq value t) (json-true-p value))))
+         (base-revision   (tool-argument arguments "base-revision" :required (not create-new)))
+         (operation-array (tool-argument arguments "operations" :required t)))
+    (unless (or create-new (non-empty-string-p base-revision))
       (error 'tool-error :message "Resource edit base-revision must be a non-empty string." :tool-name "resource.edit"))
     (unless (and (vectorp operation-array) (plusp (length operation-array)))
       (error 'tool-error :message "Resource edit operations must be a non-empty JSON array." :tool-name "resource.edit"))
+    (when create-new
+      (unless (and (= (length operation-array) 1)
+                   (json-object-p (aref operation-array 0))
+                   (equal (gethash "op" (aref operation-array 0)) "replace-empty"))
+        (error 'tool-error :message "Send one replace-empty operation with create-new." :tool-name "resource.edit")))
     (handler-case
         (multiple-value-bind (observation normalized carried)
-            (resource-apply-operations resource context :base-revision base-revision :operations (coerce operation-array 'list))
+            (if create-new
+                (text-resource-create resource context (coerce operation-array 'list))
+                (resource-apply-operations resource context :base-revision base-revision :operations (coerce operation-array 'list)))
           (let ((lines (text-resource-observation-lines observation)))
             (multiple-value-bind (start-line line-count)
                 (text-resource--operation-window normalized (length lines))
@@ -294,10 +306,13 @@ An edit may produce an overlong line; its successful publication is still report
                                              (list :summary             (resource-tool--detail-text summary)
                                                    :delimiter-warning-p (and warning (plusp (length warning))))))))))
       (resource-revision-stale ()
-        (tool-failure
-         (format nil "Resource revision ~A is stale, expired, or was not observed in this conversation. Reread ~A with resource.read and retry against the returned revision."
-                 base-revision uri)
-         :details (resource-tool--stale-edit-details base-revision))))))
+        (if create-new
+            (tool-failure (format nil "Cannot create ~A because the path changed or already exists." uri)
+                          :code ':already-exists)
+            (tool-failure
+             (format nil "Resource revision ~A is stale, expired, or was not observed in this conversation. Reread ~A with resource.read and retry against the returned revision."
+                     base-revision uri)
+             :details (resource-tool--stale-edit-details base-revision)))))))
 
 
 ;;;; -- Line Operation Mechanics --
