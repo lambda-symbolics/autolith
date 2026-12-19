@@ -40,6 +40,63 @@
             (dolist (run (lode-active-runs))
               (lode-deactivate run)))))))))
 
+(-> test-lode-startup-installs-and-activates-declared () null)
+(defun test-lode-startup-installs-and-activates-declared ()
+  "Test that configuration startup verifies, enables, and activates a declared lode."
+  (let ((*lode-manager*        (make-instance 'autolith-manager:manager))
+        (*lode-runs*           (make-hash-table :test #'equal))
+        (*lode-installations*  (make-hash-table :test #'eq))
+        (*lode-skill-registry* (make-hash-table :test #'equal)))
+    (lode-activation-tests--register-fixture "lode-basic")
+    (with-test-configuration (configuration)
+      (lode-declaration-tests--call-with-empty-registry
+       (lambda ()
+         (test-write-text
+          (configuration-user-init-path configuration)
+          (format nil "(declare-lode :system \"lode-basic\" :source '(:file ~S))"
+                  (namestring
+                   (lode-activation-tests--fixture-directory "lode-basic"))))
+         (unwind-protect
+              (progn
+                (application--load-extension-configuration configuration)
+                (test-assert (member "lode-basic"
+                                     (lode-enabled-set configuration)
+                                     :test #'string=)
+                             "startup verifies and enables the declared lode")
+                (test-assert
+                 (eq (autolith-manager:run-status (lode-run-for "lode-basic"))
+                     ':active)
+                 "startup activates the enabled lode"))
+           (dolist (run (lode-active-runs))
+             (lode-deactivate run))))))))
+
+(-> test-lode-startup-pristine-skips () null)
+(defun test-lode-startup-pristine-skips ()
+  "Test that pristine startup skips lode installation and activation."
+  (let ((*lode-manager*        (make-instance 'autolith-manager:manager))
+        (*lode-runs*           (make-hash-table :test #'equal))
+        (*lode-installations*  (make-hash-table :test #'eq))
+        (*lode-skill-registry* (make-hash-table :test #'equal)))
+    (lode-activation-tests--register-fixture "lode-basic")
+    (with-test-configuration (configuration)
+      (lode-declaration-tests--call-with-empty-registry
+       (lambda ()
+         (lode-declaration-tests--call-with-context
+          #P"/tmp/opencode/init.lisp"
+          (lambda ()
+            (declare-lode
+             :system "lode-basic"
+             :source (list :file
+                           (namestring
+                            (lode-activation-tests--fixture-directory "lode-basic"))))
+            (application--load-extension-configuration configuration :pristine-p t)
+            (test-assert (null (lode-enabled-set configuration))
+                         "pristine startup does not install declared lodes")
+            (setf (lode-enabled-set configuration) (list "lode-basic"))
+            (application--load-extension-configuration configuration :pristine-p t)
+            (test-assert (null (lode-run-for "lode-basic"))
+                         "pristine startup does not activate enabled lodes"))))))))
+
 (-> test-lode-image-cache-key () null)
 (defun test-lode-image-cache-key ()
   "Test that the image layer key ignores the workspace path and changes with content."
