@@ -23,8 +23,8 @@
                :source (list :file
                              (namestring
                               (lode-activation-tests--fixture-directory name)))))
-            (setf (lode-enabled-set configuration)
-                  (list "lode-dependent" "lode-basic"))
+            (setf (lode-state configuration "lode-dependent") :enabled)
+            (setf (lode-state configuration "lode-basic") :enabled)
             (multiple-value-bind (runs failures)
                 (lode-boot configuration)
               (test-assert (null failures)
@@ -92,7 +92,7 @@
             (application--load-extension-configuration configuration :pristine-p t)
             (test-assert (null (lode-enabled-set configuration))
                          "pristine startup does not install declared lodes")
-            (setf (lode-enabled-set configuration) (list "lode-basic"))
+            (setf (lode-state configuration "lode-basic") :enabled)
             (application--load-extension-configuration configuration :pristine-p t)
             (test-assert (null (lode-run-for "lode-basic"))
                          "pristine startup does not activate enabled lodes"))))))))
@@ -116,7 +116,7 @@
              :source (list :file
                            (namestring
                             (lode-activation-tests--fixture-directory "lode-basic"))))
-            (setf (lode-disabled-set configuration) (list "lode-basic"))
+            (setf (lode-state configuration "lode-basic") :disabled)
             (multiple-value-bind (runs failures)
                 (lode-startup configuration)
               (test-assert (null failures)
@@ -126,16 +126,59 @@
               (test-assert (null (lode-enabled-set configuration))
                            "startup does not enable a disabled declaration")
               (test-assert (null (lode-run-for "lode-basic"))
-                           "disabled lode remains inactive"))
-            (setf (lode-enabled-set configuration) (list "lode-basic"))
-            (multiple-value-bind (runs failures)
-                (lode-startup configuration)
-              (test-assert (null failures)
-                           "disabled boot reports no failures")
-              (test-assert (null runs)
-                           "disabled lode is skipped even when enabled state remains")
-              (test-assert (null (lode-run-for "lode-basic"))
-                           "disabled lode is not active after repeated startup")))))))))
+                           "disabled lode remains inactive")
+              (test-assert (equal (lode-disabled-set configuration)
+                                  (list "lode-basic"))
+                           "disabled state persists after startup")))))))))
+
+(-> test-lode-state-migrates-legacy-sets () null)
+(defun test-lode-state-migrates-legacy-sets ()
+  "Test that legacy enabled and disabled sets migrate to one state file."
+  (with-test-configuration (configuration)
+    (test-write-text
+     (lode-enabled-set-file configuration)
+     "(:lode-enabled :version 1 :systems (\"lode-basic\" \"shared\"))")
+    (test-write-text
+     (lode-disabled-set-file configuration)
+     "(:lode-disabled :version 1 :systems (\"lode-broken\" \"shared\"))")
+    (test-assert (equal (lode-enabled-set configuration)
+                        (list "lode-basic"))
+                 "migration keeps enabled systems and disabled wins")
+    (test-assert (equal (lode-disabled-set configuration)
+                        (list "lode-broken" "shared"))
+                 "migration keeps disabled systems")
+    (test-assert (probe-file (lode-state-file configuration))
+                 "migration writes the unified state file")
+    (test-assert (not (probe-file (lode-enabled-set-file configuration)))
+                 "migration renames the legacy enabled file")
+    (test-assert (not (probe-file (lode-disabled-set-file configuration)))
+                 "migration renames the legacy disabled file")
+    (test-assert (probe-file (merge-pathnames "enabled.sexp.migrated"
+                                              (lode-store-root configuration)))
+                 "migration preserves the legacy enabled file")
+    (test-assert (probe-file (merge-pathnames "disabled.sexp.migrated"
+                                              (lode-store-root configuration)))
+                 "migration preserves the legacy disabled file")))
+
+(-> test-lode-state-rejects-invalid-records () null)
+(defun test-lode-state-rejects-invalid-records ()
+  "Test that duplicate or malformed lode state records are rejected."
+  (with-test-configuration (configuration)
+    (dolist (case
+             (list
+              (cons "duplicate system"
+                    "(:lode-plugins :version 1 :systems ((:system \"dup\" :state :enabled) (:system \"dup\" :state :disabled)))")
+              (cons "empty system"
+                    "(:lode-plugins :version 1 :systems ((:system \"\" :state :enabled)))")
+              (cons "bad state"
+                    "(:lode-plugins :version 1 :systems ((:system \"bad\" :state :maybe)))")))
+      (test-write-text (lode-state-file configuration) (cdr case))
+      (test-assert
+       (handler-case
+           (progn (lode-state configuration "dup") nil)
+         (lode-declaration-error (condition)
+           (eq (lode-declaration-error-field condition) :systems)))
+       (format nil "invalid lode state rejects: ~A" (car case))))))
 
 (-> test-lode-image-cache-key () null)
 (defun test-lode-image-cache-key ()

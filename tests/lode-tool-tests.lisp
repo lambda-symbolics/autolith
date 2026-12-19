@@ -49,7 +49,7 @@
             (lode-tool-tests--declare-fixture "lode-broken")
             (let ((registry (make-instance 'tool-registry)))
               (lode-register-tools registry)
-              (setf (lode-disabled-set configuration) (list "lode-basic"))
+              (setf (lode-state configuration "lode-basic") :disabled)
               (let ((result (lode-tool-tests--call configuration registry :name "install" :system "lode-basic")))
                 (test-assert (tool-result-success-p result)
                              (format nil "lode.install verifies the declared lode: ~A"
