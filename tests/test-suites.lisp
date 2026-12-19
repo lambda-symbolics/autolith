@@ -402,7 +402,7 @@
   test-terminal-fullscreen-small-windows
   test-terminal-fullscreen-flush-wrap-cursor
   test-terminal-live-theme
-  test-terminal-theme-defaults
+  test-terminal-frame-base-rendition
   test-terminal-theme-write-failure
   test-terminal-fullscreen-failure-and-lifecycle
   test-terminal-style-tables-cover-every-name
@@ -710,6 +710,8 @@
   test-world-client-startup-reuses-world test-world-client-switch-navigates
   test-world-client-refusal-ends-start
   test-world-client-switch-wait
+  test-world-client-startup-wait
+   test-world-client-startup-reports
  test-world-host-health
  test-world-host-cleanup-retry
  test-application-conversation-maintenance
@@ -1416,7 +1418,6 @@
   test-terminal-external-editor
   test-terminal-external-editor-command
   test-terminal-nonblocking-lock-interrupt
-  test-terminal-window-title
   test-terminal-finalized-scrollback
   test-terminal-resize-frame
   test-terminal-resize-lock-contention
@@ -1440,6 +1441,7 @@
 (define-test-suite world-terminal
   test-world-terminal-screen-paints-frames
   test-world-terminal-screen-loading
+  test-world-terminal-screen-acquisition-and-editor
   test-world-terminal-screen-panel
   test-world-terminal-screen-geometry
   test-channel-view-semantic-panes

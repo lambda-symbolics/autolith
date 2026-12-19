@@ -272,10 +272,10 @@ quiet text uses soft blue."
             (:constructor make-terminal-theme
                 (&key name style-table foreground background))
             (:copier nil))
-  "A named presentation of semantic styles plus optional terminal default colors.
+  "A named presentation of semantic styles and optional colors for plain cells.
 
-FOREGROUND and BACKGROUND are 24-bit colors imposed on a styled interactive
-terminal while its UI is active, or NIL to leave the terminal's own defaults."
+FOREGROUND and BACKGROUND are colors for plain cells in fullscreen frames.
+NIL uses the terminal's default for that color."
   (name        ':autolith :type keyword :read-only t)
   (style-table nil :type list :read-only t)
   (foreground  nil :type (option color) :read-only t)

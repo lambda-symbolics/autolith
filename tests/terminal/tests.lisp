@@ -36,6 +36,24 @@
           (terminal-interactive-p terminal) nil))
   terminal)
 
+(defmethod terminal-screen-enter ((terminal recording-terminal))
+  "Record acquisition of the fixture's alternate screen."
+  (terminal--write terminal (alternate-screen-enter-sequence))
+  ':active)
+
+(defmethod terminal-screen-leave ((terminal recording-terminal))
+  "Record release of the fixture's alternate screen."
+  (terminal--write terminal (alternate-screen-leave-sequence)))
+
+(defmethod terminal-screen-paint
+    ((terminal recording-terminal) painter rows
+     &key (cursor-row 0) (cursor-column 0) (cursor-visible-p t) whole-screen-p)
+  "Record physical frame controls without a native state owner."
+  (declare (ignore whole-screen-p))
+  (terminal--paint-frame terminal painter rows :cursor-row      cursor-row
+                                              :cursor-column    cursor-column
+                                              :cursor-visible-p cursor-visible-p))
+
 (defmethod terminal-read-event ((terminal recording-terminal))
   "Return end-of-input because recording terminals have no input queue."
   (declare (ignore terminal))
@@ -1407,32 +1425,6 @@
             "a deferred interrupt releases the acquired nonblocking UI lock")
         (when available-p
           (sb-thread:release-mutex lock)))))
-  nil)
-
-(-> test-terminal-window-title () null)
-(defun test-terminal-window-title ()
-  "Test OSC 0 window-title output on interactive terminals only."
-  (let ((title-sequence (window-title-sequence "~/src"))
-        (terminal       (make-instance 'recording-terminal :columns 80)))
-    (setf (terminal-interactive-p terminal) t)
-    (test-assert
-     (and (terminal-write-window-title terminal "~/src")
-          (equal (recording-terminal-chunks terminal)
-                 (list title-sequence)))
-     "an interactive window title writes exactly once")
-    (recording-terminal-reset terminal)
-    (test-assert
-     (and (not (terminal-write-window-title
-                terminal
-                (format nil "~C~C" #\Bel *terminal-escape-character*)))
-          (null (recording-terminal-chunks terminal)))
-     "a title made only of control characters writes nothing")
-    (recording-terminal-reset terminal)
-    (setf (terminal-interactive-p terminal) nil)
-    (test-assert
-     (and (not (terminal-write-window-title terminal "~/src"))
-          (null (recording-terminal-chunks terminal)))
-     "a noninteractive terminal emits no window title"))
   nil)
 
 

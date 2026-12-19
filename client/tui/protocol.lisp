@@ -80,14 +80,13 @@ Older inputs page in from the conversation as history traversal reaches them.")
 ;;;; -- Whole-Screen Frames --
 
 (defgeneric terminal-screen-enter (terminal)
-  (:documentation "Take TERMINAL's whole screen for painted frames and return a restoration token.
+  (:documentation "Request a whole screen and return :PENDING, :ACTIVE or :UNSUPPORTED.
 
-A terminal written directly enters the alternate buffer with keyboard and
-mouse reporting. A channel's presentation and a client's pane have no screen
-of their own: the client's screen takes its terminal with the first frame."))
+Virtual terminals return :ACTIVE for frame publication without taking a
+physical screen."))
 
-(defgeneric terminal-screen-leave (terminal token)
-  (:documentation "Give TERMINAL's screen back, restoring the native mode TOKEN captured on entry."))
+(defgeneric terminal-screen-leave (terminal)
+  (:documentation "Release a pending or active whole-screen request."))
 
 (defgeneric terminal-screen-paint
     (terminal painter rows &key cursor-row cursor-column cursor-visible-p whole-screen-p)
@@ -102,40 +101,69 @@ hide its side panel while such frames show, as during the boot screen."))
   (:documentation "Forget what TERMINAL's screen shows, so the next paint rewrites it completely."))
 
 (defmethod terminal-screen-enter ((terminal terminal))
-  "Enter the alternate buffer with keyboard and mouse reporting on, keeping the native mode token."
-  (let ((token       (platform-terminal-enable-fullscreen *platform*))
-        (completed-p nil))
-    (unwind-protect
-         (progn
-           (clinedi:terminal-enter-alternate-screen terminal)
-           (setf completed-p t))
-      (unless completed-p
-        (terminal-screen-leave terminal token)))
-    token))
+  "Ask Clinedi to acquire the alternate screen."
+  (clinedi:terminal-enter-alternate-screen terminal))
 
-(defmethod terminal-screen-leave ((terminal terminal) token)
-  "Leave the alternate buffer and its reporting modes, then restore the native mode TOKEN."
-  (unwind-protect
-       (clinedi:terminal-leave-alternate-screen terminal)
-    (platform-terminal-restore-fullscreen *platform* token))
+(defmethod terminal-screen-leave ((terminal terminal))
+  "Ask Clinedi to release the alternate screen."
+  (clinedi:terminal-leave-alternate-screen terminal))
+
+(-> terminal-screen--check-status (keyword (member nil :pending :active)) (member :active :pending))
+(defun terminal-screen--check-status (status previous)
+  "Return the acquisition STATUS, or signal when the terminal cannot acquire a screen."
+  (ecase status
+    (:unsupported
+     (error 'terminal-fullscreen-unavailable :operation ':enter-screen
+            :message                                    "Fullscreen is unavailable on this terminal."))
+    (:pending
+     (unless (eq previous ':pending)
+       (format *error-output* "~&Waiting for the fullscreen terminal. Press Ctrl-C or Ctrl-Z to leave.~%")
+       (finish-output *error-output*))
+     ':pending)
+    (:active
+     ':active)))
+
+(-> terminal-screen--require-editor-ready (terminal (member nil :pending :active)) null)
+(defun terminal-screen--require-editor-ready (terminal status)
+  "Allow editor handoff once acquisition finishes or when native input is inactive."
+  (when (and (not (eq status ':active))
+             (or (eq status ':pending)
+                 (and (typep terminal 'stream-terminal)
+                      (clinedi:stream-terminal-saved-terminal-mode terminal))))
+    (error 'terminal-error :operation ':external-editor
+           :message                   "Wait for the fullscreen terminal before opening an editor."))
   nil)
 
 (defmethod terminal-screen-paint
     ((terminal terminal) painter rows
      &key (cursor-row 0) (cursor-column 0) (cursor-visible-p t) whole-screen-p)
-  "Paint ROWS through PAINTER at TERMINAL's size, rewriting only what changed."
+  "Paint ROWS through PAINTER using the terminal's acquired modes."
   (declare (ignore whole-screen-p))
-  (clinedi:frame-painter-paint
-   painter
-   rows
-   (lambda (controls)
-     (terminal--write terminal controls)
-     (terminal-flush terminal))
-   :height           (max 1 (terminal-rows terminal))
-   :width            (max 1 (terminal-columns terminal))
-   :cursor-row       cursor-row
-   :cursor-column    cursor-column
-   :cursor-visible-p cursor-visible-p)
+  (terminal--paint-frame terminal painter rows :state-owner     terminal
+                                              :cursor-row       cursor-row
+                                              :cursor-column    cursor-column
+                                              :cursor-visible-p cursor-visible-p))
+
+(-> terminal--paint-frame
+    (terminal t list &key (:state-owner (option terminal)) (:cursor-row integer)
+     (:cursor-column integer) (:cursor-visible-p t)) null)
+(defun terminal--paint-frame
+    (terminal painter rows &key state-owner (cursor-row 0) (cursor-column 0) (cursor-visible-p t))
+  "Write the physical frame for TERMINAL. STATE-OWNER supplies the acquired modes."
+  (let ((base (terminal-base-rendition terminal)))
+    (clinedi:frame-painter-paint
+     painter
+     (mapcar (lambda (row) (terminal-row-with-base-rendition row base)) rows)
+     (lambda (controls)
+       (terminal--write terminal controls)
+       (terminal-flush terminal))
+     :height           (max 1 (terminal-rows terminal))
+     :width            (max 1 (terminal-columns terminal))
+     :cursor-row       cursor-row
+     :cursor-column    cursor-column
+     :cursor-visible-p cursor-visible-p
+     :terminal         state-owner
+     :base-rendition   base))
   nil)
 
 (defmethod terminal-screen-invalidate ((terminal terminal) painter)
@@ -175,16 +203,6 @@ hide its side panel while such frames show, as during the boot screen."))
     :reader        terminal-ui-editor
     :type          line-editor
     :documentation "The Unicode-aware multiline user input editor.")
-   (default-color-theme
-    :initform      nil
-    :accessor      terminal-ui-default-color-theme
-    :type          (option terminal-theme)
-    :documentation "The default-color channels this UI may need to restore, recorded as a theme.")
-   (theme-defaults-current-p
-    :initform      nil
-    :accessor      terminal-ui-theme-defaults-current-p
-    :type          boolean
-    :documentation "Whether the selected default colors were completely written to this terminal.")
    (prompt
     :initarg       :prompt
     :reader        terminal-ui-prompt
@@ -549,6 +567,9 @@ within this recent window.")
     :documentation "The underlying implementation condition, when available."))
   (:documentation "A terminal mode, input, or output operation failed."))
 
+(define-condition terminal-fullscreen-unavailable (terminal-error) ()
+  (:documentation "The physical terminal cannot provide a restorable alternate screen."))
+
 (defgeneric terminal--write (terminal text)
   (:documentation "Write trusted renderer TEXT through the terminal transport."))
 
@@ -565,16 +586,6 @@ screen will ever show it."))
 (defmethod terminal-plain-output-p ((terminal terminal))
   "Treat an ordinary non-interactive transport as plain output."
   t)
-
-(-> terminal-write-window-title (terminal string) boolean)
-(defun terminal-write-window-title (terminal title)
-  "Write and flush one OSC 0 TITLE for interactive TERMINAL, if applicable."
-  (let ((safe (sanitize-text title :single-line-p t :replacement-character nil)))
-    (when (and (terminal-interactive-p terminal)
-               (non-empty-string-p safe))
-      (terminal--write terminal (window-title-sequence safe))
-      (terminal-flush terminal)
-      t)))
 
 
 ;;;; -- Program Status Protocol --

@@ -2153,8 +2153,8 @@ the version the client says it is, when it says one."
               (list 'world-terminal-screen-show-loading (constantly nil))
               (list 'terminal--terminal-mode-or-nil (constantly nil))
               (list 'main--call-with-channel-wait
-                    (lambda (candidate function)
-                      (declare (ignore candidate))
+                    (lambda (candidate function &key startup-p)
+                      (declare (ignore candidate startup-p))
                       (funcall function)))
               (list 'world-client-open
                     (lambda (candidate &rest arguments)
@@ -2351,7 +2351,7 @@ the version the client says it is, when it says one."
                                      (error primary)))
                                   (otherwise
                                    (loop until (or (>= paints 3)
-                                                   (funcall *world-terminal-client-cancelled-p*))
+                                                   (funcall *world-terminal-client-cancellation*))
                                          do (sleep 0.01))))
                                 (values ':ready t))
                           (setf cleaned-p t))))))
@@ -2429,6 +2429,198 @@ the version the client says it is, when it says one."
       (test-assert (and (equal (scripted-terminal-events terminal) '(:submit))
                         (equal (loop repeat 3 collect (world-terminal-screen-read-event screen)) events))
                    "Both switch queue limits stop reads, including after a text event crosses the character threshold")))
+  nil)
+
+(-> test-world-client-startup-wait () null)
+(defun test-world-client-startup-wait ()
+  "Test that one startup reader drains input through partial reports and hands off in order."
+  (dolist (ending '(nil :interrupt :detach :stream-end :open-failure))
+    (let* ((terminal                                     (make-instance 'scripted-terminal :columns 80 :rows 24))
+           (screen                                       (world-terminal-screen-create :terminal terminal))
+           (owner                                        (current-thread))
+           (waiting                                      (sb-thread:make-semaphore))
+           (reading                                      (sb-thread:make-semaphore))
+           (proceed                                      (sb-thread:make-semaphore))
+           (retired                                      (sb-thread:make-semaphore))
+           (failure                                      (make-condition 'simple-error :format-control "Injected open failure."))
+           (queued                                       `((:insert "abcdef") :escape (:paste ,(format nil "one~%two")) (:insert "last")))
+           (events                                       (copy-list queued))
+           (reader                                       nil)
+           (attempts                                     0)
+           (result                                       nil)
+           (*world-terminal-screen-wait-event-limit*     2)
+           (*world-terminal-screen-wait-character-limit* 4)
+           (*terminal-resize-pending-p*                  nil))
+      (test-call-with-function-replacements
+       (list
+        (list 'platform-watch-terminal-resize (constantly t))
+        (list 'platform-unwatch-terminal-resize
+              (lambda (platform watch)
+                (declare (ignore platform watch))
+                (test-assert (and reader (not (sb-thread:thread-alive-p reader)))
+                             "The resize watch is released after the input reader joins")))
+        (list 'terminal-current-size (lambda () (values 24 80)))
+        (list 'condition-notify
+              (let ((notify (symbol-function 'condition-notify)))
+                (lambda (condition)
+                  (when (eq owner (current-thread))
+                    (sb-thread:signal-semaphore retired))
+                  (funcall notify condition))))
+        (list 'clinedi:terminal-try-read-event
+              (lambda (candidate &key resumable-p)
+                (test-assert (and (eq terminal candidate) resumable-p
+                                  (not (eq owner (current-thread)))
+                                  (or (null reader) (eq reader (current-thread))))
+                             "Only the same startup pump reads with resumable decoding")
+                (setf reader (current-thread))
+                (cond
+                  (events
+                   (values (pop events) t))
+                  ((= 1 (incf attempts))
+                   (sb-thread:signal-semaphore waiting)
+                   (values nil nil))
+                  ((= attempts 2)
+                   (sb-thread:signal-semaphore reading)
+                   (sb-thread:wait-on-semaphore proceed)
+                   (case ending
+                     ((:interrupt :detach :stream-end)
+                      (values ending t))
+                     (otherwise
+                      (sb-thread:wait-on-semaphore retired)
+                      (values :escape t))))
+                  (t
+                   (values nil nil))))))
+       (lambda ()
+         (setf result
+               (handler-case
+                   (sb-sys:with-deadline (:seconds 2)
+                     (main--call-with-channel-wait
+                      screen
+                      (lambda ()
+                        (sb-thread:wait-on-semaphore waiting)
+                        (sb-thread:wait-on-semaphore reading)
+                        (sb-thread:signal-semaphore proceed)
+                        (case ending
+                          ((:interrupt :detach :stream-end)
+                           (sb-thread:wait-on-semaphore retired))
+                          (:open-failure
+                           (error failure))
+                          (otherwise
+                           ':opened)))
+                      :startup-p t))
+                 (world-terminal-client-cancelled (condition)
+                   (autolith-protocol:world-terminal-error-operation condition))
+                 (simple-error (condition)
+                   (if (eq condition failure) ':failed (error condition)))))))
+      (test-assert (eq result (case ending
+                               ((:interrupt :detach :stream-end)
+                                ':open)
+                               (:open-failure
+                                ':failed)
+                               (otherwise
+                                ':opened)))
+                   "Startup cancellation or failure returns after joining the pump")
+      (test-assert (equal (loop repeat (length queued) collect (world-terminal-screen-read-event screen)) queued)
+                   "Initial typing, Escape and paste cross both switch bounds in FIFO order")
+      (case ending
+        (:stream-end
+         (test-assert (eq ':stream-end (world-terminal-screen-read-event screen))
+                      "Physical EOF reaches the next reader"))
+        ((nil :open-failure)
+         (test-assert (eq ':escape (world-terminal-screen-read-event screen))
+                      "The key already in flight at retirement reaches the next reader")))))
+  nil)
+
+(defclass startup-report-input (trivial-gray-streams:fundamental-character-input-stream)
+  ((characters :initform nil :accessor startup-report-input-characters
+               :documentation "The unread characters of the current input packet."))
+  (:documentation "A nonblocking input stream that pauses between test packets."))
+
+(defmethod trivial-gray-streams:stream-read-char-no-hang ((stream startup-report-input))
+  "Return the next character, or NIL between packets."
+  (pop (startup-report-input-characters stream)))
+
+(defmethod trivial-gray-streams:stream-read-char ((stream startup-report-input))
+  "Return the next character, or EOF if the ordinary reader reaches the end of the fixture."
+  (or (trivial-gray-streams:stream-read-char-no-hang stream) ':eof))
+
+(defmethod trivial-gray-streams:stream-listen ((stream startup-report-input))
+  "Return true when a character is available in the current packet."
+  (not (null (startup-report-input-characters stream))))
+
+(defmethod trivial-gray-streams:stream-unread-char ((stream startup-report-input) character)
+  "Return CHARACTER to the input packet."
+  (push character (startup-report-input-characters stream))
+  nil)
+
+(-> test-world-client-startup-reports () null)
+(defun test-world-client-startup-reports ()
+  "Test that the joined startup reader advances split terminal reports and handles client exit."
+  (dolist (outcome '(:active :unsupported :interrupt :detach))
+    (let* ((input                       (make-instance 'startup-report-input))
+           (output                      (make-string-output-stream))
+           (terminal                    (stream-terminal-create :input-stream input :output-stream output :input-file-descriptor -1))
+           (screen                      (world-terminal-screen-create :terminal terminal))
+           (drained                     (sb-thread:make-semaphore))
+           (reader                      (symbol-function 'clinedi:terminal-try-read-event))
+           (restored                    nil)
+           (*terminal-resize-pending-p* nil)
+           (*error-output*              (make-string-output-stream)))
+      (let ((packets
+              (case outcome
+                ((:interrupt :detach)
+                 (list (format nil "~C[?62" #\Escape)
+                       (format nil ";4c~C" (code-char (if (eq outcome ':interrupt) 3 26)))))
+                (otherwise
+                 (list (format nil "~C[?62" #\Escape) ";4c"
+                       (format nil "~C[?1049;" #\Escape)
+                       (format nil "~D$y~C[?62;4c" (if (eq outcome ':active) 2 0) #\Escape)
+                       (format nil "~C[?1049;1$y~C[?62;4c~C[D" #\Escape #\Escape #\Escape))))))
+        (test-call-with-function-replacements
+         (list (list 'clinedi:terminal-capture-input-mode (constantly ':native))
+               (list 'clinedi:terminal-activate-input-mode (constantly nil))
+               (list 'clinedi:terminal-restore-input-mode
+                     (lambda (candidate mode)
+                       (setf restored (and (eq candidate terminal) (eq mode ':native)))))
+               (list 'platform-watch-terminal-resize (constantly nil))
+               (list 'clinedi:terminal-try-read-event
+                     (lambda (candidate &key resumable-p)
+                       (multiple-value-bind (event advanced-p) (funcall reader candidate :resumable-p resumable-p)
+                         (unless advanced-p
+                           (if packets
+                               (setf (startup-report-input-characters input) (coerce (pop packets) 'list))
+                               (sb-thread:signal-semaphore drained)))
+                         (values event advanced-p)))))
+         (lambda ()
+           (unwind-protect
+                (progn
+                  (test-assert
+                   (eq (handler-case
+                           (sb-sys:with-deadline (:seconds 2)
+                             (main--call-with-channel-loading
+                              screen "Opening channel"
+                              (lambda (progress)
+                                (funcall progress 4 "Waiting for channel")
+                                (sb-thread:wait-on-semaphore drained)
+                                ':active)
+                              :start-p t :boot-p t))
+                         (terminal-fullscreen-unavailable () ':unsupported)
+                         (world-terminal-client-cancelled () ':open))
+                       (case outcome
+                         ((:interrupt :detach)
+                          ':open)
+                         (otherwise
+                          outcome)))
+                   (format nil "The decoder handles startup outcome ~A" outcome))
+                 (when (eq outcome ':active)
+                   (test-assert (eq (world-terminal-screen-read-event screen) ':left)
+                               "The ordinary reader receives the key queued after confirmation")))
+             (world-terminal-screen-close screen))
+           (let ((text (get-output-stream-string output)))
+             (test-assert (and restored (not (terminal-started-p terminal))
+                               (eq (eq outcome ':active) (not (null (search "Waiting for channel" text))))
+                               (eq (eq outcome ':active) (not (null (search (alternate-screen-leave-sequence) text)))))
+                          "Only a confirmed screen paints, and cleanup restores the terminal")))))))
   nil)
 
 (-> test-conversation-maintenance-admission-probe () null)

@@ -36,26 +36,29 @@
                    (with-open-file (stream pathname :direction ':output :if-exists ':error
                                                    :external-format ':utf-8)
                      (write-string (line-editor-text editor) stream))
-                   (unwind-protect
-                        (progn
-                          (when started-p
-                            (terminal-ui-fullscreen-leave ui))
-                          (let ((status
-                                  (terminal-call-with-editor
-                                   (terminal-ui-terminal ui)
-                                   (lambda ()
-                                     (nth-value 2
-                                       (uiop:run-program
-                                        (format nil "~A ~A" command
-                                                (uiop:escape-shell-token (uiop:native-namestring pathname)))
-                                        :input ':interactive :output ':interactive :error-output ':interactive
-                                        :ignore-error-status t))))))
-                            (unless (eql status 0)
-                              (error 'terminal-error
-                                     :operation ':external-editor
-                                     :message   (format nil "External editor exited with status ~A." status)))))
-                     (when started-p
-                       (terminal-ui-fullscreen-enter ui)))
+                   (let ((terminal (terminal-ui-terminal ui))
+                         (resume-p (and started-p (fullscreen-terminal-ui-active-p ui))))
+                     (terminal-screen--require-editor-ready terminal (fullscreen-terminal-ui-screen-status ui))
+                     (unwind-protect
+                          (progn
+                            (when resume-p
+                              (terminal-ui-fullscreen-leave ui))
+                            (let ((status
+                                    (terminal-call-with-editor
+                                     terminal
+                                     (lambda ()
+                                       (nth-value 2
+                                         (uiop:run-program
+                                          (format nil "~A ~A" command
+                                                  (uiop:escape-shell-token (uiop:native-namestring pathname)))
+                                          :input ':interactive :output ':interactive :error-output ':interactive
+                                          :ignore-error-status t))))))
+                              (unless (eql status 0)
+                                (error 'terminal-error
+                                       :operation ':external-editor
+                                       :message   (format nil "External editor exited with status ~A." status)))))
+                       (when resume-p
+                         (terminal-ui-fullscreen-enter ui))))
                    (let ((text (uiop:read-file-string pathname :external-format ':utf-8)))
                      (terminal-ui--clear-completions ui)
                      (terminal-ui--end-completion ui)
@@ -64,6 +67,8 @@
                    (when started-p
                      (terminal-ui--paint-live ui)))
               (platform-delete-directory-tree *platform* directory :validate t :if-does-not-exist ':ignore)))))
+    (terminal-fullscreen-unavailable (condition)
+      (error condition))
     (error (condition)
       (terminal-ui-set-notice ui (format nil "External editor: ~A" condition) :duration-seconds 6)))
   nil)

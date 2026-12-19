@@ -17,10 +17,14 @@
                    :accessor      fullscreen-terminal-ui-history-more-p
                    :type          boolean
                    :documentation "Whether the durable cursor advertises an older page.")
-   (active-p :initform nil :accessor fullscreen-terminal-ui-active-p :type boolean
-             :documentation "Whether this UI has entered the alternate buffer.")
-   (platform-token :initform nil :accessor fullscreen-terminal-ui-platform-token
-                   :documentation "Native output mode to restore after leaving the buffer.")
+   (screen-status :initform      nil
+                  :accessor      fullscreen-terminal-ui-screen-status
+                  :type          (member nil :pending :active)
+                  :documentation "The screen acquisition status, or NIL without a request.")
+   (pending-boot-frame :initform      nil
+                       :accessor      fullscreen-terminal-ui-pending-boot-frame
+                       :type          list
+                       :documentation "The latest boot rows and cursor to paint when acquisition completes.")
    (painter :initform (clinedi:make-frame-painter) :reader fullscreen-terminal-ui-painter
             :documentation "Paints frames by rewriting the rows that changed since the last one.")
    (cursor-visible-p :initform t :accessor fullscreen-terminal-ui-cursor-visible-p
@@ -120,39 +124,47 @@
   (terminal-screen-invalidate (terminal-ui-terminal ui) (fullscreen-terminal-ui-painter ui))
   nil)
 
+(-> fullscreen-terminal-ui-active-p (fullscreen-terminal-ui) boolean)
+(defun fullscreen-terminal-ui-active-p (ui)
+  "Return true when UI can publish a fullscreen frame."
+  (eq (fullscreen-terminal-ui-screen-status ui) ':active))
+
 (-> terminal-ui-fullscreen-leave (fullscreen-terminal-ui) null)
 (defun terminal-ui-fullscreen-leave (ui)
-  "Leave only an owned alternate buffer and restore native state on every exit."
-  (unwind-protect
-       (terminal-ui--leave-theme ui)
-    (when (fullscreen-terminal-ui-active-p ui)
-      (let ((terminal (terminal-ui-terminal ui))
-            (token    (shiftf (fullscreen-terminal-ui-platform-token ui) nil)))
-        (unwind-protect
-             (terminal-screen-leave terminal token)
-          (setf (fullscreen-terminal-ui-active-p ui) nil)
-          (terminal-ui-fullscreen-invalidate ui)))))
+  "Release UI's screen request and clear its paint state before restoring the terminal."
+  (setf (fullscreen-terminal-ui-pending-boot-frame ui) nil)
+  (when (shiftf (fullscreen-terminal-ui-screen-status ui) nil)
+    (unwind-protect
+         (terminal-screen-leave (terminal-ui-terminal ui))
+      (terminal-ui-fullscreen-invalidate ui)))
   nil)
 
 (-> terminal-ui-fullscreen-enter (fullscreen-terminal-ui) null)
 (defun terminal-ui-fullscreen-enter (ui)
-  "Enter the alternate buffer once, unwinding partial startup before propagating failure."
-  (when (and (terminal-interactive-p (terminal-ui-terminal ui))
-             (not (fullscreen-terminal-ui-active-p ui)))
-    (let ((completed-p nil))
-      (unwind-protect
-           (progn
-             (setf (fullscreen-terminal-ui-active-p ui) t
-                   (fullscreen-terminal-ui-platform-token ui)
-                   (terminal-screen-enter (terminal-ui-terminal ui)))
-             (terminal-ui--enter-theme ui)
-             (terminal-flush (terminal-ui-terminal ui))
-             (terminal-ui-fullscreen-invalidate ui)
-             (setf completed-p t))
-        (unless completed-p
-          ; mallet:suppress no-ignore-errors -- best-effort restoration must not mask the entry failure
-          (ignore-errors (terminal-ui-fullscreen-leave ui))))))
+  "Request UI's screen. Call again on a terminal state event to finish acquiring it."
+  (let ((terminal (terminal-ui-terminal ui)))
+    (when (and (terminal-interactive-p terminal) (not (fullscreen-terminal-ui-active-p ui)))
+      (let ((previous (shiftf (fullscreen-terminal-ui-screen-status ui) ':pending)))
+        (setf (fullscreen-terminal-ui-screen-status ui)
+              (terminal-screen--check-status (terminal-screen-enter terminal) previous))
+        (when (fullscreen-terminal-ui-active-p ui)
+          (terminal-ui-fullscreen-invalidate ui)))))
   nil)
+
+(-> terminal-ui-fullscreen-state-event-p (fullscreen-terminal-ui t) boolean)
+(defun terminal-ui-fullscreen-state-event-p (ui event)
+  "Consume a terminal state EVENT. Paint the latest boot or live frame once ready."
+  (when (eq event ':terminal-state-changed)
+    (with-terminal-ui-locked (ui)
+      (when (eq (fullscreen-terminal-ui-screen-status ui) ':pending)
+        (terminal-ui-fullscreen-enter ui)
+        (when (fullscreen-terminal-ui-active-p ui)
+          (let ((boot (shiftf (fullscreen-terminal-ui-pending-boot-frame ui) nil)))
+            (if boot
+                (destructuring-bind (rows cursor-row) boot
+                  (terminal-ui-fullscreen-paint ui :rows rows :cursor-row cursor-row :whole-screen-p t))
+                (terminal-ui--paint-live ui))))))
+    t))
 
 
 ;;;; -- Incremental Transcript and Reflow --
@@ -744,10 +756,7 @@ drag is a click: the selection ends and the transcript action there runs."
                             (write-string (terminal-ui-fullscreen--apply-operation ui operation) output)))))
                   (when (terminal-ui-started-p ui)
                     (if (terminal-interactive-p terminal)
-                        (progn
-                          (terminal-ui-fullscreen-enter ui)
-                          (unless (terminal-ui-theme-defaults-current-p ui)
-                            (terminal-ui--enter-theme ui))
+                        (when (fullscreen-terminal-ui-active-p ui)
                           (let ((now (or status-now (funcall (terminal-ui-clock-function ui)))))
                             (terminal-ui--expire-notice-at ui now)
                             (setf (terminal-ui-status-rendered-signature ui)

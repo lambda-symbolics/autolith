@@ -2,18 +2,19 @@
 
 ;;;; -- World Terminal Client Support --
 
-(defparameter *world-terminal-client-cancelled-p* nil
-  "The scoped interactive switch cancellation predicate, or NIL without a cancellation hook.")
+(defparameter *world-terminal-client-cancellation* nil
+  "The function that returns the current open or switch cancellation condition, or NIL.")
 
 (define-condition world-terminal-client-cancelled (world-terminal-error)
   ()
-  (:documentation "The person cancelled an interactive channel switch."))
+  (:documentation "The person cancelled opening or switching a channel in the terminal client."))
 
 (-> world-terminal-client-check-cancellation () null)
 (defun world-terminal-client-check-cancellation ()
-  "Stop a cancelled interactive switch before another endpoint operation."
-  (when (and *world-terminal-client-cancelled-p* (funcall *world-terminal-client-cancelled-p*))
-    (error 'world-terminal-client-cancelled :operation ':switch :message "Channel switch cancelled."))
+  "Stop a cancelled open or switch before another endpoint operation."
+  (when *world-terminal-client-cancellation*
+    (when-let ((condition (funcall *world-terminal-client-cancellation*)))
+      (error condition)))
   nil)
 
 (-> world-terminal--client-cleanup-failure (string condition) list)
@@ -41,12 +42,8 @@
 
 (-> world-terminal-client-screen-release (world-terminal-screen) null)
 (defun world-terminal-client-screen-release (screen)
-  "Give back the terminal SCREEN painted on: leave its screen, then restore its input mode."
-  (unwind-protect
-       (world-terminal-screen-close screen)
-    ; mallet:suppress no-ignore-errors -- best-effort terminal release during unwinding
-    (ignore-errors (terminal-stop (world-terminal-screen-terminal screen))))
-  nil)
+  "Release SCREEN's fullscreen request and native terminal modes."
+  (world-terminal-screen-close screen))
 
 (-> world-terminal-relay-exit
     ((option list) keyword &key (:session-id (option string)))

@@ -53,10 +53,6 @@
 (win32--define win32--terminate-process "TerminateProcess" win32-bool
   (handle win32-handle) (code win32-dword))
 (win32--define win32--get-std-handle "GetStdHandle" win32-handle (which win32-dword))
-(win32--define win32--get-console-mode "GetConsoleMode" win32-bool
-  (handle win32-handle) (mode (* win32-dword)))
-(win32--define win32--set-console-mode "SetConsoleMode" win32-bool
-  (handle win32-handle) (mode win32-dword))
 (win32--define win32--get-console-screen-buffer-info "GetConsoleScreenBufferInfo"
     win32-bool
   (handle win32-handle) (information (* t)))
@@ -416,31 +412,6 @@ Autolith publishes read-only lives below a private root anyway."
 
 
 ;;;; -- Terminal and Shell --
-
-(-> win32--console-mode (integer) (option integer))
-(defun win32--console-mode (handle)
-  "Return HANDLE's console mode, or NIL when it is not a console."
-  (sb-alien:with-alien ((mode win32-dword))
-    (if (zerop (win32--get-console-mode handle (sb-alien:addr mode)))
-        nil
-        mode)))
-
-(defmethod platform-terminal-enable-fullscreen ((platform win32-platform))
-  "Enable VT output on the Windows console and retain its exact previous mode."
-  (let* ((handle (win32--get-std-handle *win32-standard-output-handle*))
-         (mode   (win32--console-mode handle)))
-    (when mode
-      ;; ENABLE_PROCESSED_OUTPUT and ENABLE_VIRTUAL_TERMINAL_PROCESSING.
-      (when (zerop (win32--set-console-mode handle (logior mode #x0001 #x0004)))
-        (win32--fail ':terminal nil))
-      (cons handle mode))))
-
-(defmethod platform-terminal-restore-fullscreen ((platform win32-platform) token)
-  "Restore the original console output mode after leaving the alternate buffer."
-  (when token
-    (when (zerop (win32--set-console-mode (first token) (rest token)))
-      (win32--fail ':terminal nil)))
-  nil)
 
 (-> win32--console-window-size () (option cons))
 (defun win32--console-window-size ()

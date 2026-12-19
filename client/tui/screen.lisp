@@ -100,18 +100,19 @@ switches. The default methods leave the choice local to each screen."))
     :reader        world-terminal-screen-painter
     :documentation "Paints frames by rewriting the rows that changed since the last one.")
    (lock
-    :initform      (make-lock "Autolith client screen")
-    :reader        world-terminal-screen-lock
-    :documentation "The lock serializing frame arrival and painting across threads.")
-   (token
+    :initform       (make-lock "Autolith client screen")
+    :reader         world-terminal-screen-lock
+     :documentation "The lock serializing frame ingress, painting and terminal mode transitions.")
+   (screen-status
     :initform      nil
-    :accessor      world-terminal-screen-token
-    :documentation "The native mode token captured when the screen was taken.")
-   (active-p
+    :accessor      world-terminal-screen-status
+    :type          (member nil :pending :active)
+    :documentation "The physical screen acquisition status, or NIL without a request.")
+   (editor-active-p
     :initform      nil
-    :accessor      world-terminal-screen-active-p
+    :accessor      world-terminal-screen-editor-active-p
     :type          boolean
-    :documentation "Whether the client shows frames in its alternate buffer.")
+    :documentation "Whether the input owner has handed the terminal to an editor.")
    (frame
     :initform      nil
     :accessor      world-terminal-screen-frame
@@ -193,6 +194,11 @@ switches. The default methods leave the choice local to each screen."))
     :documentation "Whether the session's pane changed size since the client last told the session."))
   (:documentation "The whole screen of a terminal client: the pane of the channel it shows, beside its side panel."))
 
+(-> world-terminal-screen-active-p (world-terminal-screen) boolean)
+(defun world-terminal-screen-active-p (screen)
+  "Return true when SCREEN can paint on the physical terminal."
+  (eq (world-terminal-screen-status screen) ':active))
+
 (-> world-terminal-screen-create (&key (:terminal terminal) (:panel t)) world-terminal-screen)
 (defun world-terminal-screen-create (&key terminal panel)
   "Return a screen painting a channel's pane on the client's TERMINAL beside PANEL."
@@ -200,7 +206,7 @@ switches. The default methods leave the choice local to each screen."))
     (screen-panel-set-visible panel (world-terminal-screen-panel-visible-p screen))
     screen))
 
-;; The switch pump owns the queue until it is joined. The ordinary reader
+;; The wait pump owns the queue until it is joined. The ordinary reader
 ;; then takes the queued events before it reads the physical terminal again.
 
 (-> world-terminal-screen--event-characters (t) (integer 0))
@@ -219,26 +225,38 @@ switches. The default methods leave the choice local to each screen."))
   (incf (world-terminal-screen-wait-characters screen) (world-terminal-screen--event-characters event))
   nil)
 
-(-> world-terminal-screen-buffer-input (world-terminal-screen) t)
-(defun world-terminal-screen-buffer-input (screen)
-  "Buffer one waiting terminal event for SCREEN, or return a switch cancellation event."
-  (let ((queue (world-terminal-screen-wait-events screen)))
-    (when (and (not (world-terminal-screen-wait-input-deferred-p screen))
-               (< (deque-count queue) *world-terminal-screen-wait-event-limit*)
-               (< (world-terminal-screen-wait-characters screen) *world-terminal-screen-wait-character-limit*))
-      (multiple-value-bind (event ready-p)
-          (clinedi:terminal-try-read-event (world-terminal-screen-terminal screen))
-        (when ready-p
-          (case event
-             ((:escape :interrupt :abort :detach :eof :stream-end)
-              event)
-             ((nil)
-              nil)
-            (:deferred
-             (setf (world-terminal-screen-wait-input-deferred-p screen) t)
-             nil)
-            (otherwise
-             (world-terminal-screen-queue-event screen event))))))))
+(-> world-terminal-screen-buffer-input (world-terminal-screen &key (:startup-p boolean)) (values t boolean))
+(defun world-terminal-screen-buffer-input (screen &key startup-p)
+  "Buffer one event. Return a cancellation event and whether input advanced.
+
+During startup, admit all ordinary input, including Escape, and resume partial sequences."
+  (with-lock-held ((world-terminal-screen-lock screen))
+    (let ((queue (world-terminal-screen-wait-events screen)))
+      (when (or startup-p
+                (and (not (world-terminal-screen-wait-input-deferred-p screen))
+                     (< (deque-count queue) *world-terminal-screen-wait-event-limit*)
+                     (< (world-terminal-screen-wait-characters screen) *world-terminal-screen-wait-character-limit*)))
+        (multiple-value-bind (event ready-p)
+            (if startup-p
+                (clinedi:terminal-try-read-event (world-terminal-screen-terminal screen) :resumable-p t)
+                (clinedi:terminal-try-read-event (world-terminal-screen-terminal screen)))
+          (when ready-p
+            (cond
+              ((or (member event '(:interrupt :abort :detach :eof :stream-end))
+                   (and (not startup-p) (eq event ':escape)))
+               (return-from world-terminal-screen-buffer-input (values event t)))
+              ((eq event ':terminal-state-changed)
+               (world-terminal-screen--finish-acquisition screen)
+               (return-from world-terminal-screen-buffer-input (values nil t)))
+              ((eq event ':ignore)
+               (return-from world-terminal-screen-buffer-input (values nil t)))
+              ((eq event ':deferred)
+               (unless startup-p
+                 (setf (world-terminal-screen-wait-input-deferred-p screen) t)))
+              (event
+               (world-terminal-screen-queue-event screen event)
+               (return-from world-terminal-screen-buffer-input (values nil t)))))))))
+  (values nil nil))
 
 (-> world-terminal-screen-wait-input-p (world-terminal-screen) boolean)
 (defun world-terminal-screen-wait-input-p (screen)
@@ -249,20 +267,28 @@ switches. The default methods leave the choice local to each screen."))
 (-> world-terminal-screen-input-ready-p (world-terminal-screen) boolean)
 (defun world-terminal-screen-input-ready-p (screen)
   "Return true if SCREEN has queued input or terminal input is available."
-  (or (not (deque-empty-p (world-terminal-screen-wait-events screen)))
-      (terminal-input-ready-p (world-terminal-screen-terminal screen))))
+  (with-lock-held ((world-terminal-screen-lock screen))
+    (or (not (deque-empty-p (world-terminal-screen-wait-events screen)))
+        (terminal-input-ready-p (world-terminal-screen-terminal screen)))))
 
 (-> world-terminal-screen-read-event (world-terminal-screen) t)
 (defun world-terminal-screen-read-event (screen)
-  "Read the oldest queued event, or read the terminal of SCREEN if the queue is empty."
-  (let ((queue (world-terminal-screen-wait-events screen)))
-    (if (deque-empty-p queue)
-        (prog2 (setf (world-terminal-screen-wait-input-deferred-p screen) nil)
-            (terminal-read-event (world-terminal-screen-terminal screen)))
+  "Read SCREEN's oldest event after the wait pump has joined. Consume screen readiness locally."
+  (with-lock-held ((world-terminal-screen-lock screen))
+    (let ((queue (world-terminal-screen-wait-events screen)))
+      (unless (deque-empty-p queue)
         (let ((event (deque-pop-front queue)))
           (decf (world-terminal-screen-wait-characters screen)
                 (world-terminal-screen--event-characters event))
-          event))))
+          (return-from world-terminal-screen-read-event event)))
+      (setf (world-terminal-screen-wait-input-deferred-p screen) nil)))
+  ;; The caller owns input, including editor handoff and cleanup. Frame ingress
+  ;; may proceed during a read, but only the owner can finish a pending acquisition.
+  (let ((event (terminal-read-event (world-terminal-screen-terminal screen))))
+    (if (eq event ':terminal-state-changed)
+        (with-lock-held ((world-terminal-screen-lock screen))
+          (world-terminal-screen--finish-acquisition screen))
+        event)))
 
 (-> world-terminal-screen-panel-shown-p (world-terminal-screen) boolean)
 (defun world-terminal-screen-panel-shown-p (screen)
@@ -281,7 +307,8 @@ The panel shows beside a channel with enough pane columns after subtracting
 its width and divider. Otherwise it opens only after an explicit toggle."
   (let ((panel (world-terminal-screen-panel screen)))
     (cond
-      ((or (not (world-terminal-screen-active-p screen))
+      ((or (not (or (world-terminal-screen-status screen)
+                    (world-terminal-screen-editor-active-p screen)))
            (null panel) (world-terminal-screen-whole-screen-p screen))
        ':session)
       ((world-terminal-screen--compact-p screen)
@@ -365,12 +392,12 @@ keys and wheel events to the panel if it has focus."
   (let* ((pointer-p (typep event '(cons (member :click :drag :release) (cons integer (cons integer null)))))
          (click-p   (and pointer-p (eq (first event) ':click)))
          (geometry  (with-lock-held ((world-terminal-screen-lock screen))
-                      (list (or (world-terminal-screen-painted-layout screen) (world-terminal-screen-layout screen))
-                            (if (world-terminal-screen-painted-layout screen)
-                                (world-terminal-screen-painted-panel-width screen)
-                                (world-terminal-screen--panel-width screen)))))
+                       (list (world-terminal-screen-painted-layout screen)
+                             (world-terminal-screen-painted-panel-width screen))))
          (layout    (first geometry)))
     (cond
+      ((and pointer-p (null layout))
+       nil)
       ((null (world-terminal-screen-panel screen))
        event)
       ((eq event ':toggle-sidebar)
@@ -483,17 +510,18 @@ the panel for reuse across attachments."
     (screen frame &key (cursor-row 0) (cursor-column 0) (cursor-visible-p t) whole-screen-p)
   "Show FRAME, the pane's complete rows, with its cursor, and paint what changed.
 
-The first frame that fits the pane takes the screen. WHOLE-SCREEN-P hides the
-side panel for the frame."
+The input owner requests a physical stream terminal before reading it. Other
+transports can take the screen with the first fitting frame. WHOLE-SCREEN-P
+hides the side panel for the frame."
   (with-lock-held ((world-terminal-screen-lock screen))
     (world-terminal-screen--take-whole-screen screen (not (null whole-screen-p)))
     (setf (world-terminal-screen-frame screen)   frame
           (world-terminal-screen-cursor screen)  (list cursor-row cursor-column
-                                                   (not (null cursor-visible-p)))
-          (world-terminal-screen-loading screen) nil
-          (world-terminal-screen-boot-ui screen) nil)
-    (when (and (not (world-terminal-screen-active-p screen))
-               (world-terminal-screen--frame-fits-p screen))
+                                                     (not (null cursor-visible-p))))
+    (when (and (world-terminal-screen--frame-fits-p screen)
+               (not (world-terminal-screen-status screen))
+               (not (typep (world-terminal-screen-terminal screen) 'stream-terminal))
+               (not (world-terminal-screen-editor-active-p screen)))
       (world-terminal-screen--enter screen))
     (world-terminal-screen--paint screen))
   nil)
@@ -510,17 +538,19 @@ START-P permits taking the terminal. BOOT-P selects the shared boot panel
 before the first channel frame; channel switches retain their side panel and
 highlight AGENT-NAME when known."
   (with-lock-held ((world-terminal-screen-lock screen))
-    (when (or start-p (world-terminal-screen-active-p screen))
+    (when (or start-p (world-terminal-screen-status screen)
+              (world-terminal-screen-editor-active-p screen))
       (when boot-p
         (setf (world-terminal-screen-boot-ui screen)
               (terminal-ui-create :terminal (world-terminal-screen-terminal screen))))
-      (unless (world-terminal-screen-active-p screen)
-        (world-terminal-screen--enter screen))
       (setf (world-terminal-screen-drawer-open-p screen) nil
             (world-terminal-screen-frame screen) nil
             (world-terminal-screen-loading screen) (list text step description agent-name)
             (world-terminal-screen-cursor screen) (list 0 0 nil))
       (world-terminal-screen--take-whole-screen screen (not (null (world-terminal-screen-boot-ui screen))))
+      (unless (or (world-terminal-screen-status screen)
+                  (world-terminal-screen-editor-active-p screen))
+        (world-terminal-screen--enter screen))
       (world-terminal-screen--paint screen)))
   nil)
 
@@ -591,10 +621,44 @@ highlight AGENT-NAME when known."
 
 (-> world-terminal-screen-close (world-terminal-screen) null)
 (defun world-terminal-screen-close (screen)
-  "Give SCREEN's terminal back when the client still shows a session's frames."
+  "Release SCREEN's request, discard its frames and stop its native terminal."
   (with-lock-held ((world-terminal-screen-lock screen))
-    (world-terminal-screen--leave screen))
+    (setf (world-terminal-screen-frame screen) nil
+          (world-terminal-screen-loading screen) nil
+          (world-terminal-screen-boot-ui screen) nil)
+    (unwind-protect
+         (world-terminal-screen--leave screen)
+      (terminal-stop (world-terminal-screen-terminal screen))))
   nil)
+
+(-> world-terminal-screen-call-with-editor (world-terminal-screen function) t)
+(defun world-terminal-screen-call-with-editor (screen function)
+  "Suspend SCREEN while FUNCTION uses the terminal, then reacquire and show the latest frame."
+  (let ((terminal    (world-terminal-screen-terminal screen))
+        (resume-p    nil)
+        (started-p   nil)
+        (suspended-p nil))
+    (unwind-protect
+         (progn
+           (with-lock-held ((world-terminal-screen-lock screen))
+             (terminal-screen--require-editor-ready terminal (world-terminal-screen-status screen))
+             (setf resume-p    (world-terminal-screen-active-p screen)
+                   started-p   (terminal-started-p terminal)
+                   suspended-p t
+                   (world-terminal-screen-editor-active-p screen) t)
+             (unwind-protect
+                  (world-terminal-screen--leave screen)
+               (terminal-stop terminal)))
+           (funcall function))
+      (when suspended-p
+        (with-lock-held ((world-terminal-screen-lock screen))
+          (setf (world-terminal-screen-editor-active-p screen) nil)
+          (cond
+            (resume-p
+             (world-terminal-screen--enter screen)
+             (world-terminal-screen--paint screen))
+            (started-p
+             (terminal-start terminal))))))))
 
 (-> world-terminal-screen--take-whole-screen (world-terminal-screen boolean) null)
 (defun world-terminal-screen--take-whole-screen (screen whole-screen-p)
@@ -612,33 +676,41 @@ client tells the session, and the next paint rewrites the whole screen."
 
 (-> world-terminal-screen--enter (world-terminal-screen) null)
 (defun world-terminal-screen--enter (screen)
-  "Take the client's screen for the session's frames."
+  "Request SCREEN's physical terminal while holding the screen lock."
   (let ((terminal (world-terminal-screen-terminal screen))
         (columns  (nth-value 1 (world-terminal-screen-pane-size screen))))
-    (setf (world-terminal-screen-token screen) (terminal-screen-enter terminal)
-          (world-terminal-screen-active-p screen) t)
+    (terminal-start terminal)
+    (let ((previous (shiftf (world-terminal-screen-status screen) ':pending)))
+      (setf (world-terminal-screen-status screen)
+            (terminal-screen--check-status (terminal-screen-enter terminal) previous)))
     (unless (= columns (nth-value 1 (world-terminal-screen-pane-size screen)))
       (setf (world-terminal-screen-resize-pending-p screen) t))
-    (terminal-screen-invalidate terminal (world-terminal-screen-painter screen)))
+    (when (world-terminal-screen-active-p screen)
+      (terminal-screen-invalidate terminal (world-terminal-screen-painter screen))))
+  nil)
+
+(-> world-terminal-screen--finish-acquisition (world-terminal-screen) null)
+(defun world-terminal-screen--finish-acquisition (screen)
+  "Finish a pending request and show the latest frame as soon as the screen is active."
+  (when (eq (world-terminal-screen-status screen) ':pending)
+    (world-terminal-screen--enter screen)
+    (world-terminal-screen--paint screen))
   nil)
 
 (-> world-terminal-screen--leave (world-terminal-screen) null)
 (defun world-terminal-screen--leave (screen)
-  "Give the client's screen back and forget the session's frame."
-  (when (world-terminal-screen-active-p screen)
-    (let ((terminal (world-terminal-screen-terminal screen))
-          (columns  (nth-value 1 (world-terminal-screen-pane-size screen))))
-      (unwind-protect
-           (progn
-             (terminal-screen-leave terminal (shiftf (world-terminal-screen-token screen) nil))
-             (setf (world-terminal-screen-active-p screen) nil
-                   (world-terminal-screen-frame screen) nil
-                   (world-terminal-screen-loading screen) nil
-                   (world-terminal-screen-boot-ui screen) nil)
-             (screen-panel-set-visible (world-terminal-screen-panel screen) (world-terminal-screen-panel-visible-p screen))
-             (unless (= columns (nth-value 1 (world-terminal-screen-pane-size screen)))
-               (setf (world-terminal-screen-resize-pending-p screen) t)))
-        (terminal-screen-invalidate terminal (world-terminal-screen-painter screen)))))
+  "Release SCREEN's pending or active request without discarding its cached frames."
+  (let* ((terminal (world-terminal-screen-terminal screen))
+         (columns  (nth-value 1 (world-terminal-screen-pane-size screen)))
+         (status   (shiftf (world-terminal-screen-status screen) nil)))
+    (setf (world-terminal-screen-painted-layout screen) nil
+          (world-terminal-screen-painted-panel-width screen) 0)
+    (unless (= columns (nth-value 1 (world-terminal-screen-pane-size screen)))
+      (setf (world-terminal-screen-resize-pending-p screen) t))
+    (unwind-protect
+         (when status (terminal-screen-leave terminal))
+      (terminal-screen-invalidate terminal (world-terminal-screen-painter screen))
+      (screen-panel-set-visible (world-terminal-screen-panel screen) nil)))
   nil)
 
 (-> world-terminal-screen--frame-fits-p (world-terminal-screen) boolean)
@@ -653,18 +725,22 @@ client tells the session, and the next paint rewrites the whole screen."
 (-> world-terminal-screen--paint (world-terminal-screen) null)
 (defun world-terminal-screen--paint (screen)
   "Paint the session's frame, beside the side panel when it shows, on the client's terminal."
-  (screen-panel-set-visible (world-terminal-screen-panel screen) (world-terminal-screen-panel-visible-p screen))
-  (let ((frame (or (world-terminal-screen-frame screen)
-                   (when (world-terminal-screen-loading screen)
-                     (world-terminal-screen--loading-frame screen)))))
-    (when (and frame (world-terminal-screen-active-p screen)
-               (or (world-terminal-screen-loading screen)
-                   (world-terminal-screen--frame-fits-p screen)))
+  (screen-panel-set-visible (world-terminal-screen-panel screen)
+                            (and (world-terminal-screen-active-p screen)
+                                 (world-terminal-screen-panel-visible-p screen)))
+  (let* ((fits-p (world-terminal-screen--frame-fits-p screen))
+         (frame  (when (world-terminal-screen-active-p screen)
+                   (if fits-p
+                       (world-terminal-screen-frame screen)
+                       (when (world-terminal-screen-loading screen)
+                         (world-terminal-screen--loading-frame screen))))))
+    (when frame
       (destructuring-bind (cursor-row cursor-column cursor-visible-p)
           (world-terminal-screen-cursor screen)
-        (let ((terminal (world-terminal-screen-terminal screen))
-              (painter  (world-terminal-screen-painter screen))
-              (rows     (clinedi:frame-snapshot-rows frame)))
+        (let ((terminal         (world-terminal-screen-terminal screen))
+              (painter          (world-terminal-screen-painter screen))
+              (rows             (clinedi:frame-snapshot-rows frame))
+              (cursor-visible-p (and fits-p cursor-visible-p)))
           (ecase (world-terminal-screen-layout screen)
             (:session
              (terminal-screen-paint terminal painter (coerce rows 'list)
@@ -687,7 +763,10 @@ client tells the session, and the next paint rewrites the whole screen."
                                     :cursor-column    0
                                     :cursor-visible-p nil)))))
       (setf (world-terminal-screen-painted-layout screen) (world-terminal-screen-layout screen)
-            (world-terminal-screen-painted-panel-width screen) (world-terminal-screen--panel-width screen))))
+            (world-terminal-screen-painted-panel-width screen) (world-terminal-screen--panel-width screen))
+      (when fits-p
+        (setf (world-terminal-screen-loading screen) nil
+              (world-terminal-screen-boot-ui screen) nil))))
   nil)
 
 (-> world-terminal-screen--composed-rows (world-terminal-screen vector) list)

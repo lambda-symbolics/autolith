@@ -56,54 +56,42 @@
       (test-assert (= 1 (count-if (lambda (chunk) (search (alternate-screen-leave-sequence) chunk))
                                   (recording-terminal-chunks terminal)))
                    "closing an inactive screen writes nothing")))
-  (dolist (failure '(:enter :leave))
-    (let* ((terminal       (make-instance 'recording-terminal :columns 40 :rows 8))
-           (screen         (world-terminal-screen-create :terminal terminal))
-           (write-function (symbol-function 'terminal--write))
-           (condition      (make-condition 'terminal-error :operation ':write
-                                                          :message    "Injected screen transition failure."
-                                                          :cause      nil))
-           (restored       nil)
-           (leave-attempts 0))
+  (dolist (phase '(:enter :leave))
+    (let* ((terminal (make-instance 'recording-terminal :columns 40 :rows 8))
+           (screen   (world-terminal-screen-create :terminal terminal))
+           (write    (symbol-function 'terminal--write))
+           (failure  (make-condition 'terminal-error :operation ':write
+                                                     :message   "Injected screen transition failure."))
+           (control  (ecase phase
+                       (:enter
+                        (alternate-screen-enter-sequence))
+                       (:leave
+                        (alternate-screen-leave-sequence)))))
       (test-call-with-function-replacements
-       (list
-        (list 'platform-terminal-enable-fullscreen
-              (lambda (platform) (declare (ignore platform)) ':screen-test-token))
-        (list 'platform-terminal-restore-fullscreen
-              (lambda (platform token) (declare (ignore platform)) (push token restored)))
-        (list 'terminal--write
-              (lambda (destination text)
-                (when (and (eq failure ':leave)
-                           (search (alternate-screen-leave-sequence) text)
-                           (= 1 (incf leave-attempts)))
-                  (error condition))
-                (funcall write-function destination text)
-                (when (and (eq failure ':enter)
-                           (search (alternate-screen-enter-sequence) text))
-                  (error condition)))))
+       (list (list 'terminal--write
+                   (lambda (destination text)
+                     (funcall write destination text)
+                     (when (string= control text)
+                       (error failure)))))
        (lambda ()
-         (let ((failed-p nil))
-           (handler-case
-               (progn
-                 (test-world-terminal--show-rows screen '("hello") :height 8 :width 40)
-                 (when (eq failure ':leave)
-                   (world-terminal-screen-close screen)))
-             (terminal-error (failure) (setf failed-p (eq failure condition))))
-           (test-assert failed-p "The injected terminal failure reaches its caller"))
-         (when (eq failure ':leave)
-           (test-assert (and (world-terminal-screen-active-p screen)
-                             (null (world-terminal-screen-token screen)))
-                        "Failed physical leave retains retry ownership but consumes the native token"))
-         (world-terminal-client-screen-release screen)
-         (let ((bytes (apply #'concatenate 'string (reverse (recording-terminal-chunks terminal)))))
-           (test-assert (and (search (alternate-screen-enter-sequence) bytes)
-                             (search (alternate-screen-leave-sequence) bytes)
-                             (not (world-terminal-screen-active-p screen)))
-                        "Failed entry is compensated and failed leave is retried by client finalization"))
-         (test-assert (= 1 (count ':screen-test-token restored))
-                      "Native fullscreen state is restored once even when physical leave is retried")
-         (when (eq failure ':leave)
-           (test-assert (= 2 leave-attempts) "The finalizer retries the failed physical leave once"))))))
+         (test-assert
+          (eq failure
+              (handler-case
+                  (progn
+                    (test-world-terminal--show-rows screen '("hello") :height 8 :width 40)
+                    (when (eq phase ':leave)
+                      (world-terminal-screen-close screen)))
+                (terminal-error (condition) condition)))
+          "The caller receives the original transition failure")))
+      (when (eq phase ':leave)
+        (test-assert (not (terminal-started-p terminal))
+                     "Native input stops even if alternate screen release fails"))
+      (world-terminal-client-screen-release screen)
+      (test-assert (and (not (terminal-started-p terminal))
+                        (not (world-terminal-screen-active-p screen))
+                        (= 1 (count (alternate-screen-leave-sequence)
+                                    (recording-terminal-chunks terminal) :test #'string=)))
+                   "Finalization releases a failed entry and does not issue duplicate release")))
   nil)
 
 (defclass world-terminal-tests-panel ()
@@ -213,6 +201,75 @@
                              (world-terminal-screen-loading screen))
                         "initial fullscreen loading can explicitly take the terminal"))
       (world-terminal-screen-close screen)))
+  nil)
+
+(-> test-world-terminal-screen-acquisition-and-editor () null)
+(defun test-world-terminal-screen-acquisition-and-editor ()
+  "Test that pending fullscreen gates editor handoff and a ready screen repaints after editing."
+  (dolist (status '(:active :unsupported))
+    (let* ((terminal       (make-instance 'scripted-terminal :columns 80 :rows 12))
+           (screen         (world-terminal-screen-create :terminal terminal))
+           (enter          (symbol-function 'terminal-screen-enter))
+           (attempts       0)
+           (executed       nil)
+           (*error-output* (make-string-output-stream)))
+      (test-call-with-function-replacements
+       (list (list 'terminal-screen-enter
+                   (lambda (candidate)
+                     (case (incf attempts)
+                       (1
+                        ':pending)
+                       (2
+                        (if (eq status ':unsupported) status (funcall enter candidate)))
+                       (otherwise
+                        (funcall enter candidate))))))
+       (lambda ()
+         (unwind-protect
+              (progn
+                (world-terminal-screen-show-loading screen "Opening channel" :start-p t :boot-p t)
+                (world-terminal-screen-show-loading screen "Opening channel" :step 4 :description "Latest progress")
+                (test-assert (and (not (world-terminal-screen-active-p screen))
+                                  (not (search "Latest progress" (recording-terminal-output terminal)))
+                                  (= 1 (test-substring-count "Ctrl-C" (get-output-stream-string *error-output*))))
+                             "Pending acquisition keeps one notice and delays physical painting")
+                (test-assert (handler-case
+                                 (progn (world-terminal-screen-call-with-editor screen (lambda () (setf executed t))) nil)
+                               (terminal-error () t))
+                             "Reject editor handoff while the terminal request is pending")
+                (test-assert (and (not executed) (terminal-started-p terminal)
+                                  (not (search (alternate-screen-leave-sequence) (recording-terminal-output terminal))))
+                             "The rejected editor does not release or stop the pending terminal")
+                (setf (scripted-terminal-events terminal) (list ':terminal-state-changed))
+                (ecase status
+                  (:unsupported
+                   (test-assert (handler-case (progn (world-terminal-screen-read-event screen) nil)
+                                  (terminal-fullscreen-unavailable () t))
+                                "Unsupported acquisition fails explicitly"))
+                  (:active
+                   (test-assert (and (null (world-terminal-screen-read-event screen))
+                                     (world-terminal-screen-active-p screen)
+                                     (search "Latest progress" (recording-terminal-output terminal)))
+                                "Readiness is consumed and the latest boot frame is shown")
+                   (test-world-terminal--show-rows screen '("before editor") :height 12 :width 80)
+                   (test-assert
+                    (eq (world-terminal-screen-call-with-editor
+                         screen
+                         (lambda ()
+                           (test-assert (not (terminal-started-p terminal))
+                                        "Stop native input before entering the editor")
+                           (recording-terminal-reset terminal)
+                           (test-world-terminal--show-rows screen '("after editor") :height 12 :width 80)
+                           (test-assert (zerop (length (recording-terminal-output terminal)))
+                                        "Cache incoming frames without painting over the editor")
+                           ':edited))
+                        ':edited)
+                    "Return the result of the editor")
+                   (test-assert (and (world-terminal-screen-active-p screen)
+                                     (terminal-started-p terminal)
+                                     (search "after editor" (recording-terminal-output terminal)))
+                                "Reacquire the screen and paint the frame received during editing"))))
+           (world-terminal-screen-close screen))
+         (test-assert (not (terminal-started-p terminal)) "Closing stops terminal input")))))
   nil)
 
 (-> test-world-terminal-screen-panel () null)

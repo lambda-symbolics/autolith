@@ -62,22 +62,23 @@ side panel takes."))
   terminal)
 
 (defmethod terminal-call-with-editor ((terminal pane-terminal) function)
-  "Give the physical screen and input to FUNCTION while the channel pane is suspended."
-  (let ((screen (pane-terminal-screen terminal)))
-    (with-lock-held ((world-terminal-screen-lock screen))
-      (world-terminal-screen--leave screen)
-      (terminal-call-with-editor (world-terminal-screen-terminal screen) function))))
+  "Give the physical terminal to FUNCTION while the channel pane is suspended."
+  (world-terminal-screen-call-with-editor (pane-terminal-screen terminal) function))
 
 (defmethod terminal--write ((terminal pane-terminal) text)
-  "Write control TEXT, such as a title or a clipboard sequence, to the screen's terminal between frames."
+  "Write control TEXT to the physical terminal unless an editor owns it."
   (let ((screen (pane-terminal-screen terminal)))
     (with-lock-held ((world-terminal-screen-lock screen))
-      (terminal--write (world-terminal-screen-terminal screen) text)))
+      (unless (world-terminal-screen-editor-active-p screen)
+        (terminal--write (world-terminal-screen-terminal screen) text))))
   nil)
 
 (defmethod terminal-flush ((terminal pane-terminal))
-  "Flush the screen's terminal."
-  (terminal-flush (world-terminal-screen-terminal (pane-terminal-screen terminal))))
+  "Flush the physical terminal unless an editor owns it."
+  (let ((screen (pane-terminal-screen terminal)))
+    (with-lock-held ((world-terminal-screen-lock screen))
+      (unless (world-terminal-screen-editor-active-p screen)
+        (terminal-flush (world-terminal-screen-terminal screen))))))
 
 (defmethod terminal-plain-output-p ((terminal pane-terminal))
   "Return NIL: a pane shows frames, never plain output."
@@ -133,12 +134,11 @@ The caller must hold the presentation lock of UI."
             (values nil t preview))))))
 
 (defmethod terminal-screen-enter ((terminal pane-terminal))
-  "Take nothing: the screen takes its terminal with the first frame."
-  nil)
+  "Allow frame publication. The screen takes the physical terminal with its first frame."
+  ':active)
 
-(defmethod terminal-screen-leave ((terminal pane-terminal) token)
-  "Keep the screen: it stays its client's across channels."
-  (declare (ignore token))
+(defmethod terminal-screen-leave ((terminal pane-terminal))
+  "Leave the physical terminal with the client."
   nil)
 
 (defmethod terminal-screen-paint
@@ -470,8 +470,6 @@ Clear the notice if the cancelling turn ended. Hold the UI lock."
       (setf (terminal-ui-placeholder ui) (if (getf state :inbox-p)
                                             *terminal-inbox-placeholder*
                                             *terminal-placeholder*)))
-    (when (and (stringp title) (not (equal title (getf old :title))))
-      (terminal-ui-set-window-title ui title))
     (when (stringp title)
       (setf (terminal-ui-program-status-title-function ui) (lambda () title)))
     (channel-view--report-turn view old)

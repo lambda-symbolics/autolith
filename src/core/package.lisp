@@ -744,11 +744,8 @@
                 #:selector-move
                 #:selector-set-items
                 #:selector-handle-event
-                #:window-title-sequence
                 #:alternate-screen-enter-sequence
                 #:alternate-screen-leave-sequence
-                #:default-color-sequence
-                #:default-color-reset-sequence
                 #:read-event
                 #:sanitize-text
                 #:text-cell-width

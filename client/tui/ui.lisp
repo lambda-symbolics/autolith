@@ -2309,45 +2309,6 @@ publisher leaves pending geometry available for the reader's next poll."
 
 ;;;; -- Public UI Lifecycle and Events --
 
-(-> terminal-ui--enter-theme (terminal-ui) null)
-(defun terminal-ui--enter-theme (ui)
-  "Apply the installed theme's defaults, retaining ownership across failed writes."
-  (let* ((terminal (terminal-ui-terminal ui))
-         (previous (terminal-ui-default-color-theme ui))
-         (theme    *terminal-theme*))
-    (setf (terminal-ui-theme-defaults-current-p ui) nil)
-    (when (and (terminal-interactive-p terminal) (terminal-styled-p terminal))
-      ;; A partial transition can leave either palette's defaults imposed.
-      (setf (terminal-ui-default-color-theme ui)
-            (make-terminal-theme
-             :name       ':pending-defaults
-             :foreground (or (terminal-theme-foreground theme)
-                             (and previous (terminal-theme-foreground previous)))
-             :background (or (terminal-theme-background theme)
-                             (and previous (terminal-theme-background previous)))))
-      (let ((controls (concatenate 'string
-                                   (if previous (terminal-theme-leave-sequence previous) "")
-                                   (terminal-theme-enter-sequence theme))))
-        (when (plusp (length controls))
-          (terminal--write terminal controls)
-          (terminal-flush terminal)))
-      (setf (terminal-ui-default-color-theme ui) theme
-            (terminal-ui-theme-defaults-current-p ui) t)))
-  nil)
-
-(-> terminal-ui--leave-theme (terminal-ui) null)
-(defun terminal-ui--leave-theme (ui)
-  "Restore the terminal defaults owned by UI, retaining ownership on failure."
-  (setf (terminal-ui-theme-defaults-current-p ui) nil)
-  (let ((theme (terminal-ui-default-color-theme ui)))
-    (when theme
-      (let ((controls (terminal-theme-leave-sequence theme)))
-        (when (plusp (length controls))
-          (terminal--write (terminal-ui-terminal ui) controls)
-          (terminal-flush (terminal-ui-terminal ui))))
-      (setf (terminal-ui-default-color-theme ui) nil)))
-  nil)
-
 (defgeneric terminal-ui-set-theme (ui name)
   (:documentation
    "Install the color theme NAME in UI."))
@@ -2359,20 +2320,11 @@ The caller persists the setting first. A failed terminal write leaves the new
 logical theme installed and the physical frame invalid for the next repaint."
   (with-terminal-ui-locked (ui)
     (terminal-theme-install name)
-    (setf (terminal-ui-prompt-render-cache ui) nil
-          (terminal-ui-theme-defaults-current-p ui) nil)
+    (setf (terminal-ui-prompt-render-cache ui) nil)
     (terminal-ui-fullscreen-invalidate ui)
     (when (terminal-ui-started-p ui)
-      (terminal-ui--enter-theme ui)
       (terminal-ui--paint-live ui)))
   nil)
-
-(defgeneric terminal-ui-set-window-title (ui title)
-  (:documentation "Name the window of UI's terminal TITLE and return true when a terminal took it."))
-
-(defmethod terminal-ui-set-window-title ((ui terminal-ui) title)
-  "Write TITLE to UI's own terminal."
-  (terminal-write-window-title (terminal-ui-terminal ui) title))
 
 (-> terminal-ui-start (terminal-ui) terminal-ui)
 (defun terminal-ui-start (ui)
@@ -2871,6 +2823,8 @@ Keep the observation time of unchanged rows."
   "Set the dimensions of the terminal of UI and repaint."
   (with-terminal-ui-locked (ui)
     (terminal-set-dimensions (terminal-ui-terminal ui) (max 1 columns) :rows rows)
+    (when (and (terminal-ui-started-p ui) (not (fullscreen-terminal-ui-screen-status ui)))
+      (terminal-ui-fullscreen-enter ui))
     (terminal-ui--paint-live ui))
   ui)
 
@@ -3012,6 +2966,8 @@ NIL after delivering any other action."
     (ui event &key queue-completion-p queue-editing-p)
   "Apply EVENT under UI's presentation lock and return its action and payload."
   (with-terminal-ui-locked (ui)
+    (when (terminal-ui-fullscreen-state-event-p ui event)
+      (return-from terminal-ui--process-locked-event (values nil nil)))
     (when (terminal-ui-fullscreen-handle-event ui event)
       (return-from terminal-ui--process-locked-event (values ':changed nil)))
     (let* ((editor      (terminal-ui-editor ui))

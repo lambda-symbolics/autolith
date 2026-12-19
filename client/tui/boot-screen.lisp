@@ -219,13 +219,15 @@ the tip."
     (terminal-ui (or string symbol) &optional (option string)) null)
 (defun terminal-ui-boot-screen (ui phase &optional detail)
   "Paint the current startup or login phase, leaving room for direct provider prompts."
-  (when (fullscreen-terminal-ui-active-p ui)
-    (with-terminal-ui-locked (ui)
+  (with-terminal-ui-locked (ui)
+    (when (fullscreen-terminal-ui-screen-status ui)
       (multiple-value-bind (rows cursor-row)
           (terminal-ui--boot-screen-frame ui :phase phase :detail detail
                                          :height (terminal-rows (terminal-ui-terminal ui)))
-        (terminal-ui-fullscreen-paint
-         ui :rows rows :cursor-row cursor-row :cursor-column 0 :whole-screen-p t))))
+        (if (fullscreen-terminal-ui-active-p ui)
+            (terminal-ui-fullscreen-paint
+             ui :rows rows :cursor-row cursor-row :cursor-column 0 :whole-screen-p t)
+            (setf (fullscreen-terminal-ui-pending-boot-frame ui) (list rows cursor-row))))))
   nil)
 
 (-> terminal-ui--await-interactive (terminal (or null function) number) boolean)
@@ -286,6 +288,8 @@ Space or Enter starts the presentation. Escape or text opens the listener;
 text and subsequent editor events pass through the responsive reader normally.
 Interrupts and stream ends also pass through to the reader."
   (cond
+    ((terminal-ui-fullscreen-state-event-p ui event)
+     t)
     ((or (not (terminal-ui-boot-waiting-p ui))
          (eq (terminal-ui-boot-request ui) ':listener))
      nil)
@@ -329,19 +333,21 @@ DIRECT-INPUT-P-FUNCTION permits. Rotate tips on WAIT-FUNCTION intervals."
               (terminal-input-ready-p terminal))
          (let ((event (terminal-read-event terminal)))
            (cond
-             ((terminal-ui--boot-start-event-p event)
-              (return ':start))
-             ((terminal-ui--boot-listener-event-p event)
-              (unless (eq event ':escape)
-                (terminal-ui-process-event
-                 ui (if (eq (first event) ':line)
-                        (list ':insert (second event))
-                        event)))
-              (return ':listener))
-             ((member event '(:interrupt :detach))
-              (return ':interrupt))
-             ((member event '(:end-of-input :stream-end))
-              (return ':start)))))
+            ((terminal-ui-fullscreen-state-event-p ui event)
+             nil)
+            ((terminal-ui--boot-start-event-p event)
+             (return ':start))
+            ((terminal-ui--boot-listener-event-p event)
+             (unless (eq event ':escape)
+               (terminal-ui-process-event
+                ui (if (eq (first event) ':line)
+                       (list ':insert (second event))
+                       event)))
+             (return ':listener))
+            ((member event '(:interrupt :detach))
+             (return ':interrupt))
+            ((member event '(:end-of-input :stream-end))
+             (return ':start)))))
         (t
          (funcall wait-function *terminal-ui-boot-linger-poll-seconds*)
          (incf elapsed *terminal-ui-boot-linger-poll-seconds*)
@@ -373,8 +379,9 @@ or :INTERRUPT when the wait is interrupted."
   (when (terminal-ui--await-interactive
          (terminal-ui-terminal ui) wait-function 1.0)
     ;; TERMINAL-UI-START may have run before the detached client attached.
-    (unless (fullscreen-terminal-ui-active-p ui)
-      (terminal-ui-fullscreen-enter ui))
+    (with-terminal-ui-locked (ui)
+      (unless (fullscreen-terminal-ui-screen-status ui)
+        (terminal-ui-fullscreen-enter ui)))
     (when linger-p
       (let ((suspended-p nil))
         (with-terminal-ui-locked (ui)
@@ -394,6 +401,7 @@ or :INTERRUPT when the wait is interrupted."
                   :direct-input-p-function direct-input-p-function))
             (setf (terminal-ui-boot-waiting-p ui) nil)
             (with-terminal-ui-locked (ui)
+              (setf (fullscreen-terminal-ui-pending-boot-frame ui) nil)
               (setf (terminal-ui-live-output-suspended-p ui) suspended-p)
               (unless suspended-p
                 (terminal-ui--paint-live ui))))))))
