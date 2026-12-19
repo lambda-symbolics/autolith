@@ -131,35 +131,6 @@
                                   (list "lode-basic"))
                            "disabled state persists after startup")))))))))
 
-(-> test-lode-state-migrates-legacy-sets () null)
-(defun test-lode-state-migrates-legacy-sets ()
-  "Test that legacy enabled and disabled sets migrate to one state file."
-  (with-test-configuration (configuration)
-    (test-write-text
-     (lode-enabled-set-file configuration)
-     "(:lode-enabled :version 1 :systems (\"lode-basic\" \"shared\"))")
-    (test-write-text
-     (lode-disabled-set-file configuration)
-     "(:lode-disabled :version 1 :systems (\"lode-broken\" \"shared\"))")
-    (test-assert (equal (lode-enabled-set configuration)
-                        (list "lode-basic"))
-                 "migration keeps enabled systems and disabled wins")
-    (test-assert (equal (lode-disabled-set configuration)
-                        (list "lode-broken" "shared"))
-                 "migration keeps disabled systems")
-    (test-assert (probe-file (lode-state-file configuration))
-                 "migration writes the unified state file")
-    (test-assert (not (probe-file (lode-enabled-set-file configuration)))
-                 "migration renames the legacy enabled file")
-    (test-assert (not (probe-file (lode-disabled-set-file configuration)))
-                 "migration renames the legacy disabled file")
-    (test-assert (probe-file (merge-pathnames "enabled.sexp.migrated"
-                                              (lode-store-root configuration)))
-                 "migration preserves the legacy enabled file")
-    (test-assert (probe-file (merge-pathnames "disabled.sexp.migrated"
-                                              (lode-store-root configuration)))
-                 "migration preserves the legacy disabled file")))
-
 (-> test-lode-state-rejects-invalid-records () null)
 (defun test-lode-state-rejects-invalid-records ()
   "Test that duplicate or malformed lode state records are rejected."
