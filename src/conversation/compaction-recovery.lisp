@@ -91,24 +91,63 @@ configured window. Read existing metadata only, without discovery or preparation
 
 (-> compaction-recovery-strip-encrypted (compaction-recovery conversation) conversation)
 (defun compaction-recovery-strip-encrypted (state view)
-  "Remove standalone old encrypted reasoning, preserving current-loop protocol state."
+  "Remove old opaque reasoning outside the protected suffix and record changes in STATE.
+
+Supported formats are standalone Responses encrypted reasoning with no linked
+neighbors, and signed thinking or redacted thinking blocks in assistant
+messages not adjacent to native compaction anchors. Return a view of VIEW
+sharing unchanged items and preserving projection metadata for copied
+messages."
   (let* ((items   (conversation-input-items view))
          (removed 0)
-         (result
-            (loop for tail on items
-                  for previous = nil then item
-                  for item = (first tail)
-                  for next = (second tail)
-                 unless (and (not (gethash item (compaction-recovery-protected state)))
-                             (encrypted-reasoning-item-p item)
-                             (not (compaction-recovery-linked-p item))
-                             (not (and previous (compaction-recovery-linked-p previous)))
-                             (not (and next (compaction-recovery-linked-p next))))
-                   collect item
-                 else do (incf removed)
-                         (compaction-recovery-replace state item :removed))))
-    (compaction-recovery-note state :encrypted :removed-items removed)
-    (conversation-compaction-summary-view view result)))
+         (unknown 0)
+         (remap   (make-hash-table :test #'eq))
+         (result  nil))
+    (loop for tail on items
+          for previous = nil then item
+          for item = (first tail)
+          for next = (second tail)
+          do (cond
+               ((gethash item (compaction-recovery-protected state))
+                (setf (gethash item remap) item)
+                (push item result))
+               ((and (encrypted-reasoning-item-p item)
+                     (not (compaction-recovery-linked-p item))
+                     (not (and previous (compaction-recovery-linked-p previous)))
+                     (not (and next (compaction-recovery-linked-p next))))
+                (incf removed)
+                (compaction-recovery-replace state item ':removed))
+               ((and (not (and previous (native-compaction-item-p previous)))
+                     (not (and next (native-compaction-item-p next))))
+                (multiple-value-bind (replacement count changed-p unknown-count)
+                    (compaction-recovery--strip-assistant-parts
+                     item #'compaction-recovery--encrypted-part-p)
+                  (incf unknown unknown-count)
+                  (cond
+                    ((not changed-p)
+                     (setf (gethash item remap) item)
+                     (push item result))
+                    ((eq replacement ':removed)
+                     (incf removed count)
+                     (compaction-recovery-replace state item ':removed))
+                    (t
+                     (incf removed count)
+                     (setf (gethash item remap) replacement)
+                     (compaction-recovery-replace state item replacement)
+                     (push replacement result)))))
+               (t
+                (setf (gethash item remap) item)
+                (push item result))))
+    (let ((projection (clinker-transcript:make-projection :items (nreverse result))))
+      (clinker-transcript:projection-copy-metadata
+       (conversation-projection view) projection
+       :remap          remap
+       :value-function #'compaction-recovery-copy)
+      (apply #'compaction-recovery-note state ':encrypted
+             :removed-items removed
+             (when (plusp unknown)
+               (list ':unknown-parts unknown)))
+      (conversation-compaction-summary-view view projection))))
 
 (-> compaction-recovery-protected-start (compaction-recovery conversation) (integer 0))
 (defun compaction-recovery-protected-start (state view)
@@ -195,7 +234,8 @@ and legacy image_url parts. Ordinary strings and MIME metadata are retained."
   (let ((groups  nil)
         (current nil)
         (anchors 0)
-        (images  0))
+        (images  0)
+        (unknown 0))
     (dolist (item (conversation-input-items view))
       (when (and current (eq (item-role item) ':user))
         (push (nreverse current) groups)
@@ -203,13 +243,24 @@ and legacy image_url parts. Ordinary strings and MIME metadata are retained."
       (if (or (native-compaction-item-p item)
               (json-string= (json-get item "type") "reasoning"))
           (incf anchors)
-          (multiple-value-bind (text-item omitted) (compaction-recovery-text-item item)
-            (incf images omitted)
-            (push text-item current))))
+          (multiple-value-bind (stripped removed-parts changed-p unknown-count)
+              (compaction-recovery--strip-assistant-parts
+               item #'compaction-recovery--reasoning-part-p)
+            (declare (ignore changed-p))
+            (incf anchors removed-parts)
+            (incf unknown unknown-count)
+            (unless (eq stripped ':removed)
+              (multiple-value-bind (text-item omitted) (compaction-recovery-text-item stripped)
+                (incf images omitted)
+                (push text-item current))))))
     (when current (push (nreverse current) groups))
-    (compaction-recovery-note state :plain-text :opaque-items-removed anchors
-                              :images-omitted images :image-policy ':unavailable
-                              :notice           "Native opaque anchors and reasoning are absent from the plain transcript.")
+    (apply #'compaction-recovery-note state ':plain-text
+           :opaque-items-removed anchors
+           :images-omitted       images
+           :image-policy         ':unavailable
+           :notice               "Native opaque anchors and reasoning are absent from the plain transcript."
+           (when (plusp unknown)
+             (list ':unknown-parts unknown)))
     (conversation-compaction-summary-view
      view (loop for group in (nreverse groups)
                 collect (clinker-transcript:user-message-item
@@ -337,3 +388,75 @@ conversation and signals the final refusal."
                             (format nil "~(~A~)" (first entry))
                             (format nil "~(~A~) (~D)" (first entry) (rest entry))))
                       (nreverse counts))))))
+
+
+;;; Private helpers
+
+(-> compaction-recovery--assistant-part-format (t)
+    (member :text :media :anthropic-thinking :anthropic-redacted-thinking :unknown))
+(defun compaction-recovery--assistant-part-format (part)
+  "Classify an assistant message content PART into a recovery format keyword.
+
+Return one of ':TEXT, ':MEDIA, ':ANTHROPIC-THINKING,
+':ANTHROPIC-REDACTED-THINKING, or ':UNKNOWN."
+  (let ((type (and (json-object-p part) (json-get part "type"))))
+    (cond
+      ((not (stringp type))
+       ':unknown)
+      ((member type '("input_text" "output_text" "text" "refusal") :test #'equal)
+       ':text)
+      ((member type '("input_image" "image_url") :test #'equal)
+       ':media)
+      ((string= type "thinking")
+       ':anthropic-thinking)
+      ((string= type "redacted_thinking")
+       ':anthropic-redacted-thinking)
+      (t
+       ':unknown))))
+
+(-> compaction-recovery--encrypted-part-p (t) boolean)
+(defun compaction-recovery--encrypted-part-p (part)
+  "Return true if PART carries opaque encrypted reasoning for a supported format."
+  (ecase (compaction-recovery--assistant-part-format part)
+    (:anthropic-thinking
+     (not (null (non-empty-string-p (json-get part "signature")))))
+    (:anthropic-redacted-thinking
+     (not (null (non-empty-string-p (json-get part "data")))))
+    ((:text :media :unknown)
+     nil)))
+
+(-> compaction-recovery--reasoning-part-p (t) boolean)
+(defun compaction-recovery--reasoning-part-p (part)
+  "Return true if PART is a reasoning content block in a supported format."
+  (ecase (compaction-recovery--assistant-part-format part)
+    ((:anthropic-thinking :anthropic-redacted-thinking)
+     t)
+    ((:text :media :unknown)
+     nil)))
+
+(-> compaction-recovery--strip-assistant-parts (json-object function) (values t (integer 0) boolean (integer 0)))
+(defun compaction-recovery--strip-assistant-parts (item predicate)
+  "Remove content parts matching PREDICATE from an assistant message ITEM.
+
+Return four values: the replacement item or ':REMOVED if no parts remain,
+the number of removed parts, true if ITEM changed, and the number of
+unrecognized assistant content parts observed."
+  (let ((content (and (message-item-p item)
+                      (eq (item-role item) ':assistant)
+                      (json-get item "content"))))
+    (if (not (and (vectorp content)
+                  (not (stringp content))))
+        (values item 0 nil 0)
+        (let ((unknown (count ':unknown content
+                              :key #'compaction-recovery--assistant-part-format)))
+          (cond
+            ((not (some predicate content))
+             (values item 0 nil unknown))
+            ((every predicate content)
+             (values ':removed (length content) t unknown))
+            (t
+             (let* ((copy    (compaction-recovery-copy item))
+                    (kept    (remove-if predicate (json-get copy "content")))
+                    (removed (- (length content) (length kept))))
+               (setf (gethash "content" copy) kept)
+               (values copy removed t unknown))))))))
