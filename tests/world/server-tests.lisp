@@ -2556,7 +2556,7 @@ the version the client says it is, when it says one."
 (-> test-world-client-startup-reports () null)
 (defun test-world-client-startup-reports ()
   "Test that the joined startup reader advances split terminal reports and handles client exit."
-  (dolist (outcome '(:active :unsupported :interrupt :detach))
+  (dolist (outcome '(:active :unreported :unknown :unconfirmed :unsupported :interrupt :detach))
     (let* ((input                       (make-instance 'startup-report-input))
            (output                      (make-string-output-stream))
            (terminal                    (stream-terminal-create :input-stream input :output-stream output :input-file-descriptor -1))
@@ -2571,11 +2571,18 @@ the version the client says it is, when it says one."
                 ((:interrupt :detach)
                  (list (format nil "~C[?62" #\Escape)
                        (format nil ";4c~C" (code-char (if (eq outcome ':interrupt) 3 26)))))
+                (:unreported
+                 (list (format nil "~C[?62;4c~C[?62;4c~C[D" #\Escape #\Escape #\Escape)))
+                (:unknown
+                 (list (format nil "~C[?62;4c~C[?1049;0$y~C[?62;4c~C[D" #\Escape #\Escape #\Escape #\Escape)))
                 (otherwise
                  (list (format nil "~C[?62" #\Escape) ";4c"
                        (format nil "~C[?1049;" #\Escape)
-                       (format nil "~D$y~C[?62;4c" (if (eq outcome ':active) 2 0) #\Escape)
-                       (format nil "~C[?1049;1$y~C[?62;4c~C[D" #\Escape #\Escape #\Escape))))))
+                       (format nil "~D$y~C[?62;4c" (if (eq outcome ':unsupported) 4 2) #\Escape)
+                       (if (eq outcome ':unconfirmed)
+                           (format nil "~C[?62;4c~C[D" #\Escape #\Escape)
+                           (format nil "~C[?1049;1$y~C[?62;4c~C[D" #\Escape #\Escape #\Escape))))))
+            (active-p (not (member outcome '(:unsupported :interrupt :detach)))))
         (test-call-with-function-replacements
          (list (list 'clinedi:terminal-capture-input-mode (constantly ':native))
                (list 'clinedi:terminal-activate-input-mode (constantly nil))
@@ -2609,18 +2616,20 @@ the version the client says it is, when it says one."
                        (case outcome
                          ((:interrupt :detach)
                           ':open)
+                         (:unsupported
+                          ':unsupported)
                          (otherwise
-                          outcome)))
+                          ':active)))
                    (format nil "The decoder handles startup outcome ~A" outcome))
-                 (when (eq outcome ':active)
+                 (when active-p
                    (test-assert (eq (world-terminal-screen-read-event screen) ':left)
-                               "The ordinary reader receives the key queued after confirmation")))
+                               "The ordinary reader receives the key queued during acquisition")))
              (world-terminal-screen-close screen))
            (let ((text (get-output-stream-string output)))
              (test-assert (and restored (not (terminal-started-p terminal))
-                               (eq (eq outcome ':active) (not (null (search "Waiting for channel" text))))
-                               (eq (eq outcome ':active) (not (null (search (alternate-screen-leave-sequence) text)))))
-                          "Only a confirmed screen paints, and cleanup restores the terminal")))))))
+                               (eq active-p (not (null (search "Waiting for channel" text))))
+                               (eq active-p (not (null (search (alternate-screen-leave-sequence) text)))))
+                          "The client paints and restores each acquired screen")))))))
   nil)
 
 (-> test-conversation-maintenance-admission-probe () null)

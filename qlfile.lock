@@ -84,8 +84,8 @@
   :version "git-c34f3f796f94b40eafc4b8084c8d03bfe8a4c28d"))
 ("clinedi" .
  (:class qlot/source/git:source-git
-  :initargs (:remote-url "https://github.com/lambda-symbolics/clinedi.git" :ref "f8b9637e06d2e94dbe1cbd32a8b0f71bc6623226")
-  :version "git-f8b9637e06d2e94dbe1cbd32a8b0f71bc6623226"))
+  :initargs (:remote-url "https://github.com/lambda-symbolics/clinedi.git" :ref "fa92554f7ad174190bb759df09f5b3368b3de9dc")
+  :version "git-fa92554f7ad174190bb759df09f5b3368b3de9dc"))
 ("clermaid" .
  (:class qlot/source/git:source-git
   :initargs (:remote-url "https://github.com/lambda-symbolics/clermaid.git" :ref "8d106b0123dd6a6b04dc2a035880a762db126ec2")
