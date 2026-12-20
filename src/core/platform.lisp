@@ -635,28 +635,33 @@ the channel broker. ISOLATED-P keeps internal operations off the network."))
              :message    (format nil "Choose a path outside the protected directory: ~A." path)))
     canonical))
 
-(-> platform--sandbox-grant-paths (list keyword list) list)
-(defun platform--sandbox-grant-paths (grants key denied)
-  "Return the existing canonical paths for KEY in GRANTS outside DENIED."
+(-> platform--sandbox-grant-paths (list keyword list &key (:approved-grants list)) list)
+(defun platform--sandbox-grant-paths (grants key denied &key approved-grants)
+  "Require new paths in GRANTS and omit missing paths only from APPROVED-GRANTS."
   (remove-duplicates
-   (loop for name in (loop for grant in grants append (getf grant key))
-         for path = (uiop:parse-native-namestring name)
-         unless (and (uiop:absolute-pathname-p path) (probe-file path))
-           do (error 'platform-capability-unavailable
-                     :capability ':command-sandbox
-                     :message    (format nil "Request an existing absolute path instead of ~A." name))
-          collect (let ((canonical (platform--check-sandbox-path path denied)))
-                    (unless (uiop:pathname-equal path canonical)
-                      (error 'platform-capability-unavailable
-                             :capability ':command-sandbox
-                             :message    (format nil "The grant target changed. Request its canonical path: ~A." canonical)))
-                    canonical))
+   (loop for group in (list grants approved-grants)
+         for approved-p in '(nil t)
+         append (loop for name in (loop for grant in group append (getf grant key))
+                      for path = (uiop:parse-native-namestring name)
+                      for canonical = (platform--check-sandbox-path path denied)
+                      for exists-p = (probe-file path)
+                      unless (and (uiop:absolute-pathname-p path) (or exists-p approved-p))
+                        do (error 'platform-capability-unavailable
+                                  :capability ':command-sandbox
+                                  :message    (format nil "Request an existing absolute path instead of ~A." name))
+                      when (and exists-p (not (uiop:pathname-equal path canonical)))
+                        do (error 'platform-capability-unavailable
+                                  :capability ':command-sandbox
+                                  :message    (format nil "The grant target changed. Request its canonical path: ~A." canonical))
+                      when exists-p collect canonical))
    :test #'equal))
 
-(-> platform-check-command-sandbox (list &key (:backend t) (:isolated-p boolean)) list)
-(defun platform-check-command-sandbox (grants &key backend isolated-p)
-  "Check the filtered BACKEND and GRANTS before approval. Return the effective scopes."
-  (let* ((network    (if isolated-p ':isolated (platform--sandbox-network grants)))
+(-> platform-check-command-sandbox
+    (list &key (:backend t) (:isolated-p boolean) (:approved-grants list)) list)
+(defun platform-check-command-sandbox (requests &key backend isolated-p approved-grants)
+  "Check new REQUESTS against APPROVED-GRANTS and return the effective sandbox scopes."
+  (let* ((grants     (append requests approved-grants))
+         (network    (if isolated-p ':isolated (platform--sandbox-network grants)))
          (capability (cl-exec-sandbox:sandbox-filtered-capability :network network))
          (host       (cl-exec-sandbox:sandbox-capability-backend capability))
          (reason     (cl-exec-sandbox:sandbox-capability-reason capability)))
@@ -670,8 +675,8 @@ the channel broker. ISOLATED-P keeps internal operations off the network."))
                                      "Request isolated networking without unrestricted access."
                                      "Check the host sandbox installation and backend selection."))))
     (let* ((denied       (platform-command-sandbox-deny-roots *platform*))
-           (reads        (platform--sandbox-grant-paths grants ':read-roots denied))
-           (writes       (platform--sandbox-grant-paths grants ':write-roots denied))
+           (reads        (platform--sandbox-grant-paths requests ':read-roots denied :approved-grants approved-grants))
+           (writes       (platform--sandbox-grant-paths requests ':write-roots denied :approved-grants approved-grants))
            (unrestricted (some (lambda (grant) (getf grant ':unrestricted-p)) grants))
            (metadata     (unless unrestricted
                            (set-difference '(".git" ".agents" ".codex")
@@ -706,7 +711,8 @@ the channel broker. ISOLATED-P keeps internal operations off the network."))
 (defun platform--command-policy (&key workspace writable-roots additional-writable-roots
                                       temporary read-roots grants backend appcontainer-p isolated-p)
   "Compile baseline scopes, GRANTS and mandatory denies into one filtered policy."
-  (let* ((scopes       (platform-check-command-sandbox grants :backend backend :isolated-p isolated-p))
+  (let* ((scopes       (platform-check-command-sandbox nil :approved-grants grants
+                                                          :backend backend :isolated-p isolated-p))
          (denied       (getf scopes ':denied))
          (unrestricted (getf scopes ':unrestricted-p))
          (metadata     (getf scopes ':metadata))

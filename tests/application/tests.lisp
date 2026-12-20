@@ -393,9 +393,9 @@ For each interaction, call SELECT with the offered choices and answer by label."
         (unwind-protect
              (test-call-with-function-replacements
               (list (list 'platform-check-command-sandbox
-                          (lambda (grants &key backend isolated-p)
+                          (lambda (grants &rest options)
                             (when (and (platform-shell-sessions-p *platform*) (sandbox-supported-p ':network-isolated))
-                              (funcall preflight grants :backend backend :isolated-p isolated-p))))
+                              (apply preflight grants options))))
                     (list 'application-approval-possible-p
                           (lambda (owner) (declare (ignore owner)) interactive-p))
                     (list 'application-select-approval
@@ -479,6 +479,54 @@ For each interaction, call SELECT with the offered choices and answer by label."
                                   (= prompts 4) (equal (scopes) '(:session :session)))
                              "Without an approver an unrestricted request fails closed.")))
           (tool-registry-close-runtime-state registry)))))
+  nil)
+
+(-> test-channel-sandbox-grants () null)
+(defun test-channel-sandbox-grants ()
+  "Test that deleted grant roots do not block commands or prevent managing channel grants."
+  (test-broker--call
+   (lambda (broker channel private)
+     (declare (ignore private))
+     (let* ((application   (authority-broker-application broker))
+            (configuration (application-configuration application))
+            (workspace     (config :working-directory configuration))
+            (extra         (ensure-directories-exist (merge-pathnames "ephemeral/" workspace)))
+            (other         (ensure-directories-exist (merge-pathnames "other/" workspace)))
+            (name          (uiop:native-namestring extra))
+            (registry      (application-tool-registry application))
+            (output        nil))
+       (setf (application-authority-broker application) broker
+             (application-permission-mode application) ':full-access)
+       (let ((context (application-tool-context application)))
+         (flet ((request (path)
+                  (test-resource-call registry context :namespace "permission" :name "request"
+                                      :arguments (list "write-paths" (vector path) "reason" "Build files")))
+
+                (run ()
+                  (test-resource-call registry context :namespace "shell" :name "run"
+                                      :arguments '("command" "printf ready"))))
+           (test-assert (tool-result-success-p (request name)) "The existing directory can be granted.")
+           (platform-delete-directory-tree *platform* extra :validate t)
+           (test-assert (not (tool-result-success-p (request name))) "New requests require existing roots.")
+           (test-assert (tool-result-success-p (request (uiop:native-namestring other)))
+                        "A stale grant does not block a different request.")
+           (setf (application-permission-mode application) ':sandboxed)
+           (test-assert (tool-result-success-p (run)) "A deleted session root does not block shell.run.")
+           (let ((*tool-path-blacklist* (cons extra *tool-path-blacklist*)))
+             (test-assert (not (tool-result-success-p (run))) "Missing roots still undergo mandatory checks."))
+           (test-call-with-function-replacements
+            (list (list 'application-present-document
+                        (lambda (owner document &key transcript-p)
+                          (declare (ignore owner transcript-p))
+                          (setf output (document-text document))
+                          nil)))
+            (lambda ()
+              (application-run-lisp-input application "(sandbox-grants)")
+              (test-assert (and (search name output) (authority-broker-grants broker channel))
+                           "The command lists active grants without consuming them.")
+              (application-run-lisp-input application "(sandbox-grants :clear t)")
+              (test-assert (null (authority-broker-grants broker channel))
+                           "Clearing removes the active grants."))))))))
   nil)
 
 (-> test-command-permission-modes () null)

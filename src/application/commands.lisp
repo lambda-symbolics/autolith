@@ -1868,6 +1868,41 @@ The item of a setting contains the name, the value, the source and the documenta
       (config :reasoning-effort (application-configuration application)))))
   ':continue)
 
+(-> application--sandbox-grants-document (list) list)
+(defun application--sandbox-grants-document (grants)
+  "Return a document with the scope and access of each active grant."
+  (if grants
+      (document
+       (cons (document-heading "Active sandbox grants")
+             (loop for grant in grants
+                   for fields = (nth-value 1 (sandbox-grant--presentation grant))
+                   collect (document-fields
+                            (loop for field in fields
+                                  collect (list (getf field :name) (document-span ':code (getf field :value))))))))
+      (document-line "This channel has no active sandbox grants.")))
+
+(define-application-command application--builtin-sandbox-grants-command
+    (:name              "sandbox-grants"
+     :help-topic        :workspace
+     :help-order        3
+     :argument          "[:clear t]"
+     :description       "show or clear active sandbox grants for this channel"
+     :tip               "Use (sandbox-grants :clear t) to remove session and pending one-shot grants. Use (permissions :clear) for saved approvals."
+     :busy-behavior     :apply-interactive
+     :terminal-behavior :shared)
+    (application &key clear)
+  (unless (typep clear 'boolean)
+    (error 'configuration-error :message "Use (sandbox-grants) or (sandbox-grants :clear t)."))
+  (let ((broker  (application-ensure-authority-broker application))
+        (channel (conversation-identifier (application-conversation application))))
+    (application-present-document
+     application
+     (if clear
+         (document-line (format nil "Cleared ~D active sandbox grant~:P."
+                                (authority-broker-clear-grants broker channel)))
+         (application--sandbox-grants-document (authority-broker-grants broker channel)))))
+  ':continue)
+
 (define-application-command application--builtin-permissions-command
     (:name              "permissions"
      :help-topic        :workspace

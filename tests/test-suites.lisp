@@ -1539,6 +1539,7 @@
   test-sandbox-grant-prompts
   test-sandbox-grant-policy
   test-sandbox-grant-reuse
+  test-channel-sandbox-grants
   test-broker-proxy
   test-broker-live-domains
   test-platform-descriptor-handoff

@@ -82,6 +82,9 @@
 (defmethod authority-broker-grants ((broker remote-authority-broker) channel &key consume-once-p)
   (values (remote-authority-broker--call broker ':grants channel consume-once-p)))
 
+(defmethod authority-broker-clear-grants ((broker remote-authority-broker) channel)
+  (values (remote-authority-broker--call broker ':clear-grants channel)))
+
 (defmethod authority-broker-permission-mode ((broker remote-authority-broker) channel)
   (values (remote-authority-broker--call broker ':mode channel)))
 
@@ -114,7 +117,7 @@
     (flet ((require-request (arity &optional (valid-p t))
              (unless (and (= (length request) arity) valid-p)
                (error 'broker-protocol-error :operation operation))))
-      (when (and (member operation '(:request :grants :mode :spawn)) (not (equal argument channel)))
+      (when (and (member operation '(:request :grants :clear-grants :mode :spawn)) (not (equal argument channel)))
         (error 'broker-protocol-error :operation operation))
       (case operation
         ((:provider-start :provider-next :provider-cancel)
@@ -131,6 +134,10 @@
         (:request
          (require-request 3 (sandbox-grant-p (third request)))
          (authority-broker-request broker channel (third request)))
+        (:clear-grants
+         (require-request 2)
+         (authority-broker-permission-mode broker channel)
+         (authority-broker-clear-grants broker channel))
         (:grants
          (require-request 3 (typep (third request) 'boolean))
          (authority-broker-permission-mode broker channel)

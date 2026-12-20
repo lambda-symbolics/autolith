@@ -168,7 +168,10 @@
                               (equal (authority-broker-grants remote channel) (list once session))
                               (equal (authority-broker-grants remote channel :consume-once-p t) (list once session))
                               (equal (authority-broker-grants remote channel) (list session)))
-                         "Only the explicit claim consumes a one-shot grant."))))))))
+                         "Only the explicit claim consumes a one-shot grant.")
+            (test-assert (and (= 1 (authority-broker-clear-grants remote channel))
+                              (null (authority-broker-grants broker channel)))
+                         "A remote clear removes the bound channel grants."))))))))
 
 (-> test-broker-process-handoff () null)
 (defun test-broker-process-handoff ()

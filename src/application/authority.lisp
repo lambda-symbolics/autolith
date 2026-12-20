@@ -51,6 +51,9 @@
 (defgeneric authority-broker-grants (broker channel &key consume-once-p)
   (:documentation "Return a snapshot for CHANNEL. With CONSUME-ONCE-P claim all one-shot grants atomically."))
 
+(defgeneric authority-broker-clear-grants (broker channel)
+  (:documentation "Remove all active grants for CHANNEL and return their count."))
+
 (defgeneric authority-broker-permission-mode (broker channel)
   (:documentation "Return the current mode for CHANNEL or reject a stale channel binding."))
 
@@ -71,6 +74,12 @@
 
 (defmethod agent-observer-authority-broker ((observer serialized-agent-observer))
   (agent-observer-authority-broker (serialized-agent-observer-delegate observer)))
+
+(defmethod authority-broker-clear-grants ((broker in-process-authority-broker) (channel string))
+  (with-lock-held ((authority-broker-lock broker))
+    (let ((ledger (authority-broker-ledger broker)))
+      (prog1 (length (gethash channel ledger))
+        (remhash channel ledger)))))
 
 (defmethod authority-broker-grants ((broker in-process-authority-broker) (channel string)
                                   &key consume-once-p)
@@ -110,8 +119,9 @@
         (return-from sandbox-grant--request nil))
       (let* ((*configuration* (application-configuration application))
              (request         (sandbox-grant--normalize grant *configuration*)))
-        (platform-check-command-sandbox (cons request (authority-broker-grants broker channel))
-                                        :backend (authority-broker-sandbox-backend broker))
+        (platform-check-command-sandbox (list request)
+                                        :approved-grants (authority-broker-grants broker channel)
+                                        :backend         (authority-broker-sandbox-backend broker))
         (multiple-value-bind (scope interactive-p)
             (sandbox-grant--authorize application request :inline-p inline-p)
           (when scope
