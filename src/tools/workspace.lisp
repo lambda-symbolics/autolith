@@ -196,25 +196,58 @@ Other paths require full access through WORKSPACE-TOOL-AUTHORIZE-OUTSIDE-PATH."
 
 ;;;; -- Tool Executions --
 
+(-> fs-view-image--token-limit-problem (tool-context pathname) (option string))
+(defun fs-view-image--token-limit-problem (context path)
+  "Return a message if attaching PATH would exceed the model context window."
+  (let* ((configuration (tool-context-configuration context))
+         (agent         (tool-context-agent context))
+         (provider      (and agent (agent-provider agent)))
+         (window        (if (and provider
+                                 (compute-applicable-methods #'provider-configuration
+                                                             (list provider)))
+                            (provider-effective-context-window provider)
+                            (config :context-window configuration)))
+         (reserve       (max (config :context-output-reserve configuration)
+                             (if (and (integerp *provider-maximum-output-tokens*)
+                                      (plusp *provider-maximum-output-tokens*))
+                                 *provider-maximum-output-tokens*
+                                 0)))
+         (input         (context-estimate-known-tokens
+                         configuration
+                         (tool-context-conversation context)
+                         :tool-registry (and agent (agent-tool-registry agent))
+                         :provider      provider))
+         (image-tokens  (provider-image-token-allowance)))
+    (when (> (+ input image-tokens reserve) window)
+      (format nil "Attaching ~A requires about ~D image tokens. The next request estimate is ~D input tokens plus ~D output-reserve tokens for a ~D-token model context window."
+              (namestring path)
+              image-tokens input reserve window))))
+
 (defmethod tool-execute ((tool fs-view-image-tool)
                          (context tool-context)
                          (arguments hash-table))
   "Return a local image as native provider image content."
-  (let* ((path         (workspace-tool-path
-                        context
-                        (tool-argument arguments "path" :required t)))
-         (conversation (tool-context-conversation context))
-         (attachment
-           (image-input-prepare
-            path
-            (conversation-image-artifact-root conversation)))
-         (summary
-           (format nil "Viewed ~A (~Dx~D, ~A)."
-                   (image-attachment-source-name attachment)
-                   (image-attachment-width attachment)
-                   (image-attachment-height attachment)
-                   (image-attachment-mime-type attachment))))
-    (tool-success summary :content-blocks (list summary attachment))))
+  (let* ((path                  (workspace-tool-path
+                                 context
+                                 (tool-argument arguments "path" :required t)))
+         (conversation          (tool-context-conversation context))
+         (enforce-token-limit-p (tool-boolean-argument arguments "enforce-token-limit"
+                                                       :tool-name "fs.view-image")))
+    (when enforce-token-limit-p
+      (let* ((validated (image-input-validate-pathname path))
+             (problem   (fs-view-image--token-limit-problem context validated)))
+        (when problem
+          (error 'tool-error :message problem :tool-name "fs.view-image"))))
+    (let* ((attachment (image-input-prepare
+                        path
+                        (conversation-image-artifact-root conversation)
+                        :bounded-p t))
+           (summary    (format nil "Viewed ~A (~Dx~D, ~A)."
+                               (image-attachment-source-name attachment)
+                               (image-attachment-width attachment)
+                               (image-attachment-height attachment)
+                               (image-attachment-mime-type attachment))))
+      (tool-success summary :content-blocks (list summary attachment)))))
 
 (defmethod tool-execute ((tool shell-run-tool)
                          (context tool-context)
