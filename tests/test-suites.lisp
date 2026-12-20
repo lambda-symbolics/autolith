@@ -1823,6 +1823,7 @@
   test-compaction-recovery-model-window
   test-compaction-recovery-unrelated-failure
   test-compaction-recovery-encrypted-eligibility
+  test-compaction-recovery-anthropic-thinking
   test-compaction-recovery-tools-and-transcript
   test-compaction-recovery-mission-accounting
   test-compaction-recovery-exhaustion

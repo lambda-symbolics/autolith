@@ -11,6 +11,58 @@
   "Inject existing selected-route metadata deterministically."
   (compaction-recovery-test-window provider))
 
+(defclass compaction-recovery-anthropic-test-provider (anthropic-api-key-provider)
+  ((window        :initarg       :window
+                  :initform      nil
+                  :reader        compaction-recovery-anthropic-window
+                  :documentation "Deterministic selected-route context window.")
+   (results       :initarg       :results
+                  :initform      nil
+                  :accessor      compaction-recovery-anthropic-results
+                  :documentation "Scripted provider results returned after admission.")
+   (last-request  :initform      nil
+                  :accessor      compaction-recovery-anthropic-last-request
+                  :documentation "Final encoded Anthropic request admitted at transport.")
+   (network-calls :initform      0
+                  :accessor      compaction-recovery-anthropic-network-calls
+                  :documentation "Number of admitted Anthropic requests reaching transport."))
+  (:documentation "Real Anthropic Messages projection with a deterministic window and inert transport."))
+
+(defmethod provider-compaction-recovery-window ((provider compaction-recovery-anthropic-test-provider))
+  "Return the deterministic test recovery window for PROVIDER."
+  (compaction-recovery-anthropic-window provider))
+
+(defmethod provider-open-response-stream
+    ((provider compaction-recovery-anthropic-test-provider) (request hash-table)
+     &key credentials conversation)
+  "Record an admitted Anthropic request without credentials or network I/O."
+  (declare (ignore credentials conversation))
+  (setf (compaction-recovery-anthropic-last-request provider) request)
+  (incf (compaction-recovery-anthropic-network-calls provider))
+  (values nil 200 nil))
+
+(defmethod provider-stream-turn
+    ((provider compaction-recovery-anthropic-test-provider) (conversation conversation)
+     &key tool-namespaces event-callback goal-context compaction-p)
+  "Encode and admit a real Anthropic Messages request before returning the next scripted result."
+  (declare (ignore event-callback))
+  (multiple-value-bind (request delivery)
+      (provider-request-object provider conversation tool-namespaces
+                               :goal-context goal-context
+                               :compaction-p compaction-p)
+    (declare (ignore delivery))
+    (provider-open-response-stream provider request :conversation conversation))
+  (or (pop (compaction-recovery-anthropic-results provider))
+      (agent-test-result "summary" (list (agent-test-checkpoint-call)))))
+
+(-> compaction-recovery-test--anthropic-blocks (json-object) list)
+(defun compaction-recovery-test--anthropic-blocks (request)
+  "Return all content blocks across every Anthropic message in REQUEST in wire order."
+  (loop for message across (or (json-get request "messages") #())
+        for content = (json-get message "content")
+        when (and (vectorp content) (not (stringp content)))
+          append (coerce content 'list)))
+
 (-> compaction-recovery-test-small-context (function) t)
 (defun compaction-recovery-test-small-context (function)
   "Isolate admission fixtures from the host's prompt and request-local contributors."
@@ -259,6 +311,263 @@
                      "The chronological pass reports both eligible removals.")
         (test-assert (equal "old encrypted" (json-get old "encrypted_content"))
                      "Detached removal leaves source objects unchanged."))))
+  nil)
+
+(-> test-compaction-recovery-anthropic-thinking () null)
+(defun test-compaction-recovery-anthropic-thinking ()
+  "Test that compaction recovery strips Anthropic thinking blocks through the real Anthropic encoder."
+  ;; Tier 1: strip prior-turn signed and redacted thinking blocks (including
+  ;; blocks adjacent to prior tool calls and multiple blocks in one message),
+  ;; preserve current-turn thinking and tool correlation, and survive reload.
+  (with-test-environment (("AUTOLITH_CONTEXT_WINDOW" "40000")
+                          ("AUTOLITH_CONTEXT_OUTPUT_RESERVE" "256"))
+    (with-test-configuration (configuration)
+      (setf (config :model-provider configuration) "anthropic"
+            (config :model configuration)          "claude-sonnet-5-5")
+      (let* ((conversation                              (conversation-create configuration))
+             (provider                                  (make-instance 'compaction-recovery-anthropic-test-provider
+                                                                       :configuration configuration
+                                                                       :window        40000
+                                                                       :results       (list (agent-test-result
+                                                                                             "summary"
+                                                                                             (list (agent-test-checkpoint-call))))))
+             (agent                                     (agent-create :configuration configuration
+                                                                      :conversation  conversation
+                                                                      :provider      provider
+                                                                      :tool-registry (make-instance 'tool-registry)))
+             (*conversation-compaction-tail-characters* 1024)
+             (old-signature                             (make-string 40000 :initial-element #\s))
+             (old-redacted                              (make-string 40000 :initial-element #\r))
+             (old-thinking                              (json-object "type" "message" "role" "assistant"
+                                                                     "content" (json-array
+                                                                                (json-object "type" "thinking"
+                                                                                             "thinking" "old reasoning"
+                                                                                             "signature" old-signature))))
+             (old-call                                  (compaction-tail-tests--call "old-call"))
+             (old-output                                (function-call-output-item "old-call" "old tool output"))
+             (mixed-item                                (json-object "type" "message" "role" "assistant"
+                                                                     "content" (json-array
+                                                                                (json-object "type" "thinking"
+                                                                                             "thinking" "mixed reasoning"
+                                                                                             "signature" "mixed-signature")
+                                                                                (json-object "type" "redacted_thinking"
+                                                                                             "data" old-redacted)
+                                                                                (json-object "type" "output_text"
+                                                                                             "text" "old answer"))))
+             (middle-thinking                           (json-object "type" "message" "role" "assistant"
+                                                                     "content" (json-array
+                                                                                (json-object "type" "thinking"
+                                                                                             "thinking" "middle reasoning"
+                                                                                             "signature" "middle-signature"))))
+             (middle-call                               (compaction-tail-tests--call "middle-call"))
+             (middle-output                             (function-call-output-item "middle-call"
+                                                                                   (make-string 1200 :initial-element #\m)))
+             (current-item                              (json-object "type" "message" "role" "assistant"
+                                                                     "content" (json-array
+                                                                                (json-object "type" "thinking"
+                                                                                             "thinking" "current reasoning"
+                                                                                             "signature" "current-signature"))))
+             (current-call                              (compaction-tail-tests--call "current-call"))
+             (current-output                            (function-call-output-item "current-call" "current output"))
+             (failure                                   nil))
+        (conversation-append-user-message conversation "older exchange")
+        (dolist (item (list old-thinking old-call old-output mixed-item))
+          (conversation-append-provider-item conversation item))
+        (conversation-append-user-message conversation "middle question")
+        (dolist (item (list middle-thinking middle-call middle-output))
+          (conversation-append-provider-item conversation item))
+        (conversation-append-user-message conversation "continue")
+        (dolist (item (list current-item current-call current-output))
+          (conversation-append-provider-item conversation item))
+        (compaction-recovery-test-small-context
+         (lambda ()
+           (handler-case (agent-compact-conversation agent (make-instance 'agent-observer))
+             (provider-context-budget-error (condition)
+               (setf failure condition)))))
+        (test-assert (null failure)
+                     (format nil "Tier 1 must recover oversized prior Anthropic thinking blocks: ~A" failure))
+        (test-assert (= 1 (compaction-recovery-anthropic-network-calls provider))
+                     "Exactly one admitted Anthropic checkpoint request reaches transport.")
+        (let* ((summary (find ':summary (conversation-records-newest conversation 20) :key #'first))
+               (audit   (getf (rest summary) ':recovery))
+               (stage   (find ':encrypted (getf audit ':stages)
+                              :key (lambda (entry) (getf entry ':tier)))))
+          (test-assert stage "Durable publication records a Tier 1 encrypted recovery stage.")
+          (test-assert (= 3 (getf stage ':removed-items))
+                       "Tier 1 counts all three removed Anthropic thinking parts across two messages."))
+        (let* ((sent     (compaction-recovery-anthropic-last-request provider))
+               (blocks   (compaction-recovery-test--anthropic-blocks sent))
+               (uses     (loop for block in blocks
+                               when (json-string= (json-get block "type") "tool_use")
+                                 collect (json-get block "id")))
+               (results  (loop for block in blocks
+                               when (json-string= (json-get block "type") "tool_result")
+                                 collect (json-get block "tool_use_id")))
+               (sigs     (loop for block in blocks
+                               when (json-string= (json-get block "type") "thinking")
+                                 collect (json-get block "signature")))
+               (redacted (loop for block in blocks
+                               when (json-string= (json-get block "type") "redacted_thinking")
+                                 collect (json-get block "data"))))
+          (test-assert (equal '("old-call" "middle-call") uses)
+                       "The sent Anthropic request preserves all tool_use identifiers in order.")
+          (test-assert (equal '("old-call" "middle-call") results)
+                       "The sent Anthropic request preserves all tool_result identifiers in order.")
+          (test-assert (equal '("middle-signature") sigs)
+                       "The sent Anthropic request retains only the protected latest summary-turn signature.")
+          (test-assert (null redacted)
+                       "The sent Anthropic request removes prior redacted thinking blocks.")
+          (test-assert (test-object-contains-string-p blocks "old answer")
+                       "The sent Anthropic request preserves visible text from the mixed assistant message."))
+        (test-assert (= 3 (length (json-get mixed-item "content")))
+                     "Detached stripping leaves the source mixed assistant message unchanged.")
+        ;; Reload from disk and encode the next ordinary Anthropic turn.
+        (let* ((loaded       (conversation-load-by-id configuration (conversation-identifier conversation)))
+               (next-request (compaction-recovery-test-small-context
+                              (lambda ()
+                                (provider-request-object provider loaded #()))))
+               (next-blocks  (compaction-recovery-test--anthropic-blocks next-request))
+               (next-uses    (loop for block in next-blocks
+                                   when (json-string= (json-get block "type") "tool_use")
+                                     collect (json-get block "id")))
+               (next-results (loop for block in next-blocks
+                                   when (json-string= (json-get block "type") "tool_result")
+                                     collect (json-get block "tool_use_id")))
+               (next-sigs    (loop for block in next-blocks
+                                   when (json-string= (json-get block "type") "thinking")
+                                     collect (json-get block "signature"))))
+          (test-assert (equal '("current-signature") next-sigs)
+                       "The reloaded next Anthropic request retains protected current-turn thinking.")
+          (test-assert (equal '("current-call") next-uses)
+                       "The reloaded next Anthropic request retains current-turn tool_use.")
+          (test-assert (equal '("current-call") next-results)
+                       "The reloaded next Anthropic request retains current-turn tool_result.")))))
+  ;; Unsigned thinking and unknown part preservation in Tier 1 versus omission
+  ;; in Tier 3, plus mixed-message metadata preservation.
+  (with-test-configuration (configuration)
+    (setf (config :model-provider configuration) "anthropic"
+          (config :model configuration)          "claude-sonnet-5-5")
+    (let* ((conversation (conversation-create configuration))
+           (unsigned     (json-object "type" "message" "role" "assistant"
+                                      "content" (json-array
+                                                 (json-object "type" "thinking"
+                                                              "thinking" "unsigned reasoning"))))
+           (unknown      (json-object "type" "message" "role" "assistant"
+                                      "content" (json-array
+                                                 (json-object "type" "vendor_thought"
+                                                              "payload" "unknown opaque"))))
+           (mixed        (json-object "type" "message" "role" "assistant"
+                                      "content" (json-array
+                                                 (json-object "type" "thinking"
+                                                              "thinking" "signed thought"
+                                                              "signature" "sig-1")
+                                                 (json-object "type" "output_text"
+                                                              "text" "kept text")))))
+      (conversation-append-user-message conversation "prior")
+      (conversation-append-provider-item conversation unsigned)
+      (conversation-append-provider-item conversation unknown)
+      (conversation-append-provider-item conversation mixed)
+      (conversation-append-user-message conversation "latest")
+      (let* ((state     (make-compaction-recovery))
+             (detached  (compaction-recovery-view state conversation))
+             (tier1     (compaction-recovery-strip-encrypted state detached))
+             (tier1-it  (conversation-input-items tier1))
+             (copied    (find-if (lambda (item) (test-object-contains-string-p item "kept text"))
+                                 tier1-it))
+             (tier1-aud (find ':encrypted (compaction-recovery-notes state)
+                              :key (lambda (entry) (getf entry ':tier)))))
+        (test-assert (= 1 (getf tier1-aud ':removed-items))
+                     "Tier 1 removes only the signed thinking block and leaves unsigned and unknown parts intact.")
+        (test-assert (= 1 (getf tier1-aud ':unknown-parts))
+                     "Tier 1 records unrecognized assistant content parts in the audit note.")
+        (test-assert (test-object-contains-string-p tier1-it "unsigned reasoning")
+                     "Tier 1 preserves unsigned thinking blocks.")
+        (test-assert (test-object-contains-string-p tier1-it "unknown opaque")
+                     "Tier 1 preserves unrecognized assistant content parts.")
+        (test-assert (and copied
+                          (eq ':anthropic (gethash copied (conversation-input-item-families tier1))))
+                     "Copied mixed messages preserve their provider family metadata."))
+      (let* ((state     (make-compaction-recovery))
+             (plain     (compaction-recovery-text-view state (compaction-recovery-view state conversation)))
+             (plain-aud (find ':plain-text (compaction-recovery-notes state)
+                              :key (lambda (entry) (getf entry ':tier)))))
+        (test-assert (= 2 (getf plain-aud ':opaque-items-removed))
+                     "Tier 3 omits both unsigned and signed Anthropic thinking blocks.")
+        (test-assert (= 1 (getf plain-aud ':unknown-parts))
+                     "Tier 3 records unrecognized assistant content parts in the audit note.")
+        (test-assert (not (test-object-contains-string-p (conversation-input-items plain) "unsigned reasoning"))
+                     "Tier 3 excludes unsigned thinking text from the plain transcript.")
+        (test-assert (test-object-contains-string-p (conversation-input-items plain) "unknown opaque")
+                     "Tier 3 preserves unrecognized assistant content parts.")
+        (test-assert (test-object-contains-string-p (conversation-input-items plain) "kept text")
+                     "Tier 3 retains visible text from mixed messages."))))
+  ;; Tier 3: single-turn Anthropic thinking overflow recovers through the real
+  ;; Anthropic encoder, records :PLAIN-TEXT audit, and reloads cleanly.
+  (with-test-environment (("AUTOLITH_CONTEXT_WINDOW" "40000")
+                          ("AUTOLITH_CONTEXT_OUTPUT_RESERVE" "256"))
+    (with-test-configuration (configuration)
+      (setf (config :model-provider configuration) "anthropic"
+            (config :model configuration)          "claude-sonnet-5-5")
+      (let* ((conversation                              (conversation-create configuration))
+             (provider                                  (make-instance 'compaction-recovery-anthropic-test-provider
+                                                                       :configuration configuration
+                                                                       :window        40000
+                                                                       :results       (list (agent-test-result
+                                                                                             "summary"
+                                                                                             (list (agent-test-checkpoint-call))))))
+             (agent                                     (agent-create :configuration configuration
+                                                                      :conversation  conversation
+                                                                      :provider      provider
+                                                                      :tool-registry (make-instance 'tool-registry)))
+             (*conversation-compaction-tail-characters* 256)
+             (big-signature                             (make-string 40000 :initial-element #\s))
+             (big-redacted                              (make-string 40000 :initial-element #\r))
+             (failure                                   nil))
+        (conversation-append-user-message conversation "single turn")
+        (conversation-append-provider-item
+         conversation (json-object "type" "message" "role" "assistant"
+                                   "content" (json-array
+                                              (json-object "type" "thinking"
+                                                           "thinking" "long thought"
+                                                           "signature" big-signature))))
+        (conversation-append-provider-item
+         conversation (json-object "type" "message" "role" "assistant"
+                                   "content" (json-array
+                                              (json-object "type" "thinking"
+                                                           "thinking" "second thought"
+                                                           "signature" "second-signature")
+                                              (json-object "type" "redacted_thinking"
+                                                           "data" big-redacted)
+                                              (json-object "type" "output_text"
+                                                           "text" "visible reply"))))
+        (compaction-recovery-test-small-context
+         (lambda ()
+           (handler-case (agent-compact-conversation agent (make-instance 'agent-observer))
+             (provider-context-budget-error (condition)
+               (setf failure condition)))))
+        (test-assert (null failure)
+                     (format nil "Tier 3 must recover a single-turn Anthropic thinking overflow: ~A" failure))
+        (test-assert (= 1 (compaction-recovery-anthropic-network-calls provider))
+                     "Exactly one admitted Anthropic Tier 3 checkpoint request reaches transport.")
+        (let* ((summary (find ':summary (conversation-records-newest conversation 20) :key #'first))
+               (audit   (getf (rest summary) ':recovery))
+               (stage   (find ':plain-text (getf audit ':stages)
+                              :key (lambda (entry) (getf entry ':tier)))))
+          (test-assert stage "Durable publication records a Tier 3 plain-text recovery stage.")
+          (test-assert (= 3 (getf stage ':opaque-items-removed))
+                       "Tier 3 counts all three omitted Anthropic thinking parts across two messages."))
+        (let ((sent (compaction-recovery-anthropic-last-request provider)))
+          (dolist (secret (list big-signature big-redacted "second-signature"))
+            (test-assert (not (test-object-contains-string-p sent secret))
+                         "The sent Tier 3 Anthropic request excludes all omitted thinking payloads."))
+          (test-assert (test-object-contains-string-p sent "visible reply")
+                       "The sent Tier 3 Anthropic request retains visible assistant text."))
+        (let* ((loaded       (conversation-load-by-id configuration (conversation-identifier conversation)))
+               (next-request (compaction-recovery-test-small-context
+                              (lambda ()
+                                (provider-request-object provider loaded #())))))
+          (test-assert (test-object-contains-string-p next-request "Resume the pending request.")
+                       "Reloading after Tier 3 recovery encodes a valid next Anthropic request.")))))
   nil)
 
 (-> test-compaction-recovery-tools-and-transcript () null)
