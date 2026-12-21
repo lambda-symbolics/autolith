@@ -1645,9 +1645,9 @@
              (incf
               (mcp-server-runtime-tool-schema-bytes runtime)
               (length
-               (sb-ext:string-to-octets
+               (babel:string-to-octets
                 (json-encode (mcp-tool-input-schema poisoned))
-                :external-format ':utf-8)))
+                :encoding ':utf-8)))
              (incf (mcp-server-runtime-tools-revision runtime)))
            (mcp-tool-registry-register-manager registry manager)
            (let* ((retained
@@ -2034,9 +2034,9 @@
                 (loop for tool in (mcp-server-runtime-tools runtime)
                       sum
                       (length
-                       (sb-ext:string-to-octets
+                       (babel:string-to-octets
                         (json-encode (mcp-tool-input-schema tool))
-                        :external-format ':utf-8))))
+                        :encoding ':utf-8))))
                (test-mcp--credential-redacted-p schemas credential)
                (test-mcp--credential-redacted-p identity credential)
                (not (search credential client-state))
@@ -2342,7 +2342,7 @@
   "Return a standard-input MCP server that echoes its launch credential."
   (let ((*package* (find-package '#:autolith)))
     (write-to-string
-     `(let ((token      (sb-ext:posix-getenv "SERVICE_TOKEN"))
+     `(let ((token      (#+sbcl sb-ext:posix-getenv #+miser miser-sys:getenv "SERVICE_TOKEN"))
             (tool-calls 0))
         (labels ((request-identifier (line)
                    "Return LINE's numeric JSON-RPC identifier."
@@ -3155,7 +3155,7 @@
               (setf first (registry))
               (test-assert (sb-thread:wait-on-semaphore started :timeout 3)
                            "optional discovery starts in the background")
-              (sb-ext:with-timeout 2
+              (#+sbcl sb-ext:with-timeout #+miser miser-thread:with-timeout 2
                 (setf second (registry))
                 (test-assert (eq (mcp-tool-registry-manager first)
                                  (mcp-tool-registry-manager second))
@@ -3169,7 +3169,7 @@
                 (tool-registry-close-runtime-state first)
                 (tool-registry-close-runtime-state first))
               (sb-thread:signal-semaphore release)
-              (sb-ext:with-timeout 3
+              (#+sbcl sb-ext:with-timeout #+miser miser-thread:with-timeout 3
                 (loop until (mcp-tool-registry-discovered-tools second) do (sleep 0.01)))
               (test-assert (and (mcp-transport-open-p transport)
                                 (= 1 (count "initialize" (test-mcp-transport-requests transport)

@@ -134,7 +134,10 @@
       (dolist (executable (list first-executable second-executable))
         (ensure-directories-exist executable)
         (publish-file executable "Emacs discovery fixture")
-        (platform-copy-file-permissions *platform* sb-ext:*runtime-pathname* executable))
+        (platform-copy-file-permissions *platform*
+                                        #+sbcl sb-ext:*runtime-pathname*
+                                        #+miser (miser-sys:executable-pathname)
+                                        executable))
       (with-test-environment (("PATH" ""))
         (test-assert (null (emacs-test-executable))
                      "An empty PATH has no Emacs executable."))

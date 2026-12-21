@@ -25,8 +25,10 @@
              (progn
                (setf process
                      (world-startup--launch-supervised
-                      :arguments        (list (namestring sb-ext:*runtime-pathname*)
-                                              "--noinform" "--non-interactive" "--eval" "(sleep 30)")
+                      :arguments        (list (namestring #+sbcl sb-ext:*runtime-pathname*
+                                                          #+miser (miser-sys:executable-pathname))
+                                              #+sbcl "--noinform" #+sbcl "--non-interactive"
+                                              #+miser "--batch" "--eval" "(sleep 30)")
                       :handoff-pathname pathname
                       :directory        (config :working-directory configuration)
                       :output           (make-broadcast-stream)))

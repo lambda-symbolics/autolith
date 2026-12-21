@@ -13,7 +13,8 @@
 (defun test-run-temporary-root-cleanup ()
   "Test scoped run ownership, nested cleanup, thread visibility and every exit."
   (let ((unrelated (test-make-temporary-root))
-        (previous  (sb-ext:symbol-global-value '*test-temporary-root*)))
+        (previous  (#+sbcl sb-ext:symbol-global-value
+                    #+miser miser-ext:symbol-global-value '*test-temporary-root*)))
     (unwind-protect
          (dolist (exit '(:normal :error :throw))
            (let ((saved-root         nil)
@@ -34,7 +35,7 @@
                            (let ((socket (uiop:native-namestring
                                           (config :management-repl-unix-socket-path configuration))))
                              (test-assert (and (uiop:subpathp root (test-temporary-base))
-                                               (< (length (sb-ext:string-to-octets socket :external-format :utf-8))
+                                               (< (length (babel:string-to-octets socket :encoding ':utf-8))
                                                   104))
                                           "canonical Darwin fixtures fit the management socket address")))
                          (let ((thread-root
@@ -56,7 +57,8 @@
                                         "nested cleanup removes the inner run")
                            (test-assert
                             (and (probe-file configuration-root)
-                                 (equal root (sb-ext:symbol-global-value
+                                 (equal root (#+sbcl sb-ext:symbol-global-value
+                                              #+miser miser-ext:symbol-global-value
                                               '*test-temporary-root*)))
                             "nested cleanup restores the surviving enclosing run"))
                          (case exit
@@ -78,7 +80,8 @@
              (test-assert (and saved-root (not (probe-file saved-root))
                                (not (probe-file configuration-root)))
                           "every exit removes the run and unclaimed fixtures")
-             (test-assert (equal previous (sb-ext:symbol-global-value '*test-temporary-root*))
+             (test-assert (equal previous (#+sbcl sb-ext:symbol-global-value
+                                           #+miser miser-ext:symbol-global-value '*test-temporary-root*))
                           "every exit restores the previous process-global fixture parent")
              (test-assert (probe-file unrelated)
                           "cleanup preserves an unrelated run directory")))

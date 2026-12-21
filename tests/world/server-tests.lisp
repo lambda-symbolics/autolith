@@ -78,21 +78,25 @@
               (let* ((stdin (loop for stream = *standard-input* then (symbol-value (synonym-stream-symbol stream))
                                   until (not (typep stream 'synonym-stream))
                                   finally (return stream)))
-                     (input (sb-sys:make-fd-stream (sb-sys:fd-stream-fd stdin)
-                                                   :input t :element-type '(unsigned-byte 8)))
+                     (input (#+sbcl sb-sys:make-fd-stream
+                             #+miser miser-sys:make-fd-stream
+                             (#+sbcl sb-sys:fd-stream-fd
+                              #+miser miser-sys:fd-stream-fd stdin)
+                             :input t :element-type '(unsigned-byte 8)))
                      (size  (loop with value = 0
                                   repeat 4
                                   do (setf value (+ (ash value 8) (read-byte input)))
                                   finally (return value))))
-                (unless (<= 1 size 4096) (sb-ext:exit :code 11))
+                (unless (<= 1 size 4096) (#+sbcl sb-ext:exit #+miser miser-sys:exit :code 11))
                 (let ((data (make-array size :element-type '(unsigned-byte 8))))
                   (unless (and (= size (read-sequence data input)) (eq :eof (read-byte input nil :eof)))
-                    (sb-ext:exit :code 11))
+                    (#+sbcl sb-ext:exit #+miser miser-sys:exit :code 11))
                   (let* ((*read-eval* nil)
-                         (frame       (read-from-string (sb-ext:octets-to-string data :external-format :utf-8)))
+                         (frame       (read-from-string (babel:octets-to-string data :encoding ':utf-8)))
                          (endpoint    (rest frame)))
-                    (sb-ext:exit
-                     :code (if (and (equal (rest sb-ext:*posix-argv*)
+                    (#+sbcl sb-ext:exit #+miser miser-sys:exit
+                     :code (if (and (equal (#+sbcl rest #+sbcl sb-ext:*posix-argv*
+                                            #+miser uiop:command-line-arguments)
                                            '("two words" "literal;arg" "--immutable"))
                                     (eq (first frame) :endpoint)
                                     (= (length endpoint) 8)
@@ -102,7 +106,7 @@
                                     (plusp (length (getf endpoint :server-id))))
                                75
                                12)))))
-            (error () (sb-ext:exit :code 13)))
+            (error () (#+sbcl sb-ext:exit #+miser miser-sys:exit :code 13)))
          :stream stream :readably t))
       (flet ((run-client (configuration &rest options)
                "Run the client CLI for CONFIGURATION and return the exit code."
@@ -115,7 +119,9 @@
                   (lambda ()
                     (main-dispatch
                      (append '("client") options
-                             (list "--" (namestring sb-ext:*runtime-pathname*) "--script" (namestring program)
+                             (list "--" (namestring #+sbcl sb-ext:*runtime-pathname*
+                                                    #+miser (miser-sys:executable-pathname))
+                                   #+sbcl "--script" (namestring program)
                                    "two words" "literal;arg" "--immutable"))))))))
         (test-assert
          (eq t (catch 'cold-start
@@ -2330,7 +2336,8 @@ the version the client says it is, when it says one."
        (lambda ()
          (setf result
                (handler-case
-                   (sb-sys:with-deadline (:seconds 1)
+                   (#+sbcl sb-sys:with-deadline #+sbcl (:seconds 1)
+                    #+miser miser-thread:with-timeout #+miser 1
                      (multiple-value-list
                       (main--call-with-channel-wait
                        screen
@@ -2406,7 +2413,8 @@ the version the client says it is, when it says one."
                       (equal (terminal-read-event pane) (list ':paste (format nil "two~%lines"))))
                  "The modal reader gets the decoded key, then resumes the application's deferred Ctrl-V paste")
     (test-assert (eq (handler-case
-                         (sb-sys:with-deadline (:seconds 1)
+                         (#+sbcl sb-sys:with-deadline #+sbcl (:seconds 1)
+                          #+miser miser-thread:with-timeout #+miser 1
                            (main--call-with-channel-wait screen (lambda () (sleep 2))))
                        (world-terminal-client-cancelled () ':cancelled))
                      ':cancelled)
@@ -2493,7 +2501,8 @@ the version the client says it is, when it says one."
        (lambda ()
          (setf result
                (handler-case
-                   (sb-sys:with-deadline (:seconds 2)
+                   (#+sbcl sb-sys:with-deadline #+sbcl (:seconds 2)
+                    #+miser miser-thread:with-timeout #+miser 2
                      (main--call-with-channel-wait
                       screen
                       (lambda ()
@@ -2603,7 +2612,8 @@ the version the client says it is, when it says one."
                 (progn
                   (test-assert
                    (eq (handler-case
-                           (sb-sys:with-deadline (:seconds 2)
+                           (#+sbcl sb-sys:with-deadline #+sbcl (:seconds 2)
+                            #+miser miser-thread:with-timeout #+miser 2
                              (main--call-with-channel-loading
                               screen "Opening channel"
                               (lambda (progress)

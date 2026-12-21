@@ -68,8 +68,13 @@
 (defun debug-tests--reaped (entry)
   "Verify actual adapter death and wait completion after product cleanup."
   (let ((process (daphne:adapter-process (gethash (debug-session-entry-session entry) *debug-tests-transports*))))
-    (test-assert (not (sb-ext:process-alive-p process)) "owned adapter is no longer alive")
-    (test-assert (member (sb-ext:process-status process) '(:exited :signaled)) "owned adapter has a terminal reaped status")))
+    (test-assert (not (#+sbcl sb-ext:process-alive-p
+                       #+miser miser-sys:process-alive-p process))
+                 "owned adapter is no longer alive")
+    (test-assert (member (#+sbcl sb-ext:process-status
+                          #+miser miser-sys:process-status process)
+                         '(:exited :signaled))
+                 "owned adapter has a terminal reaped status")))
 
 (-> test-debug-semantic-lifecycle () null)
 (defun test-debug-semantic-lifecycle ()
