@@ -23,6 +23,21 @@ normal startup. The active 0.67.66 heap was not restarted. History, saved
 generations, and the original pointer archived as
 =current-image-commit.retired-17c014d8.sexp= are available for recovery.
 
+** Temporary removal of aggregate fact source limits
+
+- Problem: earlier source reads could prevent verification of an unrelated
+  file in the same pass (papercut =a3q2BhP=).
+- Behavior: override =source-observation-context-file= to read each distinct
+  path once per pass without aggregate limits.
+- Scope and location: private image commit
+  =ceb55e55-cee2-40d3-8360-d288c92ff64d=, private Git
+  =067ea6102219015981dcc22ae784005dac9c2b5e=.
+- Verification: the 258-observation probe and clean-process replay passed.
+  Fact =a3H9ZLB= and derived proof =S3TcNPn= were supported and current
+  without changes to the facts or evidence.
+- Retirement: retire the override once the tracked uncapped definition
+  runs in the base image.
+
 ** Autolith website source checks
 
 - Problem: Cheque needs =lisp-layout=, but =autolith-www= does not declare it

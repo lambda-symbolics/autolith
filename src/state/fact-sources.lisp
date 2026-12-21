@@ -185,17 +185,11 @@ beyond the checked size limit, :NOT-TEXT for non-UTF-8 content, and
 
 ;;;; -- Per-pass Source Observations --
 
-(defparameter *source-observation-file-limit* 256
-  "Maximum distinct file observations retained by one assessment pass.")
-
-(defparameter *source-observation-character-limit* (* 16 1024 1024)
-  "Maximum file-text characters retained by one assessment pass.")
-
 (defclass source-observation ()
   ((text :initarg :text :reader source-observation-text :type (option string)
-         :documentation "The file text, or NIL after a failed or refused read.")
+         :documentation "The file text, or NIL if the read failed.")
    (failure :initarg :failure :reader source-observation-failure :type (option keyword)
-            :documentation "The read failure, including :OBSERVATION-LIMIT.")
+            :documentation "The reason why the file could not be read, or NIL on success.")
    (status :initarg :status :reader source-observation-status
            :documentation "Filesystem identity and times captured before reading.")
    (digest :initarg :digest :reader source-observation-digest :type (option string)
@@ -204,32 +198,17 @@ beyond the checked size limit, :NOT-TEXT for non-UTF-8 content, and
 
 (defclass source-observation-context ()
   ((files :initform      (make-hash-table :test #'equal)
-          :reader source-observation-context-files :type hash-table
-          :documentation "Admitted observations by absolute pathname namestring.")
-   (file-limit :initarg :file-limit :type (integer 0 *)
-               :reader        source-observation-context-file-limit
-               :documentation "Maximum admitted observations, including failed reads.")
-   (character-limit :initarg :character-limit :type (integer 0 *)
-                    :reader        source-observation-context-character-limit
-                    :documentation "Maximum retained file-text characters.")
-   (characters :initform 0 :accessor source-observation-context-characters
-               :type (integer 0 *) :documentation "Characters retained so far.")
-   (exhausted-p :initform nil :accessor source-observation-context-exhausted-p
-                :type boolean :documentation "Whether a source exceeded either bound."))
-  (:documentation "One bounded assessment pass; never evicts or rereads an admitted file.
+          :reader        source-observation-context-files
+          :type          hash-table
+          :documentation "Observations by absolute pathname namestring."))
+  (:documentation "The immutable file observations shared by one assessment pass.
 
-Ownership belongs to the caller, never to a global cache. Use a fresh context
-for each pass. A saturated context returns unverified limit observations."))
+Each caller creates a fresh context for each pass."))
 
-(-> source-observation-context-create
-    (&key (:file-limit (integer 0 *)) (:character-limit (integer 0 *)))
-    source-observation-context)
-(defun source-observation-context-create
-    (&key (file-limit *source-observation-file-limit*)
-          (character-limit *source-observation-character-limit*))
-  "Return an empty pass bounded by FILE-LIMIT and CHARACTER-LIMIT."
-  (make-instance 'source-observation-context
-                 :file-limit file-limit :character-limit character-limit))
+(-> source-observation-context-create () source-observation-context)
+(defun source-observation-context-create ()
+  "Return a fresh context for one assessment pass."
+  (make-instance 'source-observation-context))
 
 (-> source-observation-file-status (pathname) t)
 (defun source-observation-file-status (pathname)
@@ -248,32 +227,16 @@ for each pass. A saturated context returns unverified limit observations."))
 (defun source-observation-context-file (context pathname)
   "Return the first observation of PATHNAME in CONTEXT, including failures.
 
-Capture status before reading. Refuse new reads after either bound is reached;
-when a read exceeds the remaining text budget, retain only its limit failure."
+Capture file status before reading."
   (let* ((key   (namestring pathname))
          (files (source-observation-context-files context)))
     (or (gethash key files)
-        (if (or (>= (hash-table-count files) (source-observation-context-file-limit context))
-                (>= (source-observation-context-characters context)
-                    (source-observation-context-character-limit context)))
-            (progn
-              (setf (source-observation-context-exhausted-p context) t)
-              (make-instance 'source-observation :text nil :failure ':observation-limit
-                             :status nil :digest nil))
-            (let ((status (source-observation-file-status pathname)))
-              (multiple-value-bind (text failure) (fact-source-read-file pathname)
-                (when (and text
-                           (> (+ (length text) (source-observation-context-characters context))
-                              (source-observation-context-character-limit context)))
-                  (setf text nil
-                        failure ':observation-limit
-                        (source-observation-context-exhausted-p context) t))
-                (when text
-                  (incf (source-observation-context-characters context) (length text)))
-                (setf (gethash key files)
-                      (make-instance 'source-observation :text text :failure failure
-                                     :status status
-                                     :digest (and text (fact-source-text-digest text))))))))))
+        (let ((status (source-observation-file-status pathname)))
+          (multiple-value-bind (text failure) (fact-source-read-file pathname)
+            (setf (gethash key files)
+                  (make-instance 'source-observation :text text :failure failure
+                                 :status status
+                                 :digest (and text (fact-source-text-digest text)))))))))
 
 (define-condition fact-source-unverified (fact-error) ()
   (:documentation "A cited file could not substantiate a well-formed source request."))

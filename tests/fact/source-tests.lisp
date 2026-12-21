@@ -213,7 +213,7 @@
 
 (-> fact-source-tests--shared-observations () null)
 (defun fact-source-tests--shared-observations ()
-  "Exercise shared reads, pass lifetime, failures, bounds and distinct evidence policies."
+  "Test that evidence shares reads within a pass and checks for changes on a fresh pass."
   (with-test-configuration (base root)
     (multiple-value-bind (configuration workspace)
         (fact-source-tests--workspace base root)
@@ -264,40 +264,7 @@
            (lambda ()
              (test-assert (eq (fact-source-tests--status configuration fact)
                               (if (eq failure ':missing) ':stale ':unverified))
-                          "fact assessment distinguishes absent and unreadable files"))))
-        (let ((sources (source-observation-context-create :file-limit 1 :character-limit 100)))
-          (let ((first (source-observation-context-file sources path)))
-            (test-write-text path "Different content in a later pass.")
-            (test-assert (eq first (source-observation-context-file sources path))
-                         "an admitted observation is never replaced in its pass")
-            (test-assert (not (equal (source-observation-digest first)
-                                    (source-observation-digest
-                                     (source-observation-context-file
-                                      (source-observation-context-create) path))))
-                         "fresh contexts do not reuse earlier observations"))
-          (setf reads 0)
-          (test-call-with-function-replacements
-           (list (list 'fact-source-read-file
-                       (lambda (pathname)
-                         (incf reads)
-                         (funcall reader pathname))))
-           (lambda ()
-             (loop repeat 3
-                   do (test-assert
-                       (eq (source-observation-failure
-                            (source-observation-context-file sources (merge-pathnames "other.txt" workspace)))
-                           ':observation-limit)
-                       "a full pass refuses new sources without evicting an earlier observation"))
-             (test-assert (zerop reads) "count saturation never rereads a refused source")
-             (test-assert (= (hash-table-count (source-observation-context-files sources)) 1)
-                          "count saturation bounds retained entries"))))
-        (let* ((sources (source-observation-context-create :character-limit 2))
-               (first   (source-observation-context-file sources path)))
-          (test-assert (and (eq (source-observation-failure first) ':observation-limit)
-                            (null (source-observation-text first))
-                            (zerop (source-observation-context-characters sources))
-                            (eq first (source-observation-context-file sources path)))
-                       "text saturation retains a stable failure without retaining oversized text")))))
+                          "fact assessment distinguishes absent and unreadable files")))))))
   nil)
 
 (-> test-fact-source-status () null)
