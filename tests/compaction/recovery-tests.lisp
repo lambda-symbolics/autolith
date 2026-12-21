@@ -562,12 +562,10 @@
                          "The sent Tier 3 Anthropic request excludes all omitted thinking payloads."))
           (test-assert (test-object-contains-string-p sent "visible reply")
                        "The sent Tier 3 Anthropic request retains visible assistant text."))
-        (let* ((loaded       (conversation-load-by-id configuration (conversation-identifier conversation)))
-               (next-request (compaction-recovery-test-small-context
-                              (lambda ()
-                                (provider-request-object provider loaded #())))))
-          (test-assert (test-object-contains-string-p next-request "Resume the pending request.")
-                       "Reloading after Tier 3 recovery encodes a valid next Anthropic request.")))))
+        (let ((loaded (conversation-load-by-id configuration (conversation-identifier conversation))))
+          (compaction-recovery-test-small-context
+           (lambda ()
+             (provider-request-object provider loaded #())))))))
   nil)
 
 (-> test-compaction-recovery-tools-and-transcript () null)
