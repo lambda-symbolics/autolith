@@ -1,8 +1,11 @@
 result
 *.fasl
+*.tape
 *.core
+*.mir
 .cache/
 .qlot/
+.miser-deps/
 .bundle-libs/
 dist/
 var/

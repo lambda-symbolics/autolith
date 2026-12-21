@@ -1,0 +1,13 @@
+diff --git a/src/package.lisp b/src/package.lisp
+index c3594ce..2d49eb1 100644
+--- a/src/package.lisp
++++ b/src/package.lisp
+@@ -63,7 +63,7 @@
+   (and (stringp value)
+        (or (not (serapeum:blankp value))
+            (and (position-if (lambda (character)
+-                              (or (char= character #\Vt)
++                              (or (char= character (code-char 11))
+                                   (char= character (code-char #xa0))))
+                             value)
+                 t))))

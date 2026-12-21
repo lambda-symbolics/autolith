@@ -1,0 +1,92 @@
+diff --git a/process.lisp b/process.lisp
+index 055b2d1..6b6599b 100644
+--- a/process.lisp
++++ b/process.lisp
+@@ -45,16 +45,16 @@
+     (when close-p
+       ;; Kill before closing a pipe with a blocked reader. No process is shared.
+       (let ((process (adapter-process transport)))
+-        (when (sb-ext:process-alive-p process)
+-          (sb-ext:process-kill process 15)
+-          (loop repeat 20 while (sb-ext:process-alive-p process) do (sleep 0.01))
+-          (when (sb-ext:process-alive-p process)
+-            (sb-ext:process-kill process 9)))
+-        (sb-ext:process-wait process)
++        (when (#+sbcl sb-ext:process-alive-p #+miser miser-sys:process-alive-p process)
++          (#+sbcl sb-ext:process-kill #+miser miser-sys:process-kill process 15)
++          (loop repeat 20 while (#+sbcl sb-ext:process-alive-p #+miser miser-sys:process-alive-p process) do (sleep 0.01))
++          (when (#+sbcl sb-ext:process-alive-p #+miser miser-sys:process-alive-p process)
++            (#+sbcl sb-ext:process-kill #+miser miser-sys:process-kill process 9)))
++        (#+sbcl sb-ext:process-wait #+miser miser-sys:process-wait process)
+         (call-next-method)
+         ; mallet:suppress no-ignore-errors -- closing must release the process and never fail
+         (ignore-errors (close (adapter-error-stream transport) :abort t))
+-        (sb-ext:process-close process))))
++        (#+sbcl sb-ext:process-close #+miser miser-sys:process-close process))))
+   nil)
+ 
+ (defun start-adapter (program arguments &key directory environment
+@@ -63,16 +63,22 @@
+   "Start PROGRAM with literal ARGUMENTS and return SESSION and PROCESS-TRANSPORT.
+ The owned adapter is killed/reaped on session close. ENVIRONMENT, when non-NIL,
+ is a list of NAME=VALUE strings replacing the inherited environment. No shell
+-is involved. SBCL's pipe streams support octet I/O. Stderr is drained separately."
++is involved. Pipe streams support octet I/O. Stderr is drained separately."
+   (unless (and (typep stderr-limit '(integer 0))
+                (typep max-header '(integer 1)) (typep max-body '(integer 1))
+                (typep max-events '(integer 1)) (typep max-pending '(integer 1)))
+     (error 'dap-limit-error :message "Adapter limits are invalid."))
+   (let* ((process
+            (handler-case
++               #+sbcl
+                (apply #'sb-ext:run-program program arguments
+                       :search t :wait nil :input :stream :output :stream :error :stream
+                       :directory directory (when environment (list :environment environment)))
++               #+miser
++               (apply #'miser-sys:run-program (cons program arguments)
++                      :search t :wait nil :input ':stream :output ':stream :error ':stream
++                      :element-type ':default
++                      :directory directory (when environment (list :environment environment)))
+              (error (cause)
+                (error 'dap-transport-error :message "Could not start debug adapter." :cause cause))))
+          (transport nil))
+@@ -81,9 +87,9 @@ is involved. SBCL's pipe streams support octet I/O. Stderr is drained separately
+           (setf transport
+                 (make-instance 'process-transport
+                                :process      process
+-                               :input        (sb-ext:process-output process)
+-                               :output       (sb-ext:process-input process)
+-                               :error-stream (sb-ext:process-error process)
++                               :input        (#+sbcl sb-ext:process-output #+miser miser-sys:process-output process)
++                               :output       (#+sbcl sb-ext:process-input #+miser miser-sys:process-input process)
++                               :error-stream (#+sbcl sb-ext:process-error #+miser miser-sys:process-error process)
+                                :stderr-limit stderr-limit
+                                :max-header   max-header
+                                :max-body     max-body))
+@@ -101,6 +107,7 @@ is involved. SBCL's pipe streams support octet I/O. Stderr is drained separately
+           (values (make-session transport :max-events max-events :max-pending max-pending) transport))
+       (error (cause)
+         (if transport (transport-close transport)
+-            (progn (sb-ext:process-kill process 9)
+-                   (sb-ext:process-wait process) (sb-ext:process-close process)))
++            (progn (#+sbcl sb-ext:process-kill #+miser miser-sys:process-kill process 9)
++                   (#+sbcl sb-ext:process-wait #+miser miser-sys:process-wait process)
++                   (#+sbcl sb-ext:process-close #+miser miser-sys:process-close process)))
+         (error cause)))))
+diff --git a/test-support.lisp b/test-support.lisp
+index 6dd61ce..f78f8af 100644
+--- a/test-support.lisp
++++ b/test-support.lisp
+@@ -8,6 +8,9 @@
+ (defun fixture-command (setup)
+   "Return executable and literal arguments for the Daphne fixture using SETUP."
+   (let ((root (asdf:system-source-directory "daphne")))
+-    (values (namestring sb-ext:*runtime-pathname*)
+-            (list "--noinform" "--script" (namestring (merge-pathnames "fixture.lisp" root))
+-                  (namestring (pathname setup)) (namestring (merge-pathnames "daphne.asd" root))))))
++    (values (namestring #+sbcl sb-ext:*runtime-pathname*
++                        #+miser (miser-sys:executable-pathname))
++            (append #+sbcl (list "--noinform" "--script")
++                    (list (namestring (merge-pathnames "fixture.lisp" root))
++                          (namestring (pathname setup))
++                          (namestring (merge-pathnames "daphne.asd" root)))))))
