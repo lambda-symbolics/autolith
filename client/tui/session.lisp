@@ -107,31 +107,31 @@
          (watch     nil)
          (pump      nil))
     (labels ((cancellation ()
-               (sb-sys:without-interrupts
+               (without-interrupts
                  (with-lock-held (lock)
                    (when (typep failure 'world-terminal-client-cancelled) failure))))
 
              (wake-owner (condition)
-               (when (sb-sys:without-interrupts
+               (when (without-interrupts
                        (with-lock-held (lock)
                          (when active-p
                            (setf failure condition))))
                  (interrupt-thread owner
                                    (lambda ()
-                                     (when (sb-sys:without-interrupts
+                                     (when (without-interrupts
                                              (with-lock-held (lock) active-p))
                                       (error condition))))
                  t))
 
              (notice-resize ()
-               (sb-sys:without-interrupts
+               (without-interrupts
                  (with-lock-held (lock)
                    (when active-p
                      (setf resized-p t)
                      (condition-notify changed)))))
 
              (wait-for-tick ()
-               (sb-sys:without-interrupts
+               (without-interrupts
                  (with-lock-held (lock)
                    ;; The terminal has no input wakeup. Keep the existing readiness and paint cadence.
                    (loop while (and active-p (not resized-p))
@@ -141,7 +141,7 @@
                (handler-case
                    (loop
                      (multiple-value-bind (active resize)
-                         (sb-sys:without-interrupts
+                         (without-interrupts
                            (with-lock-held (lock)
                              (values active-p (shiftf resized-p nil))))
                        (unless active (return))
@@ -176,7 +176,7 @@
                  failure)))
       ;; SIGWINCH can interrupt either thread. Mask local interrupts while the
       ;; lock is held, and retire before enabling any queued owner interrupt.
-      (sb-sys:without-interrupts
+      (without-interrupts
         (unwind-protect
              (let ((*world-terminal-client-cancellation* #'cancellation))
                (setf watch (platform-watch-terminal-resize *platform* #'notice-resize))
@@ -184,7 +184,7 @@
                  (notice-resize))
                (setf pump (make-thread #'serve-terminal :name "Autolith channel wait terminal"))
                (multiple-value-prog1
-                   (sb-sys:with-local-interrupts (funcall function))
+                   (with-local-interrupts (funcall function))
                  (when-let ((condition (retire)))
                    (error condition))))
           (retire)

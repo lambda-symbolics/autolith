@@ -7,7 +7,8 @@
 (defun api-key--input-file-descriptor (input configured)
   "Return INPUT's configured or direct file descriptor."
   (or configured
-      (handler-case (sb-sys:fd-stream-fd input)
+      (handler-case (#+sbcl sb-sys:fd-stream-fd
+                     #+miser miser-sys:fd-stream-fd input)
         (type-error ()
           nil))))
 

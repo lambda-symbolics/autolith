@@ -185,7 +185,7 @@ hide its side panel while such frames show, as during the boot screen."))
 
 (defclass terminal-ui ()
   ((lock
-    :initform      (make-recursive-lock "Autolith terminal UI")
+   :initform      (sb-thread:make-mutex :name "Autolith terminal UI")
     :reader        terminal-ui-lock
     :type          t
     :documentation "The recursive lock serializing editor state and terminal writes.")
