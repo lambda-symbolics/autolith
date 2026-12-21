@@ -807,7 +807,8 @@ The lock of CONTROLLER must be held."
     (controller &optional (delivery (application-input-controller--turn-cancellation-delivery controller)))
   "Atomically take DELIVERY from CONTROLLER. Return true if the ticket was taken."
   (and delivery
-       (eq (sb-ext:compare-and-swap (slot-value controller 'turn-cancellation-delivery) delivery nil)
+       (eq (#+sbcl sb-ext:compare-and-swap #+miser miser-thread:compare-and-swap
+            (slot-value controller 'turn-cancellation-delivery) delivery nil)
            delivery)))
 
 (-> application-input-controller--deliver-turn-cancellation
@@ -1149,7 +1150,7 @@ cannot be restored from a stale inbox delivery. PENDING-P rejects settled delive
                  (not (application-input-controller-turn-cancellation-p controller)))
         (let ((work-items (application-input-controller-work-items controller))
               (in-flight  (application-input-controller-steering-in-flight-items controller)))
-          (sb-sys:without-interrupts
+          (without-interrupts
             (loop while (and (plusp (application-input-controller-steering-promotion-prefix-count controller))
                              (not (deque-empty-p work-items)))
                   do (let ((work (deque-ref work-items 0)))
@@ -2114,7 +2115,7 @@ External tools cannot receive a local command sandbox grant. ASK owns the UI."
   "Take the next ordinary FIFO work item while CONTROLLER's lock is held."
   (when (application-input-controller--queued-work-ready-locked-p controller)
     (let ((work nil))
-      (sb-sys:without-interrupts
+      (without-interrupts
         (setf work (deque-pop-front (application-input-controller-work-items controller))
               (application-input-controller-active-p controller) t
               (application-input-controller-active-work-kind controller) (first work)
@@ -2247,7 +2248,7 @@ External tools cannot receive a local command sandbox grant. ASK owns the UI."
         (status      0)
         (observed-p  nil))
     (with-lock-held ((application-input-controller-lock controller))
-      (sb-sys:without-interrupts
+      (without-interrupts
         (when (and (not (application-input-controller-stopping-p controller))
                    (or (eq (application-input-controller-active-work-kind controller) ':message)
                        (application-input-controller-primary-steering-opened-p controller)))

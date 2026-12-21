@@ -179,7 +179,7 @@
                     (resource-observation-content
                      (workspace-prepared-change-base change)))))
       ;; Register exclusive ownership before an asynchronous cancellation can run.
-      (sb-sys:without-interrupts
+      (without-interrupts
         (with-open-file (stream backup :direction        ':output
                                       :if-exists         ':error
                                       :if-does-not-exist ':create
@@ -187,7 +187,7 @@
           (setf (workspace-prepared-change-backup change) backup
                 (workspace-prepared-change-original-permissions change)
                 (platform-file-permissions *platform* path))
-          (sb-sys:with-local-interrupts
+          (with-local-interrupts
             (write-sequence octets stream)
             (finish-output stream))))
       (setf (platform-file-permissions *platform* backup)
@@ -216,7 +216,7 @@
                  (setf (platform-file-permissions *platform* temporary) permissions))
                (unwind-protect
                     (funcall function temporary target)
-                 (sb-sys:without-interrupts
+                 (without-interrupts
                    (setf (workspace-prepared-change-published change)
                          (workspace-file--observe-path resource context))))))
       (let ((*workspace-file-resource-publish-function*

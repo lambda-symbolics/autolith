@@ -16,13 +16,25 @@
 
 ;;;; -- Failure Translation --
 
+#+miser
+(progn
+  (cffi:defcfun ("mkdir" posix--c-mkdir) :int (path :string) (mode :uint32))
+  (cffi:defcfun ("chmod" posix--c-chmod) :int (path :string) (mode :uint32))
+  (cffi:defcfun ("setsid" posix--c-setsid) :int)
+  (cffi:defcfun ("open" posix--c-open) :int (path :string) (flags :int) (mode :uint32))
+  (cffi:defcfun ("close" posix--c-close) :int (fd :int)))
+
 (defmethod platform-permission-error-code-p ((platform posix-platform) (code integer))
   "Recognize POSIX permission failures without exposing host errno values."
-  (not (null (member code (list sb-posix:eacces sb-posix:eperm)))))
+  #+sbcl
+  (not (null (member code (list sb-posix:eacces sb-posix:eperm))))
+  #+miser
+  (not (null (member code '(1 13)))))
 
 (-> posix--failure-reason (integer) platform-failure-reason)
 (defun posix--failure-reason (errno)
   "Return the portable failure reason for ERRNO."
+  #+sbcl
   (cond
     ((= errno sb-posix:enoent)
      ':missing)
@@ -35,9 +47,19 @@
     ((= errno sb-posix:eloop)
      ':symbolic-link)
     (t
-     ':failed)))
+     ':failed))
+  #+miser
+  (cond
+    ((= errno 2) ':missing)
+    ((= errno 17) ':exists)
+    ((member errno '(61 111)) ':refused)
+    ((= errno 20) ':not-directory)
+    ((member errno '(40 62)) ':symbolic-link)
+    (t ':failed)))
 
+#+sbcl
 (-> posix--signal (keyword (option pathname) sb-posix:syscall-error) nil)
+#+sbcl
 (defun posix--signal (operation pathname condition)
   "Signal PLATFORM-ERROR for CONDITION raised by OPERATION on PATHNAME."
   (let ((errno (sb-posix:syscall-errno condition)))
@@ -53,6 +75,7 @@
   "Call FUNCTION, translating native and ls-compat failures of OPERATION."
   (handler-case
       (funcall function)
+    #+sbcl
     (sb-posix:syscall-error (condition)
       (posix--signal operation pathname condition))
     (ls-compat.posix:file-operation-failed (condition)
@@ -75,7 +98,18 @@
    platform pathname
    (lambda (directory)
      (posix--call ':create directory
-                  (lambda () (sb-posix:mkdir (posix--namestring directory) #o777))))))
+                  (lambda ()
+                    #+sbcl
+                    (sb-posix:mkdir (posix--namestring directory) #o777)
+                    #+miser
+                    (when (minusp (posix--c-mkdir (posix--namestring directory) #o777))
+                      (let ((errno (miser-ffi:foreign-last-error)))
+                        (error 'platform-error
+                               :message   (format nil "mkdir failed with errno ~D" errno)
+                               :operation ':create
+                               :pathname  directory
+                               :reason    (posix--failure-reason errno)
+                               :code      errno))))))))
 
 (defmethod platform-open-new-file ((platform posix-platform) pathname)
   "Create PATHNAME exclusively and return a binary output stream."
@@ -120,7 +154,16 @@
 
 (defmethod platform-detach-session ((platform posix-platform))
   "Start a new session with SETSID."
-  (posix--call ':detach nil (lambda () (sb-posix:setsid)))
+  (posix--call ':detach nil
+               (lambda ()
+                 #+sbcl (sb-posix:setsid)
+                 #+miser (when (minusp (posix--c-setsid))
+                           (let ((errno (miser-ffi:foreign-last-error)))
+                             (error 'platform-error
+                                    :message   (format nil "setsid failed with errno ~D" errno)
+                                    :operation ':detach
+                                    :reason    (posix--failure-reason errno)
+                                    :code      errno)))))
   nil)
 
 
@@ -186,7 +229,17 @@
   "Set PATHNAME's access and special permission bits with CHMOD."
   (posix--call ':protect pathname
                (lambda ()
-                 (sb-posix:chmod (posix--namestring pathname) (logand mode #o7777))))
+                 #+sbcl
+                 (sb-posix:chmod (posix--namestring pathname) (logand mode #o7777))
+                 #+miser
+                 (when (minusp (posix--c-chmod (posix--namestring pathname) (logand mode #o7777)))
+                   (let ((errno (miser-ffi:foreign-last-error)))
+                     (error 'platform-error
+                            :message   (format nil "chmod failed with errno ~D" errno)
+                            :operation ':protect
+                            :pathname  pathname
+                            :reason    (posix--failure-reason errno)
+                            :code      errno)))))
   nil)
 
 (defmethod platform-make-private ((platform posix-platform) pathname
@@ -194,7 +247,7 @@
   "Set mode 0700 on a directory, 0400 on a read-only file, and 0600 otherwise."
   (posix--change-mode pathname
                       (cond
-                        ((sb-posix:s-isdir (posix--mode pathname))
+                        ((= (logand (posix--mode pathname) #o170000) #o040000)
                          #o700)
                         (read-only-p
                          #o400)
@@ -261,17 +314,25 @@
 
 (defmethod platform-watch-terminal-resize ((platform posix-platform) function)
   "Install FUNCTION as the SIGWINCH handler."
-  (sb-sys:enable-interrupt sb-unix:sigwinch
-                           (lambda (signal code context)
-                             (declare (ignore signal code context))
-                             (funcall function)))
-  ':sigwinch)
+  #+sbcl
+  (progn
+    (sb-sys:enable-interrupt sb-unix:sigwinch
+                             (lambda (signal code context)
+                               (declare (ignore signal code context))
+                               (funcall function)))
+    ':sigwinch)
+  #+miser
+  (progn
+    (declare (ignore function))
+    ':none))
 
 (defmethod platform-unwatch-terminal-resize ((platform posix-platform) token)
   "Restore the default SIGWINCH disposition."
   (ecase token
+    #+sbcl
     (:sigwinch
-     (sb-sys:enable-interrupt sb-unix:sigwinch :default)))
+     (sb-sys:enable-interrupt sb-unix:sigwinch :default))
+    (:none nil))
   nil)
 
 (defmethod platform-shell-command-line ((platform posix-platform) command)
@@ -286,9 +347,7 @@
                            (uiop:ensure-directory-pathname directory))
             for candidate = (merge-pathnames name root)
             when (and (uiop:file-exists-p candidate)
-                      (handler-case
-                          (zerop (sb-posix:access (posix--namestring candidate) sb-posix:x-ok))
-                        (sb-posix:syscall-error () nil)))
+                      (ls-compat.posix:executable-path-p candidate))
               ;; Multicall binaries such as GNU Coreutils dispatch on the invocation name.
               return (let ((directory (uiop:pathname-directory-pathname candidate)))
                        (uiop:native-namestring
@@ -304,6 +363,7 @@
 
 (defmethod platform-shell-session-read-record ((platform posix-platform) pathname limit)
   "Reject links and special files at native open, then bound reads from the opened regular file."
+  #+sbcl
   (posix--call
    ':shell-session-read pathname
    (lambda ()
@@ -323,7 +383,22 @@
                     (error 'platform-error :operation ':shell-session-read :reason ':invalid-record
                            :message "Shell protocol record exceeded its byte limit."))
                   (utf8-octets-to-string (subseq bytes 0 count)))))
-         (when descriptor (sb-posix:close descriptor)))))))
+         (when descriptor (sb-posix:close descriptor))))))
+  #+miser
+  (posix--call
+   ':shell-session-read pathname
+   (lambda ()
+     (let ((status (platform-path-status platform pathname :follow-links-p nil)))
+       (unless (and status (eq (platform-file-status-kind status) ':regular))
+         (error 'platform-error :operation ':shell-session-read :reason ':invalid-record
+                :message "Shell protocol records must be regular files.")))
+     (with-open-file (stream pathname :direction ':input :element-type '(unsigned-byte 8))
+       (let* ((bytes (make-array (1+ limit) :element-type '(unsigned-byte 8)))
+              (count (read-sequence bytes stream)))
+         (when (> count limit)
+           (error 'platform-error :operation ':shell-session-read :reason ':invalid-record
+                  :message "Shell protocol record exceeded its byte limit."))
+         (utf8-octets-to-string (subseq bytes 0 count)))))))
 
 (defmethod platform-shell-session-command-line ((platform posix-platform) directory &key programs)
   "Use Bash for Nix environment declarations while leaving one-shot shells unchanged."
@@ -393,11 +468,18 @@
 
 (defmethod platform-session-launch-command ((platform posix-platform) source-root)
   "Return the command for the server in SOURCE-ROOT."
+  #+sbcl
   (let ((pathname (merge-pathnames "bin/autolithd" source-root)))
     (unless (platform-executable-file-p platform pathname)
       (error 'platform-error :operation ':launch :pathname pathname
              :message "The Autolith server launcher is unavailable."))
-    (list (namestring pathname))))
+    (list (namestring pathname)))
+  #+miser
+  (let ((launcher (merge-pathnames "script/run-miser.lisp" source-root)))
+    (unless (probe-file launcher)
+      (error 'platform-error :operation ':launch :pathname launcher
+             :message "The Autolith Miser launcher is unavailable."))
+    (list (sbcl-command) (uiop:native-namestring launcher) "--autolith-daemon")))
 
 
 ;;;; -- Installation --

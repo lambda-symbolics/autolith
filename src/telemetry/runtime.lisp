@@ -59,7 +59,8 @@
 (-> telemetry--now () (integer 0))
 (defun telemetry--now ()
   "Return decimal Unix nanoseconds with wall-clock microsecond precision."
-  (multiple-value-bind (seconds microseconds) (sb-ext:get-time-of-day)
+  (multiple-value-bind (seconds microseconds)
+      (#+sbcl sb-ext:get-time-of-day #+miser miser-sys:get-time-of-day)
     (+ (* seconds 1000000000) (* microseconds 1000))))
 
 (-> telemetry--report-id-p (t) boolean)

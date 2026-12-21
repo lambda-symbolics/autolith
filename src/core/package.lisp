@@ -1,6 +1,17 @@
 (defpackage #:autolith
   (:documentation "Autolith, a small, live, self-modifying Common Lisp agent.")
   (:use #:cl)
+  #+miser (:local-nicknames (#:sb-thread #:miser-thread))
+  #+sbcl (:import-from #:sb-sys
+                       #:without-interrupts
+                       #:with-local-interrupts
+                       #:with-interrupts
+                       #:allow-with-interrupts)
+  #+miser (:import-from #:miser-thread
+                        #:without-interrupts
+                        #:with-local-interrupts
+                        #:with-interrupts
+                        #:allow-with-interrupts)
   (:import-from #:autolith-protocol
    #:*application-client-methods*
    #:*application-interaction-topics*

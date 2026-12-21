@@ -11,9 +11,9 @@
             for trimmed = (task--trim current)
             repeat 2
             if (and (> (length trimmed) 1)
-                    (char= (char trimmed 0) #\QUOTATION_MARK)
+                    (char= (char trimmed 0) #\")
                     (char= (char trimmed (1- (length trimmed)))
-                           #\QUOTATION_MARK))
+                           #\"))
             do (handler-case
                    (let ((decoded (json-decode trimmed)))
                      (if (stringp decoded)

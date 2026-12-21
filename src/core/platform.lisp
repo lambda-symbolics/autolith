@@ -750,7 +750,18 @@ owns the response stream and must bound its body before allocating it."))
 
 (-> sbcl-command () string)
 (defun sbcl-command ()
-  "Return the configured SBCL executable, or sbcl from PATH."
+  "Return the configured Lisp runtime executable, or the default from PATH."
+  #+miser
+  (let ((configured (or (uiop:getenv "AUTOLITH_MISER")
+                        (uiop:getenv "AUTOLITH_SBCL"))))
+    (cond
+      ((non-empty-string-p configured)
+       configured)
+      ((miser-sys:executable-pathname)
+       (uiop:native-namestring (miser-sys:executable-pathname)))
+      (t
+       "miser")))
+  #-miser
   (let ((configured-command (uiop:getenv "AUTOLITH_SBCL")))
     (if (non-empty-string-p configured-command)
         configured-command

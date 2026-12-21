@@ -172,7 +172,8 @@ exist yet, and is only put in directory form."
   :environment                     "AUTOLITH_ACTIVE_CORE"
   :visible-p                       nil
   :default                         (lambda (configuration)
-                                     (merge-pathnames "active/autolith-active.core"
+                                     (merge-pathnames #+miser "active/autolith-active.mir"
+                                                      #-miser "active/autolith-active.core"
                                                       (config :data-root configuration))))
 
 (define-setting :state-root (directory-setting)
