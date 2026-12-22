@@ -181,6 +181,7 @@ MENTIONS are the bindings of the mentions in TEXT."
   '(("shell.run" shell-run-presentation)
     ("papercut.report" papercut-report-presentation)
     ("procedure.run" procedure-run-presentation)
+    ("procedure.define" lisp-input-presentation :source-argument "source")
     ("plan.update" plan-update-presentation)
     ("child.spawn" child-spawn-presentation)
     ("resource.read" resource-read-presentation)

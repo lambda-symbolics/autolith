@@ -1169,6 +1169,24 @@ For each interaction, call SELECT with the offered choices and answer by label."
                           :arguments (json-object "forms" (vector "(list (list 1))"))))))
         (test-assert (find ':syntax-parenthesis-2 entry :key #'terminal-span-style)
                      "Lisp evaluation tool inputs receive nesting colors.")))
+    (dolist (registry (list nil (application-tool-registry application)))
+      (let* ((presenter (application-tests--presenter :columns 100))
+             (source    (format nil "(lambda (&key text)~%  ~S~%  (list :text text))" "Return TEXT."))
+             (call      (list :name "procedure.define" :call-id "procedure-source"
+                              :arguments (json-object "id" "sample" "source" source))))
+        (setf (application-tool-registry presenter) registry)
+        (let* ((entry   (conversation-record-entry presenter (cons ':tool-call call)))
+               (outcome (application--record-tool-outcome-basic presenter (cons ':tool-call call) entry)))
+          (test-assert
+           (and (find ':syntax-parenthesis-2 entry :key #'terminal-span-style)
+                (find ':syntax-string entry :key #'terminal-span-style)
+                (search "\"Return TEXT.\"" (test-terminal-row-text entry)))
+           (format nil "procedure definitions display decoded Lisp with source token styles: ~S"
+                   (test-terminal-row-text entry)))
+          (test-assert
+           (and (getf outcome :expandable-input-p)
+                (equal (getf (getf outcome :source-input) :sources) (list source)))
+           "live and recorded procedure definitions retain expandable source input"))))
     (dolist (name '("lisp.eval" "self.eval" "lisp.describe" "lisp.source" "self.diff"))
       (let* ((source-p (member name '("lisp.source" "self.diff") :test #'equal))
              (entry    (application-tests--render-tool-result
