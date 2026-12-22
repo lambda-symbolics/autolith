@@ -3889,8 +3889,8 @@ esac
             (format nil "PATH=~A:~A"
                     (string-right-trim "/" (namestring fixture-bin))
                     (or (uiop:getenv "PATH") "")))))
-    (loop for source in '("bin/autolith-release" "bin/autolithd")
-          for relative in '("bin/autolithd" "libexec/autolith/bin/autolithd")
+    (loop for source in '("bin/autolith-release" "bin/autolith-release" "bin/autolithd")
+          for relative in '("bin/autolith" "bin/autolithd" "libexec/autolith/bin/autolithd")
           for launcher = (merge-pathnames relative release-root)
           do (ensure-directories-exist launcher)
              (uiop:copy-file (merge-pathnames source source-root) launcher)
@@ -3899,17 +3899,29 @@ esac
      runtime
      "#!/bin/sh
 set -eu
-static_smoke=false
-for argument do
-  [ \"$argument\" = --script ] && static_smoke=true
+script=
+while [ \"$#\" -gt 0 ]; do
+  if [ \"$1\" = --script ]; then
+    shift
+    script=$1
+    shift
+    break
+  fi
+  shift
 done
-if [ \"$static_smoke\" = true ]; then
-  [ \"$AUTOLITH_FFF_LIBRARY\" = \"$0\" ]
-  [ \"$COLORLISP_NATIVE_LIBRARY\" = \"$0\" ]
-  printf 'Static native smoke test passed.\\n'
-else
-  printf '%s' \"${AUTOLITH_TEST_RUNTIME_VERSION:-2.6.6}\"
-fi
+case \"$script\" in
+  */validate-static-release.lisp)
+    [ \"$#\" -eq 1 ]
+    [ \"$AUTOLITH_FFF_LIBRARY\" = \"$0\" ]
+    [ \"$COLORLISP_NATIVE_LIBRARY\" = \"$0\" ]
+    printf 'Static native smoke test passed.\\n' ;;
+  */release-smoke.lisp)
+    [ \"$#\" -eq 2 ]
+    [ -x \"$1\" ]
+    [ ! -e \"${0%/*}/release-smoke-fails\" ] ;;
+  '') printf '%s' \"${AUTOLITH_TEST_RUNTIME_VERSION:-2.6.6}\" ;;
+  *) exit 1 ;;
+esac
 ")
     (test-write-text
      file-command
@@ -4010,7 +4022,16 @@ esac
          :extra-environment '("AUTOLITH_TEST_INTERPRETER=/wrong/loader"))
         (assert-failure
          valid "Linux artifact validation rejects a malformed runtime version"
-         :extra-environment '("AUTOLITH_TEST_RUNTIME_VERSION=2.6")))
+         :extra-environment '("AUTOLITH_TEST_RUNTIME_VERSION=2.6"))
+        (let ((failure-marker
+                (test-write-text
+                 (merge-pathnames "release-smoke-fails" (uiop:pathname-directory-pathname runtime))
+                 "")))
+          (unwind-protect
+               (assert-failure
+                (make-archive "failed-release-smoke")
+                "Linux artifact validation rejects a failed release smoke check")
+            (delete-file failure-marker))))
       (test-write-text
        (merge-pathnames "rogue" fixture-root) "outside release root")
       (assert-failure
