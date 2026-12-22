@@ -435,6 +435,16 @@ Clear the notice if the cancelling turn ended. Hold the UI lock."
          (terminal-ui-report-program-status ui status)))))
   nil)
 
+(-> channel-view--set-turn-timestamps (channel-view list &key (:refresh-p boolean)) null)
+(defun channel-view--set-turn-timestamps (view state &key (refresh-p t))
+  "Apply timestamp policy from STATE if present. Hold the UI lock."
+  (multiple-value-bind (key enabled-p) (get-properties state '(:turn-timestamps-p))
+    (when (and key (typep enabled-p 'boolean)
+               (terminal-channel-records-set-turn-timestamps (channel-view-records view) enabled-p :refresh-p refresh-p)
+               refresh-p)
+      (channel-view--refresh-history-bound view)))
+  nil)
+
 (-> channel-view--set-state (channel-view list) null)
 (defun channel-view--set-state (view state)
   "Install the semantic STATE and update the status and prompt hint for the pane. Hold the UI lock."
@@ -454,10 +464,11 @@ Clear the notice if the cancelling turn ended. Hold the UI lock."
         (setf (channel-view-completion-refresh-p view) t)))
     (setf (channel-view-state view)
           (loop with merged = (copy-list state)
-                  for key in '(:queue :compacting-p :annealing-progress :activities :live-job-count)
+                  for key in '(:queue :compacting-p :annealing-progress :activities :live-job-count :turn-timestamps-p)
                 when (and (not (get-properties state (list key))) (get-properties old (list key)))
                   do (setf merged (list* key (getf old key) merged))
                 finally (return merged)))
+    (channel-view--set-turn-timestamps view state)
     (channel-view--show-interruption view (getf old :turn-state) (getf state :turn-state))
     (multiple-value-bind (key compacting-p) (get-properties state '(:compacting-p))
       (when (and key (typep compacting-p 'boolean))
@@ -516,6 +527,7 @@ Clear the notice if the cancelling turn ended. Hold the UI lock."
         (channel-view-interactions-close (channel-view-interactions view))
         (channel-view--show-pending-input view nil)
         (unless resumed-p
+          (channel-view--set-turn-timestamps view state :refresh-p nil)
           (terminal-channel-records-reset (channel-view-records view)
                                           (getf history :records) (getf snapshot :streams))
           (setf (channel-view-history-cursor view) (and (getf history :more-p) (getf history :next-cursor))

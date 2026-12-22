@@ -1616,6 +1616,8 @@ The item of a setting contains the name, the value, the source and the documenta
     (t
      (let ((key (application--setting-name name)))
        (application-apply-setting application key value)
+       (when (eq key ':turn-timestamps-p)
+         (application-clients-publish-state application))
        (application--present-setting-value application key))))
   nil)
 

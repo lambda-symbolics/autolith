@@ -14,6 +14,89 @@
     (loop for index below (clinedi:transcript-viewport-chunk-count viewport)
           collect (clinedi:transcript-viewport-chunk-text viewport index))))
 
+(-> test-terminal-channel-record-turn-timestamps () null)
+(defun test-terminal-channel-record-turn-timestamps ()
+  "Test that attach and live settings control the headers of retained, streamed and older messages."
+  (with-test-configuration (configuration)
+    (let* ((conversation (conversation-create configuration))
+           (application  (make-instance 'application :configuration configuration :conversation conversation))
+           (connection   (make-world-mux-connection))
+           (screen       (world-terminal-screen-create :terminal (make-instance 'scripted-terminal :columns 90)))
+           (view         (channel-view-create connection (conversation-identifier conversation) screen))
+           (ui           (channel-view-ui view))
+           (older        (channel-record-test--record 1 "Older page content that wraps in a narrow pane and ends here."))
+           (retained     (channel-record-test--record 2 "Retained"))
+           (stream       (channel-record-test--record 3 "Live" :active-p t :format ':markdown))
+           (timestamp    (encode-universal-time 0 0 12 1 1 2026))
+           (label        (application--timestamp-text timestamp)))
+      (dolist (record (list older retained stream))
+        (setf (getf record :time) timestamp))
+      (setf (getf (getf retained :data) :role) ':user
+            (config :turn-timestamps-p configuration) t)
+      (labels ((cross-frame (form)
+                 "Return FORM after a round trip through the world frame."
+                 (world-frame-decode (world-frame-encode form)))
+
+               (headers (markers)
+                 "Report timestamp presence or :MISSING for each message body in MARKERS."
+                 (loop with chunks = (channel-record-test--contents ui)
+                       for marker in markers
+                       for chunk = (find-if (lambda (text) (search marker text)) chunks)
+                       collect (if chunk
+                                   (not (null (search label chunk :end2 (search marker chunk))))
+                                   ':missing)))
+
+               (deliver-state ()
+                 "Deliver the latest state event from the server journal to VIEW."
+                 (let* ((journal (client-hub-journal (application-client-hub application)))
+                        (state   (first (find ':state (deque->list journal) :from-end t
+                                             :key                                     (lambda (entry) (getf (first entry) :topic))))))
+                   (channel-subscription-present-event view (cross-frame (cons ':event state))))))
+        (unwind-protect
+             (progn
+               (channel-subscription-prepare-attachment
+                view (getf (rest (cross-frame
+                                  (list ':reply :result
+                                        (list :status ':fresh :snapshot
+                                              (list :state   (application-client-state application)
+                                                    :history (list :records (list retained))
+                                                    :streams (list stream))))))
+                           :result))
+               (test-assert (equal '(t t) (headers '("Retained" "Live")))
+                            "The attached view shows timestamps in retained and running messages.")
+               (setf (terminal-columns (terminal-ui-terminal ui)) 36)
+               (clinedi:transcript-viewport-resize (fullscreen-terminal-ui-viewport ui) 36)
+               (test-assert (terminal-channel-records-prepend (channel-view-records view) (list older) :initial-p t)
+                            "The view accepts the older page.")
+               (test-assert (equal '(t t t) (headers '("Older" "Retained" "Live")))
+                            "The older page uses the current timestamp setting.")
+               (let* ((viewport (fullscreen-terminal-ui-viewport ui))
+                      (rows     (loop for index below (clinedi:transcript-viewport-row-count viewport)
+                                      collect (clinedi:transcript-viewport-row-text viewport index)))
+                      (body     (member-if (lambda (row) (search "Older page" row)) rows)))
+                 (test-assert (and body (not (search "ends here." (first body)))
+                                   (search "ends here." (second body)))
+                              (format nil "The older page wraps its body at the viewport width: ~S" rows)))
+               (channel-subscription-present-event view '(:event :topic :state :data (:turn-state :running)))
+               (test-assert (equal '(t t t) (headers '("Older" "Retained" "Live")))
+                            "A state update without a timestamp setting preserves the current policy.")
+               (application-client-dispatch application ':set-setting (list :name "turn-timestamps-p" :value nil))
+               (deliver-state)
+               (test-assert (equal '(nil nil nil) (headers '("Older" "Retained" "Live")))
+                            "Disabling timestamps removes existing labels without a transcript event.")
+               (application-settings-command application ':turn-timestamps-p t)
+               (deliver-state)
+               (test-assert (equal '(t t t) (headers '("Older" "Retained" "Live")))
+                            "The settings command restores labels without a transcript event.")
+               (channel-subscription-present-event
+                view (list ':event :topic ':transcript :data
+                           (list :op ':append :id (getf stream :id) :offset 4 :text " reply" :retain-from 0)))
+               (test-assert (equal '(t t t) (headers '("Older" "Retained" "Live reply")))
+                            "Enabling timestamps restores labels and keeps the running message appendable."))
+          (channel-subscription-close view)
+          (world-terminal-screen-close screen)))))
+  nil)
+
 (-> test-terminal-channel-record-stream () null)
 (defun test-terminal-channel-record-stream ()
   "Test that a view trims the stream by character offset and reflows at its own width."

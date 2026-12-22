@@ -2,7 +2,12 @@
 
 (defclass terminal-transcript-presenter (transcript-presenter)
   ((ui :initarg :ui :reader application-ui :type terminal-ui
-       :documentation "The terminal that displays the transcript."))
+       :documentation "The terminal that displays the transcript.")
+   (turn-timestamps-p
+    :initform      (setting-default-value (find-setting ':turn-timestamps-p) nil)
+    :accessor      transcript-presenter-turn-timestamps-p
+    :type          boolean
+    :documentation "Whether the server enables timestamps in turn headers."))
   (:documentation "The client context for terminal transcript layout."))
 
 (defmethod transcript-presenter-directory ((presenter terminal-transcript-presenter))
@@ -158,24 +163,19 @@ Collapse LF after a previous raw CR."
   nil)
 
 (defstruct (terminal-channel-records (:constructor terminal-channel-records-create
-                                         (ui &optional registry
-                                             &aux (presenter (make-instance 'terminal-transcript-presenter
-                                                                            :ui            ui
-                                                                            :tool-registry registry)))))
+                                          (ui &key (presenter (make-instance 'terminal-transcript-presenter
+                                                                             :ui ui :tool-registry nil)))))
   "The transcript rendering state for one channel on a fullscreen UI.
 
-Callers hold the lock of UI while they read or update this state."
-  (presenter nil :type transcript-presenter :read-only t)
+Callers hold the lock of UI while they read or update this state. Older pages
+use a separate viewport and share the live transcript presenter."
+  (ui nil :type fullscreen-terminal-ui :read-only t)
+  (presenter nil :type terminal-transcript-presenter :read-only t)
   (unmatched nil :type list)
   (resident (make-hash-table :test #'equal) :type hash-table :read-only t)
   (streams (make-hash-table :test #'equal) :type hash-table :read-only t)
   (preview nil :type (option terminal-channel-block))
   (older-evicted-p nil :type boolean))
-
-(-> terminal-channel-records-ui (terminal-channel-records) fullscreen-terminal-ui)
-(defun terminal-channel-records-ui (renderer)
-  "Return the terminal UI of RENDERER."
-  (application-ui (terminal-channel-records-presenter renderer)))
 
 (-> terminal-channel-records--earlier-p (list list) boolean)
 (defun terminal-channel-records--earlier-p (left right)
@@ -678,15 +678,15 @@ Commit parser offsets after successful replacement."
           ':applied)
         ':resync)))
 
-(-> terminal-channel-records--reset-viewport (terminal-channel-records) null)
-(defun terminal-channel-records--reset-viewport (renderer)
-  "Start an empty native transcript and release the previous page's identities."
+(-> terminal-channel-records--reset-viewport (terminal-channel-records (option (integer 1))) null)
+(defun terminal-channel-records--reset-viewport (renderer width)
+  "Start an empty native transcript at WIDTH or the terminal width. Release the previous page's identities."
   (let ((ui (terminal-channel-records-ui renderer)))
     (terminal-ui--clear-finalized ui)
     (clrhash (fullscreen-terminal-ui-presentation-records ui))
     (setf (fullscreen-terminal-ui-viewport ui)
           (clinedi:make-transcript-viewport
-           :width           (max 1 (terminal-columns (terminal-ui-terminal ui)))
+           :width           (or width (max 1 (terminal-columns (terminal-ui-terminal ui))))
            :character-limit *fullscreen-transcript-character-limit*
            :evict-function  (lambda (ids) (terminal-channel-records--forget renderer ids)))
           (terminal-ui-compact-tail-group ui) nil))
@@ -959,9 +959,45 @@ GAP-COUNT and SUFFIX-COUNT count the original chunks in the gap and suffix."
       (terminal-ui--paint-live ui)))
   nil)
 
-(-> terminal-channel-records-reset (terminal-channel-records list list) null)
-(defun terminal-channel-records-reset (renderer records streams)
-  "Clear the rendering state of RENDERER and seed the fullscreen viewport with RECORDS and STREAMS."
+(-> terminal-channel-records-set-turn-timestamps (terminal-channel-records boolean &key (:refresh-p boolean)) boolean)
+(defun terminal-channel-records-set-turn-timestamps (renderer enabled-p &key (refresh-p t))
+  "Set the turn timestamp policy. Relayout resident headers if REFRESH-P and the policy changed."
+  (let ((presenter (terminal-channel-records-presenter renderer)))
+    (unless (eq enabled-p (transcript-presenter-turn-timestamps-p presenter))
+      (setf (transcript-presenter-turn-timestamps-p presenter) enabled-p)
+      (when refresh-p
+        (terminal-channel-records--refresh-turn-headers renderer))
+      t)))
+
+(-> terminal-channel-records--refresh-turn-headers (terminal-channel-records) null)
+(defun terminal-channel-records--refresh-turn-headers (renderer)
+  "Relayout timestamped turn messages at the current width and repaint. Hold the UI lock."
+  (let* ((ui       (terminal-channel-records-ui renderer))
+         (viewport (fullscreen-terminal-ui-viewport ui))
+         (index    (fullscreen-terminal-ui-presentation-records ui))
+         (resident (terminal-channel-records-resident renderer))
+         (width    (clinedi:transcript-viewport-width viewport)))
+    ;; Replacement can evict older chunks and remove their entries from RESIDENT.
+    (dolist (id (loop for id being the hash-keys of resident using (hash-value block)
+                      for record = (terminal-channel-block-record block)
+                      when (and (eq (getf record :kind) ':message) (getf record :time)
+                                (not (getf (getf record :data) :delivery)))
+                        collect id))
+      (when-let ((entry (gethash id index))
+                 (block (gethash id resident)))
+        (if (getf (getf (terminal-channel-block-record block) :data) :active-p)
+            (terminal-channel-records--stream-update renderer block entry)
+            (multiple-value-bind (text display regions) (terminal-ui-fullscreen--record-content ui entry width)
+              (clinedi:transcript-viewport-replace
+               viewport (getf entry :tag) :text text :display display :regions regions
+               :layout-function   (terminal-ui-fullscreen--record-layout-function ui entry)
+               :source-characters (terminal-ui-fullscreen--record-source-characters entry))))))
+    (terminal-channel-records--publish renderer))
+  nil)
+
+(-> terminal-channel-records-reset (terminal-channel-records list list &key (:width (option (integer 1)))) null)
+(defun terminal-channel-records-reset (renderer records streams &key width)
+  "Clear RENDERER and seed its fullscreen viewport with RECORDS and STREAMS at WIDTH, if supplied."
   (let ((ui (terminal-channel-records-ui renderer)))
     (clrhash (terminal-channel-records-resident renderer))
     (clrhash (terminal-channel-records-streams renderer))
@@ -969,7 +1005,7 @@ GAP-COUNT and SUFFIX-COUNT count the original chunks in the gap and suffix."
           (terminal-channel-records-preview renderer) nil
           (terminal-channel-records-unmatched renderer) nil
           (terminal-ui-preview-rows ui) nil)
-    (terminal-channel-records--reset-viewport renderer)
+    (terminal-channel-records--reset-viewport renderer width)
     (terminal-channel-records--insert
      renderer (stable-sort (append streams records nil) #'terminal-channel-records--earlier-p))
     (terminal-channel-records--publish renderer))
@@ -1048,14 +1084,12 @@ With INITIAL-P, preserve follow mode and newer rows. Accept one oversized record
                      (terminal-channel-records--page-source-exceeds-p incoming limit))
             (return nil))
           (let* ((page    (terminal-ui-create :terminal (terminal-ui-terminal ui)))
-                 (prefix  (terminal-channel-records-create
-                           page (application-tool-registry (terminal-channel-records-presenter renderer))))
+                 (prefix  (terminal-channel-records-create page :presenter (terminal-channel-records-presenter renderer)))
                  (notices nil))
-            (clinedi:transcript-viewport-resize (fullscreen-terminal-ui-viewport page)
-                                                (clinedi:transcript-viewport-width viewport))
             (let ((*fullscreen-transcript-character-limit* nil))
               (terminal-channel-records-reset
-               prefix (append incoming (terminal-channel-records-unmatched renderer)) nil))
+               prefix (append incoming (terminal-channel-records-unmatched renderer)) nil
+               :width (clinedi:transcript-viewport-width viewport)))
             (setf notices (terminal-channel-records--earlier-jobs renderer prefix))
             (terminal-channel-records--insert prefix notices)
             (terminal-ui-fullscreen--separate-history

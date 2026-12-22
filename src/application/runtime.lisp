@@ -1892,13 +1892,14 @@ input of that command as :COMMAND."
 
 (-> application-status-state (application) list)
 (defun application-status-state (application)
-  "Return the modeline fields of APPLICATION."
+  "Return the status and display settings of APPLICATION."
   (let ((conversation (and (slot-boundp application 'conversation) (application-conversation application))))
-    (list* :inbox-unread     (application-world-inbox-unread application)
-           :session-id       (and conversation (conversation-identifier conversation))
-           :agent-name       (application-resident-agent-name application)
-           :title            (and conversation (conversation-title conversation))
-           :modeline-title-p (config :modeline-title-p (application-configuration application))
+    (list* :inbox-unread      (application-world-inbox-unread application)
+           :session-id        (and conversation (conversation-identifier conversation))
+           :agent-name        (application-resident-agent-name application)
+           :title             (and conversation (conversation-title conversation))
+           :modeline-title-p  (config :modeline-title-p (application-configuration application))
+           :turn-timestamps-p (application-turn-timestamps-p application)
            (configuration-status-state (application-configuration application)
                                        (and conversation (conversation-inbox-p conversation))))))
 

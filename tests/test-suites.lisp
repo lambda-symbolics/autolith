@@ -841,6 +841,7 @@
   test-semantic-restart-arguments)
 
 (define-test-suite terminal-channel-record
+  test-terminal-channel-record-turn-timestamps
   test-terminal-channel-record-stream
   test-terminal-channel-record-history
   test-terminal-channel-record-incremental-markdown

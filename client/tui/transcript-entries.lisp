@@ -103,15 +103,20 @@ MENTIONS are the bindings of the mentions in TEXT."
    (application--transcript-columns application)
    :base-directory (transcript-presenter-directory application)))
 
+(defgeneric transcript-presenter-turn-timestamps-p (presenter)
+  (:documentation "Return true if turn headers include a timestamp."))
+
+(defmethod transcript-presenter-turn-timestamps-p ((presenter application))
+  "Use the configured turn timestamp setting of the application."
+  (application-turn-timestamps-p presenter))
+
 (-> application--turn-timestamp-text
     (transcript-presenter (option timestamp))
     (option string))
 (defun application--turn-timestamp-text (application timestamp)
   "Return TIMESTAMP as a turn-header label when that display is enabled."
   (and timestamp
-       (if (typep application 'application)
-           (application-turn-timestamps-p application)
-           (setting-default-value (find-setting ':turn-timestamps-p) nil))
+       (transcript-presenter-turn-timestamps-p application)
        (application--timestamp-text timestamp)))
 
 (-> application--message-header
