@@ -189,23 +189,43 @@
 (-> test-client-queue-removal-publication () null)
 (defun test-client-queue-removal-publication ()
   "Test that recall and cancellation persist once and publish the committed generation.
-Test that active submission identities are private to their writable scope."
+Test that active identities and editable entries are private to their writable scope.
+Test that aggregate counts include other scopes and exclude internal operation work."
   (client-operation-tests--with-queued-input
    (lambda (application controller)
      (setf (application-input-controller-active-work controller)
            (deque-pop-front (application-input-controller-work-items controller)))
-     (dolist (case '(("queue-owner" nil "target") ("other-owner" nil nil) ("queue-owner" t nil) (nil nil nil)))
-       (destructuring-bind (scope watches-p expected) case
+     (dolist (case '(("other-owner" "foreign" nil)
+                     ("queue-owner" "owned-steer" t)
+                     ("other-owner" "foreign-steer" t)))
+       (destructuring-bind (scope identifier steer-p) case
+         (let ((input (user-message-input-create :text        identifier
+                                                  :submission (list :id identifier :client scope
+                                                                    :source (if steer-p ':steering ':prompt)))))
+           (deque-push-back
+            (if steer-p (application-input-controller-steering-items controller)
+                (application-input-controller-work-items controller))
+            (if steer-p (agent-steering-input-create :identifier identifier :content input) (list ':message input)))
+           (setf (gethash identifier (client-hub-submissions (application-client-hub application)))
+                 (list :scope scope :visible-p t)))))
+     (deque-push-back (application-input-controller-work-items controller) (list ':operation-request nil))
+     (test-assert (equal (with-lock-held ((application-input-controller-lock controller))
+                           (application-input-controller--pending-input-counts-locked controller))
+                         '(:queued 4 :steering 2 :applying 0))
+                  "The controller counts internal operations as queued work.")
+     (dolist (case '(("queue-owner" nil "target" ("competitor" "survivor" "owned-steer"))
+                     ("other-owner" nil nil ("foreign" "foreign-steer"))
+                     ("queue-owner" t nil nil) (nil nil nil nil)))
+       (destructuring-bind (scope watches-p expected entries) case
          (let* ((route   (when scope
                            (make-world-mux-route :connection (make-world-mux-connection :scope scope)
                                                  :fields     (list :watches-p watches-p))))
                 (pending (application-client-pending-input application :recall-route route)))
            (test-assert (equal (getf pending :active-submission-id) expected)
                         "The active submission identity is available to the writable owner scope.")
-           (test-assert (equal (loop for key in '(:queued :steering :applying) collect (getf pending key)) '(2 0 0))
-                        "The queue counts are identical for all scopes.")
-           (test-assert (equal (mapcar (lambda (entry) (getf entry :text)) (getf pending :entries))
-                               (when expected '("competitor" "survivor")))
+           (test-assert (equal (loop for key in '(:queued :steering :applying) collect (getf pending key)) '(3 2 0))
+                        "The aggregate counts include editable submissions from both scopes without internal operations.")
+           (test-assert (equal (mapcar (lambda (entry) (getf entry :text)) (getf pending :entries)) entries)
                         "Owned editable entries are in FIFO order."))))
      (remhash "target" (client-hub-submissions (application-client-hub application)))
      (test-assert (null (getf (application-client-pending-input application :recall-route *application-client-route*)

@@ -60,21 +60,23 @@
 
 (-> application-client--pending-locked (application-input-controller) list)
 (defun application-client--pending-locked (controller)
-  "Capture counts and editable submissions in FIFO order under the controller lock."
-  (list* :active-submission-id
-         (getf (application-input-controller--work-submission (application-input-controller-active-work controller)) :id)
-         :entries
-         (loop for queue in (list (application-input-controller-work-items controller)
-                                  (application-input-controller-steering-items controller))
-               for status in '(:queued :steering)
-               nconc (loop for index below (deque-count queue)
-                           for item = (deque-ref queue index)
-                           for work = (if (eq status ':steering) (application-input-controller--steering-work item) item)
-                           for id = (getf (application-input-controller--work-submission work) :id)
-                           when (and id (input-work-editable-p work))
-                             collect (list :submission-id id :status status
-                                           :text (user-message-input-text (second work)))))
-         (application-input-controller--pending-input-counts-locked controller)))
+  "Capture editable submission counts and FIFO entries under the controller lock."
+  (let* ((entries (loop for queue in (list (application-input-controller-work-items controller)
+                                         (application-input-controller-steering-items controller))
+                        for status in '(:queued :steering)
+                        nconc (loop for index below (deque-count queue)
+                                    for item = (deque-ref queue index)
+                                    for work = (if (eq status ':steering) (application-input-controller--steering-work item) item)
+                                    for id = (getf (application-input-controller--work-submission work) :id)
+                                    when (and id (input-work-editable-p work))
+                                      collect (list :submission-id id :status status
+                                                    :text (user-message-input-text (second work))))))
+         (counts  (application-input-controller--pending-input-counts-locked controller)))
+    (setf (getf counts :queued)   (count ':queued entries :key (lambda (entry) (getf entry :status)))
+          (getf counts :steering) (count ':steering entries :key (lambda (entry) (getf entry :status))))
+    (list* :active-submission-id
+           (getf (application-input-controller--work-submission (application-input-controller-active-work controller)) :id)
+           :entries entries counts)))
 
 (-> application-client--route-pending (client-hub t list) list)
 (defun application-client--route-pending (hub route pending)
