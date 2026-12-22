@@ -298,8 +298,9 @@ The caller holds the controller lock and cancels returned jobs outside it."
   (let* ((queues (application-input-controller--queues controller))
          (jobs   (loop for queue in queues
                        append (loop for item in (deque->list queue)
-                                     when (member (first item) '(:client-work :boundary-work))
-                                      collect (second item)))))
+                                      when (and (consp item)
+                                                (member (first item) '(:client-work :boundary-work)))
+                                        collect (second item)))))
     (mapc #'deque-clear queues)
     jobs))
 
