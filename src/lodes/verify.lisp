@@ -258,13 +258,11 @@
       arguments
    (let ((forms
            (list '(require :asdf)
+                  (lode-preflight--runner-output-form fasl-root)
                   (lode-verification--runner-source-form
                      (append (list autolith-asdf-root autolith-manager-root checkout-root) dependency-roots))
                   '(asdf:load-system "autolith-asdf")
                    '(asdf:load-system "autolith-manager")
-                   ;; The libraries load from the shared FASL cache. The lode
-                   ;; fixture compiles below the private fasl root.
-                   (lode-preflight--runner-output-form fasl-root)
                  (lode-verification--runner-test-op-form)
                  (lode-verification--runner-main-form
                   manifest-path result-path checkout-root fasl-root system-name))))
@@ -356,7 +354,9 @@
                                               asdf-root manager-root checkout-root
                                               dependency-roots system-name)
              (multiple-value-bind (exit-code output error-output status)
-                 (lode-preflight--run-worker configuration private-directory script-path)
+                 (lode-preflight--run-worker
+                  configuration private-directory script-path
+                  :read-roots (append (list asdf-root manager-root checkout-root) dependency-roots))
                (declare (ignore output status))
                (unless (eql exit-code 0)
                  (error 'lode-verification-error

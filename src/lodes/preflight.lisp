@@ -390,10 +390,10 @@ reference to the active image's package or ASDF configuration."
       (subseq trimmed 0 (min (length trimmed) 2048)))))
 
 (-> lode-preflight--run-worker
-    (configuration pathname pathname)
+    (configuration pathname pathname &key (:read-roots list))
     (values (option integer) string string keyword))
-(defun lode-preflight--run-worker (configuration private-directory script-path)
-  "Run SCRIPT-PATH in a disposable worker confined to PRIVATE-DIRECTORY.
+(defun lode-preflight--run-worker (configuration private-directory script-path &key read-roots)
+  "Run SCRIPT-PATH with READ-ROOTS readable and PRIVATE-DIRECTORY writable.
 
 Return the exit code, standard output, error output, and execution status. A
 launch or sandbox failure becomes a :WORKER preflight error."
@@ -415,6 +415,8 @@ launch or sandbox failure becomes a :WORKER preflight error."
                                                               (or (uiop:getenv "PATH") ""))
                                                       (format nil "HOME=~A"
                                                               (namestring private-directory))
+                                                      (format nil "SBCL_HOME=~A"
+                                                              (namestring (uiop:lisp-implementation-directory)))
                                                       "LANG=en_US.UTF-8"))
                     :output-limit        65536
                     :error-output-limit  65536)))
@@ -422,7 +424,10 @@ launch or sandbox failure becomes a :WORKER preflight error."
                     (sandbox-result-output result)
                     (cl-exec-sandbox:sandbox-result-error-output result)
                     (cl-exec-sandbox:sandbox-result-status result))))
-       :writable-roots (list private-directory))
+       :writable-roots (list private-directory)
+       :read-roots     (list* (uiop:pathname-directory-pathname sb-ext:*runtime-pathname*)
+                              (uiop:lisp-implementation-directory)
+                              read-roots))
     (error (condition)
       (error 'lode-preflight-error
              :stage    ':worker
@@ -490,7 +495,9 @@ starts, and the private worker directory is removed on every exit."
              (lode-preflight--write-runner script-path manifest-path result-path
                                            fasl-root asdf-root system-name)
              (multiple-value-bind (exit-code output error-output status)
-                 (lode-preflight--run-worker configuration private-directory script-path)
+                 (lode-preflight--run-worker
+                  configuration private-directory script-path
+                  :read-roots (list asdf-root (uiop:pathname-directory-pathname manifest-path)))
                (declare (ignore output status))
                (unless (eql exit-code 0)
                  (error 'lode-preflight-error
