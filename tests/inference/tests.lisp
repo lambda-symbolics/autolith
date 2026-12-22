@@ -939,7 +939,7 @@ CACHED-TOKENS, when supplied, reports that share as prompt-cache reads."
             (dolist (arguments (list (json-object "model" 42)
                                      (json-object "model" "")
                                      (json-object "model" "unknown-rlm-test-model")
-                                     (json-object "model" model "effort" "unsupported-effort")))
+                                     (json-object "model" model "effort" 42)))
               (setf (rlm-routing-test-configurations provider) nil)
               (test-assert
                (handler-case
@@ -947,7 +947,21 @@ CACHED-TOKENS, when supplied, reports that share as prompt-cache reads."
                  ((or rlm-inference-error setting-error) () t))
                "invalid routing is rejected")
               (test-assert (null (rlm-routing-test-configurations provider))
-                           "invalid routing never reconfigures the provider"))))
+                           "invalid routing never reconfigures the provider"))
+            (setf (rlm-routing-test-configurations provider) nil)
+            (multiple-value-bind (selected routed)
+                (rlm--tool-routing tool context
+                                   (json-object "model" model "effort" "unsupported-effort"))
+              (test-assert (and (eq selected provider)
+                                (equal model (config :model routed))
+                                (member (config :reasoning-effort routed)
+                                        (provider-model-reasoning-efforts-for model)
+                                        :test #'equal))
+                           "unsupported efforts use a supported effort for the selected model")
+              (test-assert (equal (config :reasoning-effort routed)
+                                  (config :reasoning-effort
+                                          (first (rlm-routing-test-configurations provider))))
+                           "the provider receives the compatible route"))))
         (setf (rlm-routing-test-configurations provider) nil
               (rlm-inference-test-provider-results provider)
               (list (rlm-inference-test-result "route-infer" "routed" 10)))
