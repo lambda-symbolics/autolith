@@ -2040,13 +2040,27 @@ Mark reports that repeat an active papercut as already reported."
          (when elisions
            (list (list (terminal-span ':dim (format nil "Elided: ~{~A~^; ~}" elisions))))))))))
 
+(-> application--resource-read-failure-cause (list) (option string))
+(defun application--resource-read-failure-cause (record)
+  "Return the retained read failure cause, or extract a missing-file diagnostic."
+  (let* ((properties (rest record))
+         (details    (getf (getf properties :details) :resource-read)))
+    (or (getf details :cause)
+        (let* ((line   (first (application--display-lines (or (getf properties :output) ""))))
+               (prefix "resource.read failed: ")
+               (cause  (if (and line (uiop:string-prefix-p prefix line))
+                           (subseq line (length prefix))
+                           line)))
+          (when (and cause (uiop:string-prefix-p "No file exists at " cause))
+            (subseq cause 0 (search "; resource.edit can create it" cause :from-end t)))))))
+
 (defmethod application-tool-result-entry
     ((tool resource-read-presentation) (application transcript-presenter) record)
   "Present the retained source window or a structured failure cause."
   (let* ((details (getf (getf (rest record) :details) :resource-read))
          (rows    (and (application--tool-result-success-p record)
                        (application--resource-source-rows details)))
-         (cause   (getf details :cause)))
+         (cause   (application--resource-read-failure-cause record)))
     (cond
       (rows
        (application--tool-result-entry application record :rows rows))
