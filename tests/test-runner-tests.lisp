@@ -494,12 +494,11 @@ Require a clean process first; this is not recovery for a real shutdown failure.
   (let ((options (test-check--call
                   "CHECK--PARSE-ARGUMENTS"
                   '("--suite" "fixtures" "--test" "test-runner-catalog"
-                    "--suite" "core" "--jobs" "2" "--timeout" "15"))))
+                     "--suite" "core" "--jobs" "2"))))
     (test-assert (equal (getf options ':suites) '("fixtures" "core"))
                  "repeated suite options preserve their selections")
-    (test-assert (and (= 2 (getf options ':jobs))
-                      (= 15 (getf options ':timeout)))
-                 "worker limits parse as positive integers"))
+    (test-assert (= 2 (getf options ':jobs))
+                 "worker concurrency parses as a positive integer"))
   (test-call-with-function-replacements
    (list (list (find-symbol "CHECK--PROCESSOR-COUNT" '#:cl-user)
                (lambda () 7)))
@@ -544,7 +543,7 @@ Require a clean process first; this is not recovery for a real shutdown failure.
            (lambda ()
              (test-assert (= 1 (test-check--call "CHECK--PROCESSOR-COUNT"))
                           "unavailable CPU detection falls back to one worker"))))))
-  (dolist (arguments '(("--jobs" "0") ("--timeout" "-1") ("--jobs" "2x")
+  (dolist (arguments '(("--jobs" "0") ("--jobs" "2x")
                        ("--suite") ("--unknown")))
     (test-assert
      (handler-case
@@ -622,12 +621,11 @@ Require a clean process first; this is not recovery for a real shutdown failure.
 
 (-> test-check--process-lifecycle () null)
 (defun test-check--process-lifecycle ()
-  "Drive CHECK--RUN-PROCESSES with shell commands and verify each outcome."
+  "Test that concurrent workers complete, retain failure status, and unwind on cancellation."
   (with-test-configuration (configuration root)
     (declare (ignore configuration))
-    (let* ((marker-a    (merge-pathnames "a" root))
-           (marker-b    (merge-pathnames "b" root))
-           (late-marker (merge-pathnames "leaked" root))
+    (let* ((marker-a (merge-pathnames "a" root))
+           (marker-b (merge-pathnames "b" root))
            (entries
              (loop for own in (list marker-a marker-b)
                    for peer in (list marker-b marker-a)
@@ -641,7 +639,7 @@ Require a clean process first; this is not recovery for a real shutdown failure.
                                            (uiop:escape-shell-token (namestring own))
                                            (uiop:escape-shell-token (namestring peer))))
                     :output  (merge-pathnames (format nil "barrier-~D.log" index) root)))))
-      (test-check--call "CHECK--RUN-PROCESSES" entries :jobs 2 :timeout 5)
+      (test-check--call "CHECK--RUN-PROCESSES" entries :jobs 2)
       (test-assert
        (every (lambda (entry)
                 (and (eql 0 (test-check--call "CHECK-PROCESS-STATUS" entry))
@@ -650,30 +648,39 @@ Require a clean process first; this is not recovery for a real shutdown failure.
        "workers reach a mutual barrier concurrently")
       (let ((failure (test-check--call "MAKE-CHECK-PROCESS" :label "failed command"
                                       :command                     '("sh" "-c" "exit 7")
-                                      :output                      (merge-pathnames "failure.log" root)))
-            (timeout (test-check--call
-                      "MAKE-CHECK-PROCESS" :label "deadline"
-                      :command                    (list "sh" "-c"
-                                                        (format nil "(sleep 2; touch ~A) & wait"
-                                                                (uiop:escape-shell-token
-                                                                 (namestring late-marker))))
-                      :output                     (merge-pathnames "timeout.log" root))))
-        (test-check--call "CHECK--RUN-PROCESSES" (list failure timeout) :jobs 2 :timeout 1)
+                                      :output                      (merge-pathnames "failure.log" root))))
+        (test-check--call "CHECK--RUN-PROCESSES" (list failure) :jobs 1)
         (test-assert (eql 7 (test-check--call "CHECK-PROCESS-STATUS" failure))
-                     "nonzero command exits are retained")
-        (test-assert (test-check--call "CHECK-PROCESS-PROBLEM" timeout)
-                     "a deadline is reported as a worker failure")
+                     "nonzero command exits are retained"))
+      (let ((cancelled      (test-check--call
+                             "MAKE-CHECK-PROCESS" :label "cancelled worker"
+                             :command                    '("sh" "-c" "while :; do sleep 0.02; done")
+                             :output                     (merge-pathnames "cancelled.log" root)))
+            (alive-function (symbol-function 'uiop:process-alive-p))
+            (cancel-p       t))
+        (test-call-with-function-replacements
+         (list (list 'uiop:process-alive-p
+                     (lambda (process)
+                       (when (and cancel-p
+                                  (eq process (test-check--call "CHECK-PROCESS-PROCESS" cancelled))
+                                  (funcall alive-function process))
+                         (setf cancel-p nil)
+                         (throw 'cancel-worker ':cancelled))
+                       (funcall alive-function process))))
+         (lambda ()
+           (test-assert
+            (eq ':cancelled
+                (catch 'cancel-worker
+                  (test-check--call "CHECK--RUN-PROCESSES" (list cancelled) :jobs 1)))
+            "explicit cancellation unwinds the process runner")))
         (test-assert
-         (not (uiop:process-alive-p (test-check--call "CHECK-PROCESS-PROCESS" timeout)))
-         "the timed-out worker leader is reaped")
-        (sleep 1.2)
-        (test-assert (not (probe-file late-marker))
-                     "timeout terminates descendants before they can write"))))
+         (not (uiop:process-alive-p (test-check--call "CHECK-PROCESS-PROCESS" cancelled)))
+         "the cancelled worker leader is reaped"))))
   nil)
 
 (-> test-check-worker-temporary-cleanup () null)
 (defun test-check-worker-temporary-cleanup ()
-  "Test parent-owned cleanup after worker success, crash, timeout and unwind."
+  "Test parent-owned cleanup after worker success, crash, and unwind."
   (with-test-fixture (':posix-shell "check workers replaced by shell commands")
     (test-check--worker-temporary-cleanup))
   nil)
@@ -688,7 +695,7 @@ Require a clean process first; this is not recovery for a real shutdown failure.
           (unrelated      (test-make-temporary-root))
           (native-library "/stable/colorlisp.dll"))
       (unwind-protect
-           (dolist (mode '(:normal :failure :crash :timeout :invalid :incomplete :unwind))
+           (dolist (mode '(:normal :failure :crash :invalid :incomplete :unwind))
              (let ((owned     nil)
                    (entry     nil)
                    (output    (make-string-output-stream))
@@ -737,8 +744,6 @@ Require a clean process first; this is not recovery for a real shutdown failure.
                                          "exit 7")
                                         (:crash
                                          "kill -KILL $$")
-                                        (:timeout
-                                         "sleep 30 & wait")
                                         (otherwise
                                          "exit 0")))
                                 entry)
@@ -753,7 +758,7 @@ Require a clean process first; this is not recovery for a real shutdown failure.
                                                   '(fixture-probe missing-probe)
                                                   '(fixture-probe))
                                              :source-root (asdf:system-source-directory :autolith)
-                                             :temporary-root directory :jobs 1 :timeout 1))
+                                             :temporary-root directory :jobs 1))
                          (case mode
                            (:normal
                             t)

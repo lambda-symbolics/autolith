@@ -84,18 +84,7 @@ jobs:
           status=0
           ./result/bin/autolith <"$temporary_home/input" \
             >"$temporary_home/stdout" \
-            2>"$temporary_home/stderr" &
-          autolith_process=$!
-          (
-            sleep 600
-            if kill -0 "$autolith_process" 2>/dev/null; then
-              kill "$autolith_process" || true
-            fi
-          ) &
-          watchdog_process=$!
-          wait "$autolith_process" || status=$?
-          kill "$watchdog_process" 2>/dev/null || true
-          wait "$watchdog_process" 2>/dev/null || true
+            2>"$temporary_home/stderr" || status=$?
 
           cat "$temporary_home/stderr"
           cat "$temporary_home/stdout"

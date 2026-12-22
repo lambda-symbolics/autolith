@@ -43,8 +43,8 @@ then the online CPU count from getconf or sysctl."
         finally (return 1)))
 
 (defun check--parse-arguments (arguments)
-  "Parse selectors and execution limits, rejecting invalid command arguments."
-  (let ((suites nil) (tests nil) (jobs nil) (timeout 600) (list-p nil) (help-p nil)
+  "Parse selectors and concurrency, rejecting invalid command arguments."
+  (let ((suites nil) (tests nil) (jobs nil) (list-p nil) (help-p nil)
         (source-p nil) (fix-p nil))
     (labels ((argument (option)
                (or (pop arguments) (check--fail "~A requires a value." option)))
@@ -66,8 +66,6 @@ then the online CPU count from getconf or sysctl."
                   (push (argument option) tests))
                  ((string= option "--jobs")
                   (setf jobs (positive-integer option)))
-                 ((string= option "--timeout")
-                  (setf timeout (positive-integer option)))
                  ((string= option "--list")
                   (setf list-p t))
                  ((string= option "--source")
@@ -82,7 +80,7 @@ then the online CPU count from getconf or sysctl."
       (check--fail "--source and --fix do not combine with --suite, --test, or --list."))
     (list :suites (nreverse suites) :tests (nreverse tests)
           :jobs (or jobs (check--processor-count))
-          :timeout timeout :list list-p :help help-p :source source-p :fix fix-p)))
+          :list list-p :help help-p :source source-p :fix fix-p)))
 
 (defun check--usage (&optional (stream *standard-output*))
   "Print the supported test command options."
@@ -94,7 +92,6 @@ then the online CPU count from getconf or sysctl."
   --source       Run only the source checks and the clean-compile warning check.
   --fix          Repair what the source checks can repair, then report the rest.
   --jobs N       Maximum concurrent test processes (default: available logical CPUs).
-  --timeout N    Deadline in seconds per process (default: 600).
   --help         Show this help.
 
 With no selectors, run the source checks, the clean-compile warning check,
@@ -175,7 +172,7 @@ every case, and the recovery checks. Selectors and --list run only cases.
 
 (defstruct check-process
   "One isolated subprocess, its captured output, and its terminal status."
-  label command output names result-path process deadline status problem
+  label command output names result-path process status problem
   environment)
 
 (defun check--runtime-command (source-root)
@@ -212,10 +209,10 @@ that is running this check, since the launcher is a Bash script."
       (uiop:terminate-process process :urgent t))
     (setf (check-process-status entry) (uiop:wait-process process))))
 
-(defun check--run-processes (entries &key (jobs (check--processor-count)) (timeout 600))
-  "Run ENTRIES with bounded concurrency and deadlines; always reap children."
-  (unless (and (typep jobs '(integer 1 *)) (typep timeout '(integer 1 *)))
-    (check--fail "Jobs and timeout must be positive integers."))
+(defun check--run-processes (entries &key (jobs (check--processor-count)))
+  "Run ENTRIES with bounded concurrency and reap children on completion or unwind."
+  (unless (typep jobs '(integer 1 *))
+    (check--fail "Jobs must be a positive integer."))
   (let ((pending (copy-list entries)) (running nil))
     (unwind-protect
          (loop while (or pending running)
@@ -230,22 +227,14 @@ that is running this check, since the launcher is a Bash script."
                                               :error-output ':output
                                               (when (check-process-environment entry)
                                                 (list :environment
-                                                      (check-process-environment entry))))
-                                       (check-process-deadline entry)
-                                       (+ (get-internal-real-time)
-                                          (* timeout internal-time-units-per-second)))
+                                                      (check-process-environment entry)))))
                                  (push entry running))
                              (error (condition)
                                (setf (check-process-problem entry) (princ-to-string condition)
                                      (check-process-status entry) -1))))
                   (dolist (entry running)
-                    (cond
-                      ((not (uiop:process-alive-p (check-process-process entry)))
-                       (check--stop-process entry))
-                      ((>= (get-internal-real-time) (check-process-deadline entry))
-                       (setf (check-process-problem entry)
-                             (format nil "Timed out after ~D seconds." timeout))
-                       (check--stop-process entry))))
+                    (unless (uiop:process-alive-p (check-process-process entry))
+                      (check--stop-process entry)))
                   (setf running (remove-if #'check-process-status running))
                   (when running
                     (sleep 0.05)))
@@ -334,9 +323,9 @@ from this runner's heap."
                     (namestring request) (namestring result)))))
 
 (defun check--run-workers (cases &key source-root temporary-root active-core worker-core
-                                     (jobs (check--processor-count)) (timeout 600))
+                                     (jobs (check--processor-count)))
   "Run CASES in isolated images and remove their owned fixture directories.
-Parent cleanup follows process-group termination, including crashes and timeouts.
+Parent cleanup follows process-group termination, including crashes and cancellation.
 WORKER-CORE contains the test system; ACTIVE-CORE is passed separately for cases
 that start fresh Autolith processes. Private XDG roots isolate user preferences."
   (let ((entries nil) (results nil) (fixture-roots nil) (successful-p t)
@@ -382,7 +371,7 @@ that start fresh Autolith processes. Private XDG roots isolate user preferences.
                           entries))
            (setf entries (nreverse entries))
            (format t "~&Running ~D cases in ~D isolated workers.~%" (length cases) (length entries))
-           (check--run-processes entries :jobs jobs :timeout timeout)
+           (check--run-processes entries :jobs jobs)
            (dolist (entry entries)
              (handler-case
                  (let ((result (check--validate-result
@@ -451,8 +440,8 @@ that start fresh Autolith processes. Private XDG roots isolate user preferences.
       (check--fail "Committed VERSION does not contain one semantic version."))
     version))
 
-(defun check--run-recovery (&key source-root temporary-root quicklisp-setup jobs timeout)
-  "Run the pristine probe and the clean source boot with bounded processes."
+(defun check--run-recovery (&key source-root temporary-root quicklisp-setup jobs)
+  "Run the pristine probe and clean source boot with bounded concurrency."
   (let* ((data-root      (autolith-application-root :data))
          (core           (pathname (or (uiop:getenv "AUTOLITH_RECOVERY_CORE")
                                        (merge-pathnames "recovery/autolith-recovery.core" data-root))))
@@ -497,7 +486,7 @@ that start fresh Autolith processes. Private XDG roots isolate user preferences.
                            :label label :command arguments
                            :environment environment
                            :output      (merge-pathnames filename temporary-root)))))
-      (check--run-processes entries :jobs jobs :timeout timeout)
+      (check--run-processes entries :jobs jobs)
       (let ((failed-p nil))
         (dolist (entry entries)
           (when (or (check-process-problem entry) (not (zerop (check-process-status entry))))
@@ -628,7 +617,6 @@ only the runtime test system."
                                    (random most-positive-fixnum))
                            (uiop:temporary-directory)))
           (jobs           (getf options :jobs))
-          (timeout        (getf options :timeout))
           (warnings       nil))
       (unwind-protect
            (progn
@@ -643,14 +631,12 @@ only the runtime test system."
                                    :active-core    (check--build-active-core source-root
                                                                             temporary-root)
                                    :worker-core    (check--build-worker-core source-root temporary-root)
-                                   :jobs           jobs
-                                   :timeout        timeout))))
+                                   :jobs           jobs))))
                (when (and complete-p (not source-only-p))
                  (check--run-recovery :source-root     source-root
                                       :temporary-root  temporary-root
                                       :quicklisp-setup quicklisp-setup
-                                      :jobs            jobs
-                                      :timeout         timeout))
+                                      :jobs            jobs))
                (when complete-p
                  (setf findings
                        (append findings

@@ -212,10 +212,9 @@ recovery probes.
 
 Use =--jobs= to set concurrency. The default is the detected logical CPU
 count, or one worker if detection fails. At most one worker is started per
-selected case. Use =--timeout= to set the budget for a whole worker in
-seconds. The default is 600 seconds. Case timings and the slowest cases are
-printed after the run. Worker failures, invalid results, and timeouts fail
-the command. Worker process groups are terminated and reaped on exit.
+selected case. Case timings and the slowest cases are printed after the run.
+Worker failures and invalid results fail the command. Worker process groups are
+terminated and reaped on exit.
 
 ** Full and source checks
 

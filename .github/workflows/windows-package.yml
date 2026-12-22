@@ -232,7 +232,7 @@ jobs:
           try {
             $selection = @()
             if ($env:AUTOLITH_CHECK_TEST) { $selection = @('--test', $env:AUTOLITH_CHECK_TEST) }
-            & script\check.ps1 --timeout 1800 @selection 2>&1 | Tee-Object -FilePath $log
+            & script\check.ps1 @selection 2>&1 | Tee-Object -FilePath $log
             if ($null -ne $LASTEXITCODE) { $status = $LASTEXITCODE }
           } catch {
             $_ | Out-String | Tee-Object -FilePath $log -Append

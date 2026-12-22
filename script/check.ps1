@@ -1,6 +1,6 @@
 # Run script/check.lisp the way script/check does, under the checked runtime.
 #
-# Usage: check.ps1 [--list | --source | --fix] [--suite NAME]... [--test NAME]... [--jobs N] [--timeout SECONDS]
+# Usage: check.ps1 [--list | --source | --fix] [--suite NAME]... [--test NAME]... [--jobs N]
 
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest

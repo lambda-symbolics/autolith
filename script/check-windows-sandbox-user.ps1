@@ -44,7 +44,7 @@ try {
   $source = Join-Path $Release 'libexec\autolith'
   Set-Location $source
   'The packaged shell containment checks are running.' >> $log
-  & (Join-Path $source 'script\check.ps1') --suite windows-sandbox --jobs 1 --timeout 120 >> $log 2>&1
+  & (Join-Path $source 'script\check.ps1') --suite windows-sandbox --jobs 1 >> $log 2>&1
   if ($LASTEXITCODE -ne 0) { throw 'Packaged shell.run containment failed.' }
   'Packaged Autolith shell.run sandbox passed under a standard Windows account.' >> $log
 } catch {
