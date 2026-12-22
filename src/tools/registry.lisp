@@ -1288,15 +1288,17 @@ nested workers and accepts only compact, content-free phase descriptions."))
 
 (defgeneric tool-execution-invoke
     (runtime parent
-     &key tool-name description summary operation-function async-p parent-call-id)
+     &key tool-name description summary operation-function async-p parent-call-id abandon-function)
   (:documentation
-   "Run one shell or Lisp operation synchronously or through inspectable RUNTIME."))
+   "Run one operation synchronously or through inspectable RUNTIME.
+
+Call ABANDON-FUNCTION on failure or cancellation, including cancellation before execution."))
 
 (defmethod tool-execution-invoke
     ((runtime null) parent
-     &key tool-name description summary operation-function async-p parent-call-id)
+     &key tool-name description summary operation-function async-p parent-call-id abandon-function)
   "Run directly when no session execution runtime is available."
-  (declare (ignore runtime parent description summary parent-call-id))
+  (declare (ignore runtime parent description summary parent-call-id abandon-function))
   (when async-p
     (error 'tool-error
            :message

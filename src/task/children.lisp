@@ -2,9 +2,8 @@
 
 ;;;; -- Child Lifecycle Tools --
 
-;;; A parent manages the children in its nested channels. Renaming and empty
-;;; updates can run while a child is busy. Other updates and removal require
-;;; an idle child.
+;;; A parent manages the children in its nested channels. A hosted child applies
+;;; settings between turns. Compaction and removal require an idle child.
 
 (defclass child-tool (tool)
   ((orchestrator
@@ -20,7 +19,7 @@
 
 (defclass child-update-tool (child-tool)
   ()
-  (:documentation "Update an idle child's model, effort, permissions or history."))
+  (:documentation "Update a child's model, effort, permissions or history."))
 
 (defclass child-remove-tool (child-tool)
   ()
@@ -42,24 +41,35 @@
       (tool-success (format nil "@~A is now @~A." (participant-name agent) name)))))
 
 (defmethod tool-execute ((tool child-update-tool) (context tool-context) arguments)
-  "Update the named child's requested options, or report that nothing changed."
-  (let ((mode (task-child--validate-update arguments context)))
-    (multiple-value-bind (channel participant)
-        (task-child--find context (tool-argument arguments "child" :required t) "child.update")
-      (let ((changed nil))
-        (when (or (eq (gethash "compact" arguments) t)
-                  (gethash "model" arguments) (gethash "effort" arguments) mode)
-          (task-child--call-with-lease
-           context channel
-           (lambda ()
-              (setf changed (task-child--apply-update tool context :channel channel
-                                                     :participant           participant
-                                                     :arguments arguments :mode mode)))
-           :tool-name "child.update"))
-        (tool-success
-         (if changed
-             (format nil "Updated @~A: ~{~A~^, ~}." (participant-name participant) changed)
-             (format nil "Nothing changed for @~A." (participant-name participant))))))))
+  "Apply settings at the next safe boundary. Compact only with an idle child."
+  (task-child--validate-update arguments nil)
+  (multiple-value-bind (channel participant)
+      (task-child--find context (tool-argument arguments "child" :required t) "child.update")
+    (let ((compact-p  (eq (gethash "compact" arguments) t))
+          (settings-p (or (gethash "model" arguments) (gethash "effort" arguments)
+                          (gethash "permissions" arguments))))
+      (or (and settings-p (not compact-p)
+               (task-child--request-hosted-update tool context :channel channel
+                                                               :participant participant :arguments arguments))
+          (let ((changed nil))
+            (when (or compact-p settings-p)
+              (flet ((permission-mode ()
+                       "Read the parent's current mode."
+                       (task-child--permission-mode context)))
+                (task-child--validate-update arguments #'permission-mode)
+                (task-child--call-with-lease
+                 context channel
+                 (lambda ()
+                   (let ((resident (task-child--require-direct-resident
+                                    (tool-context-configuration context)
+                                    (conversation-identifier (tool-context-conversation context))
+                                    channel :participant-id (participant-identifier participant)))
+                         (mode     (task-child--validate-update arguments #'permission-mode)))
+                     (setf changed (task-child--apply-update tool context :channel      channel
+                                                                           :participant resident
+                                                                           :arguments arguments :mode mode))))
+                 :tool-name "child.update" :quiesce-p compact-p)))
+            (task-child--update-result participant changed))))))
 
 (defmethod tool-execute ((tool child-remove-tool) (context tool-context) arguments)
   "Delete the idle children ARGUMENTS name, with everything they own, in one pass."
@@ -100,7 +110,7 @@
                              "name" (tool-string-property "The new name: letters, digits, hyphens and underscores."))
                 :required   '("child" "name"))
       (register 'child-update-tool "update"
-                "Update an idle child's model, reasoning effort, permissions or history. With no options, report that nothing changed. Find models via (provider-model-selections [:provider PROVIDER]) and the current provider via (config :model-provider)."
+                  "Update a child's model, reasoning effort or permissions. A busy hosted child applies settings between turns and reports the result through a job. History compaction requires an idle child. With no options, report that nothing changed. Find models via (provider-model-selections [:provider PROVIDER])."
                 :properties (json-object
                              "child" child
                              "compact" (tool-boolean-property "Compact the child's history. Defaults to false.")
@@ -142,10 +152,23 @@
                               designator)
            :tool-name tool-name)))
 
-(-> task-child--call-with-lease (tool-context string function &key (:tool-name string)) null)
-(defun task-child--call-with-lease (context channel function &key tool-name)
-  "Call FUNCTION holding the conversation lease of child CHANNEL, and refuse TOOL-NAME while the child is busy."
-  (channel--quiesce (tool-context-configuration context) (list channel) tool-name)
+(-> task-child--require-direct-resident (configuration string string &key (:participant-id string)) participant)
+(defun task-child--require-direct-resident (configuration parent child &key participant-id)
+  "Return the current child agent if CHILD is still a direct child of PARENT with PARTICIPANT-ID."
+  (let* ((world    (world-load configuration))
+         (resident (find ':agent (world-channel-residents world child) :key #'participant-kind)))
+    (unless (and (find child (world-channel-children world parent) :key #'channel-identifier :test #'equal)
+                 resident (equal (participant-identifier resident) participant-id))
+      (error 'task-error :tool-name "child.update" :code ':authority
+                         :message "The target is no longer a direct child of the requesting channel."))
+    resident))
+
+(-> task-child--call-with-lease
+    (tool-context string function &key (:tool-name string) (:quiesce-p boolean)) null)
+(defun task-child--call-with-lease (context channel function &key tool-name (quiesce-p t))
+  "Call FUNCTION holding the child's lease. Quiesce a hosted child only when requested."
+  (when quiesce-p
+    (channel--quiesce (tool-context-configuration context) (list channel) tool-name))
   (let ((lease
          (handler-case (conversation-lease-acquire (tool-context-configuration context) channel)
                        (conversation-in-use nil (channel--busy channel tool-name)))))
@@ -166,11 +189,87 @@
                   :conversation  conversation
                   :tool-registry (task-child-tool-registry
                                   (agent-tool-registry parent) :orchestrator (child-tool-orchestrator tool))
-
                   :worker        nil)))
 
 
 ;;; Child update options
+
+(-> task-child--update-result (participant list) tool-result)
+(defun task-child--update-result (participant changes)
+  "Report whether the settings of PARTICIPANT changed."
+  (tool-success (if changes
+                    (format nil "Updated @~A: ~{~A~^, ~}." (participant-name participant) changes)
+                    (format nil "Nothing changed for @~A." (participant-name participant)))))
+
+(-> task-child--hosted-update-result (participant list) tool-result)
+(defun task-child--hosted-update-result (participant reply)
+  "Translate a terminal server REPLY into a tool result."
+  (case (getf reply :status)
+    (:completed
+     (task-child--update-result participant (getf reply :changes)))
+    (:failed
+     (error 'task-error :tool-name "child.update" :message (getf reply :message)))
+    (:cancelled
+     (error 'task-error :tool-name "child.update" :code ':cancelled
+                        :message "The hosted child update was cancelled before application."))
+    (otherwise
+     (error 'task-error :tool-name "child.update" :code ':unavailable
+                        :message "The world returned an invalid child update result."))))
+
+(-> task-child--request-hosted-update
+    (child-tool tool-context &key (:channel string) (:participant participant) (:arguments json-object))
+    (option tool-result))
+(defun task-child--request-hosted-update (tool context &key channel participant arguments)
+  "Submit settings to the current world and return NIL only for an unhosted child."
+  (let* ((configuration (tool-context-configuration context))
+         (agent         (tool-context-agent context))
+         (runtime       (and agent (or (tool-context-execution-runtime context)
+                                      (child-tool-orchestrator tool))))
+         (fields        (list :action (if runtime ':submit ':submit-idle) :channel-id channel
+                              :parent-channel-id (conversation-identifier (tool-context-conversation context))
+                              :participant-id    (participant-identifier participant))))
+    (dolist (key '(:model :effort :permissions))
+      (when-let ((value (gethash (string-downcase (symbol-name key)) arguments)))
+        (setf (getf fields key) value)))
+    (multiple-value-bind (reply server-id) (world-child-update-call configuration fields)
+      (case (getf reply :status)
+        (:unhosted
+         nil)
+        (:pending
+         (let ((work-id   (getf reply :work-id))
+               (settled-p nil))
+           (flet ((cancel ()
+                    "Cancel the admitted work if it has not started."
+                    (world-child-update-cancel configuration server-id work-id))
+
+                  (await-result ()
+                    "Return the terminal result of the admitted work."
+                    (task-child--hosted-update-result
+                     participant (world-child-update-await configuration server-id work-id))))
+             (unwind-protect
+                  (prog1 (if (eq (getf reply :admission) ':idle)
+                             (await-result)
+                             (handler-case
+                                 (tool-execution-invoke
+                                  runtime agent :tool-name          "child.update"
+                                                :description        "Wait for a pending child update"
+                                                :summary            (format nil "Settings pending for @~A."
+                                                                            (participant-name participant))
+                                                :operation-function #'await-result
+                                                :abandon-function   #'cancel
+                                                :parent-call-id     (tool-context-call-id context)
+                                                :async-p            t)
+                               (error ()
+                                 ;; If tracking failed, report the actual outcome to this caller.
+                                 (cancel)
+                                 (await-result))))
+                    (setf settled-p t))
+               (unless settled-p (cancel))))))
+        (:busy
+         (error 'task-error :tool-name "child.update" :code ':unavailable
+                            :message "An inspectable execution context is required for a busy child update."))
+        (otherwise
+         (task-child--hosted-update-result participant reply))))))
 
 (-> task-child--permission-mode (tool-context) (member :ask :auto :sandboxed :full-access))
 (defun task-child--permission-mode (context)
@@ -180,25 +279,23 @@
          (conversation  (tool-context-conversation context))
          (origin        (and (typep *active-application* 'application)
                              *active-application*))
-         (server        (and origin (application-world-server origin))))
+         (server        (or (and origin (application-world-server origin)) (world-server-local configuration))))
     (labels ((owner (identifier)
                "Return the application hosting IDENTIFIER, or NIL."
-               (when origin
-                 (if (equal identifier
-                            (conversation-identifier (application-conversation origin)))
-                     origin
-                     (when server
-                       (when-let ((host (world-server--find-host server identifier)))
-                         (world-host-application host)))))))
+               (if (and origin (equal identifier (conversation-identifier (application-conversation origin))))
+                   origin
+                   (when server
+                     (when-let ((host (world-server--find-host server identifier)))
+                       (world-host-application host))))))
       (let ((application (owner (conversation-identifier conversation))))
         (or (and application (application-permission-mode application))
             (permissions-channel-mode configuration (conversation-pathname conversation)
                                       (conversation-created-at conversation))
             ':ask)))))
 
-(-> task-child--validate-update (json-object tool-context) (option keyword))
-(defun task-child--validate-update (arguments context)
-  "Validate update options and the caller's permission ceiling before changing a child."
+(-> task-child--validate-update (json-object (option function)) (option keyword))
+(defun task-child--validate-update (arguments permission-mode-function)
+  "Validate update options. Check permission authority when given PERMISSION-MODE-FUNCTION."
   (task--validate-tool-arguments arguments
                                  '("child" "compact" "model" "effort" "permissions")
                                  "child.update")
@@ -213,17 +310,17 @@
       (let* ((modes       '(("ask" . :ask) ("auto" . :auto)
                             ("sandboxed" . :sandboxed) ("full-access" . :full-access)))
              (mode        (and (stringp value) (rest (assoc value modes :test #'string=))))
-             (parent-mode (task-child--permission-mode context)))
+             (parent-mode (when permission-mode-function (funcall permission-mode-function))))
         (unless mode
           (error 'task-error :tool-name "child.update"
                              :message   "permissions must be ask, auto, sandboxed or full-access."))
-        (unless (or (eq parent-mode :full-access)
+        (unless (or (null permission-mode-function) (eq parent-mode ':full-access)
                     (eq mode parent-mode)
-                    (and (eq parent-mode :auto) (eq mode :ask)))
+                    (and (eq parent-mode ':auto) (eq mode ':ask)))
           (error 'task-error :tool-name "child.update" :code ':authority
                              :message (format nil "Cannot grant ~A permissions from a parent with ~(~A~) permissions."
                                               value parent-mode)))
-        (when (and (eq mode :sandboxed)
+        (when (and permission-mode-function (eq mode ':sandboxed)
                    (not (application--command-sandbox-available-p)))
           (error 'task-error :tool-name "child.update" :code ':authority
                              :message (application--command-sandbox-unavailable-message)))
@@ -255,6 +352,58 @@
       (configuration-copy configuration :model model :model-provider provider
                                         :reasoning-effort effort))))
 
+(-> task-child--model-selection (configuration) list)
+(defun task-child--model-selection (configuration)
+  "Return the model, provider and effort selected in CONFIGURATION."
+  (list :model (config :model configuration) :model-provider (config :model-provider configuration)
+        :reasoning-effort (config :reasoning-effort configuration)))
+
+(-> task-child--save-model-metadata (configuration participant) boolean)
+(defun task-child--save-model-metadata (configuration participant)
+  "Save the selected model of PARTICIPANT if it changed and return whether it changed."
+  (let ((settings (copy-list (participant-settings participant))))
+    (loop for (key value) on (task-child--model-selection configuration) by #'cddr
+          do (setf (getf settings key) value))
+    (unless (equal settings (participant-settings participant))
+      (world-participant-update configuration (participant-identifier participant) :settings settings)
+      t)))
+
+(-> task-child--apply-hosted-update
+    (application json-object function) list)
+(defun task-child--apply-hosted-update (application arguments check-authority)
+  "Apply settings to the live APPLICATION between turns.
+
+Call CHECK-AUTHORITY to revalidate the parent and return the current child
+participant and requested permission mode before changing any setting."
+  (multiple-value-bind (participant mode) (funcall check-authority)
+    (let ((configuration (application-configuration application))
+          (changed       nil))
+      (handler-case
+          (unwind-protect
+               (progn
+                 (when (or (gethash "model" arguments) (gethash "effort" arguments))
+                   (let* ((updated     (task-child--updated-configuration configuration arguments))
+                          (selection-p (not (equal (task-child--model-selection configuration)
+                                                   (task-child--model-selection updated)))))
+                     (when selection-p
+                       (application--install-configuration application updated :persist-channel-model-p t)
+                       (push "model/effort" changed))
+                     (when (and (task-child--save-model-metadata updated participant) (not selection-p))
+                       (push "model metadata" changed))))
+                 (when (and mode (not (eq mode (application-permission-mode application))))
+                   (application-set-channel-permission-mode application mode :publish-p nil)
+                   (push "permissions" changed)))
+            (when changed
+              (application-refresh-context-meter application)
+              (application-clients-publish-state application)))
+        (error (condition)
+          (error 'task-error :tool-name "child.update"
+                             :message   (format nil "Update of @~A failed~@[ after changing ~{~A~^, ~}~].~@[ ~A~]"
+                                                (participant-name participant) (reverse changed)
+                                                (and (typep condition 'task-error)
+                                                     (autolith-error-message condition))))))
+      (nreverse changed))))
+
 (-> task-child--apply-update (child-tool tool-context &key (:channel string) (:participant participant) (:arguments json-object) (:mode (option keyword))) list)
 (defun task-child--apply-update (tool context &key channel participant arguments mode)
   "Apply validated options under the child's lease and report any completed changes."
@@ -266,9 +415,8 @@
             conversation))
          (updated      (task-child--updated-configuration configuration arguments))
          (selection-changed-p
-           (or (not (equal (config :model configuration) (config :model updated)))
-               (not (equal (config :model-provider configuration) (config :model-provider updated)))
-               (not (equal (config :reasoning-effort configuration) (config :reasoning-effort updated)))))
+           (not (equal (task-child--model-selection configuration)
+                       (task-child--model-selection updated))))
          (changed      nil))
     (handler-case
         (progn
@@ -283,24 +431,16 @@
                                               (config :reasoning-effort updated)
                                               :provider (config :model-provider updated))
             (push "model/effort" changed))
-          (when (or (gethash "model" arguments) (gethash "effort" arguments))
-            (let ((settings (copy-list (participant-settings participant))))
-              (setf (getf settings :model) (config :model updated)
-                    (getf settings :model-provider) (config :model-provider updated)
-                    (getf settings :reasoning-effort) (config :reasoning-effort updated))
-              (unless (equal settings (participant-settings participant))
-                (world-participant-update (tool-context-configuration context)
-                                          (participant-identifier participant)
-                                          :settings settings)
-                (unless selection-changed-p
-                  (push "model metadata" changed)))))
+          (when (and (or (gethash "model" arguments) (gethash "effort" arguments))
+                     (task-child--save-model-metadata updated participant)
+                     (not selection-changed-p))
+            (push "model metadata" changed))
           (when (and mode
                      (not (eq mode
                               (permissions-channel-mode
                                (tool-context-configuration context)
                                (conversation-pathname conversation)
                                (conversation-created-at conversation)))))
-            (task-child--validate-update arguments context)
             (permissions-save-channel-mode (tool-context-configuration context)
                                            (conversation-pathname conversation)
                                            (conversation-created-at conversation)

@@ -1221,11 +1221,14 @@ the cache. External files are sampled at these boundaries."
   nil)
 
 (-> application--install-configuration
-    (application configuration &key (:conversation (option conversation)))
+    (application configuration &key (:conversation (option conversation)) (:persist-channel-model-p boolean))
     null)
 (defun application--install-configuration (application configuration
-                                            &key conversation)
-  "Switch APPLICATION to CONFIGURATION and optionally CONVERSATION."
+                                            &key conversation persist-channel-model-p)
+  "Switch APPLICATION to CONFIGURATION and optionally CONVERSATION.
+
+If PERSIST-CHANNEL-MODEL-P, save the prepared model selection before installing
+it. Leave process-wide configuration alone in this case."
   (let* ((active-conversation (or conversation
                                   (application-conversation application)))
          (previous-provider   (application-provider application))
@@ -1238,13 +1241,18 @@ the cache. External files are sampled at these boundaries."
                                             :tool-registry     (application-tool-registry
                                                                 application)
                                             :worker            (application-worker application))))
+    (when persist-channel-model-p
+      (conversation-set-model-selection active-conversation (config :model configuration)
+                                        (config :reasoning-effort configuration)
+                                        :provider (config :model-provider configuration)))
     (setf (application-configuration application) configuration
           (application-conversation application) active-conversation
           (application-provider application) provider
           (application-agent application) agent))
-  (annealing-sync configuration)
-  (telemetry--call-safely (lambda () (telemetry-attach configuration)))
-  (application-refresh-context-meter application)
+  (unless persist-channel-model-p
+    (annealing-sync configuration)
+    (telemetry--call-safely (lambda () (telemetry-attach configuration)))
+    (application-refresh-context-meter application))
   nil)
 
 (-> application--agent-adopt-runtime (application agent) null)

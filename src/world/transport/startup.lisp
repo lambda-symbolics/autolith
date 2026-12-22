@@ -63,17 +63,21 @@
   (image-daemon:handoff-ticket-write (world-startup--locator-pathname configuration) endpoint)
   nil)
 
-(-> world-startup-locator (configuration) (option list))
-(defun world-startup-locator (configuration)
-  "Read and validate the private locator record. This does not check whether the server responds."
-  (image-daemon:handoff-ticket-read
-   (world-startup--locator-pathname configuration)
-   :validate (lambda (record)
-               (and (plist-schema-p record :keyword-keys-p t)
-                    (equal "127.0.0.1" (getf record :host))
-                    (typep (getf record :port) '(integer 1 65535))
-                    (non-empty-string-p (getf record :launch-id))
-                    (non-empty-string-p (getf record :server-id))))))
+(-> world-startup-locator (configuration &key (:child-update-p boolean)) (option list))
+(defun world-startup-locator (configuration &key child-update-p)
+  "Read the local endpoint without connecting. Include its private capability only for child updates."
+  (let ((record
+          (image-daemon:handoff-ticket-read
+           (world-startup--locator-pathname configuration)
+           :validate (lambda (record)
+                       (and (plist-schema-p record :keyword-keys-p t)
+                            (equal "127.0.0.1" (getf record :host))
+                            (typep (getf record :port) '(integer 1 65535))
+                            (non-empty-string-p (getf record :launch-id))
+                            (non-empty-string-p (getf record :server-id)))))))
+    (unless child-update-p
+      (remf record :child-update-credential))
+    record))
 
 (-> world-startup-connect
     (configuration &key (:start-p boolean) (:permission-mode keyword) (:immutable-p boolean)

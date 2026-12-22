@@ -641,7 +641,7 @@ poll a job whose completion will wake it."
 
 (defmethod tool-execution-invoke
     ((runtime task-orchestrator) parent
-     &key tool-name description summary operation-function async-p parent-call-id)
+     &key tool-name description summary operation-function async-p parent-call-id abandon-function)
   "Run one operation exactly once, returning quickly or handing off its same job."
   (unless (typep parent 'agent)
     (error 'tool-error
@@ -658,6 +658,11 @@ poll a job whose completion will wake it."
             (lambda ()
               (let ((*tool-result-overflow-function* overflow-function))
                 (funcall operation-function)))
+            :terminal-result-function
+            (lambda (job state result report)
+              (when (and abandon-function (not (eq state ':completed)))
+                (funcall abandon-function))
+              (tool-execution-job--terminal-record job :state state :result result :report report))
             :detached-p     async-p
             :parent-call-id parent-call-id)))
     (if async-p
@@ -891,7 +896,7 @@ poll a job whose completion will wake it."
     (tool-registry-register registry
                             (make-instance 'task-run-tool :orchestrator orchestrator
                                            :namespace "child" :name "spawn" :description
-                                            "Create a persistent child channel and send its first message. You are subscribed to the child. Use child.update to change the child agent's settings when it is idle."
+                                             "Create a persistent child channel and send its first message. You are subscribed to the child. Use child.update to change its settings between turns."
                                            :parameters                  (task-run-parameters-schema)))
     (tool-registry-register registry
                             (make-instance 'task-job-tool :orchestrator orchestrator

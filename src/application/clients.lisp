@@ -656,55 +656,71 @@
 (defparameter *client-work-poll-seconds* 0.25
   "How often a client waiting for its work checks that the channel still runs.")
 
+(-> application-clients-make-work-pool
+    (string &key (:job-class symbol) (:terminal-retention-limit (integer 1))) job-pool)
+(defun application-clients-make-work-pool (name &key (job-class 'client-work) (terminal-retention-limit 1))
+  "Create a pool whose client jobs run inline on application threads."
+  (make-job-pool :name                         name
+                 :job-class                    job-class
+                 :maximum-concurrency          1
+                 :maximum-runtime-milliseconds 0
+                 :terminal-retention-limit     terminal-retention-limit
+                 :start-threads-p              nil))
+
+(-> application-clients-submit-work (job-pool function) client-work)
+(defun application-clients-submit-work (pool function)
+  "Call FUNCTION with its inline job in POOL and retain any original local error."
+  (job-pool-submit pool
+                   (lambda (work)
+                     (handler-case (multiple-value-list (funcall function work))
+                       (error (condition)
+                         (setf (client-work-failure work) condition)
+                         (error condition))))
+                   :inline-only-p t))
+
+(-> application-clients-await-work (application-input-controller client-work) t)
+(defun application-clients-await-work (controller work)
+  "Return the values of WORK or re-signal its original local error."
+  (let ((snapshot
+          (loop
+            (multiple-value-bind (snapshot terminal-p)
+                (job-await work :timeout-seconds *client-work-poll-seconds*)
+              (when terminal-p
+                (return snapshot)))
+            (when (application-input-controller-stopping-p controller)
+              (error 'world-terminal-error
+                     :message   "The channel stopped before it ran the work."
+                     :operation ':client)))))
+    (when (client-work-failure work)
+      (error (client-work-failure work)))
+    (case (getf snapshot :state)
+      (:completed
+       (values-list (getf snapshot :result)))
+      (:aborted
+       (let ((reason (getf snapshot :cancellation-reason)))
+         (error 'client-work-cancelled
+                :message   (format nil "The queued editor operation was cancelled: ~(~A~)." reason)
+                :operation ':client
+                :reason    reason)))
+      (otherwise
+       (error 'world-terminal-error
+              :message   (or (getf snapshot :condition-report) "The client operation did not finish.")
+              :operation ':client)))))
+
 (-> application-clients-call-as-work (application function) t)
 (defun application-clients-call-as-work (application function)
   "Run FUNCTION between turns on APPLICATION's channel, returning all its values.
 
 Re-signal the original local error. Refuse work when the channel stops. The
-waiting caller owns the pool; cancellation never interrupts the channel thread."
+waiting caller owns the pool. Cancellation does not interrupt the channel thread."
   (let ((controller (application-input-controller application))
-        (pool       (make-job-pool :name                         "Autolith client work"
-                                   :job-class                    'client-work
-                                   :maximum-concurrency          1
-                                   :maximum-runtime-milliseconds 0
-                                   :terminal-retention-limit     1
-                                   :start-threads-p              nil)))
+        (pool       (application-clients-make-work-pool "Autolith client work")))
     (unwind-protect
-         (let ((work (job-pool-submit
-                      pool
-                      (lambda (work)
-                        (handler-case (multiple-value-list (funcall function))
-                          (error (condition)
-                            (setf (client-work-failure work) condition)
-                            (error condition))))
-                      :inline-only-p t)))
-           (unless (and controller (application-input-controller-enqueue-work controller (list :client-work work)))
+         (let ((work (application-clients-submit-work
+                      pool (lambda (work) (declare (ignore work)) (funcall function)))))
+           (unless (and controller (application-input-controller-enqueue-work controller (list ':client-work work)))
              (error 'world-terminal-error :message "The channel does not accept work now." :operation ':client))
-           (let ((snapshot
-                   (loop
-                     (multiple-value-bind (snapshot terminal-p)
-                         (job-await work :timeout-seconds *client-work-poll-seconds*)
-                       (when terminal-p
-                         (return snapshot)))
-                     (when (application-input-controller-stopping-p controller)
-                       (error 'world-terminal-error
-                              :message   "The channel stopped before it ran the work."
-                              :operation ':client)))))
-             (when (client-work-failure work)
-               (error (client-work-failure work)))
-             (case (getf snapshot :state)
-               (:completed
-                (values-list (getf snapshot :result)))
-               (:aborted
-                (let ((reason (getf snapshot :cancellation-reason)))
-                  (error 'client-work-cancelled
-                         :message   (format nil "The queued editor operation was cancelled: ~(~A~)." reason)
-                         :operation ':client
-                         :reason    reason)))
-               (otherwise
-                (error 'world-terminal-error
-                       :message   (or (getf snapshot :condition-report) "The client operation did not finish.")
-                       :operation ':client)))))
+           (application-clients-await-work controller work))
       (job-pool-close pool))))
 
 (define-condition client-work-cancelled (world-terminal-error)

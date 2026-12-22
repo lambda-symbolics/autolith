@@ -284,23 +284,28 @@ reason of the controller."
                        (application-input-controller--next-work
                         input-controller)
                      while work
-                     do (handler-case
-                              (unwind-protect
-                                   (let ((*application-turn-cancellation-deliverable-p* t))
-                                     (application-world-note-child-turn application (first work))
-                                     (application-input-controller--deliver-turn-cancellation
-                                      input-controller)
-                                     (application-input-controller--run-work
-                                      input-controller work)
-                                     (application-input-controller--deliver-turn-cancellation
-                                      input-controller))
+                      do (if (eq (first work) ':boundary-work)
+                             (let ((*application-turn-cancellation-deliverable-p* nil))
+                               (unwind-protect
+                                    (application-input-controller--run-work input-controller work)
+                                 (application-input-controller--finish-work input-controller)))
+                             (handler-case
                                  (unwind-protect
-                                      (application-input-controller--finish-work input-controller)
-                                   (application-world-note-child-turn application (first work))))
-                          (application-turn-cancelled ()
-                            (conversation--repair-incomplete-tool-calls
-                             (application-conversation application))
-                            nil)))
+                                      (let ((*application-turn-cancellation-deliverable-p* t))
+                                        (application-world-note-child-turn application (first work))
+                                        (application-input-controller--deliver-turn-cancellation
+                                         input-controller)
+                                        (application-input-controller--run-work
+                                         input-controller work)
+                                        (application-input-controller--deliver-turn-cancellation
+                                         input-controller))
+                                   (unwind-protect
+                                        (application-input-controller--finish-work input-controller)
+                                     (application-world-note-child-turn application (first work))))
+                               (application-turn-cancelled ()
+                                 (conversation--repair-incomplete-tool-calls
+                                  (application-conversation application))
+                                 nil))))
                  (application-input-failed (condition)
                    (application-raise-fatal
                     application

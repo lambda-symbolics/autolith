@@ -763,6 +763,9 @@
 
 (define-test-suite world-server test-world-server-endpoint-recovery
  test-world-server-cold-channels test-world-server-child-maintenance
+  test-world-server-hosted-child-update test-world-server-child-update-idle-close
+  test-world-server-child-update-world-stop
+  test-world-server-child-update-remote test-child-update-lease-authority
   test-world-server-child-message-activity
   test-world-server-idle-wakeup
   test-world-server-channel-permission-modes

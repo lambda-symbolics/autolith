@@ -115,6 +115,16 @@
                          :reader        world-server-mcp-pool
                          :type          mcp-manager-pool
                          :documentation "The shared MCP connections of this world, partitioned by effective workspace settings.")
+                        (child-update-pool
+                         :initform      (world-child-update--make-pool)
+                         :reader        world-server-child-update-pool
+                         :type          job-pool
+                         :documentation "The boundary work admitted for hosted child updates.")
+                        (child-update-digest
+                         :initform      nil
+                         :accessor      world-server-child-update-digest
+                         :type          (option (simple-array (unsigned-byte 8) (*)))
+                         :documentation "The hash of the private capability for this running listener.")
                         (permission-mode
                          :initarg       :permission-mode
                          :reader        world-server-permission-mode
@@ -477,13 +487,14 @@ A server runs while a process holds the lease of the world."
 
 (-> world-server--runtime-stop (world-server &key (:except t)) null)
 (defun world-server--runtime-stop (server &key except)
-  "Stop accepting connections, close every connection but EXCEPT and join the mux."
-  (when-let ((runtime (world-server-runtime server)))
-    (world-server--listener-stop server runtime)
-    (unwind-protect
+  "Stop accepting connections, close all but EXCEPT and clear this listener's capability."
+  (unwind-protect
+       (when-let ((runtime (world-server-runtime server)))
+         (world-server--listener-stop server runtime)
          (dolist (connection (world-mux-quiesce (world-endpoint-mux runtime) :except except))
-           (world-mux-await-closed connection))
-      (setf (world-server-runtime server) nil)))
+           (world-mux-await-closed connection)))
+    (setf (world-server-runtime server) nil
+          (world-server-child-update-digest server) nil))
   nil)
 
 (-> world-server--runtime-start
@@ -491,19 +502,22 @@ A server runs while a process holds the lease of the world."
     null)
 (defun world-server--runtime-start (server &key launch-id created-at)
   "Bind the world address and publish the local rendezvous."
-  (let* ((launch  (or launch-id (if (world-server-port server)
-                                  (getf (world-server-locator server) :launch-id)
-                                  (daemon-random-nonce))))
-         (runtime (make-instance 'world-endpoint
-                                 :mux (world-mux-server-create
-                                       server :identity (world-server-mux-identity server)))))
-    (setf (world-server-created-at server) (or created-at (world-server-created-at server) (get-universal-time)))
-    (setf (world-server-runtime server) runtime)
+  (let* ((launch     (or launch-id (if (world-server-port server)
+                                       (getf (world-server-locator server) :launch-id)
+                                       (daemon-random-nonce))))
+         (runtime    (make-instance 'world-endpoint
+                                    :mux (world-mux-server-create
+                                          server :identity (world-server-mux-identity server))))
+         (credential (daemon-random-token)))
+    (setf (world-server-created-at server) (or created-at (world-server-created-at server) (get-universal-time))
+          (world-server-runtime server) runtime
+          (world-server-child-update-digest server) (world-child-update--credential-digest credential))
     (world-server--listener-start server runtime)
     (world-startup-publish-endpoint (world-server-configuration server)
                                     (list :host "127.0.0.1" :port (world-server-port server)
                                           :launch-id launch :server-id (world-server-identity server)
-                                          :immutable-p (config :immutable-p (world-server-configuration server)))))
+                                          :child-update-credential credential
+                                          :immutable-p             (config :immutable-p (world-server-configuration server)))))
   nil)
 
 (-> world-server-mux-identity (world-server) list)
@@ -828,6 +842,7 @@ its agent, serves it again."
             (attempt (lambda () (join-thread thread)))))
         (when (world-host-reserved-p host)
           (attempt (lambda () (world-server--close-host host)))))
+      (attempt (lambda () (job-pool-close (world-server-child-update-pool server))))
       (attempt (lambda () (mcp-manager-pool-close (world-server-mcp-pool server))))
       (attempt (lambda () (management-repl-stop server)))
       (attempt #'slynk-stop)
@@ -1048,6 +1063,8 @@ The second value marks a reserved stop result as terminal."
            (world-mux-reject ':ambiguous (autolith-error-message condition)
                              (list :channel-ids (mapcar #'channel-identifier
                                                         (world-channel-ambiguous-channels condition)))))))
+      (:child-update
+       (world-child-update--request server fields))
       (:history
        (when (getf fields :sources-p)
          (unless (and (eq t (getf fields :sources-p)) connection

@@ -349,6 +349,392 @@
                       "removal deletes the visited child's world channel")))))
   nil)
 
+(-> test-world-server-hosted-child-update () null)
+(defun test-world-server-hosted-child-update ()
+  "Test that a hosted child applies valid settings after its current turn and before queued input."
+  (world-server-tests--call
+   (lambda (server configuration root)
+     (declare (ignore root))
+     (let* ((parent-id "bupdateparent")
+            (child-id  "bupdatechild")
+            (entered   (sb-thread:make-semaphore))
+            (release   (sb-thread:make-semaphore))
+            (finished  (sb-thread:make-semaphore))
+            (seen      nil)
+            (run       (symbol-function 'application--run-turn))
+            (fatal     (symbol-function 'application-raise-fatal))
+            (failure   nil))
+       (world-tests--persisted-conversation configuration parent-id 1000)
+       (world-tests--child-conversation configuration child-id :root parent-id :parent parent-id
+                                        :name "helper" :created-at 1500)
+       (world-server-open server (list :channel parent-id :switch-p t))
+       (world-server-open server (list :channel child-id :switch-p t))
+       (let* ((parent       (world-host-application (world-server--find-host server parent-id)))
+              (host         (world-server--find-host server child-id))
+              (child        (world-host-application host))
+              (agent        (application-agent parent))
+              (registry     (make-instance 'tool-registry))
+              (runtime      (task-orchestrator-create))
+              (context      (make-instance 'tool-context :configuration configuration
+                                           :conversation                (application-conversation parent)
+                                           :agent agent :registry registry :worker nil))
+              (tool         (make-instance 'child-update-tool :orchestrator runtime
+                                           :namespace "child" :name "update"))
+              (sender       (participant-identifier (world-human-participant (world-load configuration))))
+              (parent-model (task-child--model-selection (application-configuration parent))))
+          (application-set-channel-permission-mode parent ':auto :publish-p nil)
+         (unwind-protect
+              (test-call-with-function-replacements
+                (list (list 'application-raise-fatal
+                            (lambda (application condition backtrace)
+                              (when (eq application child)
+                                (setf failure condition)
+                                (sb-thread:signal-semaphore entered))
+                              (funcall fatal application condition backtrace)))
+                      (list 'application--run-turn
+                            (lambda (application input &rest arguments)
+                              (if (equal child-id (application-world--served-channel application))
+                                  (let ((text (user-message-input-text input)))
+                                     (push (list text (application-permission-mode application)
+                                                 (task-child--model-selection (application-configuration application))) seen)
+                                    (cond
+                                      ((string= text "hold")
+                                       (sb-thread:signal-semaphore entered)
+                                       (sb-thread:wait-on-semaphore release))
+                                      (t
+                                       (sb-thread:signal-semaphore finished)))
+                                    ':continue)
+                                  (apply run application input arguments)))))
+               (lambda ()
+                 (flet ((submit (&rest options)
+                          "Invoke child.update from the parent agent."
+                          (tool-execute tool context (apply #'json-object "child" "helper" options)))
+
+                        (send (text)
+                          "Send one input through normal world delivery."
+                          (world-message-send configuration :sender sender :channel child-id :text text)))
+                   (test-assert (task-tests--wait-until (lambda () (world-server--host-idle-p host)) 10)
+                                "The child is idle before the synchronous update.")
+                   (let ((result (submit "permissions" "ask")))
+                     (test-assert (and (tool-result-success-p result)
+                                       (eq (application-permission-mode child) ':ask))
+                                  "The idle call completes with the setting installed."))
+                   (send "hold")
+                   (unless (and (sb-thread:wait-on-semaphore entered :timeout 10) (null failure))
+                     (error 'task-error :tool-name "child.update"
+                                        :message   (format nil "Fixture turn did not start: ~A" failure)))
+                   (send "next")
+                   (dolist (options '(("permissions" "full-access") ("model" "unknown-fixture-model")
+                                      ("effort" "unknown-fixture-effort") ("compact" t)))
+                     (test-assert (handler-case (progn (apply #'submit options) nil) (task-error () t))
+                                  "The running child rejects invalid options and compaction."))
+                   (test-assert (null (task-orchestrator-list-jobs runtime)) "Rejected requests start no job.")
+                   (let* ((model  (if (equal (config :model (application-configuration child)) "gpt-5.6-terra")
+                                      "gpt-5.6-sol"
+                                      "gpt-5.6-terra"))
+                          (before (rest (first seen)))
+                          (result (submit "model" model "permissions" "auto" "effort" "high"))
+                          (jobs   (task-orchestrator-list-jobs runtime))
+                          (job    (first jobs)))
+                     (test-assert (and (tool-result-success-p result) (= (length jobs) 1) job
+                                       (search "pending" (tool-result-content result)))
+                                  "The result reports one inspectable pending update.")
+                     (test-assert (and (equal before (list (application-permission-mode child)
+                                                           (task-child--model-selection (application-configuration child))))
+                                       (null (sb-thread:try-semaphore finished)))
+                                  "The invalid and pending updates do not change or interrupt the held turn.")
+                    (sb-thread:signal-semaphore release)
+                    (test-assert (sb-thread:wait-on-semaphore finished :timeout 10) "The queued turn runs.")
+                    (destructuring-bind (text mode selection) (first seen)
+                      (test-assert (and (equal text "next") (eq mode ':auto)
+                                        (equal (getf selection :model) model)
+                                        (equal (getf selection :reasoning-effort) "high"))
+                                   "The next turn sees the new model, effort and permissions."))
+                    (test-assert (and (nth-value 1 (session-job-await job 10))
+                                      (tool-result-success-p (tool-execution-job-result->tool-result job)))
+                                 "The parent job reports completion.")
+                    (test-assert (equal (task-child--model-selection (application-configuration parent)) parent-model)
+                                 "The parent model selection is unchanged.")
+                    (let ((saved (conversation-load-by-id configuration child-id)))
+                      (test-assert (and (equal model (conversation-model saved))
+                                        (equal "high" (conversation-reasoning-effort saved)))
+                                   "The child model and effort are durable.")))
+                   (let* ((baseline (rest (first seen)))
+                          (model    (if (equal (getf (second baseline) :model) "gpt-5.6-terra")
+                                        "gpt-5.6-sol"
+                                        "gpt-5.6-terra")))
+                     (flet ((hold-turn ()
+                             "Hold another real turn before admitting one update."
+                             (send "hold")
+                             (unless (and (sb-thread:wait-on-semaphore entered :timeout 10) (null failure))
+                               (error 'task-error :tool-name "child.update" :message "Fixture turn did not start.")))
+
+                            (update-job (permissions)
+                              "Return the parent job for an update that requests all settings."
+                              (let ((previous (task-orchestrator-list-jobs runtime)))
+                                (submit "model" model "effort" "low" "permissions" permissions)
+                                (first (set-difference (task-orchestrator-list-jobs runtime) previous))))
+
+                            (result-state (job)
+                              "Wait for JOB and return its terminal state."
+                              (multiple-value-bind (snapshot terminal-p) (session-job-await job 10)
+                                (and terminal-p (getf snapshot :state))))
+
+                            (set-parent (identifier)
+                              "Record the fixture's current channel membership."
+                              (world--transact
+                               configuration
+                               (lambda (world)
+                                 (list (world--channel-record
+                                        (world--copy-channel (world-channel-find world child-id) :parent identifier)))))))
+                      (hold-turn)
+                      (let ((job (update-job "auto")))
+                       (application-set-channel-permission-mode parent ':ask :publish-p nil)
+                       (sb-thread:signal-semaphore release)
+                       (test-assert (eq (result-state job) ':failed) "A parent downgrade fails the admitted update.")
+                       (test-assert (equal baseline (list (application-permission-mode child)
+                                                          (task-child--model-selection (application-configuration child))))
+                                    "An authority failure changes no live option."))
+                      (hold-turn)
+                      (let ((job (update-job "ask")))
+                       (set-parent nil)
+                       (sb-thread:signal-semaphore release)
+                       (test-assert (eq (result-state job) ':failed) "Lost direct membership fails the admitted update.")
+                       (set-parent parent-id))
+                      (hold-turn)
+                      (let ((job (update-job "ask")))
+                       (test-assert (session-job-cancel job ':user) "The parent can cancel the pending update.")
+                       (test-assert (eq (result-state job) ':aborted) "The parent job reports cancellation.")
+                       (send "next")
+                       (sb-thread:signal-semaphore release)
+                       (test-assert (and (sb-thread:wait-on-semaphore finished :timeout 10)
+                                         (equal (first seen) (cons "next" baseline)))
+                                    "The next turn sees no settings from the failed or cancelled updates."))
+                      (hold-turn)
+                      (let ((job (update-job "ask")))
+                       (world-server--close-host host)
+                       (sb-thread:signal-semaphore release)
+                       (test-assert (eq (result-state job) ':failed) "Host close resolves the queued update as cancelled.")
+                       (let ((saved (conversation-load-by-id configuration child-id)))
+                         (test-assert (and (equal (getf (second baseline) :model) (conversation-model saved))
+                                           (equal "high" (conversation-reasoning-effort saved))
+                                           (eq (permissions-channel-mode configuration (conversation-pathname saved)
+                                                                         (conversation-created-at saved)) ':auto))
+                                      "Failed, cancelled and closed jobs change no saved option."))))))))
+           (sb-thread:signal-semaphore release)
+           (task-orchestrator-close runtime))))))
+  nil)
+
+(-> world-server-tests--child-update-idle-stop (boolean) null)
+(defun world-server-tests--child-update-idle-stop (stop-world-p)
+  "Check the fate of a dequeued update when its host closes or its world stops."
+  (world-server-tests--call
+   (lambda (server configuration root)
+     (declare (ignore root))
+     (let* ((parent-id "bidlecloseparent")
+            (child-id  "bidleclosechild")
+            (parent    (world-tests--persisted-conversation configuration parent-id 1000))
+            (taken     (sb-thread:make-semaphore))
+            (release   (sb-thread:make-semaphore))
+            (run       (symbol-function 'application-input-controller--run-work)))
+       (world-tests--child-conversation configuration child-id :root parent-id :parent parent-id
+                                        :name "helper" :created-at 1500)
+       (world-server-open server (list :channel child-id :switch-p t))
+       (let* ((host    (world-server--find-host server child-id))
+              (child   (world-host-application host))
+              (before  (application-permission-mode child))
+              (context (make-instance 'tool-context :configuration configuration :conversation parent
+                                      :agent nil :registry (make-instance 'tool-registry) :worker nil))
+              (runtime (task-orchestrator-create)))
+         (unwind-protect
+              (test-call-with-function-replacements
+               (list (list 'application-input-controller--run-work
+                           (lambda (controller work)
+                             (when (and (eq controller (application-input-controller child))
+                                        (eq (first work) ':boundary-work))
+                               (sb-thread:signal-semaphore taken)
+                               (sb-thread:wait-on-semaphore release))
+                             (funcall run controller work))))
+               (lambda ()
+                 (let ((caller (make-thread
+                                (lambda ()
+                                  (handler-case
+                                      (tool-execute
+                                       (make-instance 'child-update-tool :orchestrator runtime
+                                                       :namespace "child" :name "update")
+                                       context (json-object "child" "helper" "permissions" "ask"))
+                                    (task-error (condition) (tool-error-code condition))))
+                                :name "Idle child.update caller")))
+                   (unwind-protect
+                        (progn
+                          (test-assert (sb-thread:wait-on-semaphore taken :timeout 10)
+                                       "The idle caller admits work and the host reaches application.")
+                          (if stop-world-p
+                              (world-server-stop server)
+                              (world-server--close-host host)))
+                      (sb-thread:signal-semaphore release))
+                   (let ((result (sb-thread:join-thread caller :default ':unfinished :timeout 10)))
+                     (test-assert (or (eq result ':cancelled) (and stop-world-p (eq result ':unavailable)))
+                                  "The idle caller receives cancellation or loses the stopping listener."))
+                   (when stop-world-p
+                     (test-assert (task-tests--wait-until
+                                   (lambda () (and (not (world-server-runtime server))
+                                                   (not (world-server-child-update-digest server))))
+                                   10)
+                                  "World drain retires the listener and clears its capability digest.")
+                     (test-assert (task-tests--wait-until
+                                   (lambda () (not (conversation-lease-busy-p configuration child-id))) 10)
+                                  "World drain releases the stopped child's lease."))
+                   (test-assert (eq before (application-permission-mode child))
+                                "Work taken before shutdown does not change settings."))))
+           (task-orchestrator-close runtime))))))
+  nil)
+
+(-> test-world-server-child-update-idle-close () null)
+(defun test-world-server-child-update-idle-close ()
+  "Test that closing a host resolves an idle caller before any setting is applied."
+  (world-server-tests--child-update-idle-stop nil))
+
+(-> test-world-server-child-update-world-stop () null)
+(defun test-world-server-child-update-world-stop ()
+  "Test that whole-world drain fences a dequeued update and retires its credential."
+  (world-server-tests--child-update-idle-stop t))
+
+(-> test-child-update-lease-authority () null)
+(defun test-child-update-lease-authority ()
+  "Test that settings and compaction check authority after acquiring the child's lease."
+  (with-test-configuration (configuration)
+    (let* ((parent-id "bleaseparent")
+           (child-id  "bleasechild")
+           (parent    (world-tests--persisted-conversation configuration parent-id 1000))
+           (runtime   (task-orchestrator-create))
+           (context   (make-instance 'tool-context :configuration configuration :conversation parent
+                                     :agent nil :registry (make-instance 'tool-registry) :worker nil))
+           (tool      (make-instance 'child-update-tool :orchestrator runtime :namespace "child" :name "update"))
+           (acquire   (symbol-function 'conversation-lease-acquire)))
+      (world-tests--child-conversation configuration child-id :root parent-id :parent parent-id
+                                       :name "helper" :created-at 1500)
+      (unwind-protect
+           (dolist (compact-p '(t nil))
+             (permissions-save-channel-mode configuration (conversation-pathname parent)
+                                            (conversation-created-at parent) :mode ':auto)
+             (let* ((child     (conversation-load-by-id configuration child-id))
+                    (path      (conversation-pathname child))
+                    (before    (test-conversation-records path))
+                    (arguments (json-object "child" "helper" "model" "gpt-5.6-sol" "effort" "high" "permissions" "auto")))
+               (when compact-p
+                 (setf (gethash "compact" arguments) t))
+               (test-call-with-function-replacements
+                (list (list 'conversation-lease-acquire
+                            (lambda (configuration identifier &rest arguments)
+                              (let ((lease (apply acquire configuration identifier arguments)))
+                                (when (equal identifier child-id)
+                                  (if compact-p
+                                      (permissions-save-channel-mode configuration (conversation-pathname parent)
+                                                                     (conversation-created-at parent) :mode ':ask)
+                                      (world--transact
+                                       configuration
+                                       (lambda (world)
+                                         (list (world--channel-record
+                                                (world--copy-channel (world-channel-find world child-id) :parent nil)))))))
+                                lease))))
+                (lambda ()
+                  (test-assert (eq ':authority
+                                   (handler-case (tool-execute tool context arguments)
+                                     (task-error (condition) (tool-error-code condition))))
+                               "A change during lease acquisition rejects the whole update.")))
+               (test-assert (and (equal before (test-conversation-records path))
+                                 (null (permissions-channel-mode configuration path (conversation-created-at child))))
+                            "The rejected update writes no child history, model, effort or permissions.")))
+        (task-orchestrator-close runtime))))
+  nil)
+
+(-> test-world-server-child-update-remote () null)
+(defun test-world-server-child-update-remote ()
+  "Test that only the private locator capability authorizes updates from a separate process."
+  (world-server-tests--call
+   (lambda (server configuration root)
+     (declare (ignore root))
+     (let* ((parent-id "bremoteparent")
+            (child-id  "bremotechild")
+            (parent    (world-tests--persisted-conversation configuration parent-id 1000))
+            (path      (conversation-pathname parent))
+            (worker    nil))
+       (world-tests--child-conversation configuration child-id :root parent-id :parent parent-id
+                                        :name "helper" :created-at 1500)
+       (permissions-save-channel-mode configuration (conversation-pathname parent)
+                                      (conversation-created-at parent) :mode ':auto)
+       (world-server-open server (list :channel child-id :switch-p t))
+       (test-assert (null (world-server--find-host server parent-id))
+                    "The parent is unhosted, so the server reads its saved authority.")
+       (conversation-append-provider-item
+        parent (json-object "type" "function_call" "status" "completed" "arguments" "{}"
+                            "call_id" "pending-parent-tool" "name" "job" "namespace" "child"))
+       (with-test-fixture (':file-modes "private child update locator permissions")
+         (let ((path (world-startup--locator-pathname configuration)))
+           (test-assert (and (= #o600 (logand #o777 (platform-file-permissions *platform* path)))
+                             (= #o700 (logand #o777 (platform-file-permissions
+                                                      *platform* (uiop:pathname-directory-pathname path)))))
+                        "Only the owner can access the locator and its containing directory.")))
+       (let ((child (world-host-application (world-server--find-host server child-id))))
+         (let ((before         (application-permission-mode child))
+               (parent-records (test-conversation-records path)))
+            (unwind-protect
+                 (let ((form (format nil
+                                     "(let* ((configuration ~A)
+                                             (locator (world-startup-locator configuration))
+                                             (fields '(:action :submit-idle :channel-id ~S :parent-channel-id ~S
+                                                       :participant-id ~S :permissions \"ask\")))
+                                        (assert (null (world-server-local configuration)))
+                                        (assert (equal (asdf:system-source-file :autolith-protocol) #P~S))
+                                        (assert (null (getf locator :child-update-credential)))
+                                        ~A)"
+                                     (test-conversation--child-configuration-form configuration)
+                                     child-id parent-id child-id
+                                     (namestring (asdf:system-source-file :autolith-protocol)) "~A")))
+                   (multiple-value-bind (values process)
+                       (test-conversation--worker-eval
+                        configuration
+                        (format nil form
+                                 "(let ((client (world-mux-connect locator))
+                                        (bearer (getf (world-startup-locator configuration :child-update-p t)
+                                                      :child-update-credential)))
+                                    (unwind-protect
+                                         (and (non-empty-string-p bearer)
+                                              (not (search bearer (prin1-to-string (world-mux-connection-hello client))))
+                                              (handler-case
+                                                  (world-mux-call client :child-update
+                                                                  :fields (list* :credential \"wrong\" fields))
+                                                (world-mux-request-error (condition)
+                                                  (and (eq :unauthorized (world-mux-request-error-code condition))
+                                                       (not (search bearer (princ-to-string condition)))
+                                                       (not (search \"wrong\" (princ-to-string condition)))))))
+                                      (world-mux-close client)))"))
+                     (setf worker process)
+                     (test-assert (and (equal values '("T"))
+                                       (eq before (application-permission-mode child))
+                                       (null (job-pool-list-jobs (world-server-child-update-pool server))))
+                                  "The rejected remote submission admits no work and changes no child option."))
+                   (let ((response
+                           (lisp-worker-request
+                            worker ':eval
+                            (list :forms
+                                  (list (format nil form
+                                                "(multiple-value-bind (reply identity)
+                                                     (world-child-update-call configuration fields)
+                                                   (assert (eq :idle (getf reply :admission)))
+                                                   (eq :completed (getf (world-child-update-await configuration identity
+                                                                                                 (getf reply :work-id)) :status)))"))))))
+                     (test-assert (and (eq (getf (rest response) :status) ':ok)
+                                       (equal (getf (rest response) :values) '("T"))
+                                       (not (eq before ':ask))
+                                       (eq (application-permission-mode child) ':ask))
+                                  "The authenticated remote submission applies to the live child."))
+                   (test-assert (equal parent-records (test-conversation-records path))
+                                "Reading unhosted parent authority does not repair its pending tool call."))
+              (when worker (lisp-worker-stop worker))))))))
+  nil)
+
 (-> test-world-server-child-message-activity () null)
 (defun test-world-server-child-message-activity ()
   "Show a reactivated child to its parent during messages from any sender."

@@ -590,7 +590,7 @@ Report whether the guarded goal is current or replaced; omit arbitrary goal evid
 
 (defmethod tool-execution-invoke :around
     ((runtime task-orchestrator) parent
-     &key tool-name description summary operation-function async-p parent-call-id)
+     &key tool-name description summary operation-function async-p parent-call-id abandon-function)
   "Apply mission deadlines to delegated execution using the existing job lifecycle."
   (let ((context (and (typep parent 'agent) (mission--agent-context parent))))
     (if (or (null context)
@@ -599,6 +599,7 @@ Report whether the guarded goal is current or replaced; omit arbitrary goal evid
         (call-next-method
          runtime parent :tool-name tool-name :description description :summary summary
          :async-p async-p :parent-call-id parent-call-id
+          :abandon-function abandon-function
          :operation-function
          (lambda ()
             (let ((*mission-admitted-operation*

@@ -107,6 +107,11 @@
     :type     deque
     :documentation
     "FIFO command inputs applying at the active turn's next safe boundary.")
+   (boundary-work-items
+    :initform      (make-deque)
+    :reader        application-input-controller-boundary-work-items
+    :type          deque
+    :documentation "FIFO client work that runs between turns before queued inputs.")
    (primary-steering-p
     :initform nil
     :accessor application-input-controller-primary-steering-p
@@ -282,6 +287,7 @@
         (application-input-controller-work-items controller)
         (application-input-controller-steering-items controller)
         (application-input-controller-steering-in-flight-items controller)
+        (application-input-controller-boundary-work-items controller)
         (application-input-controller-pending-apply-items controller)))
 
 (-> application-input-controller--clear-queues-locked (application-input-controller) list)
@@ -289,10 +295,12 @@
   "Clear CONTROLLER's queues and return removed client jobs.
 
 The caller holds the controller lock and cancels returned jobs outside it."
-  (let ((jobs (loop for item in (deque->list (application-input-controller-work-items controller))
-                    when (eq (first item) ':client-work)
-                      collect (second item))))
-    (mapc #'deque-clear (application-input-controller--queues controller))
+  (let* ((queues (application-input-controller--queues controller))
+         (jobs   (loop for queue in queues
+                       append (loop for item in (deque->list queue)
+                                     when (member (first item) '(:client-work :boundary-work))
+                                      collect (second item)))))
+    (mapc #'deque-clear queues)
     jobs))
 
 (-> application-input-controller--prepare-shutdown
@@ -958,6 +966,30 @@ WORK is excluded from pending input storage, input history, and recovery."
     (sb-thread:condition-broadcast (application-input-controller-condition-variable controller)))
   (application-input-controller--publish-counts controller)
   t)
+
+(-> application-input-controller-enqueue-boundary-work
+    (application-input-controller function &key (:admission-lock t) (:admit-p function) (:idle-only-p boolean))
+    (values (option client-work) (option (member :idle :busy))))
+(defun application-input-controller-enqueue-boundary-work
+    (controller make-work &key admission-lock admit-p idle-only-p)
+  "Return the queued job and prior state. If IDLE-ONLY-P and busy, return NIL and :BUSY.
+
+Hold ADMISSION-LOCK with the controller lock while checking ADMIT-P and
+creating and queuing the job. Return two NIL values if the endpoint is closed."
+  (with-lock-held ((application-input-controller-lock controller))
+    (with-lock-held (admission-lock)
+      (if (or (application-input-controller-stopping-p controller)
+              (application-input-controller-failure controller)
+              (not (funcall admit-p)))
+          (values nil nil)
+          (let ((state (if (application-input-controller--busy-locked-p controller) ':busy ':idle)))
+            (if (and idle-only-p (eq state ':busy))
+                (values nil state)
+                (let ((work (funcall make-work)))
+                  (deque-push-back (application-input-controller-boundary-work-items controller)
+                                   (list ':boundary-work work))
+                  (sb-thread:condition-broadcast (application-input-controller-condition-variable controller))
+                  (values work state))))))))
 
 (-> application-input-controller--prompt-storage-ready-p
     (application-input-controller)
@@ -2170,6 +2202,12 @@ External tools cannot receive a local command sandbox grant. ASK owns the UI."
                   (application-input-controller-stopping-p controller))
           (return))
         (cond
+          ((not (deque-empty-p (application-input-controller-boundary-work-items controller)))
+           (setf (application-input-controller-active-p controller) t
+                 (application-input-controller-active-work-kind controller) ':boundary-work
+                 (application-input-controller-idle-wakeup-armed-p controller) t)
+           (return-from application-input-controller--take-work-or-idle-wakeup
+             (deque-pop-front (application-input-controller-boundary-work-items controller))))
           ((not (deque-empty-p (application-input-controller-initial-work-items controller)))
            (setf work
                  (deque-pop-front
@@ -2643,11 +2681,15 @@ If ORDINARY-P is true, record prompt status and report queue idleness."
 
 (-> application-input-controller--run-work (application-input-controller list) null)
 (defun application-input-controller--run-work (controller work)
-  "Run WORK with the interaction authority of the admitted submission."
-  (application-client-call-with-submission-owner
-   (application-input-controller-application controller)
-   (getf (application-input-controller--work-submission work) :id)
-   (lambda () (application-input-controller--run-owned-work controller work)))
+  "Run boundary work without opening a turn. Run other work with its submission owner."
+  (if (eq (first work) ':boundary-work)
+      (let ((job (second work)))
+        (unwind-protect (job-run-inline job)
+          (job-cancel job :reason ':work-ended)))
+      (application-client-call-with-submission-owner
+       (application-input-controller-application controller)
+       (getf (application-input-controller--work-submission work) :id)
+       (lambda () (application-input-controller--run-owned-work controller work))))
   nil)
 
 (-> application-input-controller--run-owned-work (application-input-controller list) null)
