@@ -2256,7 +2256,7 @@
                     (sb-thread:signal-semaphore allocation-go)))
               (let ((result (sb-thread:join-thread allocator)))
                 (test-assert (typep result 'shell-log-artifact)
-                             "Allocation succeeds after concurrent owner removal")
+                             (format nil "Allocation succeeds after concurrent owner removal: ~A" result))
                 (when (typep result 'shell-log-artifact)
                   (shell-log-tests--finish result #(65))))))
         (dolist (semaphore (list allocation-start allocation-go removal-start deletion-go))
