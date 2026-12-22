@@ -296,16 +296,15 @@
                (configuration-copy configuration :reasoning-effort "ultra"))
               "max")
      "ultra maps to the provider max effort")
-    (test-assert
-     (handler-case
-         (progn
-           (configuration-copy configuration
-                               :model            "gpt-5.6-terra"
-                               :reasoning-effort "none")
-           nil)
-       (setting-invalid ()
-         t))
-     "Codex model metadata rejects unsupported reasoning levels")
+    (dolist (effort '("none" "unknown"))
+      (let ((fallback (configuration-copy configuration
+                                          :model            "gpt-5.6-terra"
+                                          :reasoning-effort effort)))
+        (test-assert
+         (member (config :reasoning-effort fallback)
+                 (configuration--reasoning-efforts-for "gpt-5.6-terra" "chatgpt")
+                 :test #'string=)
+         "Unavailable reasoning levels fall back to a model option.")))
     (let ((*print-readably* t))
       (test-assert
        (search "Condition text."

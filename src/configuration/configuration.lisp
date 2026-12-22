@@ -22,6 +22,10 @@
   (:default-initargs :type 'keyword :options '(:unix :tcp))
   (:documentation "The management endpoint transport, limited by host socket support."))
 
+(defclass reasoning-effort-setting (choice-setting)
+  ()
+  (:documentation "A model effort with a supported fallback for unavailable values."))
+
 (defclass directory-setting (pathname-setting)
   ()
   (:documentation "A directory pathname, always stored in directory form."))
@@ -94,6 +98,17 @@ exist yet, and is only put in directory form."
   (unless (or (null value) (equal value ""))
     (configuration--absolute-file-pathname
      (if (stringp value) (parse-namestring value) value))))
+
+(defmethod setting-coerce ((setting reasoning-effort-setting) value configuration)
+  "Keep a supported effort, or use the default or first available model effort."
+  (let ((value (call-next-method)))
+    (if (configuration-validation-deferred-p configuration)
+        value
+        (let ((options (setting-options setting configuration)))
+          (or (and (stringp value) (find value options :test #'string=))
+              (find *default-reasoning-effort* options :test #'string=)
+              (first options)
+              value)))))
 
 (defmethod setting-validate ((setting management-transport-setting) value configuration)
   "Require a transport the host supports."
@@ -279,7 +294,7 @@ exist yet, and is only put in directory form."
   :validator                     'configuration--purpose-model-problem
   :default                       "")
 
-(define-setting :reasoning-effort (choice-setting)
+(define-setting :reasoning-effort (reasoning-effort-setting)
   :label                          "Reasoning effort"
   :group                          :model
   :documentation                  "The user-visible reasoning effort."

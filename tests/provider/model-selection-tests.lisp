@@ -84,6 +84,17 @@
                    (test-assert (equal (config :provider-endpoint configuration)
                                       (format nil "https://~A.invalid/completions" name))
                                 "endpoint metadata comes from the selected provider")
+                   (let ((deferred (configuration-copy configuration :reasoning-effort     "unknown"
+                                                                    :provider-validation-p nil)))
+                     (configuration-validate-deferred deferred)
+                     (test-assert (equal (config :reasoning-effort deferred) "high")
+                                  "Deferred effort validation resolves an unavailable value."))
+                   (let* ((*default-reasoning-effort* "max")
+                          (fallback                   (configuration-copy configuration :reasoning-effort "unknown")))
+                     (test-assert
+                      (equal (config :reasoning-effort fallback)
+                             (first (configuration--reasoning-efforts-for "shared" name)))
+                      "The first model effort is used if the default is unavailable."))
                    (let ((same  (configuration-copy configuration :model "shared"))
                          (other (configuration-copy configuration :model (config :model base)))
                          (full  (configuration-copy configuration :model "selection-b/shared")))
@@ -175,6 +186,28 @@
                                   (equal (conversation-model-provider loaded) "selection-a")
                                   (equal (config :model-provider restored) "selection-a"))
                              "the conversation header reloads the selected provider"))
+              (dolist (provider '("selection-a" "selection-b"))
+                (let* ((parent (configuration-copy configuration
+                                                   :model          "shared"
+                                                   :model-provider provider))
+                       (child  (conversation-create parent
+                                                    :parent-identifier "qualified-model"
+                                                    :identifier        (format nil "effort-~A" provider))))
+                  (conversation-append-user-message child "Resume this child.")
+                  (dolist (effort '("medium" "unknown" "low" "high"))
+                    (conversation-append-record child
+                                                (list :configuration :model "shared" :model-provider provider :reasoning-effort effort))
+                    (let ((restored (application--configuration-for-conversation
+                                     parent (conversation-load (conversation-pathname child)))))
+                      (test-assert
+                       (and (equal (config :model restored) "shared")
+                            (equal (config :model-provider restored) provider)
+                            (equal (config :reasoning-effort restored)
+                                   (if (member effort (configuration--reasoning-efforts-for
+                                                       "shared" provider) :test #'string=)
+                                       effort
+                                       "high")))
+                       "A child restores its model with a supported recorded or fallback effort.")))))
               (application-set-model application "deepseek/v4" :provider "selection-b")
               (let* ((loaded   (conversation-load (conversation-pathname conversation)))
                      (restored (application--configuration-for-conversation configuration loaded)))
