@@ -40,6 +40,7 @@
            for first-p = t then nil
            append (terminal-document--block presenter block
                                             :level       (getf document :level ':info)
+                                            :subject     (getf document :subject)
                                             :prefix      (cond
                                                            ((not first-p)
                                                             ':indent)
@@ -49,20 +50,24 @@
                                                             ':marker))
                                             :meter-width (or meter-width 0))))))
 
-(-> terminal-document--inline (t terminal-style) list)
-(defun terminal-document--inline (text style)
-  "Return the spans of the inline TEXT. Strings and spans of unknown kinds use STYLE."
+(-> terminal-document--inline (t terminal-style &key (:title-style (option terminal-style))) list)
+(defun terminal-document--inline (text style &key title-style)
+  "Return the spans of inline TEXT, with TITLE-STYLE for titles if supplied.
+Strings and spans of unknown kinds use STYLE."
   (loop for part in (document-inline-parts text)
         append (if (stringp part)
                    (list (terminal-span style (sanitize-text part)))
-                   (terminal-document--span part style))))
+                   (terminal-document--span part style :title-style title-style))))
 
-(-> terminal-document--span (list terminal-style) list)
-(defun terminal-document--span (span style)
-  "Return the terminal spans of one document SPAN. A span of an unknown kind uses STYLE.
-Commands are highlighted as Lisp. A span with an action becomes widgets."
+(-> terminal-document--span (list terminal-style &key (:title-style (option terminal-style))) list)
+(defun terminal-document--span (span style &key title-style)
+  "Return the terminal spans of SPAN. Use TITLE-STYLE for a title if supplied.
+A span of an unknown kind uses STYLE. Highlight commands as Lisp and wrap
+spans that have actions in widgets."
   (let* ((kind       (getf span :kind))
-         (span-style (or (rest (assoc kind *terminal-document-kind-styles*)) style))
+         (span-style (or (and (eq kind ':title) title-style)
+                         (rest (assoc kind *terminal-document-kind-styles*))
+                         style))
          (text       (sanitize-text (getf span :text "")))
          (action     (application-spans--action span-style (getf span :action)))
          (tokens     (if (eq kind ':command)
@@ -76,10 +81,11 @@ Commands are highlighted as Lisp. A span with an action becomes widgets."
 
 (-> terminal-document--block
     (transcript-presenter list
-     &key (:level keyword) (:prefix (member :marker :indent :none)) (:meter-width (integer 0)))
+     &key (:level keyword) (:subject (option keyword))
+     (:prefix (member :marker :indent :none)) (:meter-width (integer 0)))
     list)
-(defun terminal-document--block (presenter block &key level (prefix ':marker) meter-width)
-  "Return the spans of BLOCK in a document at LEVEL, which end with a newline.
+(defun terminal-document--block (presenter block &key level subject (prefix ':marker) meter-width)
+  "Return the spans of BLOCK in a document with LEVEL and SUBJECT, ending with a newline.
 
 A paragraph starts with the marker of LEVEL if PREFIX is :MARKER, with an
 indent if PREFIX is :INDENT, and with nothing if PREFIX is :NONE. The first
@@ -95,17 +101,20 @@ are padded to METER-WIDTH cells. Unknown blocks return NIL."
        (destructuring-bind (style marker)
            (rest (or (assoc level *terminal-document-markers*)
                      (assoc ':info *terminal-document-markers*)))
-         (append (list (terminal-span style (ecase prefix
-                                              (:marker
-                                               (format nil "~A " marker))
-                                              (:indent
-                                               "  ")
-                                              (:none
-                                               ""))))
-                 (terminal-document--inline (terminal-document--sentence (second block)) style)
-                 newline)))
+         (let ((title-style (when (eq subject ':annealing) ':annealing-notice)))
+           (append (list (terminal-span (or title-style style)
+                                        (ecase prefix
+                                          (:marker
+                                           (format nil "~A " marker))
+                                          (:indent
+                                           "  ")
+                                          (:none
+                                           ""))))
+                   (terminal-document--inline (terminal-document--sentence (second block))
+                                              (or title-style style) :title-style title-style)
+                   newline))))
       (:fields
-       (terminal-document--fields (second block)))
+       (terminal-document--fields (second block) subject))
       (:table
        (terminal-document--table (getf (rest block) :columns) (getf (rest block) :rows)))
       (:list
@@ -130,9 +139,9 @@ are padded to METER-WIDTH cells. Unknown blocks return NIL."
         (cons (terminal--line-text (first parts)) (rest parts))
         parts)))
 
-(-> terminal-document--fields (list) list)
-(defun terminal-document--fields (fields)
-  "Return the spans of FIELDS with the labels aligned in one column."
+(-> terminal-document--fields (list (option keyword)) list)
+(defun terminal-document--fields (fields subject)
+  "Return the spans of FIELDS with aligned labels and styles for SUBJECT."
   (let* ((label-texts (mapcar (lambda (field)
                                 (sanitize-text (princ-to-string (first field)) :single-line-p t))
                               fields))
@@ -140,9 +149,15 @@ are padded to METER-WIDTH cells. Unknown blocks return NIL."
                             maximize (text-cell-width label))))
     (loop for field in fields
           for label in label-texts
-          append (append (list (terminal-span ':dim (format nil "  ~A~vA  " label
-                                                            (- width (text-cell-width label)) "")))
-                         (terminal-document--inline (second field) ':plain)
+          for change-style = (when (eq subject ':annealing)
+                               (rest (assoc (first field) '(("added" . :success)
+                                                            ("modified" . :annealing-notice)
+                                                            ("retired" . :failure))
+                                            :test #'equal)))
+          append (append (list (terminal-span (or change-style ':dim)
+                                              (format nil "  ~A~vA  " label
+                                                      (- width (text-cell-width label)) "")))
+                         (terminal-document--inline (second field) (or change-style ':plain))
                          (list (terminal-span ':plain (string #\Newline)))))))
 
 (-> terminal-document--table (list list) list)
