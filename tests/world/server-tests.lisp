@@ -3112,8 +3112,8 @@ the version the client says it is, when it says one."
                                      for ids in (list nil (list other-id) (list first-id second-id))
                                      for texts in '(nil ("(values 1)") ("(values 2)" "(values 3)"))
                                      for pending = (getf (state route) :queue)
-                                     do (test-assert (= (getf pending :queued) (+ before prefix-size 3))
-                                                     "Every route sees the full queue count.")
+                                     do (test-assert (= (getf pending :queued) (+ before 3))
+                                                     "Every route counts only client submissions.")
                                         (test-assert (equal (getf pending :entries)
                                                             (loop for id in ids for text in texts
                                                                   collect (list :submission-id id :status ':queued :text text)))
