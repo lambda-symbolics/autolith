@@ -1244,7 +1244,8 @@ work receive steering as soon as possible instead of as follow-ups."
              t))
       ;; The conversation already contains this input, even if publication unwinds.
       (when entry
-        (let ((submission (user-message-input-submission (agent-steering-input-content entry)))
+        (let ((submission
+                (user-message-input-submission (agent-steering-input-content entry)))
               (*application-turn-cancellation-deliverable-p* nil))
           (when submission
             (application-client-publish-steering-settlement

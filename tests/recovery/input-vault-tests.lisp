@@ -832,7 +832,7 @@
            (submission-id "steering-submission")
            (scope         "test-client")
            (input         (user-message-input-create
-                           :text "durable steering"
+                           :text       "durable steering"
                            :submission (list :id submission-id :client scope :source ':queue)))
            (in-flight     (application-input-controller-steering-in-flight-items controller))
            (pathname      (configuration-pending-inputs-path configuration
@@ -849,9 +849,11 @@
                    (list :scope scope :operation-id "steering-operation" :kind ':steering :visible-p t))
              (application-client-note-prompt-receipt application input receipt)
              (conversation-append-user-message conversation input :pending-input-identifier receipt)
-             (let* ((write-snapshot (symbol-function 'snapshot-write))
-                    (delivery       (with-lock-held ((application-input-controller-lock controller))
-                                      (application-input-controller--mark-turn-cancellation-locked controller)))
+             (let* ((write-snapshot
+                      (symbol-function 'snapshot-write))
+                    (delivery
+                      (with-lock-held ((application-input-controller-lock controller))
+                        (application-input-controller--mark-turn-cancellation-locked controller)))
                     (*application-turn-cancellation-deliverable-p* ':owned-work)
                     (condition
                       (handler-case
@@ -886,6 +888,7 @@
                             "The hub publishes one finish for the exact scoped submission.")))
         (application-input-controller-stop controller))))
   nil)
+
 (-> test-recovery-input-vault-live-primary-submit () null)
 (defun test-recovery-input-vault-live-primary-submit ()
   "Test accepted primary follow-ups are vaulted immediately and removed when consumed."
