@@ -742,8 +742,9 @@ contains all skipped definitions grouped by reason."
               append (list (document-heading title)
                            (document-list (mapcar #'application--replay-skip-item group))))
       (list (document-paragraph
-             (list (document-span ':command "(fix-skipped-definitions)")
-                   (document-span ':hint " rebuilds or drops them in one model turn · the next self.commit drops any still skipped")))))
+             (list (document-span ':hint "use ")
+                   (document-span ':command "(fix-skipped-definitions)")
+                   (document-span ':hint " to rebuild or drop stale mutations")))))
      :level ':error)))
 
 (-> application--replay-lineage-source-commit (application) (option string))
