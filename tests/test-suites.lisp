@@ -1668,6 +1668,7 @@
   test-recovery-input-vault-startup-notice
   test-recovery-input-vault-presentation
   test-recovery-input-vault-ordinary-startup
+  test-recovery-input-vault-steering-ack-persistence-cancellation
   test-recovery-input-vault-live-primary-submit
   test-recovery-input-vault-capture-message
   test-recovery-input-vault-capture-during-restore)

@@ -819,6 +819,73 @@
       (platform-delete-directory-tree *platform* root :validate t :if-does-not-exist ':ignore)))
   nil)
 
+(-> test-recovery-input-vault-steering-ack-persistence-cancellation () null)
+(defun test-recovery-input-vault-steering-ack-persistence-cancellation ()
+  "Test that cancellation during pending publication still settles durable steering."
+  (with-test-configuration (configuration)
+    (let* ((application   (recovery-input-vault-tests--application
+                           configuration "recovery-vault-steering-ack-cancellation"))
+           (conversation  (application-conversation application))
+           (hub           (application-client-hub application))
+           (controller    (application-input-controller-create application :load-pending-p nil))
+           (receipt       "steering-receipt")
+           (submission-id "steering-submission")
+           (scope         "test-client")
+           (input         (user-message-input-create
+                           :text "durable steering"
+                           :submission (list :id submission-id :client scope :source ':queue)))
+           (in-flight     (application-input-controller-steering-in-flight-items controller))
+           (pathname      (configuration-pending-inputs-path configuration
+                                                             (conversation-pathname conversation)))
+           (injections    0))
+      (unwind-protect
+           (progn
+             (deque-push-back in-flight (agent-steering-input-create :identifier receipt :content input))
+             ;; Keep a nonempty pending snapshot after acknowledging the steering.
+             (deque-push-back (application-input-controller-work-items controller) '(:message "unrelated queued"))
+             (test-assert (application-input-controller--persist-pending controller :error-p t)
+                          "The in-flight snapshot is durable before acknowledgement.")
+             (setf (gethash submission-id (client-hub-submissions hub))
+                   (list :scope scope :operation-id "steering-operation" :kind ':steering :visible-p t))
+             (application-client-note-prompt-receipt application input receipt)
+             (conversation-append-user-message conversation input :pending-input-identifier receipt)
+             (let* ((write-snapshot (symbol-function 'snapshot-write))
+                    (delivery       (with-lock-held ((application-input-controller-lock controller))
+                                      (application-input-controller--mark-turn-cancellation-locked controller)))
+                    (*application-turn-cancellation-deliverable-p* ':owned-work)
+                    (condition
+                      (handler-case
+                          (progn
+                            (test-call-with-function-replacements
+                             (list (list 'snapshot-write
+                                         (lambda (target form &rest arguments)
+                                           (when (equal pathname target)
+                                             (incf injections)
+                                             (application-input-controller--deliver-turn-cancellation controller delivery))
+                                           (apply write-snapshot target form arguments))))
+                             (lambda ()
+                               (application-input-controller--acknowledge-primary-steering controller receipt)))
+                            nil)
+                        (application-turn-cancelled (condition)
+                          condition))))
+               (test-assert (= injections 1) "The pending snapshot write is interrupted once.")
+               (test-assert condition "The turn cancellation propagates out of acknowledgement."))
+             (test-assert (equal (conversation-pending-input-identifiers conversation) (list receipt))
+                          "The conversation contains one durable steering receipt.")
+             (test-assert (deque-empty-p in-flight) "The steering entry was removed before cancellation.")
+             (test-assert (not (application-input-controller--acknowledge-primary-steering controller receipt))
+                          "The controller cannot acknowledge the receipt twice.")
+             (test-assert (not (gethash submission-id (client-hub-submissions hub)))
+                          "The hub retires the durable steering submission.")
+             (let ((events (loop for (event nil audience) in (deque->list (client-hub-journal hub))
+                                 when (eq (getf event :topic) ':work-finished)
+                                   collect (list (getf (getf event :data) :submission-id)
+                                                 (getf (getf event :data) :kind)
+                                                 audience))))
+               (test-assert (equal events (list (list submission-id ':steering (list :scope scope))))
+                            "The hub publishes one finish for the exact scoped submission.")))
+        (application-input-controller-stop controller))))
+  nil)
 (-> test-recovery-input-vault-live-primary-submit () null)
 (defun test-recovery-input-vault-live-primary-submit ()
   "Test accepted primary follow-ups are vaulted immediately and removed when consumed."

@@ -1231,17 +1231,24 @@ work receive steering as soon as possible instead of as follow-ups."
     boolean)
 (defun application-input-controller--acknowledge-steering (controller identifier)
   "Retire steering IDENTIFIER after its message is persisted."
-  (let ((entry (with-lock-held ((application-input-controller-lock controller))
-                 (deque-delete identifier
-                               (application-input-controller-steering-in-flight-items controller)
-                               :key #'agent-steering-input-identifier :test #'string=))))
-    (when entry
-      (application-input-controller--persist-pending controller)
-      (let ((submission (user-message-input-submission (agent-steering-input-content entry))))
-        (when submission
-          (application-client-publish-steering-settlement
-           (application-input-controller-application controller) (getf submission :id))))
-      t)))
+  (let ((entry nil))
+    (unwind-protect
+         (progn
+           (with-lock-held ((application-input-controller-lock controller))
+             (sb-sys:without-interrupts
+               (setf entry (deque-delete identifier
+                                         (application-input-controller-steering-in-flight-items controller)
+                                         :key #'agent-steering-input-identifier :test #'string=))))
+           (when entry
+             (application-input-controller--persist-pending controller)
+             t))
+      ;; The conversation already contains this input, even if publication unwinds.
+      (when entry
+        (let ((submission (user-message-input-submission (agent-steering-input-content entry)))
+              (*application-turn-cancellation-deliverable-p* nil))
+          (when submission
+            (application-client-publish-steering-settlement
+             (application-input-controller-application controller) (getf submission :id))))))))
 
 (-> application-input-controller--request-idle-exit-locked (application-input-controller) boolean)
 (defun application-input-controller--request-idle-exit-locked (controller)
