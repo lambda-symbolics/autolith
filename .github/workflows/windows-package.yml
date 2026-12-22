@@ -114,6 +114,12 @@ jobs:
           script\package-windows-release.ps1 -OutputDirectory dist -Tag $tag
           script\validate-windows-release-artifact.ps1 -Archive (Get-ChildItem dist\*.zip).FullName
 
+      - name: Verify packaged uninstall in Windows PowerShell 5.1
+        shell: powershell
+        run: script\check-windows-uninstall.ps1 -Archive (Get-ChildItem dist\*.zip).FullName
+      - name: Verify packaged uninstall in PowerShell 7
+        shell: pwsh
+        run: script\check-windows-uninstall.ps1 -Archive (Get-ChildItem dist\*.zip).FullName
       - uses: actions/upload-artifact@v4
         with:
           name: autolith-windows-${{ github.sha }}

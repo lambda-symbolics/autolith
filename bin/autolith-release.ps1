@@ -4,6 +4,11 @@ Set-StrictMode -Version Latest
 # The packaged runtime manifest selects UTF-8 for Windows narrow APIs.
 $releaseRoot = Split-Path -Parent $PSScriptRoot
 $sourceRoot = Join-Path $releaseRoot 'libexec\autolith'
+$daemon = (Split-Path -Leaf $PSCommandPath) -eq 'autolithd.ps1'
+if (-not $daemon -and $args.Count -gt 0 -and $args[0] -ceq 'uninstall') {
+  & (Join-Path $sourceRoot 'script\uninstall-windows.ps1') -ReleaseRoot $releaseRoot -Operands @($args | Select-Object -Skip 1)
+  exit $LASTEXITCODE
+}
 $runtime = Join-Path $releaseRoot 'runtime\sbcl.exe'
 $runtimeSource = Join-Path $releaseRoot 'libexec\sbcl-source'
 $record = Join-Path $releaseRoot 'RELEASE'
@@ -58,7 +63,7 @@ if (-not $usable) {
 }
 $env:AUTOLITH_ACTIVE_CORE = $activeCore
 $env:AUTOLITH_RECOVERY_CORE = $recoveryCore
-$entry = if ((Split-Path -Leaf $PSCommandPath) -eq 'autolithd.ps1') {
+$entry = if ($daemon) {
   'bin\autolithd.lisp'
 } else {
   'script\launcher.lisp'

@@ -57,6 +57,84 @@ exit /b %errorlevel%
     if ($psState -eq 'missing') { Set-Content -LiteralPath $psShim -Encoding utf8 -NoNewline -Value $psContents }
     if ($cmdState -eq 'missing') { Set-Content -LiteralPath $cmdShim -Encoding ascii -NoNewline -Value $cmdContents }
   }
+  if ($HasAui) {
+    if ((Get-AuiShimState $psShim $psContents) -eq 'owned') { $psShim }
+    if ((Get-AuiShimState $cmdShim $cmdContents) -eq 'owned') { $cmdShim }
+  }
+}
+function Sync-AutolithCommands {
+  param([string]$Pointer, [string]$Directory, [string]$Receipt, [string]$Release, [bool]$HasAui, [bool]$Publish)
+  $releases = @([IO.Path]::GetFileName($Release))
+  $bindings = @()
+  if (Test-Path -LiteralPath $Receipt) {
+    $previous = Get-Content -Raw -Encoding UTF8 -LiteralPath $Receipt | ConvertFrom-Json
+    if ($previous.Version -ne 1) { Fail 'The command ownership record is not supported.' }
+    $bindings = @($previous.Bindings | Where-Object { $_.Directory -ne $Directory })
+    $binding = $previous.Bindings | Where-Object { $_.Directory -eq $Directory }
+    $releases = @($previous.Releases) + $releases
+  } else {
+    $binding = $null
+  }
+  $auiCommands = @(Sync-AuiShims $Pointer $Directory $HasAui $Publish)
+  if (-not $Publish) {
+    if ($null -ne $binding) { $bindings += $binding }
+  } else {
+    $directoryCreated = -not (Test-Path -LiteralPath $Directory)
+    if ($binding -and $binding.DirectoryCreated) { $directoryCreated = $true }
+    New-Item -ItemType Directory -Force -Path $Directory | Out-Null
+    $pointerId = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($Pointer))
+    foreach ($name in 'autolith', 'autolithd') {
+      $retry = if ($name -eq 'autolith') {
+        '$pending = Join-Path (Split-Path -Parent $pointer) ''uninstall-pending.ps1'''
+        'if ($args.Count -gt 0 -and $args[0] -ceq ''uninstall'' -and (Test-Path -LiteralPath $pending -PathType Leaf)) {'
+        '  & $pending -Operands @($args | Select-Object -Skip 1)'
+        '  exit $LASTEXITCODE'
+        '}'
+      }
+      $shim = Join-Path $Directory "$name.ps1"
+      @('$ErrorActionPreference = ''Stop''',
+        ('$pointer = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String(''{0}''))' -f $pointerId)) + @($retry | Where-Object { $_ }) + @(
+        '$target = (Get-Content -Raw -Encoding UTF8 -LiteralPath $pointer).Trim()',
+        ('& (Join-Path $target ''bin\{0}.ps1'') @args' -f $name),
+        'exit $LASTEXITCODE') | Set-Content -LiteralPath $shim -Encoding UTF8
+    }
+    @('@echo off',
+      "rem Autolith pointer: $pointerId",
+      'setlocal DisableDelayedExpansion',
+      'where pwsh.exe >nul 2>nul',
+      'if errorlevel 1 (powershell.exe -NoProfile -ExecutionPolicy Bypass -File "%~dp0autolith.ps1" %* & exit /b) else (pwsh.exe -NoProfile -ExecutionPolicy Bypass -File "%~dp0autolith.ps1" %* & exit /b)') |
+      Set-Content -LiteralPath (Join-Path $Directory 'autolith.cmd') -Encoding ascii
+
+    $environment = Get-Item HKCU:\Environment
+    $userPath = $environment.GetValue('Path', '', 'DoNotExpandEnvironmentNames')
+    $pathEntry = if ($null -ne $binding) { $binding.PathEntry }
+    if (($userPath -split ';') -notcontains $Directory) {
+      $pathEntry = $Directory
+      $nextPath = if ($userPath) { "$userPath;$pathEntry" } else { $pathEntry }
+      $kind = if ($environment.GetValueNames() -contains 'Path') { $environment.GetValueKind('Path') } else { 'ExpandString' }
+      Set-ItemProperty HKCU:\Environment Path $nextPath -Type $kind
+      $signal = [guid]::NewGuid().ToString()
+      [Environment]::SetEnvironmentVariable($signal, '1', 'User')
+      [Environment]::SetEnvironmentVariable($signal, [NullString]::value, 'User')
+    }
+    $commandPaths = @('autolith.ps1', 'autolith.cmd', 'autolithd.ps1' | ForEach-Object { Join-Path $Directory $_ })
+    $commands = @(foreach ($path in ($commandPaths + $auiCommands)) {
+      @{ Name = [IO.Path]::GetFileName($path); Hash = (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash }
+    })
+    $bindings += @{ Directory = $Directory; DirectoryCreated = $directoryCreated; PathEntry = $pathEntry; Commands = $commands }
+  }
+  $next = "$Receipt.$PID"
+  try {
+    @{ Version = 1; Releases = @($releases | Select-Object -Unique); Bindings = $bindings } | ConvertTo-Json -Depth 5 |
+      Set-Content -LiteralPath $next -Encoding UTF8
+    if (Test-Path -LiteralPath $Receipt) {
+      [IO.File]::Replace($next, $Receipt, [NullString]::Value)
+    } else {
+      [IO.File]::Move($next, $Receipt)
+    }
+  } finally {
+    if (Test-Path -LiteralPath $next) { Remove-Item -LiteralPath $next -Force }
+  }
 }
 if(-not $env:LOCALAPPDATA){Fail 'LOCALAPPDATA is not set.'}
 $p='x86_64-windows'
@@ -65,22 +143,33 @@ if($Version -notmatch '^v?\d+\.\d+\.\d+(?:-dev\.\d+)?$'){Fail 'version is malfor
 $name="autolith-$Version-$p";if(-not $ArchiveUrl){$ArchiveUrl="$ReleaseBaseUrl/$Version/$name.zip"};if(-not $ChecksumUrl){$ChecksumUrl="$ArchiveUrl.sha256"}
 if(-not $InstallRoot){$InstallRoot=Join-Path $env:LOCALAPPDATA 'autolith\installation'};if(-not $BinDirectory){$BinDirectory=Join-Path $env:LOCALAPPDATA 'autolith\bin'}
 $InstallRoot = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($InstallRoot)
+$BinDirectory = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($BinDirectory)
+if ($BinDirectory.Contains(';')) { Fail 'The command directory cannot contain a semicolon.' }
 $pointer = Join-Path $InstallRoot 'current'
+if (Test-Path -LiteralPath (Join-Path $InstallRoot 'uninstall-pending.ps1')) {
+  Fail 'An uninstall is incomplete. Finish it before reinstalling.'
+}
 $releases=Join-Path $InstallRoot 'releases';New-Item -ItemType Directory -Force -Path $releases|Out-Null;$temp=Join-Path $releases ".install.$PID"
 try{New-Item -ItemType Directory -Force $temp|Out-Null;$zip=Join-Path $temp "$name.zip";$sum="$zip.sha256";Fetch $ArchiveUrl $zip;Fetch $ChecksumUrl $sum
  $line=@(Get-Content $sum|Where-Object{$_.Trim()});if($line.Count-ne 1-or $line[0]-notmatch '^([0-9A-Fa-f]{64})\s+\*?([^\\/]+)$'-or $Matches[2]-ne "$name.zip"){Fail 'checksum record is malformed.'};if((Get-FileHash $zip -Algorithm SHA256).Hash-ne $Matches[1]){Fail 'archive checksum is wrong.'}
  Expand-Archive $zip $temp;$src=Join-Path $temp $name;if(-not(Test-Path(Join-Path $src 'bin\autolith.cmd'))-or-not((Get-Content(Join-Path $src 'RELEASE'))-contains "platform=$p")){Fail 'archive layout is invalid.'}
  if (-not (Test-Path (Join-Path $src 'bin\autolithd.ps1') -PathType Leaf)) { Fail 'The server launcher is missing.' }
- $target=Join-Path $releases "$Version-$p";if(Test-Path $target){Remove-Item -Recurse -Force $target};Move-Item $src $target;$next=Join-Path $InstallRoot ".current.$PID";Set-Content -Encoding utf8 -NoNewline -LiteralPath $next -Value $target;Move-Item -Force $next $pointer
- if(-not $WithoutCommandLink){New-Item -ItemType Directory -Force $BinDirectory|Out-Null;@('$ErrorActionPreference=''Stop''','$root=Split-Path -Parent $PSScriptRoot','$target=(Get-Content -Raw (Join-Path $root ''installation\current'')).Trim()','& (Join-Path $target ''bin\autolith.ps1'') @args','exit $LASTEXITCODE')|Set-Content -Encoding utf8 (Join-Path $BinDirectory 'autolith.ps1');@('@echo off','where pwsh >nul 2>nul','if %ERRORLEVEL% equ 0 (pwsh -NoProfile -ExecutionPolicy Bypass -File "%~dp0autolith.ps1" %* & exit /b %ERRORLEVEL%)','powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0autolith.ps1" %*')|Set-Content -Encoding ascii (Join-Path $BinDirectory 'autolith.cmd');$k=Get-Item HKCU:\Environment;$u=$k.GetValue('Path','','DoNotExpandEnvironmentNames');if(-not(($u-split ';')-contains $BinDirectory)){Set-ItemProperty HKCU:\Environment Path (($u.TrimEnd(';')+';'+$BinDirectory).TrimStart(';')) -Type $(if($k.GetValueNames()-contains'Path'){$k.GetValueKind('Path')}else{'ExpandString'});$d=[guid]::NewGuid().ToString();[Environment]::SetEnvironmentVariable($d,'1','User');[Environment]::SetEnvironmentVariable($d,[NullString]::value,'User')}}
- if (-not $WithoutCommandLink) {
-   @('$ErrorActionPreference=''Stop''',
-     '$root=Split-Path -Parent $PSScriptRoot',
-     '$target=(Get-Content -Raw (Join-Path $root ''installation\current'')).Trim()',
-     '& (Join-Path $target ''bin\autolithd.ps1'') @args',
-     'exit $LASTEXITCODE') | Set-Content -Encoding utf8 (Join-Path $BinDirectory 'autolithd.ps1')
- }
+ $target = Join-Path $releases "$Version-$p"
+ if (Test-Path -LiteralPath $target) { Remove-Item -Recurse -Force -LiteralPath $target }
+ Move-Item -LiteralPath $src -Destination $target
  $hasAui = Test-Path -LiteralPath (Join-Path $target 'bin\aui.exe') -PathType Leaf
- Sync-AuiShims $pointer $BinDirectory $hasAui (-not $WithoutCommandLink)
+ Sync-AutolithCommands -Pointer $pointer -Directory $BinDirectory -Receipt (Join-Path $InstallRoot 'uninstall.json') `
+   -Release $target -HasAui $hasAui -Publish (-not $WithoutCommandLink)
+ $next = Join-Path $InstallRoot ".current.$PID"
+ try {
+   Set-Content -Encoding utf8 -NoNewline -LiteralPath $next -Value $target
+   if (Test-Path -LiteralPath $pointer) {
+     [IO.File]::Replace($next, $pointer, [NullString]::Value)
+   } else {
+     [IO.File]::Move($next, $pointer)
+   }
+ } finally {
+   [IO.File]::Delete($next)
+ }
  "Installed Autolith $($Version.TrimStart('v'))."
 }finally{if(Test-Path $temp){Remove-Item -Recurse -Force $temp}}

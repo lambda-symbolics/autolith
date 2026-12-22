@@ -84,11 +84,9 @@ Pristine recovery keeps the default.")
   (format t "Usage: autolith uninstall [--yes] [--help]~%~%Remove the Autolith installation, managed runtimes, built images, and caches~%without starting a session. User data stays: conversations, memories, agendas,~%image commits, settings, credentials, and configuration.~%"))
 
 (defun launcher-uninstall-instructions ()
-  "Print manual Windows removal steps to standard error.
-Windows cannot delete the running executable, so the user must close Autolith
-before deleting the listed directories."
+  "Tell callers to use the packaged Windows launcher for uninstall."
   (format *error-output*
-          "Uninstall is manual on Windows. Close every Autolith session, then delete:~%  %LOCALAPPDATA%\\autolith\\installation~%  %LOCALAPPDATA%\\autolith\\bin (and remove it from your user Path)~%  %LOCALAPPDATA%\\autolith\\data\\runtimes, active, recovery, generations, lisp-images, release-images~%  %LOCALAPPDATA%\\autolith\\cache~%  .autolith-images beside an extracted release~%Keep %LOCALAPPDATA%\\autolith\\data (conversations, memories, agendas, image commits),~%%LOCALAPPDATA%\\autolith\\state (settings, credentials, mutation history), and %APPDATA%\\autolith.~%"))
+          "Run autolith uninstall from the installed Windows command, not the source launcher.~%Remove source checkouts separately.~%"))
 
 (defun launcher-parse (arguments)
   "Return the LAUNCHER-REQUEST for ARGUMENTS, exiting on a malformed update or uninstall."

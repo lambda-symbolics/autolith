@@ -172,16 +172,21 @@ filesystem sockets are unavailable.
 
 ** Uninstall
 
-1. Stop running sessions.
-2. Run =autolith uninstall=. On Windows, delete the folders listed by the
-   command. On other platforms, review the paths before confirming or pass
-   =--yes= if no terminal is attached.
+1. Close running Autolith sessions and leave any Autolith installation directory.
+2. Run =autolith uninstall=. Review the paths and enter =y= to confirm, or use
+   =autolith uninstall --yes= to confirm without a prompt.
 3. If you used Nix, remove Autolith from the flake or profile. If you built a
-   checkout, delete the checkout separately.
+   checkout or unpacked a Windows ZIP yourself, remove that directory separately.
 
-The installation, managed runtimes, built images, and caches are removed.
-Your conversations, facts, image commits, configuration, and credentials
-are kept.
+The command removes the managed installation, runtimes, built images, and caches.
+It keeps your conversations, facts, image commits, configuration, and credentials.
+
+On Windows, the command removes unmodified shims and the user =Path= entries
+recorded by the installer. To uninstall an older installation without a record,
+install again into the same location with the current installer. Review any older
+release directories or =Path= entries that the installer could not record. If a
+file is in use, close the process that holds it and retry. If the launcher was
+already removed, use the PowerShell retry command printed by the uninstall.
 
 * Source development
 :PROPERTIES:
