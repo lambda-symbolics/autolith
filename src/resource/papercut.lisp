@@ -539,14 +539,12 @@
 (defmethod resource-tool-read
     ((resource papercut-resource) (tool resource-read-tool)
      (context tool-context) (arguments hash-table))
-  "Read one papercut resource completely and retain its transient exact snapshot."
+  "Read one papercut completely, ignoring line windows, and retain its exact snapshot."
   (declare (ignore tool))
-  (when (or (nth-value 1 (gethash "start-line" arguments))
-            (nth-value 1 (gethash "line-count" arguments))
-            (nth-value 1 (gethash "query" arguments))
+  (when (or (nth-value 1 (gethash "query" arguments))
             (nth-value 1 (gethash "max-results" arguments)))
     (error 'tool-error
-           :message   "papercut: resources are always read in full and accept no read filters."
+           :message   "papercut: resources are always read in full and accept no query filters."
            :tool-name "resource.read"))
   (let* ((observation (resource-observe resource context))
          (state

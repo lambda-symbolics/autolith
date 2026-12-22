@@ -80,11 +80,15 @@
                (test-assert
                 (search "active papercuts: 0" (tool-result-content empty-read))
                 "empty papercut collection rendering reports zero active items")
-               (test-assert
-                (not (tool-result-success-p
-                      (read-resource first-context "papercut:current"
-                                     "start-line" 1)))
-                "papercut resources reject line windows")
+               (dolist (arguments '(("start-line" 99) ("line-count" 1)
+                                    ("start-line" 99 "line-count" 1)))
+                 (let ((window-read
+                         (apply #'read-resource first-context "papercut:current" arguments)))
+                   (test-assert
+                    (and (tool-result-success-p window-read)
+                         (equal (tool-result-content empty-read)
+                                (tool-result-content window-read)))
+                    "papercut collection reads ignore line windows")))
                (test-assert
                 (not (tool-result-success-p
                       (read-resource first-context "papercut:current"
@@ -110,6 +114,13 @@
                          (search "assessment: unassessed"
                                  (tool-result-content item-read)))
                     "exact papercut reads expose complete reports and assessment state")
+                   (let ((window-read
+                           (read-resource first-context uri "start-line" 99 "line-count" 1)))
+                     (test-assert
+                      (and (tool-result-success-p window-read)
+                           (equal (tool-result-content item-read)
+                                  (tool-result-content window-read)))
+                      "exact papercut reads ignore line windows and return the full report"))
                    (test-assert
                     (not (tool-result-success-p
                           (edit-resource
