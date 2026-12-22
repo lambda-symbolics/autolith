@@ -4729,68 +4729,74 @@ For each interaction, call SELECT with the offered choices and answer by label."
 
 (-> test-failed-turn-publishes-durable-wreckage () null)
 (defun test-failed-turn-publishes-durable-wreckage ()
-  "Test a failed model turn repairs calls and publishes its recoverable prefix."
-  (let* ((configuration (test-configuration))
-         (root          (test-configuration-root configuration))
-         (conversation
-           (conversation-create configuration :identifier "failed-turn-wreckage"))
-         (registry      (make-default-tool-registry))
-         (application
-           (make-instance 'application
-                          :configuration configuration
-                          :conversation  conversation
-                          :tool-registry registry)))
-    (unwind-protect
-         (test-call-with-function-replacements
-          (list
-           (list
-            'application-run-message
-            (lambda (active-application input &rest arguments)
-              (declare (ignore arguments))
-              (conversation-append-user-message
-               (application-conversation active-application) input)
-              (conversation-append-provider-item
-               (application-conversation active-application)
-               (json-object
-                "type" "function_call"
-                "call_id" "wreckage-call"
-                "namespace" "fs"
-                "name" "read"
-                "arguments" "{}"))
-              (error 'agent-loop-error
-                     :message        "provider response was malformed"
-                     :conversation-id
-                     (conversation-identifier
-                      (application-conversation active-application))
-                     :request-number 2)))
-           (list
-            'application-handle-expected-error
-            (lambda (active-application condition)
-              (declare (ignore active-application condition))
-              nil)))
-          (lambda ()
-            (test-assert
-             (eq
-              (application--run-message-input
-               application "partial request" :fatal-agent-loop-errors-p nil)
-              ':failed)
-             "an expected agent-loop failure returns the ordinary failed action")
-            (let* ((records     (test-conversation--all-records conversation))
-                   (tool-result (find :tool-result records :key #'first))
-                   (marker      (find :turn-aborted records :key #'first)))
-              (test-assert
-               (and tool-result
-                    marker
-                    (eq (getf (rest tool-result) :status) ':error)
-                    (string= (getf (rest tool-result) :output)
-                             *conversation-interrupted-tool-output*)
-                    (= (getf (rest marker) :last-complete-seq)
-                       (getf (rest tool-result) :seq))
-                    (eq (getf (rest marker) :reason) ':agent-loop)
-                    (= (getf (rest marker) :request-number) 2))
-               "failed turns repair incomplete calls before publishing their boundary"))))
-      (ignore-errors (tool-registry-close-runtime-state registry))
-      (platform-delete-directory-tree *platform* root :validate t :if-does-not-exist ':ignore)))
+  "Test failed turns repair calls and retain bounded, readable condition reports."
+  (dolist (failure
+           (list (make-condition 'agent-loop-error
+                                 :message         "Malformed provider response."
+                                 :conversation-id "failed-turn-wreckage"
+                                 :request-number  2)
+                 (make-condition 'provider-error :message "Synthetic provider refusal.")
+                 (make-condition 'provider-error :message (make-string 1200 :initial-element #\x))))
+    (with-test-configuration (configuration)
+      (let* ((conversation
+               (conversation-create configuration :identifier "failed-turn-wreckage"))
+             (registry (make-default-tool-registry))
+             (application
+               (make-instance 'application
+                              :configuration configuration
+                              :conversation  conversation
+                              :tool-registry registry)))
+        (unwind-protect
+             (test-call-with-function-replacements
+              (list
+               (list
+                'application-run-message
+                (lambda (active-application input &rest arguments)
+                  (declare (ignore arguments))
+                  (conversation-append-user-message
+                   (application-conversation active-application) input)
+                  (conversation-append-provider-item
+                   (application-conversation active-application)
+                   (json-object
+                    "type" "function_call"
+                    "call_id" "wreckage-call"
+                    "namespace" "fs"
+                    "name" "read"
+                    "arguments" "{}"))
+                  (error failure)))
+               (list
+                'application-handle-expected-error
+                (lambda (active-application condition)
+                  (declare (ignore active-application condition))
+                  nil)))
+              (lambda ()
+                (test-assert
+                 (eq (application--run-message-input
+                      application "partial request" :fatal-agent-loop-errors-p nil)
+                     ':failed)
+                 "An expected failure returns the ordinary failed action.")
+                (let* ((records     (test-conversation--all-records conversation))
+                       (tool-result (find :tool-result records :key #'first))
+                       (marker      (find :turn-aborted records :key #'first)))
+                  (test-assert
+                   (and tool-result marker
+                        (eq (getf (rest tool-result) :status) ':error)
+                        (string= (getf (rest tool-result) :output)
+                                 *conversation-interrupted-tool-output*)
+                        (= (getf (rest marker) :last-complete-seq)
+                           (getf (rest tool-result) :seq))
+                        (eq (getf (rest marker) :reason)
+                            (if (typep failure 'agent-loop-error) ':agent-loop ':application-error))
+                        (eql (getf (rest marker) :request-number)
+                             (when (typep failure 'agent-loop-error)
+                               (agent-loop-error-request-number failure))))
+                   "Failed turns repair incomplete calls before publishing their boundary.")
+                  (test-assert
+                   (string= (getf (rest marker) :message)
+                            (bounded-string (princ-to-string failure)
+                                            :limit *conversation-turn-aborted-message-maximum-characters*))
+                   "The durable boundary contains the bounded condition report."))))
+          (tool-registry-close-runtime-state registry)))))
   nil)
 
 (-> application-tests--pending-publication-durability (application-input-controller) null)

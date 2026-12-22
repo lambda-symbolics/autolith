@@ -2368,7 +2368,7 @@ External tools cannot receive a local command sandbox grant. ASK owns the UI."
      :turn-start-sequence turn-start-sequence
      :reason              reason
      :condition-type      (format nil "~S" (class-name (class-of condition)))
-     :message             (bounded-string condition
+     :message             (bounded-string (princ-to-string condition)
                                           :limit
                                           *conversation-turn-aborted-message-maximum-characters*)
      :request-number
