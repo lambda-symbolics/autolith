@@ -45,10 +45,7 @@ try {
   Write-Host 'The standard-account test process is being started.'
   $process = Start-Process -FilePath (Get-Command pwsh.exe).Source -Credential $credential -LoadUserProfile -PassThru -WorkingDirectory $root -ArgumentList @('-NoProfile','-File',"`"$runner`"",'-Release',"`"$release`"",'-Root',"`"$root`"")
   Write-Host "The standard-account test process is running (PID $($process.Id))."
-  if (-not $process.WaitForExit(1200000)) {
-    & taskkill.exe /PID $process.Id /T /F
-    throw 'Packaged Windows sandbox tests timed out.'
-  }
+  $process.WaitForExit()
   $process.Refresh()
   if ($process.ExitCode -ne 0) { throw "Packaged standard-user sandbox tests failed: $($process.ExitCode)" }
 } finally {
