@@ -564,6 +564,56 @@
       (world-terminal-screen-close screen)))
   nil)
 
+(-> test-channel-view-copy-notice () null)
+(defun test-channel-view-copy-notice ()
+  "Test that clicking a copy widget changes the modeline without moving the viewport."
+  (dolist (width '(20 80))
+    (let* ((terminal (make-instance 'recording-terminal :rows 12 :columns width :styled-p t))
+           (screen   (world-terminal-screen-create :terminal terminal))
+           (view     (channel-view-create nil "channel" screen))
+           (ui       (channel-view-ui view))
+           (viewport (fullscreen-terminal-ui-viewport ui))
+           (model    "test-model")
+           (text     "copy payload"))
+      (unwind-protect
+           (with-terminal-ui (ui ui)
+             (channel-subscription-present-event
+              view (list :event ':topic ':state :data (list :turn-state ':idle :model model)))
+             (terminal-ui-set-input ui "draft")
+             (loop for index below 20
+                   do (terminal-ui-append-finalized ui index (format nil "output ~D" index)))
+             (terminal-ui-append-finalized
+              ui ':copy (list (termdown:make-widget ':code-copy "Copy" (list :copy text))))
+             (multiple-value-bind (rows cursor-row cursor-column visible)
+                 (terminal-ui-fullscreen--frame ui nil)
+               (let* ((modeline (position-if (lambda (row) (search model row)) rows))
+                      (widget   (position-if (lambda (row) (search "Copy" row)) rows :end visible))
+                      (top      (clinedi:transcript-viewport-top viewport)))
+                 (test-assert modeline "The pane shows the model before copying.")
+                 (test-assert widget "The copy widget is visible in the transcript.")
+                 (when widget
+                   (let ((sophisticated-clipboard:*clipboard-backend*
+                           (make-instance 'sophisticated-clipboard:terminal-backend :writer (constantly t))))
+                     (fullscreen-test--click ui 1 (1+ widget))))
+                 (test-assert (search (sophisticated-clipboard:terminal-clipboard-sequence text)
+                                      (recording-terminal-output terminal))
+                              "The widget sends the copy request through the pane.")
+                 (multiple-value-bind (after new-cursor-row new-cursor-column new-visible)
+                     (terminal-ui-fullscreen--frame ui nil)
+                   (let ((notice (terminal-ui-notice ui)))
+                     (test-assert (and notice
+                                       (search (text-cell-prefix notice (min width 40))
+                                               (cl-colorist:strip-ansi (nth new-visible after))))
+                                  "The copy notice appears on the first pinned row above the composer.")
+                     (test-assert (and (eql top (clinedi:transcript-viewport-top viewport))
+                                       (= visible new-visible)
+                                       (equal (subseq rows 0 visible) (subseq after 0 new-visible)))
+                                  "Copy feedback does not move or resize the visible transcript.")
+                     (test-assert (and (= cursor-row new-cursor-row) (= cursor-column new-cursor-column))
+                                  "Copy feedback does not move the composer cursor."))))))
+        (world-terminal-screen-close screen))))
+  nil)
+
 (-> test-channel-view-recalled-uploads () null)
 (defun test-channel-view-recalled-uploads ()
   "Test that a refused cycle preserves both drafts and a retry queues the old uploads once."

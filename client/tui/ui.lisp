@@ -1348,6 +1348,7 @@ its parenthesis open, and are dropped once the name closes it itself."
   (not
    (null
     (or (terminal-ui--animated-status-row-p ui)
+        (terminal-ui-notice-on-status-row-p ui)
         (terminal-ui--annealing-progress ui)
         (terminal-ui-idle-status-details ui)
         (terminal-ui-context-window ui)
@@ -1930,8 +1931,9 @@ exponent shapes the fade."
 (defun terminal-ui--status-row-at (ui now row-width)
   "Return modeline spans for UI across ROW-WIDTH cells.
 
-Activity is left-aligned. The transcript position, worked time, context meter or
-compaction label and annealing progress are right-aligned, in that order."
+Activity or the current modeline notice is left-aligned. The transcript
+position, worked time, context meter or compaction label and annealing progress
+are right-aligned if they fit beside the notice."
   (let* ((annealing      (terminal-ui--annealing-spans ui now (min 30 (floor row-width 2))))
          (progress-width (if annealing (+ (termdown:spans-width annealing) 2) 0))
          (remaining      (- row-width progress-width))
@@ -1939,22 +1941,26 @@ compaction label and annealing progress are right-aligned, in that order."
          (reserved       (if position (+ (termdown:spans-width position) 2) 0)))
     (multiple-value-bind (left right)
         (terminal-ui--status-sides-at ui now (- remaining reserved))
-      (let* ((right   (append position
-                              (when (and position right)
-                                (list (terminal-span ':status-plain "  ")))
-                              right
-                              (when (and (or position right) annealing)
-                                (list (terminal-span ':status-plain "  ")))
-                              annealing))
-             (padding (- row-width
-                         (termdown:spans-width left)
-                         (termdown:spans-width right))))
-        (append left
-                (when (and (plusp padding)
-                           (or right (terminal-styled-p (terminal-ui-terminal ui))))
-                  (list (terminal-span ':status-plain
-                                       (make-string padding :initial-element #\Space))))
-                right)))))
+      (let* ((right  (append position
+                            (when (and position right)
+                              (list (terminal-span ':status-plain "  ")))
+                            right
+                            (when (and (or position right) annealing)
+                              (list (terminal-span ':status-plain "  ")))
+                            annealing))
+             (notice (when (terminal-ui-notice-on-status-row-p ui)
+                       (terminal-ui-notice ui))))
+        (when notice
+          (setf left (termdown:fit-spans (list (terminal-span ':status-accent notice)) row-width))
+          (when (> (+ (termdown:spans-width left) 2 (termdown:spans-width right)) row-width)
+            (setf right nil)))
+        (let ((padding (- row-width (termdown:spans-width left) (termdown:spans-width right))))
+          (append left
+                  (when (and (plusp padding)
+                             (or right (terminal-styled-p (terminal-ui-terminal ui))))
+                    (list (terminal-span ':status-plain
+                                         (make-string padding :initial-element #\Space))))
+                  right))))))
 
 (-> terminal-ui--word-wrap-spans (terminal list integer) list)
 (defun terminal-ui--word-wrap-spans (terminal spans row-width)
@@ -2053,7 +2059,7 @@ compaction label and annealing progress are right-aligned, in that order."
       (setf rows
             (append rows
                     (terminal-ui--word-wrap-spans terminal row row-width))))
-    (when (terminal-ui-notice ui)
+    (when (and (terminal-ui-notice ui) (not (terminal-ui-notice-on-status-row-p ui)))
       (setf rows
             (append rows
                     (list
@@ -2160,7 +2166,8 @@ return the plain offset after each row as a fourth value."
            (>= now (terminal-ui-notice-deadline ui)))
       (progn
         (setf (terminal-ui-notice ui) nil
-              (terminal-ui-notice-deadline ui) nil)
+              (terminal-ui-notice-deadline ui) nil
+              (terminal-ui-notice-on-status-row-p ui) nil)
         t)
       nil))
 
@@ -2353,6 +2360,7 @@ logical theme installed and the physical frame invalid for the next repaint."
       (setf (terminal-ui-started-p ui) nil
             (terminal-ui-notice ui) nil
             (terminal-ui-notice-deadline ui) nil
+            (terminal-ui-notice-on-status-row-p ui) nil
             (terminal-ui-live-output-suspended-p ui) nil)
       (unwind-protect
            (terminal-ui-fullscreen-leave ui)
@@ -2454,11 +2462,12 @@ Return true when the entry was appended and NIL when IDENTIFIER was already show
     (prog1 (call-next-method rows ui)
       (setf (terminal-ui-preview-function ui) nil))))
 
-(defgeneric terminal-ui-set-notice (ui notice &key duration-seconds)
+(defgeneric terminal-ui-set-notice (ui notice &key duration-seconds status-row-p)
   (:documentation
-   "Show NOTICE transiently on UI for DURATION-SECONDS, or clear it with NIL."))
+   "Show NOTICE transiently on UI for DURATION-SECONDS, or clear it with NIL.
+If STATUS-ROW-P is true, replace the modeline activity instead of adding a prompt row."))
 
-(defmethod terminal-ui-set-notice ((ui terminal-ui) notice &key duration-seconds)
+(defmethod terminal-ui-set-notice ((ui terminal-ui) notice &key duration-seconds status-row-p)
   "Show NOTICE transiently for DURATION-SECONDS when UI is immediately available.
 
 A contended presentation lock drops the notice rather than delaying emergency
@@ -2485,11 +2494,13 @@ seen can offer the notice again."
                 (safe-notice
                  (let ((now (funcall (terminal-ui-clock-function ui))))
                    (setf (terminal-ui-notice ui) safe-notice
-                         (terminal-ui-notice-deadline ui) (+ now duration-seconds))
+                        (terminal-ui-notice-deadline ui) (+ now duration-seconds)
+                        (terminal-ui-notice-on-status-row-p ui) status-row-p)
                    (terminal-ui--paint-live ui now)))
                 ((terminal-ui-notice ui)
                  (setf (terminal-ui-notice ui) nil
-                       (terminal-ui-notice-deadline ui) nil)
+                      (terminal-ui-notice-deadline ui) nil
+                      (terminal-ui-notice-on-status-row-p ui) nil)
                  (terminal-ui--paint-live ui)))))))
     (values ui applied-p)))
 

@@ -1531,6 +1531,7 @@
   test-world-terminal-screen-panel
   test-world-terminal-screen-geometry
   test-channel-view-semantic-panes
+  test-channel-view-copy-notice
   test-channel-view-recalled-uploads
   test-channel-view-escape-interrupt
   test-channel-view-interrupt-notice

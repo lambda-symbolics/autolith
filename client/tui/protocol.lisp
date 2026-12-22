@@ -421,12 +421,17 @@ hide its side panel while such frames show, as during the boot screen."))
     :initform      nil
     :accessor      terminal-ui-notice
     :type          (option string)
-    :documentation "The optional transient notice shown above the prompt.")
+    :documentation "The optional transient notice for the prompt or modeline.")
    (notice-deadline
     :initform      nil
     :accessor      terminal-ui-notice-deadline
     :type          (option real)
     :documentation "The monotonic time at which the transient notice expires.")
+   (notice-on-status-row-p
+    :initform      nil
+    :accessor      terminal-ui-notice-on-status-row-p
+    :type          boolean
+    :documentation "Whether the current notice replaces the modeline activity.")
    (status-details
     :initform      nil
     :accessor      terminal-ui-status-details

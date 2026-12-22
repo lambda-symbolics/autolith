@@ -3,15 +3,16 @@
 ;;;; -- Transcript Actions --
 
 (defparameter *application-transcript-action-notice-seconds* 4
-  "How long clipboard and browser notices stay on the status row.")
+  "The duration of clipboard and browser notices in seconds.")
 
 (defparameter *application-opened-url-notice-cells* 60
   "The longest URL shown whole in an opening notice before it is abbreviated.")
 
-(-> terminal-ui--transcript-action-notice (terminal-ui string) null)
-(defun terminal-ui--transcript-action-notice (ui text)
-  "Show TEXT transiently on UI's status row."
-  (terminal-ui-set-notice ui text :duration-seconds *application-transcript-action-notice-seconds*)
+(-> terminal-ui--transcript-action-notice (terminal-ui string &key (:status-row-p boolean)) null)
+(defun terminal-ui--transcript-action-notice (ui text &key status-row-p)
+  "Show TEXT transiently in UI. Use the modeline if STATUS-ROW-P is true."
+  (terminal-ui-set-notice ui text :duration-seconds *application-transcript-action-notice-seconds*
+                                 :status-row-p      status-row-p)
   nil)
 
 (-> terminal-ui-copy-text (terminal-ui string) boolean)
@@ -30,7 +31,8 @@ Only report a host clipboard failure if neither request succeeded."
          (terminal-p
           (format nil "sent ~D line~:P to the terminal clipboard" lines))
          (t
-          (format nil "nothing copied: ~A" host-condition))))
+           (format nil "nothing copied: ~A" host-condition)))
+       :status-row-p t)
       (or host-p terminal-p))))
 
 (-> terminal-ui-open-url (terminal-ui string) boolean)
