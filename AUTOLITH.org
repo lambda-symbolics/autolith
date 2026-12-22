@@ -35,8 +35,39 @@ generations, and the original pointer archived as
 - Verification: the 258-observation probe and clean-process replay passed.
   Fact =a3H9ZLB= and derived proof =S3TcNPn= were supported and current
   without changes to the facts or evidence.
-- Retirement: retire the override once the tracked uncapped definition
-  runs in the base image.
+- Retirement: the running base image contains the tracked uncapped definition.
+  Private image commit =50953d10= dropped the stale replay entry.
+
+** Readable reports for aborted turns
+
+- Problem: aborted-turn records contained escaped provider condition objects
+  instead of their readable reports (papercut =3774tdQ=).
+- Behavior: render the condition report before applying the message bound.
+- Scope and location: the tracked reporting function and private image commit
+  =50953d10-3777-45c8-80f0-7ec51fbd3f0c=, private Git
+  =7df694c7fca3f6c74f920c5da87d5421c693f1c0=.
+- Verification: the three-case integration batch passed 73 checks. Two isolated
+  active-image provider failures retained readable short and bounded long
+  reports. The clean-process private replay passed.
+- Retirement: retire the override once the tracked reporting function runs
+  in the base image.
+
+** Live pending-input corrections
+
+- Problem: cancellation could leave consumed steering visible. Client-facing
+  follow-up counts also included internal operations.
+- Behavior: settle acknowledged steering during nonlocal persistence exits.
+  Count editable submissions before filtering their private entries by scope.
+- Scope and location: the two tracked input functions and private image commit
+  =82d993dd-5753-4759-a3b7-8cd17c1205c7=, private Git
+  =38d55d4b55205e541152b953a78dd9de5eb4da8f=.
+- Verification: the three-case integration batch passed 73 checks. Isolated
+  active checks covered exact settlement, repeat acknowledgement and input
+  counts. The clean-process private replay passed. After normal publication,
+  the owning application reported zero follow-ups while retaining 37 raw work
+  items.
+- Retirement: retire the overrides once the tracked input functions run in
+  the base image.
 
 ** Autolith website source checks
 
