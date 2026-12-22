@@ -75,13 +75,13 @@ function Sync-AutolithCommands {
   } else {
     $binding = $null
   }
+  $directoryCreated = -not (Test-Path -LiteralPath $Directory)
+  if ($Publish) { New-Item -ItemType Directory -Force -Path $Directory | Out-Null }
   $auiCommands = @(Sync-AuiShims $Pointer $Directory $HasAui $Publish)
   if (-not $Publish) {
     if ($null -ne $binding) { $bindings += $binding }
   } else {
-    $directoryCreated = -not (Test-Path -LiteralPath $Directory)
     if ($binding -and $binding.DirectoryCreated) { $directoryCreated = $true }
-    New-Item -ItemType Directory -Force -Path $Directory | Out-Null
     $pointerId = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($Pointer))
     foreach ($name in 'autolith', 'autolithd') {
       $retry = if ($name -eq 'autolith') {
