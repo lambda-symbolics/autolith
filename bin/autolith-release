@@ -439,13 +439,6 @@ if [[ $update_requested == true ]]; then
   exit $?
 fi
 
-# Remove this migration for pre-AUI installers in 0.78.0.
-if [[ $selected_release_p == true && ${invoked_launcher##*/} == autolith &&
-      -L $invoked_launcher && -f $release_root/bin/aui && -x $release_root/bin/aui ]]; then
-  "$source_root/script/install" --migrate-aui "$invoked_launcher" "$release_root" \
-    >/dev/null 2>&1 || true
-fi
-
 if ! release_images_usable_p; then
   release_images_build
 fi
