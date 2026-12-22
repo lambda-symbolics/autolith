@@ -55,10 +55,10 @@
 
 (-> lode-change-root (configuration (or string symbol)) pathname)
 (defun lode-change-root (configuration system)
-  "Return the lode change root directory of SYSTEM."
-  (merge-pathnames (format nil "lodes/~A/"
-                           (lode-store--slug (lode-change--name system)))
-                   (config :state-root configuration)))
+  "Return the local source change directory of SYSTEM below the data root."
+  (merge-pathnames
+   (format nil "lodes/~A/" (lode-store--slug (lode-change--name system)))
+   (config :data-root configuration)))
 
 (-> lode-change-remove (configuration (or string symbol)) null)
 (defun lode-change-remove (configuration system)

@@ -45,31 +45,34 @@
 
 (-> test-lode-store-paths () null)
 (defun test-lode-store-paths ()
-  "Test the lode store layout without creating directories."
+  "Test that lode storage uses the configured directory categories."
   (with-test-configuration (configuration)
-      (let* ((identity      (lode-tests--identity "a91c04f0"
-                                                    :source "github.com/example/utils"))
-             (root          (lode-store-root configuration))
-             (checkout-root (lode-store-checkout-root configuration))
-             (checkout      (lode-store-checkout-directory configuration identity)))
-       (test-assert (equal (namestring root)
-                           (namestring (merge-pathnames
-                                        "plugins/"
-                                        (config :state-root configuration))))
-                    "the lode store is below the state root")
-       (test-assert (equal (namestring checkout-root)
-                           (namestring (merge-pathnames "checkouts/" root)))
-                    "checkouts have a dedicated subdirectory")
-       (test-assert (equal (lode-store-checkout-name identity)
-                           "github-com-example-utils-a91c04f0")
-                    "the checkout name is a readable source and commit slug")
-       (test-assert (equal (namestring checkout)
-                           (namestring (merge-pathnames
-                                        "github-com-example-utils-a91c04f0/"
-                                        checkout-root)))
-                    "the checkout path is computed from the identity")
-       (test-assert (not (uiop:directory-exists-p checkout))
-                    "computing a checkout path does not create it"))))
+    (let* ((identity      (lode-tests--identity "a91c04f0"
+                                               :source "github.com/example/utils"))
+           (root          (lode-store-root configuration))
+           (checkout-root (lode-store-checkout-root configuration))
+           (checkout      (lode-store-checkout-directory configuration identity)))
+      (test-assert (equal root (merge-pathnames "plugins/" (config :data-root configuration)))
+                   "the lode source store is below the data root")
+      (test-assert (equal checkout-root (merge-pathnames "checkouts/" root))
+                   "checkouts have a dedicated subdirectory")
+      (test-assert (equal (lode-store-checkout-name identity)
+                          "github-com-example-utils-a91c04f0")
+                   "the checkout name is a readable source and commit slug")
+      (test-assert (equal checkout
+                          (merge-pathnames "github-com-example-utils-a91c04f0/" checkout-root))
+                   "the checkout path is computed from the identity")
+      (dolist (entry (list (list (lode-lock-path configuration)
+                                ':config-root "plugins.lock")
+                          (list (lode-state-file configuration)
+                                ':config-root "plugins.sexp")
+                          (list (lode-change-root configuration "example")
+                                ':data-root "lodes/example/")))
+        (destructuring-bind (actual key relative) entry
+          (test-assert (equal actual (merge-pathnames relative (config key configuration)))
+                       "lode configuration and source changes use their configured roots")))
+      (test-assert (not (uiop:directory-exists-p checkout))
+                   "computing a checkout path does not create it"))))
 
 (-> lode-tests--plist-without (list keyword) list)
 (defun lode-tests--plist-without (plist key)

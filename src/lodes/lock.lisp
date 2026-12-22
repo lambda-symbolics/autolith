@@ -429,8 +429,8 @@
 
 (-> lode-lock-path (configuration) pathname)
 (defun lode-lock-path (configuration)
-  "Return CONFIGURATION's lode lock pathname under the state root."
-  (merge-pathnames "plugins.lock" (config :state-root configuration)))
+  "Return the pinned lode configuration file below the configuration root."
+  (merge-pathnames "plugins.lock" (config :config-root configuration)))
 
 (-> lode-lock-read (pathname) lode-lock)
 (defun lode-lock-read (pathname)
@@ -489,7 +489,7 @@
 
 (-> lode-lock-save (configuration lode-lock) pathname)
 (defun lode-lock-save (configuration lock)
-  "Write LOCK to CONFIGURATION's state root."
+  "Write the pinned lode configuration below the configuration root."
   (lode-lock-write lock (lode-lock-path configuration)))
 
 (defmethod print-object ((lock lode-lock) stream)

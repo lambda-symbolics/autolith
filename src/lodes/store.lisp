@@ -4,8 +4,8 @@
 
 (-> lode-store-root (configuration) pathname)
 (defun lode-store-root (configuration)
-  "Return CONFIGURATION's per-user lode store root."
-  (merge-pathnames "plugins/" (config :state-root configuration)))
+  "Return the lode source store below CONFIGURATION's data root."
+  (merge-pathnames "plugins/" (config :data-root configuration)))
 
 (-> lode-store-checkout-root (configuration) pathname)
 (defun lode-store-checkout-root (configuration)

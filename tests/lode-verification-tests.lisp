@@ -75,6 +75,10 @@ DEPENDS-ON becomes the manifest's :depends-on list."
       (let ((report (lode-verify configuration checkout "good-lode")))
         (test-assert (lode-verification-passed-p report)
                      "a loadable lode passes verification")
+        (test-assert (uiop:directory-exists-p
+                      (merge-pathnames "plugins/verify/"
+                                       (config :cache-root configuration)))
+                     "verification creates its disposable worker directory below the cache root")
         (test-assert (eq (lode-verification-step-status
                           (lode-verification-step report :load))
                          ':ok)

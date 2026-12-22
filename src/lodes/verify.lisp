@@ -341,7 +341,8 @@
          (manager-root     (lode-verification--library-root "autolith-manager" system-name))
          (checkout-root    (uiop:pathname-directory-pathname manifest-path))
          (dependency-roots (lode-verification--dependency-roots manifest-path))
-         (verify-root      (merge-pathnames "verify/" (lode-store-root configuration))))
+         (verify-root      (merge-pathnames "plugins/verify/"
+                                            (config :cache-root configuration))))
     (ensure-directories-exist verify-root)
     (let ((private-directory
             (platform-make-temporary-directory *platform* verify-root

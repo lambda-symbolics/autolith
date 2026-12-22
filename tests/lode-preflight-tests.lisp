@@ -72,6 +72,10 @@ DEMO.LISP."
                                     "demo-lode")))
         (test-assert (lode-preflight-record-p record)
                      "a valid manifest produces a complete preflight record")
+        (test-assert (uiop:directory-exists-p
+                      (merge-pathnames "plugins/preflight/"
+                                       (config :cache-root configuration)))
+                     "preflight creates its disposable worker directory below the cache root")
         (test-assert (equal (getf (rest record) :name) "demo-lode")
                    "the record names the requested system")
         (test-assert (equal (getf (rest record) :system-version) "1.2.0")

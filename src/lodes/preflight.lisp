@@ -476,7 +476,8 @@ registers in the active image. The candidate ASD must exist before any child
 starts, and the private worker directory is removed on every exit."
   (let* ((manifest-path  (lode-preflight--manifest-path checkout system-name))
          (asdf-root      (lode-preflight--autolith-asdf-root system-name))
-         (preflight-root (merge-pathnames "preflight/" (lode-store-root configuration))))
+         (preflight-root (merge-pathnames "plugins/preflight/"
+                                          (config :cache-root configuration))))
     (ensure-directories-exist preflight-root)
     (let ((private-directory
             (platform-make-temporary-directory *platform* preflight-root

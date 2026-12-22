@@ -7,8 +7,8 @@
 
 (-> lode-state-file (configuration) pathname)
 (defun lode-state-file (configuration)
-  "Return the persisted lode state file under CONFIGURATION's lode store."
-  (merge-pathnames *lode-state-file-name* (lode-store-root configuration)))
+  "Return the enabled lode settings file below the configuration root."
+  (merge-pathnames *lode-state-file-name* (config :config-root configuration)))
 
 (-> lode-state--read-form (pathname string) t)
 (defun lode-state--read-form (file description)
@@ -79,7 +79,8 @@
   "Atomically write ENTRIES to CONFIGURATION's lode state file and return them."
   (let* ((entries (sort (copy-list entries) #'string< :key #'first))
          (file    (lode-state-file configuration))
-         (temp    (merge-pathnames "plugins.sexp.tmp" (lode-store-root configuration))))
+         (temp    (merge-pathnames "plugins.sexp.tmp"
+                                   (uiop:pathname-directory-pathname file))))
     (ensure-directories-exist file)
     (with-standard-io-syntax
       (with-open-file (stream temp
