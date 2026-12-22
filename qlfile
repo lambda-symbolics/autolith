@@ -20,7 +20,7 @@ git cl-colorist https://github.com/lambda-symbolics/cl-colorist.git :ref 13b82d0
 git cl+ssl https://github.com/cl-plus-ssl/cl-plus-ssl.git :ref d7a92f9ed0cbae10f07b1b9a9c3c5cc179798748
 git dexador https://github.com/fukamachi/dexador.git :ref bed37df7c1dc56185572f24adef4819f57b74920
 git cl-jpeg https://github.com/lambda-symbolics/cl-jpeg.git :ref c34f3f796f94b40eafc4b8084c8d03bfe8a4c28d
-git clinedi https://github.com/lambda-symbolics/clinedi.git :ref fa92554f7ad174190bb759df09f5b3368b3de9dc
+git clinedi https://github.com/lambda-symbolics/clinedi.git :ref 7386b55a40612f3275a67ab89632b4e45f5873de
 git clermaid https://github.com/lambda-symbolics/clermaid.git :ref 8d106b0123dd6a6b04dc2a035880a762db126ec2
 git cl-jobpond https://github.com/lambda-symbolics/cl-jobpond.git :ref 6766f3ca1d35ef54d9abae14373e217f8329df1c
 git clinker-transcript https://github.com/lambda-symbolics/clinker-transcript.git :ref 17da56c365bf911087f462ddfab40b18a49ce192
