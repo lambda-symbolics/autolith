@@ -5,12 +5,48 @@
 (defclass telemetry-test-authorized-tool (agent-test-echo-tool) ()
   (:documentation "Exercise explicit authorization through the real registry helper."))
 
+(defclass telemetry-test-emacs-eval-tool (tool) ()
+  (:documentation "Exercise command authorization without loading the Emacs lode."))
+
 (defmethod tool-execute ((tool telemetry-test-authorized-tool)
                          (context tool-context) (arguments hash-table))
   "Deny when the authorization decision is :DENY; otherwise echo as usual."
   (if (eq (tool-context-authorize-tool context tool arguments) :deny)
       (tool-failure "Denied fixture request." :code ':permission-denied)
       (call-next-method)))
+
+(defmethod tool-execute ((tool telemetry-test-emacs-eval-tool)
+                         (context tool-context) (arguments hash-table))
+  "Require command authorization for the Emacs evaluation fixture."
+  (declare (ignore tool))
+  (let ((form (tool-argument arguments "form" :required t)))
+    (unless (handler-case
+                (eq (tool-context-authorize-command
+                     context
+                     (format nil "emacs.eval -- ~A" form)
+                     (config :working-directory (tool-context-configuration context)))
+                    ':full-access)
+              (command-authorization-unavailable () nil))
+      (error 'tool-authority-denied
+             :message   "emacs.eval was not authorized."
+             :tool-name "emacs.eval"))
+    (tool-success "The Emacs evaluation fixture was not executed.")))
+
+(-> telemetry-test--emacs-registry () tool-registry)
+(defun telemetry-test--emacs-registry ()
+  "Return a default registry with one command-authorized Emacs fixture."
+  (let ((registry (make-default-tool-registry)))
+    (tool-registry-register
+     registry
+     (make-instance 'telemetry-test-emacs-eval-tool
+                    :namespace   "emacs"
+                    :name        "eval"
+                    :description "Exercise command authorization for emacs.eval."
+                    :parameters  (tool-object-schema
+                                  (json-object
+                                   "form" (tool-string-property "One Emacs Lisp form, as text."))
+                                  '("form"))))
+    registry))
 
 (-> test-telemetry-tool-denial-hooks () null)
 (defun test-telemetry-tool-denial-hooks ()
@@ -279,24 +315,24 @@
              (test-telemetry-hooks--tool-attempts
               configuration calls
               :observer observer
-              :registry (emacs-register-tools (make-default-tool-registry)))
-           (test-assert (= (length spans) 5) "Every denied call and the following allowed call is exported.")
-           (loop for span in (subseq spans 0 4)
-                 for code in '("permission-denied" "permission-denied" "invalid-arguments" "invalid-arguments")
-                 do (test-assert
-                     (and (equal (test-telemetry--attribute span "autolith.tool.outcome") "permission_denied")
-                          (equal (test-telemetry--attribute span "autolith.tool.error_code") code)
-                          (equal (test-telemetry--attribute span "error.type") "permission"))
-                     "All rejected authority decisions retain codes and export permission_denied."))
-           (test-assert
-            (and (= (length outputs) 5)
-                 (every (lambda (output) (search "requires full-access approval" output)) (subseq outputs 0 3))
-                 (search "emacs.eval was not authorized" (fourth outputs))
-                 (search "allowed content" (fifth outputs)))
-            "Denials keep their original model-visible replies and do not perform the operation.")
-           (test-assert (equal (test-telemetry--attribute (fifth spans) "autolith.tool.outcome") "success")
-                        "A denial does not leak into the next call.")
-           (test-assert (not (search "outside-missing" body)) "Denied paths stay out of telemetry."))))))
+              :registry (telemetry-test--emacs-registry))
+          (test-assert (= (length spans) 5) "Every denied call and the following allowed call is exported.")
+          (loop for span in (subseq spans 0 4)
+                for code in '("permission-denied" "permission-denied" "invalid-arguments" "invalid-arguments")
+                do (test-assert
+                    (and (equal (test-telemetry--attribute span "autolith.tool.outcome") "permission_denied")
+                         (equal (test-telemetry--attribute span "autolith.tool.error_code") code)
+                         (equal (test-telemetry--attribute span "error.type") "permission"))
+                    "All rejected authority decisions retain codes and export permission_denied."))
+          (test-assert
+           (and (= (length outputs) 5)
+                (every (lambda (output) (search "requires full-access approval" output)) (subseq outputs 0 3))
+                (search "emacs.eval was not authorized" (fourth outputs))
+                (search "allowed content" (fifth outputs)))
+           "Denials keep their original model-visible replies and do not perform the operation.")
+          (test-assert (equal (test-telemetry--attribute (fifth spans) "autolith.tool.outcome") "success")
+                       "A denial does not leak into the next call.")
+          (test-assert (not (search "outside-missing" body)) "Denied paths stay out of telemetry."))))))
   nil)
 
 (-> test-telemetry-resource-policy-denial-hooks () null)

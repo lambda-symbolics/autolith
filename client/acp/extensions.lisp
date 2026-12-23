@@ -390,7 +390,7 @@
                  (equal id (getf receipt :operation-id))
                  (eq (not (null removed)) (not (null (getf receipt :destination)))))
       (error 'world-mux-interrupted :message             "The Delete receipt did not match the confirmed scope."
-                                    :identifier          (world-mux-ticket-identifier ticket)
+                                    :identifier          (autolith-protocol::world-mux-ticket-identifier ticket)
                                     :method              ':delete-channel
                                     :operation-id        id
                                     :possibly-executed-p t))
