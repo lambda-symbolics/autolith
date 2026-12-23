@@ -14,16 +14,17 @@
 
 (-> lode-verification-tests--write-lode
     (pathname string &key (:source string) (:activate (option string))
-     (:capabilities list) (:depends-on list))
+     (:capabilities list) (:depends-on list) (:test-depends-on list))
     pathname)
 (defun lode-verification-tests--write-lode
-    (directory name &key (source "") activate capabilities depends-on)
+    (directory name &key (source "") activate capabilities depends-on test-depends-on)
   "Write one fixture lode named NAME under DIRECTORY and return its ASD pathname.
-DEPENDS-ON becomes the manifest's :depends-on list."
-  (let ((asd (merge-pathnames (format nil "~A.asd" name) directory)))
-    (with-open-file (stream asd :direction          ':output
-                                 :if-exists         ':supersede
-                                 :if-does-not-exist ':create)
+DEPENDS-ON names runtime dependencies. TEST-DEPENDS-ON names secondary test dependencies."
+  (let ((asd         (merge-pathnames (format nil "~A.asd" name) directory))
+        (test-system (concatenate 'string name "/tests")))
+    (with-open-file (stream asd :direction        ':output
+                               :if-exists         ':supersede
+                               :if-does-not-exist ':create)
       (with-standard-io-syntax
         (prin1 (append (list 'asdf:defsystem name
                              :defsystem-depends-on '("autolith-asdf")
@@ -31,9 +32,17 @@ DEPENDS-ON becomes the manifest's :depends-on list."
                              :components           '((:file "source")))
                        (when depends-on (list :depends-on depends-on))
                        (when activate (list :activate activate))
-                       (when capabilities (list :capabilities capabilities)))
+                       (when capabilities (list :capabilities capabilities))
+                       (when test-depends-on
+                         (list :in-order-to
+                               (list (list 'asdf:test-op (list 'asdf:test-op test-system))))))
                stream)
-        (terpri stream)))
+        (terpri stream)
+        (when test-depends-on
+          (prin1 (list 'asdf:defsystem test-system
+                       :depends-on (cons name test-depends-on))
+                 stream)
+          (terpri stream))))
     (with-open-file (stream (merge-pathnames "source.lisp" directory)
                             :direction         ':output
                             :if-exists         ':supersede
@@ -129,21 +138,23 @@ DEPENDS-ON becomes the manifest's :depends-on list."
 
 (-> test-lode-verification-external-dependency () null)
 (defun test-lode-verification-external-dependency ()
-  "Test that a lode loads an external dependency from its declared source."
+  "Test that verification resolves runtime and secondary test dependencies."
   (with-test-configuration (configuration root)
     (let* ((directory (ensure-directories-exist (merge-pathnames "external/" root)))
            (checkout  (lode-verification-tests--checkout directory)))
       (lode-verification-tests--write-lode
        directory "external-lode"
-       :depends-on '("alexandria")
-       :source     "(defun biggest (items) (alexandria:extremum items #'>))")
+       :depends-on      '("alexandria")
+       :test-depends-on '("fiveam")
+       :source          "(defun biggest (items) (alexandria:extremum items #'>))")
       (let ((report (lode-verify configuration checkout "external-lode")))
         (test-assert (lode-verification-passed-p report)
-                     "a lode with an external dependency passes verification")
-        (test-assert (eq (lode-verification-step-status
-                          (lode-verification-step report :load))
-                         ':ok)
-                     "the load step resolves the external dependency")))))
+                     "A lode with external dependencies passes verification.")
+        (dolist (name '(:load :test))
+          (test-assert (eq (lode-verification-step-status
+                            (lode-verification-step report name))
+                          ':ok)
+                       "The worker resolves the declared runtime and test dependencies."))))))
 
 (-> test-lode-verification-feature-dependency () null)
 (defun test-lode-verification-feature-dependency ()

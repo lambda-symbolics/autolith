@@ -128,7 +128,7 @@
 
 (-> lode-verification--manifest-dependency-names (pathname) list)
 (defun lode-verification--manifest-dependency-names (manifest-path)
-  "Return the dependency names a lode manifest declares, without loading it."
+  "Return the dependencies of every system in MANIFEST-PATH without loading it."
   (let ((*read-eval* nil))
     (with-open-file (stream manifest-path)
       (loop for form = (read stream nil nil)
@@ -136,7 +136,7 @@
             when (and (consp form)
                       (symbolp (first form))
                       (string= (symbol-name (first form)) "DEFSYSTEM"))
-              return (loop for key in '(:depends-on :defsystem-depends-on)
+              append (loop for key in '(:depends-on :defsystem-depends-on)
                            append (let ((tail (member key (cddr form) :test #'eq)))
                                     (when (rest tail)
                                       (mapcan #'lode-verification--dependency-names
