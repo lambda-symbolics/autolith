@@ -14,7 +14,7 @@
 
 (-> lode-preflight-tests--write-manifest
     (pathname string &key (:system-name (option string))
-                          (:class (option symbol))
+                          (:class (option (or string symbol)))
                           (:defsystem-depends-on list)
                           (:options list)
                           (:extra-forms list))
@@ -55,18 +55,28 @@ DEMO.LISP."
 (defun test-lode-preflight-valid-manifest ()
   "Test that one complete manifest yields the documented preflight record."
   (with-test-configuration (configuration root)
-    (let ((directory (ensure-directories-exist (merge-pathnames "checkout/" root))))
+    (let* ((directory (ensure-directories-exist (merge-pathnames "checkout/" root)))
+           (manifest-directory
+             (ensure-directories-exist (merge-pathnames "lodes/demo/" directory))))
+      (with-open-file (stream (merge-pathnames "VERSION" directory)
+                              :direction ':output :if-exists ':supersede)
+        (write-line "1.2.0" stream))
       (lode-preflight-tests--write-manifest
-       directory "demo-lode"
-       :options '(:version "1.2.0"
-                  :depends-on ("plain-lib"
-                               (:version "versioned-lib" "2.0")
-                               ("sourced-lib" :git "/local/path" :ref (:tag "v3")
-                                :hash "abcdef1234567890" :version "3.0"))
-                  :activate "demo:activate"
-                  :capabilities (:tools "skills")
-                  :activation-depends-on ("other-lode")
-                  :components ((:file "demo"))))
+       manifest-directory "demo-lode"
+       :class       "autolith-asdf:system"
+       :options     '(:version (:read-file-line "../../VERSION")
+                      :description "A repository lode with a secondary test system."
+                      :serial t
+                      :in-order-to ((asdf:test-op (asdf:test-op "demo-lode/tests")))
+                      :depends-on ("plain-lib"
+                                   (:version "versioned-lib" "2.0")
+                                   ("sourced-lib" :git "/local/path" :ref (:tag "v3")
+                                    :hash "abcdef1234567890" :version "3.0"))
+                      :activate "demo:activate"
+                      :capabilities (:tools "skills")
+                      :activation-depends-on ("other-lode")
+                      :components ((:file "demo")))
+       :extra-forms '("(asdf:defsystem \"demo-lode/tests\" :depends-on (\"demo-lode\"))"))
       (let ((record (lode-preflight configuration
                                     (lode-preflight-tests--checkout directory)
                                     "demo-lode")))
@@ -105,6 +115,10 @@ DEMO.LISP."
             (list
              (list "a manifest that declares another system"
                    :system-name "other")
+             (list "a duplicate primary system"
+                   :extra-forms '("(asdf:defsystem \"demo-lode\")"))
+             (list "an unrelated additional system"
+                   :extra-forms '("(asdf:defsystem \"other\")"))
              (list "an unsupported DEFSYSTEM option"
                    :options '(:bogus t))
              (list "the plain ASDF system class"

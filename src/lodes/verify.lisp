@@ -169,9 +169,10 @@
 (defun lode-verification--runner-source-form (roots)
   "Return the worker form that finds systems only below ROOTS."
   `(asdf:initialize-source-registry
-    (list :source-registry
-          ,@(mapcar (lambda (root) `(list :directory ,root)) roots)
-          :ignore-inherited-configuration)))
+     (list :source-registry
+           '(:also-exclude ".cache" ".qlot" "vendor" "node_modules")
+           ,@(mapcar (lambda (root) `(list :tree ,root)) roots)
+           :ignore-inherited-configuration)))
 
 (-> lode-verification--runner-test-op-form () list)
 (defun lode-verification--runner-test-op-form ()
@@ -337,7 +338,7 @@
   (let* ((manifest-path    (lode-preflight--manifest-path checkout system-name))
          (asdf-root        (lode-verification--library-root "autolith-asdf" system-name))
          (manager-root     (lode-verification--library-root "autolith-manager" system-name))
-         (checkout-root    (uiop:pathname-directory-pathname manifest-path))
+         (checkout-root    (lode-checkout-directory checkout))
          (dependency-roots (lode-verification--dependency-roots manifest-path))
          (verify-root      (merge-pathnames "plugins/verify/"
                                             (config :cache-root configuration))))

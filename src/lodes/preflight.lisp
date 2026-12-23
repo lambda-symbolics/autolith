@@ -4,7 +4,8 @@
 
 (defparameter *lode-preflight-manifest-keys*
   '(:defsystem-depends-on :class :version :depends-on
-    :activate :capabilities :activation-depends-on :components)
+    :activate :capabilities :activation-depends-on :components
+    :description :serial :in-order-to)
   "The ASD system options an Autolith lode manifest may carry.
 
 The worker script inlines this list, so the accepted option set stays owned by
@@ -134,14 +135,16 @@ source specification and an optional version string."
 
 Signal a :MANIFEST preflight error before any child process runs when the
 checkout carries no ASD for the primary system of SYSTEM-NAME."
-  (let ((path (merge-pathnames
-               (format nil "~A.asd" (asdf:primary-system-name system-name))
-               (lode-checkout-directory checkout))))
-    (unless (probe-file path)
+  (let* ((primary (asdf:primary-system-name system-name))
+         (path    (when (uiop:directory-exists-p (lode-checkout-directory checkout))
+                    (find primary
+                          (lode--manifest-pathnames (lode-checkout-directory checkout))
+                          :key #'pathname-name :test #'string-equal))))
+    (unless path
       (error 'lode-preflight-error
              :stage    ':manifest
              :system   system-name
-             :pathname path
+             :pathname (lode-checkout-directory checkout)
              :message  (format nil "The lode checkout provides no ASD manifest for ~S."
                                system-name)))
     path))
@@ -267,10 +270,12 @@ distinct outputs."
 ; mallet:suppress error-without-custom-condition -- the lode preflight reports a manifest shape error
            (error "The manifest carries unsupported DEFSYSTEM options ~S." unsupported))))
      (let ((class (getf options :class)))
-       (unless (and (symbolp class)
-                    (string= (symbol-name class) "SYSTEM")
-                    (let ((package (symbol-package class)))
-                      (and package (string= (package-name package) "AUTOLITH-ASDF"))))
+       (unless (or (and (stringp class)
+                        (string-equal class "autolith-asdf:system"))
+                   (and (symbolp class)
+                        (string= (symbol-name class) "SYSTEM")
+                        (let ((package (symbol-package class)))
+                          (and package (string= (package-name package) "AUTOLITH-ASDF")))))
          (error "The manifest must name autolith-asdf:system as :class, not ~S."
                 class)))
      (let ((specification (getf options :defsystem-depends-on)))
@@ -288,12 +293,28 @@ distinct outputs."
 (defun lode-preflight--runner-record-form (manifest-path system-name)
   "Return the worker form that validates the manifest and returns its record."
   `(defun lode-preflight-worker-record (definitions)
-     "Return the portable preflight record for the single declared system."
-     (let* ((definition (first definitions))
-            (name       (second definition)))
-       (unless (and (stringp name) (string-equal name ,system-name))
+     "Return the preflight record for the requested primary and its secondary systems."
+     (let* ((names      (mapcar (lambda (definition)
+                                 (asdf:coerce-name (second definition)))
+                               definitions))
+            (matches    (loop for definition in definitions
+                              for name in names
+                              when (string-equal name ,system-name)
+                                collect definition))
+            (prefix     (concatenate 'string ,system-name "/"))
+            (definition (first matches)))
+       (unless (= (length matches) 1)
 ; mallet:suppress error-without-custom-condition -- the lode preflight reports a manifest shape error
-         (error "The manifest declares ~S instead of ~S." name ,system-name))
+         (error "The manifest must declare ~S exactly once, found ~D definitions."
+                ,system-name (length matches)))
+       (unless (= (length names) (length (remove-duplicates names :test #'string-equal)))
+; mallet:suppress error-without-custom-condition -- the lode preflight reports a manifest shape error
+         (error "The manifest repeats a system name in ~S." names))
+       (dolist (name names)
+         (unless (or (string-equal name ,system-name)
+                     (uiop:string-prefix-p prefix name))
+; mallet:suppress error-without-custom-condition -- the lode preflight reports a manifest shape error
+           (error "The manifest declares unrelated system ~S beside ~S." name ,system-name)))
        (lode-preflight-worker-check-options (rest (rest definition)))
        (let ((*default-pathname-defaults*
                (uiop:pathname-directory-pathname ,manifest-path)))
@@ -331,10 +352,6 @@ Errors outside this form, including the result write, end in a nonzero exit."
                  (let ((definitions
                          (remove-if-not #'lode-preflight-worker-defsystem-form-p
                                         (nreverse forms))))
-                   (unless (= (length definitions) 1)
-; mallet:suppress error-without-custom-condition -- the lode preflight reports a manifest shape error
-                     (error "The manifest must contain exactly one DEFSYSTEM form, found ~D."
-                            (length definitions)))
                    (lode-preflight-worker-record definitions)))
              (error (condition)
                (list :lode-preflight-error
@@ -497,7 +514,7 @@ starts, and the private worker directory is removed on every exit."
              (multiple-value-bind (exit-code output error-output status)
                  (lode-preflight--run-worker
                   configuration private-directory script-path
-                  :read-roots (list asdf-root (uiop:pathname-directory-pathname manifest-path)))
+                  :read-roots (list asdf-root (lode-checkout-directory checkout)))
                (declare (ignore output status))
                (unless (eql exit-code 0)
                  (error 'lode-preflight-error

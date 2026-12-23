@@ -121,6 +121,23 @@ BODY...), (:fetch (specification revision &key configuration) BODY...), or
      (ironclad:byte-array-to-hex-string
       (ironclad:digest-file ':sha256 pathname :buffer buffer)))))
 
+(-> lode--directory-manifests (pathname) list)
+(defun lode--directory-manifests (directory)
+  "Return the ASDF manifests below DIRECTORY without changing the source registry."
+  (let ((root                                             (platform-truename *platform* (uiop:ensure-directory-pathname directory)))
+        (asdf/source-registry:*source-registry*           nil)
+        (asdf/source-registry:*source-registry-parameter* nil))
+    (asdf:initialize-source-registry
+     `(:source-registry
+       (:also-exclude ".cache" ".qlot" "vendor" "node_modules")
+       (:tree ,root)
+       :ignore-inherited-configuration))
+    (remove-duplicates
+     (loop for manifest being the hash-values of asdf/source-registry:*source-registry*
+           when (uiop:subpathp manifest root)
+             collect manifest)
+     :test #'equal)))
+
 (-> lode--manifest-pathnames (pathname) list)
 (defun lode--manifest-pathnames (pathname)
   "Return the manifest files that one local lode location holds."
@@ -128,11 +145,7 @@ BODY...), (:fetch (specification revision &key configuration) BODY...), or
     ((uiop:file-exists-p pathname)
      (list pathname))
     ((uiop:directory-exists-p pathname)
-     (sort (directory (merge-pathnames
-                       "*.asd"
-                       (uiop:ensure-directory-pathname pathname)))
-           #'string<
-           :key #'namestring))
+     (sort (lode--directory-manifests pathname) #'string< :key #'namestring))
     (t
      (lode--source-error "The lode source location ~A does not exist."
                          (namestring pathname)))))
