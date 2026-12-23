@@ -214,6 +214,21 @@ jobs:
             "$env:USERPROFILE\.cargo\bin" | Out-File -Append -Encoding utf8 $env:GITHUB_PATH
           }
 
+      - name: Install the structural test dependency
+        shell: pwsh
+        run: |
+          $archive = Join-Path $env:RUNNER_TEMP 'ast-grep-0.51.4.zip'
+          Invoke-WebRequest https://github.com/ast-grep/ast-grep/releases/download/0.51.4/app-x86_64-pc-windows-msvc.zip -OutFile $archive
+          if ((Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash -ne '815abb95d923b4468dc5cae419b8e5af337de2622711cff51545539294114295') {
+            throw 'The ast-grep archive checksum does not match.'
+          }
+          $directory = Join-Path $env:RUNNER_TEMP 'ast-grep-0.51.4'
+          Expand-Archive -LiteralPath $archive -DestinationPath $directory
+          $program = Join-Path $directory 'ast-grep.exe'
+          & $program --version
+          if ($LASTEXITCODE -ne 0) { throw 'The structural test dependency is unavailable.' }
+          "CLASTED_AST_GREP=$program" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
+
       - name: Bootstrap with shared caches
         id: bootstrap
         uses: ./.github/actions/windows-bootstrap
