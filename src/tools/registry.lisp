@@ -948,6 +948,10 @@ Encode native paths as workspace identifiers before decoding any URI escapes."
         (values (format nil "workspace:~A" (workspace-file--encode-identifier uri)) (not absolute-p))
         (values uri nil))))
 
+(defvar *workspace-file-mutation-lock*
+  (make-recursive-lock "Autolith workspace file mutations")
+  "Serialize native workspace file writes and filesystem probes for registered access.")
+
 (-> resource-tool--resolve (resource-tool tool-context json-object) resource)
 (defun resource-tool--resolve (tool context arguments)
   "Resolve the URI or path in ARGUMENTS through the resource registry under CONTEXT."
@@ -957,10 +961,15 @@ Encode native paths as workspace identifiers before decoding any URI escapes."
       (when relative-p
         (resource-tool-note "~A has no scheme, so it was read as workspace:~A." uri uri))
       ;; Channel history and exact shell-log reads do not consult scheme or child authority policy.
-      (if (and (typep tool 'resource-read-tool)
-               (member (resource-uri-parse identity) '("channel" "shell-log") :test #'string=))
-          (cl-resources:resource-registry-resolve registry identity context)
-          (resource-registry-resolve registry identity context)))))
+      (cond
+        ((and (typep tool 'resource-read-tool)
+              (member (resource-uri-parse identity) '("channel" "shell-log") :test #'string=))
+         (cl-resources:resource-registry-resolve registry identity context))
+        ((string= (resource-uri-parse identity) "workspace")
+         (with-recursive-lock-held (*workspace-file-mutation-lock*)
+           (resource-registry-resolve registry identity context)))
+        (t
+         (resource-registry-resolve registry identity context))))))
 
 (defvar *resource-tool-notes* ':inactive
   "Notes a resource tool call collects about arguments it adjusted instead of rejecting.

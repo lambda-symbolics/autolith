@@ -35,10 +35,6 @@ resources may extend or replace these roots dynamically. WORKSPACE-TOOL-PATH ask
 for full-access approval outside them; WORKSPACE-TOOL-CONFINED-PATH rejects paths
 outside them.")
 
-(defvar *workspace-file-mutation-lock*
-  (make-recursive-lock "Autolith workspace file mutations")
-  "Serialize native workspace file writes and revision-gated publication.")
-
 
 ;;;; -- Path Resolution --
 

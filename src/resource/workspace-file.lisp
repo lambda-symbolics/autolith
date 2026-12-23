@@ -626,35 +626,38 @@ would print as a drive prefix, and NTFS reads NAME:REST as a named stream."
 
 (-> workspace-file--call-with-authorized-access
     (workspace-file-resource tool-context (member :read :edit)
-     &key (:function function))
+     &key (:function function) (:serialize-probes-p boolean))
     t)
 (defun workspace-file--call-with-authorized-access
-    (resource context operation &key function)
-  "Call FUNCTION after authorizing out-of-root OPERATION on RESOURCE."
-  (let* ((path  (workspace-file-resource-pathname resource))
-         (roots (workspace-file-resource-access-roots resource context)))
-    (tool-path-blacklist-check path :tool-name (ecase operation
-                                                (:read
-                                                 "resource.read")
-                                                (:edit
-                                                 "resource.edit")))
-    (if (workspace-tool--read-path-allowed-p path roots)
-        (funcall function)
-        (let ((tool-name
-                (ecase operation
-                  (:read
-                   "resource.read")
-                  (:edit
-                   "resource.edit"))))
-          (unless (workspace-tool-authorize-outside-path context path tool-name)
-            (error 'tool-error
-                   :message
-                   (format nil "~A requires full-access approval for path ~A outside the workspace and source roots."
-                           tool-name path)
-                   :code      ':permission-denied
-                   :tool-name tool-name))
-          (let ((*workspace-tool-readable-roots* (cons path roots)))
-            (funcall function))))))
+    (resource context operation &key function serialize-probes-p)
+  "Call FUNCTION after authorizing out-of-root OPERATION on RESOURCE.
+
+When SERIALIZE-PROBES-P is true, serialize path probes with publication.
+Release the lock before asking for approval."
+  (let* ((path      (workspace-file-resource-pathname resource))
+         (roots     (workspace-file-resource-access-roots resource context))
+         (tool-name (ecase operation
+                      (:read
+                       "resource.read")
+                      (:edit
+                       "resource.edit"))))
+    (flet ((allowed-p ()
+             (tool-path-blacklist-check path :tool-name tool-name)
+             (workspace-tool--read-path-allowed-p path roots)))
+      (if (if serialize-probes-p
+              (with-recursive-lock-held (*workspace-file-mutation-lock*)
+                (allowed-p))
+              (allowed-p))
+          (funcall function)
+          (progn
+            (unless (workspace-tool-authorize-outside-path context path tool-name)
+              (error 'tool-error
+                     :message   (format nil "~A requires full-access approval for path ~A outside the workspace and source roots."
+                                        tool-name path)
+                     :code      ':permission-denied
+                     :tool-name tool-name))
+            (let ((*workspace-tool-readable-roots* (cons path roots)))
+              (funcall function)))))))
 
 (defmethod resource-observe :around
     ((resource workspace-file-resource) (context tool-context))
@@ -675,23 +678,23 @@ already admits the path to the readable roots, so it is not asked again."
 (defmethod resource-tool-read :around
     ((resource workspace-file-resource) (tool resource-read-tool)
      (context tool-context) (arguments hash-table))
-  "Authorize out-of-root workspace RESOURCE reads before inspection."
+  "Authorize RESOURCE reads, then serialize capability inspection and observation."
   (declare (ignore tool arguments))
   (workspace-file--call-with-authorized-access
-   resource context ':read :function (lambda () (call-next-method))))
+   resource context ':read
+   :serialize-probes-p t
+   :function           (lambda ()
+                         (with-recursive-lock-held (*workspace-file-mutation-lock*)
+                           (call-next-method)))))
 
 (defmethod resource-tool-edit :around
     ((resource workspace-file-resource) (tool resource-edit-tool)
      (context tool-context) (arguments hash-table))
-  "Authorize out-of-root workspace RESOURCE writes before inspection or mutation."
+  "Authorize RESOURCE writes, then serialize capability inspection and mutation."
   (declare (ignore tool arguments))
   (workspace-file--call-with-authorized-access
-   resource context ':edit :function (lambda () (call-next-method))))
-
-(defmethod resource-tool-read
-    ((resource workspace-file-resource) (tool resource-read-tool)
-     (context tool-context) (arguments hash-table))
-  "Serialize filesystem observation and window registration."
-  (declare (ignore tool arguments))
-  (with-recursive-lock-held (*workspace-file-mutation-lock*)
-    (call-next-method)))
+   resource context ':edit
+   :serialize-probes-p t
+   :function           (lambda ()
+                         (with-recursive-lock-held (*workspace-file-mutation-lock*)
+                           (call-next-method)))))
