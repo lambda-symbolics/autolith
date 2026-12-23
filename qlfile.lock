@@ -120,8 +120,8 @@
   :version "git-15eb1a6bd1a544856422c32b476c359211f72754"))
 ("cl-lsp" .
  (:class qlot/source/git:source-git
-  :initargs (:remote-url "https://github.com/lambda-symbolics/cl-lsp.git" :ref "a4e80f062312e49fed0211e213a3867ef91a129d")
-  :version "git-a4e80f062312e49fed0211e213a3867ef91a129d"))
+  :initargs (:remote-url "https://github.com/lambda-symbolics/cl-lsp.git" :ref "dfdff7967bb33f1d05b289f4e6d800534a61cbb9")
+  :version "git-dfdff7967bb33f1d05b289f4e6d800534a61cbb9"))
 ("cl-resources" .
  (:class qlot/source/git:source-git
   :initargs (:remote-url "https://github.com/lambda-symbolics/cl-resources.git" :ref "04704fd830f6bc485d825e9569994cf39c85e26a")
@@ -132,8 +132,8 @@
   :version "git-18df0948f9726d49706c5c0892290a05d97ae54c"))
 ("daphne" .
  (:class qlot/source/git:source-git
-  :initargs (:remote-url "https://github.com/lambda-symbolics/daphne.git" :ref "cb4b557628b65d854c964bea1639e6c7963b4d45")
-  :version "git-cb4b557628b65d854c964bea1639e6c7963b4d45"))
+  :initargs (:remote-url "https://github.com/lambda-symbolics/daphne.git" :ref "c160824b07f0a48eb3978331015d7a1ab4d4819c")
+  :version "git-c160824b07f0a48eb3978331015d7a1ab4d4819c"))
 ("datalisp" .
  (:class qlot/source/git:source-git
   :initargs (:remote-url "https://github.com/lambda-symbolics/datalisp.git" :ref "a2514e98cd7230193a989ad73d47b66bfa8c83f0")
