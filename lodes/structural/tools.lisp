@@ -83,9 +83,7 @@
 (defun structural-register-tools (registry &key (program *structural-program*) cancelled-p)
   "Register optional structural operations; PROGRAM is an explicit executable path or NIL.
 
-All tools share bounded, conversation-local state. Loading this subsystem does not
-launch a backend. To add these tools to an existing registry, call this function
-after loading the subsystem with ASDF."
+All tools share bounded, conversation-local state. Registration does not launch a backend."
   (let ((state (make-instance 'structural-state)))
     (dolist (operation '(:status :query :rewrite :inspect :apply))
       (let* ((query-p  (member operation '(:query :rewrite)))
@@ -131,7 +129,16 @@ after loading the subsystem with ASDF."
           :parameters (tool-object-schema properties required))))))
   registry)
 
-(-> structural-register-default-tools (tool-registry) tool-registry)
-(defun structural-register-default-tools (registry)
-  "Optional default-registry hook, present only after loading autolith/structural."
-  (structural-register-tools registry))
+(-> structural--initialize-registry (tool-registry (option configuration)) null)
+(defun structural--initialize-registry (registry configuration)
+  "Register structural tools without launching a backend."
+  (declare (ignore configuration))
+  (structural-register-tools registry :program (or *structural-program* (uiop:getenv "CLASTED_AST_GREP")))
+  nil)
+
+(-> structural-activate (t) function)
+(defun structural-activate (context)
+  "Register structural tools for current and future Autolith registries."
+  (declare (ignore context))
+  (tool-registry-register-initializer 'structural #'structural--initialize-registry)
+  (constantly nil))

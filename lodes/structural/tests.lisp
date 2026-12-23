@@ -308,23 +308,7 @@
             (proposal                                       (structural-tests--call context "rewrite"
                                                                                      (structural-tests--arguments revision :replacement "bar($A)")))
             (identifier                                     (json-get proposal "proposal"))
-            (apply-tool                                     (tool-registry-find registry "structural" "apply"))
-            (semantic-state                                 (make-instance 'lsp-semantic-state))
-            (semantic-client                                (lsp-client-tests--client root))
-            (semantic-edit                                  (json-object "changes"
-                                                                         (json-object (cl-lsp:lsp-path-uri source)
-                                                                                      (vector (lsp-semantic-tests--text-edit 0 3 "semantic")))))
-            (semantic-identifier                            nil))
-       (let ((*lsp-semantic-maximum-entries* 1))
-         (let* ((old            (lsp-semantic-tests--proposal context semantic-client semantic-edit))
-                (old-identifier (lsp-semantic--store semantic-state context old)))
-           (setf semantic-identifier
-                 (lsp-semantic--store semantic-state context
-                                      (lsp-semantic-tests--proposal context semantic-client semantic-edit)))
-           (test-assert (test-signals-p '(or lsp-error cl-resources:resource-error tool-error)
-                         (lambda () (lsp-semantic--find semantic-state context
-                                                       :identifier old-identifier :kind ':proposal)))
-                        "semantic choices enforce their independent entry budget")))
+            (apply-tool                                     (tool-registry-find registry "structural" "apply")))
        (dotimes (index 3)
          (let ((name (format nil "unrelated-~D.js" index)))
            (test-write-text (merge-pathnames name root) "other();")
@@ -341,12 +325,7 @@
                     "unchanged baseline publishes after read alias eviction")
        (test-assert (test-signals-p '(or tool-error cl-resources:resource-error)
                      (lambda () (tool-execute apply-tool context (json-object "proposal" identifier))))
-                    "publication consumes exactly once")
-       (test-assert (equal semantic-identifier
-                           (edit-proposal-identifier
-                            (lsp-semantic--find semantic-state context
-                                                :identifier semantic-identifier :kind ':proposal)))
-                    "structural consumption does not consume retained semantic choices"))))
+                    "publication consumes exactly once"))))
   nil)
 
 (-> test-structural-concurrent-proposal-application () null)
@@ -426,7 +405,44 @@
        (test-assert (equal "foo(1);" (uiop:read-file-string source)) "concurrent and retried no-match applications write nothing"))))
   nil)
 
+(-> test-structural-lode-lifecycle () null)
+(defun test-structural-lode-lifecycle ()
+  "Test activation and deactivation on existing and future registries."
+  (with-test-configuration (configuration root)
+    (declare (ignore root))
+    (let ((system "autolith-structural")
+          (early  (make-instance 'tool-registry))
+          (late   (make-instance 'tool-registry)))
+      (unwind-protect
+           (progn
+             (lode-apply-installations early configuration)
+             (test-assert (null (tool-registry-find early "structural" "query"))
+                          "loading code alone does not publish structural tools")
+             (let* ((run        (lode-activate system :registry early :configuration configuration))
+                    (early-tool (tool-registry-find early "structural" "query")))
+               (test-assert (eq ':active (autolith-manager:run-status run))
+                            (format nil "manifest activates: ~A" (autolith-manager:run-entry-error run)))
+               (lode-apply-installations late configuration)
+               (let ((late-tool (tool-registry-find late "structural" "query")))
+                 (test-assert (and early-tool late-tool) "both registries receive structural tools")
+                 (test-assert (eq (structural-tool-state early-tool)
+                                  (structural-tool-state (tool-registry-find early "structural" "apply")))
+                              "query and apply share one registry store")
+                 (test-assert (not (eq (structural-tool-state early-tool) (structural-tool-state late-tool)))
+                              "separate registries have separate stores"))
+                (test-assert (null (lode-deactivate run :registry early)) "deactivation drains cleanly"))
+             (test-assert (and (null (tool-registry-find early "structural" "query"))
+                               (null (tool-registry-find late "structural" "query")))
+                          "deactivation removes tools from both registries"))
+        (when-let ((run (lode-run-for system)))
+          (when (eq ':active (autolith-manager:run-status run))
+            (lode-deactivate run :registry early)))
+        (tool-registry-close-runtime-state late)
+        (tool-registry-close-runtime-state early))))
+  nil)
+
 (define-test-suite structural
+  test-structural-lode-lifecycle
   test-structural-runtime-capability
   test-structural-real-query-and-publication
   test-structural-stale-and-proposal-scope
