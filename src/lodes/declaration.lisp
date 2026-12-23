@@ -29,6 +29,19 @@
              (lode-declaration-error-field condition)
              (autolith-error-message condition)))))
 
+(define-condition lode-source-conflict (lode-declaration-error)
+  ((registered-manifest
+    :initarg       :registered-manifest
+    :reader        lode-source-conflict-registered-manifest
+    :type          (option pathname)
+    :documentation "The manifest associated with the registered ASDF system, when known.")
+   (declared-location
+    :initarg       :declared-location
+    :reader        lode-source-conflict-declared-location
+    :type          pathname
+    :documentation "The fetched location of the declared source."))
+  (:documentation "A registered ASDF system has a different manifest origin from its declaration."))
+
 (defclass lode-declaration ()
   ((system
     :initarg       :system

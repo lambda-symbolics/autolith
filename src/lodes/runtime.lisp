@@ -39,32 +39,54 @@ lose their component paths and a reload cannot prune them."
 (defun lode-register-declared-system (system &key configuration)
   "Make the declared lode SYSTEM findable by ASDF and return it.
 
-An already registered system is returned unchanged. Otherwise the declaration's
-source is fetched, each manifest is loaded into ASDF, and the system is looked
-up again. Loading a manifest defines the system only; activation loads its
-code."
-  (or (asdf:find-system system nil)
-      (let ((declaration (lode-declaration-find system)))
-        (when declaration
-          (let* ((source   (lode-declaration-source declaration))
-                 (record   (lode-source-fetch source :configuration configuration))
-                 (location (lode-source-record-pathname record)))
-            (dolist (manifest (lode--manifest-pathnames location))
-              (handler-case
-                  (asdf:load-asd manifest)
-                (error (condition)
-                  (error 'lode-declaration-error
-                         :message (format nil "The lode manifest ~A failed: ~A"
-                                          manifest condition)
-                         :field   ':source
-                         :system  system))))
-            (or (asdf:find-system system nil)
+An explicit declaration must match the manifest of an existing registration.
+Otherwise load the manifests of its fetched source without activating its code.
+Without a declaration, use the ordinary ASDF lookup."
+  (let ((declaration (lode-declaration-find system)))
+    (if declaration
+        (let* ((record   (lode-source-fetch (lode-declaration-source declaration)
+                                            :configuration configuration))
+               (location (lode-source-record-pathname record)))
+          (when-let ((registered (asdf:registered-system system)))
+            (return-from lode-register-declared-system
+              (lode--check-system-source registered record)))
+          (dolist (manifest (lode--manifest-pathnames location))
+            (handler-case
+                (asdf:load-asd manifest)
+              (error (condition)
                 (error 'lode-declaration-error
-                       :message (format nil "The lode source ~A defines no ASDF system named ~S."
-                                        (lode-source-record-location record)
-                                        system)
-                       :field   ':system
-                       :system  system)))))))
+                       :message (format nil "The lode manifest ~A failed: ~A"
+                                        manifest condition)
+                       :field   ':source
+                       :system  system))))
+          (let ((registered (asdf:registered-system system)))
+            (unless registered
+              (error 'lode-declaration-error
+                     :message (format nil "The lode source ~A defines no ASDF system named ~S."
+                                      (lode-source-record-location record) system)
+                     :field   ':system
+                     :system  system))
+            (lode--check-system-source registered record)))
+        (asdf:find-system system nil))))
+
+(-> lode--check-system-source (asdf:system lode-source-record) asdf:system)
+(defun lode--check-system-source (system record)
+  "Return SYSTEM if its manifest belongs to RECORD, or signal a source conflict."
+  (let* ((manifest   (asdf:system-source-file system))
+         (registered (and manifest (probe-file manifest)
+                          (platform-truename *platform* manifest)))
+         (location   (lode-source-record-pathname record))
+         (manifests  (mapcar (lambda (path) (platform-truename *platform* path))
+                             (lode--manifest-pathnames location))))
+    (unless (member registered manifests :test #'equal)
+      (error 'lode-source-conflict
+             :system              (asdf:component-name system)
+             :field               ':source
+             :registered-manifest manifest
+             :declared-location   location
+             :message             (format nil "The registered manifest ~S does not match the declared source ~S."
+                                          manifest location)))
+    system))
 
 (defvar *lode-draining-systems* (make-hash-table :test #'equal)
   "Lodes whose detached registrations are being drained outside the extension lock.")

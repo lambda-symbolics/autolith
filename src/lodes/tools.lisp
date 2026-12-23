@@ -71,7 +71,7 @@
     (configuration lode-declaration)
     lode-verification-report)
 (defun lode-declaration-verification-report (configuration declaration)
-  "Fetch DECLARATION's source and verify its system in a disposable worker."
+  "Fetch and verify DECLARATION after checking any registered manifest origin."
   (let* ((system    (lode-declaration-system declaration))
          (source    (lode-declaration-source declaration))
          (record    (lode-source-fetch source :configuration configuration))
@@ -85,6 +85,8 @@
                                                              :commit (lode-source-record-digest record))
                                    :source    (copy-tree source)
                                    :directory directory)))
+    (when-let ((registered (asdf:registered-system system)))
+      (lode--check-system-source registered record))
     (lode-verify configuration checkout system)))
 
 

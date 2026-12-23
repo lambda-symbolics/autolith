@@ -251,26 +251,150 @@
                              "the unknown uninstall reports its code")))))))))
   nil)
 
-(-> lode-tool-tests--write-unregistered-lode (pathname string) pathname)
-(defun lode-tool-tests--write-unregistered-lode (directory system)
-  "Write a lode SYSTEM that ASDF cannot discover into DIRECTORY."
+(-> lode-tool-tests--write-unregistered-lode
+    (pathname string &key (:marker (option string)))
+    pathname)
+(defun lode-tool-tests--write-unregistered-lode (directory system &key marker)
+  "Write a lode SYSTEM outside ASDF discovery, with optional echo MARKER."
   (let ((manifest (merge-pathnames (format nil "~A.asd" system) directory))
-        (source   (merge-pathnames "source.lisp" directory)))
+        (source   (merge-pathnames "source.lisp" directory))
+        (fixture  (merge-pathnames "source.lisp"
+                                  (lode-activation-tests--fixture-directory "lode-basic"))))
+    (ensure-directories-exist directory)
     (with-open-file (stream manifest
                             :direction         :output
                             :if-exists         :supersede
                             :if-does-not-exist :create)
       (format stream "(asdf:defsystem ~S~%  :description \"A lode outside the ASDF source registry.\"~%  :version \"0.1.0\"~%  :defsystem-depends-on (\"autolith-asdf\")~%  :class \"autolith-asdf:system\"~%  :activate \"lode-basic:activate\"~%  :capabilities (\"skill\" \"tool\")~%  :components ((:file \"source\")))~%"
               system))
-    (uiop:copy-file
-     (merge-pathnames "source.lisp"
-                      (lode-activation-tests--fixture-directory "lode-basic"))
-     source)
+    (if marker
+        (with-open-file (input fixture)
+          (with-open-file (output source :direction ':output :if-exists ':supersede
+                                        :if-does-not-exist ':create)
+            (let ((*read-eval* nil)
+                  (*package*   (find-package ':autolith)))
+              (loop for form = (read input nil input)
+                    until (eq form input)
+                    do (when (and (consp form)
+                                  (eq (first form) 'autolith-asdf:defcommand)
+                                  (eq (second form) 'echo))
+                         (setf form (append (butlast form) (list marker))))
+                       (write form :stream output :pretty t :case ':downcase)
+                       (terpri output)))))
+        (uiop:copy-file fixture source))
     directory))
+
+(-> lode-tool-tests--check-declared-source
+    (&key (:root pathname) (:configuration configuration)
+     (:registered-p boolean) (:loaded-p boolean))
+    null)
+(defun lode-tool-tests--check-declared-source (&key root configuration registered-p loaded-p)
+  "Test that declared sources match registered manifests before install or activation."
+  (let* ((system   (string-downcase (symbol-name (gensym "lode-origin-"))))
+         (first    (merge-pathnames (format nil "~A/first/" system) root))
+         (second   (merge-pathnames (format nil "~A/second/" system) root))
+         (registry (make-instance 'tool-registry))
+         (original nil)
+         (selected (if registered-p first second))
+         (marker   (if registered-p "first checkout" "second checkout")))
+    (lode-tool-tests--write-unregistered-lode first system :marker "first checkout")
+    (lode-tool-tests--write-unregistered-lode second system :marker "second checkout")
+    (lode--registry-restore nil)
+    (lode-register-tools registry)
+    (unwind-protect
+         (progn
+           (when registered-p
+             (asdf:load-asd (merge-pathnames (format nil "~A.asd" system) first))
+             (setf original (asdf:registered-system system))
+             (when loaded-p
+               (lode--ensure-load-hook)
+               (asdf:load-system system)))
+           (declare-lode :system system :source (list ':file (namestring second)))
+           (setf (lode-state configuration system) :disabled)
+           (if registered-p
+               (progn
+                 (dolist (operation '("install" "activate"))
+                   (let ((result (lode-tool-tests--call configuration registry
+                                                       :name operation :system system)))
+                     (test-assert (not (tool-result-success-p result))
+                                  "a conflicting declaration fails before installation")
+                     (test-assert (eq (tool-result-error-code result)
+                                      (if (string= operation "install")
+                                          ':source-failed
+                                          ':activation-failed))
+                                  "the operation reports a source or activation failure"))
+                   (test-assert (eq (lode-state configuration system) ':disabled)
+                                "a conflict preserves the persisted disabled state")
+                   (test-assert (eq original (asdf:registered-system system))
+                                "a conflict preserves the registered system")
+                   (test-assert (eq (not (null (asdf:component-loaded-p original))) loaded-p)
+                                "a conflict preserves the component load state"))
+                 (test-assert
+                  (handler-case
+                      (progn
+                        (lode-activate system :configuration configuration
+                                             :registry registry :force-p t)
+                        nil)
+                    (lode-source-conflict (condition)
+                      (and (equal (lode-source-conflict-registered-manifest condition)
+                                  (asdf:system-source-file original))
+                           (equal (platform-truename
+                                   *platform* (lode-source-conflict-declared-location condition))
+                                  (platform-truename *platform* second)))))
+                  "forced activation reports both origins in a typed conflict")
+                 (lode--registry-restore nil)
+                 (declare-lode :system system :source (list ':file (namestring first))))
+               (test-assert (null (asdf:find-system system nil))
+                            "ASDF cannot discover an unregistered declared source"))
+           (let ((result (lode-tool-tests--call configuration registry
+                                               :name "activate" :system system)))
+             (test-assert (tool-result-success-p result)
+                          (format nil "the matching declared source activates: ~A"
+                                  (tool-result-content result))))
+           (test-assert (null (lode-state configuration system))
+                        "successful activation clears the disabled state")
+           (flet ((check-marker ()
+                    (let ((result
+                            (tool-registry-execute-native-call
+                             registry
+                             (json-object "namespace" system "name" "echo"
+                                          "arguments" (json-object "text" "probe"))
+                             (lode-tool-tests--context configuration registry))))
+                      (test-assert (tool-result-success-p result)
+                                   "the selected checkout supplies a callable tool")
+                      (test-assert (string= marker (tool-result-content result))
+                                   "the tool runs code from the selected checkout"))))
+             (check-marker)
+             (lode-deactivate (lode-run-for system) :registry registry)
+             (lode-activate system :configuration configuration :registry registry :force-p t)
+             (check-marker)
+             (with-test-fixture (':symbolic-links "lode source aliases")
+              (let* ((link  (merge-pathnames (format nil "~A/alias" system) root))
+                     (alias (uiop:ensure-directory-pathname link)))
+                (test-fixture-make-symbolic-link *platform* (namestring selected)
+                                                (namestring link))
+                (unwind-protect
+                     (progn
+                       (lode--registry-restore nil)
+                       (declare-lode :system system :source (list ':file (namestring alias)))
+                       (test-assert (eq (asdf:registered-system system)
+                                        (lode-register-declared-system
+                                         system :configuration configuration))
+                                    "canonical aliases identify the registered manifest")
+                       (lode-deactivate (lode-run-for system) :registry registry)
+                       (lode-activate system :configuration configuration
+                                            :registry registry :force-p t)
+                       (check-marker))
+                 (test-fixture-remove-link *platform* (namestring link)))))))
+      (when-let ((run (lode-run-for system)))
+        (lode-deactivate run :registry registry))
+      (tool-registry-close-runtime-state registry)
+      (asdf:clear-system system)))
+  nil)
 
 (-> test-lode-activate-registers-declared-source () null)
 (defun test-lode-activate-registers-declared-source ()
-  "Test that activation registers a declared lode that ASDF cannot discover."
+  "Test that activation and installation honor declared manifest origins."
   (with-test-configuration (configuration)
     (let ((*lode-manager*        (make-instance 'autolith-manager:manager))
           (*lode-runs*           (make-hash-table :test #'equal))
@@ -278,33 +402,14 @@
           (*lode-skill-registry* (make-hash-table :test #'equal)))
       (test-call-with-temporary-root
        (lambda (root)
-         (let* ((system    (string-downcase (symbol-name (gensym "lode-unregistered-"))))
-                (directory (merge-pathnames (format nil "~A/" system) root)))
-           (ensure-directories-exist directory)
-           (lode-tool-tests--write-unregistered-lode directory system)
-           (lode-status-tests--call-with-empty-registry
-            (lambda ()
-              (lode-status-tests--call-with-context
-               (lambda ()
-                 (declare-lode :system system
-                               :source (list ':file (namestring directory)))
-                 (let ((registry (make-instance 'tool-registry)))
-                   (lode-register-tools registry)
-                   (test-assert (null (asdf:find-system system nil))
-                                "ASDF does not discover the lode before activation")
-                   (let ((result (lode-tool-tests--call configuration registry
-                                                        :name "activate" :system system)))
-                    (test-assert (tool-result-success-p result)
-                                 (format nil "lode.activate registers the declared source: ~A"
-                                         (tool-result-content result)))
-                    (test-assert (eq (autolith-manager:run-status (lode-run-for system))
-                                     ':active)
-                                 "the declared lode is active")
-                    (test-assert (tool-registry-find registry system "echo")
-                                 "activation installs the lode tool"))
-                   (let ((run (lode-run-for system)))
-                     (when run
-                         (lode-deactivate run :registry registry)))))))))))))
+         (lode-status-tests--call-with-empty-registry
+          (lambda ()
+            (lode-status-tests--call-with-context
+             (lambda ()
+               (dolist (state '((nil nil) (t nil) (t t)))
+                 (lode-tool-tests--check-declared-source
+                  :root root :configuration configuration
+                  :registered-p (first state) :loaded-p (second state)))))))))))
   nil)
 
 (-> test-lode-tool-parameters () null)
