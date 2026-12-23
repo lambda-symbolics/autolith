@@ -104,7 +104,7 @@
                                           "replacement" (clasted:edit-replacement edit)))
                    (clasted:plan-edits plan)))))
 
-(-> structural--find (structural-state tool-context string) structural-proposal)
+(-> structural--find (structural-state tool-context string) (values structural-proposal &optional))
 (defun structural--find (state context identifier)
   "Find an unconsumed structural proposal in this conversation."
   (edit-proposal-find state context identifier))
@@ -121,7 +121,7 @@
 (-> structural--prepare
     (structural-state tool-context &key (:resource workspace-file-resource) (:plan clasted:edit-plan)
                                        (:observation workspace-file-observation))
-    structural-proposal)
+    (values structural-proposal &optional))
 (defun structural--prepare (state context &key resource plan observation)
   "Take ownership of the exact baseline and stage the preview before retaining the proposal."
   (let* ((snapshots (make-hash-table :test #'equal))
