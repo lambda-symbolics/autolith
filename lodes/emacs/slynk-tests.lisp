@@ -284,7 +284,10 @@ AUTOLITH_TEST_SLYNK_DIRECTORY wins; otherwise the newest Quicklisp sly release."
 (defun slynk-test-wait (semaphore)
   "Wait for a deterministic test rendezvous, failing rather than hanging."
   (unless (sb-thread:wait-on-semaphore semaphore :timeout 10)
-    (error "Slynk test rendezvous timed out."))
+    (error 'slynk-error
+           :message   "Slynk test rendezvous timed out."
+           :operation ':quiesce
+           :reason    ':timeout))
   nil)
 
 (-> slynk-test-start-race (configuration symbol) null)
@@ -392,7 +395,7 @@ AUTOLITH_TEST_SLYNK_DIRECTORY wins; otherwise the newest Quicklisp sly release."
       (test-call-with-function-replacements
        (list (list 'slynk--publish (lambda (endpoint text)
                                     (declare (ignore endpoint text))
-                                    (error "port publication failed"))))
+                                    (error 'configuration-error :message "port publication failed"))))
        (lambda ()
          (let ((endpoint (slynk-start configuration)))
            (test-assert (eq (slynk-endpoint-state endpoint) ':failed)
@@ -543,7 +546,10 @@ AUTOLITH_TEST_SLYNK_DIRECTORY wins; otherwise the newest Quicklisp sly release."
                    (test-assert (eq (slynk-endpoint-state endpoint) ':stopped)
                                 "The stop succeeds after the real evaluation exits."))
               (sb-thread:signal-semaphore *slynk-test-real-release*)
-              (when stream (ignore-errors (close stream)))
+              (when stream
+                ; mallet:suppress no-ignore-errors -- The disconnected test stream can already be closed.
+                (ignore-errors (close stream)))
+               ; mallet:suppress no-ignore-errors -- The test socket can already be closed during cleanup.
               (ignore-errors (sb-bsd-sockets:socket-close socket))
               (slynk-stop))))))
   nil)

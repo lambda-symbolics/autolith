@@ -442,6 +442,7 @@
                      (let ((ran (lisp-em:evaluate socket "(boundp 'autolith-test-ran)")))
                        (test-assert (equal ran "nil")
                                     (format nil "A denied form never reaches Emacs: ~S" ran)))))
+               ; mallet:suppress no-ignore-errors -- Emacs can close the socket before its final reply.
               (ignore-errors (lisp-em:evaluate socket "(kill-emacs)" :timeout 2))
               (when (and daemon-process-id
                          (not (emacs-test-await-exit daemon-process-id 10)))
