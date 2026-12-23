@@ -1279,8 +1279,9 @@ Declare the =autolith-lsp= lode in your user initialization:
               :source '(:file "/path/to/autolith/"))
 #+END_SRC
 
-Run =(lode.install :system "autolith-lsp")= to verify and enable it. Run
-=(lode.activate :system "autolith-lsp")= to activate it in a running process.
+Run =(lode.install :system "autolith-lsp")= to activate it and enable it for
+startup. Use =(lode.activate :system "autolith-lsp")= to activate it for the
+current process only.
 Activation registers native tools for configured registries and enables
 saved-file diagnostics. Deactivation closes owned servers and removes both
 contributions.
@@ -2089,17 +2090,20 @@ the next safe provider boundary.
 
 Autolith stores lode pins in =plugins.lock= and enabled-lode settings in
 =plugins.sexp= below the configuration root. Source checkouts are stored in
-=plugins/checkouts/= below the data root. Local source changes are stored in
-=lodes/= below the data root. Disposable preflight and verification files are
-stored in =plugins/preflight/= and =plugins/verify/= below the cache root.
+=plugins/checkouts/= below the data root. Autolith stores local source changes
+in =lodes/= below the data root.
 
 On Unix, these roots follow =XDG_CONFIG_HOME=, =XDG_DATA_HOME= and
 =XDG_CACHE_HOME=. Unset, empty or relative values use the standard home-directory
 defaults. Explicit Autolith root settings take precedence.
 
-Lodes run as trusted Lisp in the Autolith process. When writing a lode, use the
-existing configuration, data, state and cache roots for the files that it writes.
-ASDF compilation follows the configured ASDF output translations.
+Lodes run as trusted Lisp in the Autolith process. At startup and during
+=lode.install=, Autolith uses ASDF to load the lode and its dependencies in that
+process, then activates it and calls its configuration hook. A new lode is
+recorded as enabled after those steps succeed. ASDF uses its existing systems
+and search paths, and can find dependencies in the lode source. ASDF compilation
+follows the configured output translations. Use the existing configuration,
+data, state and cache roots for files that your lode writes.
 
 ** Executable Skills
 
@@ -2198,9 +2202,10 @@ with the absolute path to the checkout:
               :source '(:file "/path/to/autolith/"))
 #+END_SRC
 
-Run =(lode.install :system "autolith-structural")= to verify and enable it for
-startup. Run =(lode.activate :system "autolith-structural")= to use it in the
-current image. Activation registers tools without starting =ast-grep=.
+Run =(lode.install :system "autolith-structural")= to activate it and enable it
+for startup. Use =(lode.activate :system "autolith-structural")= to activate it
+for the current process only. Activation registers tools without starting
+=ast-grep=.
 
 1. Call =structural.query= with a workspace URI and revision you have read.
 2. Call =structural.rewrite= and inspect the preview.
@@ -2220,7 +2225,7 @@ Declare the =autolith-debug= lode in user initialization:
               :source '(:file "/path/to/autolith/"))
 #+END_SRC
 
-Run =(lode.install :system "autolith-debug")= to verify and enable it.
+Run =(lode.install :system "autolith-debug")= to activate it and enable it for startup.
 Activation registers native tools in existing and future registries without
 starting an adapter. Deactivation closes owned sessions and removes the tools.
 After you load the lode, configure the adapter before you activate it:

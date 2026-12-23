@@ -67,27 +67,40 @@
   "Register the base lode tools in REGISTRY."
   (lode--register-operation-tools registry :base))
 
-(-> lode-declaration-verification-report
-    (configuration lode-declaration)
-    lode-verification-report)
-(defun lode-declaration-verification-report (configuration declaration)
-  "Fetch and verify DECLARATION after checking any registered manifest origin."
-  (let* ((system    (lode-declaration-system declaration))
-         (source    (lode-declaration-source declaration))
-         (record    (lode-source-fetch source :configuration configuration))
-         (directory (let ((pathname (lode-source-record-pathname record)))
-                      (if (uiop:directory-pathname-p pathname)
-                          (uiop:ensure-directory-pathname pathname)
-                          (uiop:pathname-directory-pathname pathname))))
-         (checkout  (make-instance 'lode-checkout
-                                   :identity  (make-instance 'lode-identity
-                                                             :source (lode-source-record-location record)
-                                                             :commit (lode-source-record-digest record))
-                                   :source    (copy-tree source)
-                                   :directory directory)))
-    (when-let ((registered (asdf:registered-system system)))
-      (lode--check-system-source registered record))
-    (lode-verify configuration checkout system)))
+(-> lode--operation-activate (lode-operation-context string boolean) string)
+(defun lode--operation-activate (context system install-p)
+  "Activate declared SYSTEM for CONTEXT. If INSTALL-P, configure and enable it."
+  (unless (lode-declaration-find system)
+    (lode-operation-fail (format nil "No lode declaration names the system ~S." system)
+                         :code ':unknown-lode))
+  (when (lode--active-run-p (lode-run-for system))
+    (lode-operation-fail (format nil "The lode ~S is already active." system)
+                         :code ':already-active))
+  (let* ((configuration (lode-operation-context-configuration context))
+         (registry      (lode-operation-context-registry context))
+         (run           (handler-case
+                             (lode--start configuration system
+                                          :registry registry
+                                          :mode     (if install-p ':install ':activate))
+                          ((or lode-declaration-error lode-checkout-error) (condition)
+                            (lode-operation-fail (princ-to-string condition) :code ':source-failed))
+                          ((or lode-installation-error autolith-manager:activation-refused) (condition)
+                            (lode-operation-fail (princ-to-string condition) :code ':activation-failed)))))
+    (unless (lode--active-run-p run)
+      (lode-operation-fail
+       (format nil "Activation of ~A ended as ~A~@[: ~A~]~@[ (cleanup failures: ~{~A~^; ~})~]."
+               system (autolith-manager:run-status run)
+               (autolith-manager:run-entry-error run) (autolith-manager:run-failures run))
+       :code ':activation-failed))
+    (if install-p
+        (format nil "Activated ~A and enabled it for startup." system)
+        (let* ((installation (lode-installation-for (lode-registration-source system)))
+               (tools        (and installation (mapcar #'autolith-asdf:definition-name
+                                                        (lode-installation-tools installation))))
+               (skills       (and installation (mapcar #'autolith-asdf:definition-name
+                                                        (lode-installation-skills installation)))))
+          (format nil "Activated ~A.~@[ Tools: ~{~A~^, ~}.~]~@[ Skills: ~{~A~^, ~}.~]"
+                  system tools skills)))))
 
 
 ;;;; -- Base Operations --
@@ -136,44 +149,13 @@
 
 (define-lode-operation install
     (:group            :base
-     :tool-description "Verify one declared lode in a disposable worker and add it to the enabled set. A blocking verification fails and leaves the lode disabled."
+     :tool-description "Load and activate one declared lode in Autolith and enable it for startup. An undeclared or already active system is rejected."
      :parameters       (("system" "The ASDF system name declared by a lode declaration." t)))
   (let ((system (getf arguments :system)))
     (unless (non-empty-string-p system)
       (lode-operation-fail "lode.install requires a nonempty system name."
                            :code ':invalid-arguments))
-    (let ((declaration (lode-declaration-find system)))
-      (unless declaration
-        (lode-operation-fail
-         (format nil "No lode declaration names the system ~S." system)
-         :code ':unknown-lode))
-      (handler-case
-          (let* ((configuration (lode-operation-context-configuration context))
-                 (report        (lode-declaration-verification-report
-                                 configuration declaration)))
-            (if (lode-verification-blocking-p report)
-                (lode-operation-fail
-                 (format nil "Verification blocked ~A: ~{~A~^; ~}."
-                         system
-                         (loop for step in (lode-verification-report-steps report)
-                               collect (format nil "~A ~A~@[ (~A)~]"
-                                               (lode-verification-step-name step)
-                                               (lode-verification-step-status step)
-                                               (lode-verification-step-report step))))
-                 :code ':verification-failed)
-                (progn
-                  (setf (lode-state configuration system) :enabled)
-                  (format nil "Verified ~A and enabled it. Enabled systems: ~{~A~^, ~}."
-                          system (lode-enabled-set configuration)))))
-        (lode-verification-error (condition)
-          (lode-operation-fail (princ-to-string condition)
-                               :code ':verification-failed))
-        (lode-declaration-error (condition)
-          (lode-operation-fail (princ-to-string condition)
-                               :code ':source-failed))
-        (lode-checkout-error (condition)
-          (lode-operation-fail (princ-to-string condition)
-                               :code ':source-failed))))))
+    (lode--operation-activate context system t)))
 
 (define-lode-operation activate
     (:group            :base
@@ -183,45 +165,7 @@
     (unless (non-empty-string-p system)
       (lode-operation-fail "lode.activate requires a nonempty system name."
                            :code ':invalid-arguments))
-    (unless (lode-declaration-find system)
-      (lode-operation-fail
-       (format nil "No lode declaration names the system ~S." system)
-       :code ':unknown-lode))
-    (when (lode-run-for system)
-      (lode-operation-fail
-       (format nil "The lode ~S is already active." system)
-       :code ':already-active))
-    (handler-case
-        (let* ((configuration (lode-operation-context-configuration context))
-               (run           (lode-activate system
-                                             :registry      (lode-operation-context-registry context)
-                                             :configuration configuration)))
-          (if (eq (autolith-manager:run-status run) ':active)
-              (progn
-                (when (eq (lode-state configuration system) :disabled)
-                  (setf (lode-state configuration system) nil))
-               (let* ((installation
-                       (lode-installation-for (lode-registration-source system)))
-                      (tools
-                       (and installation
-                            (mapcar #'autolith-asdf:definition-name
-                                    (lode-installation-tools installation))))
-                      (skills
-                       (and installation
-                            (mapcar #'autolith-asdf:definition-name
-                                    (lode-installation-skills installation)))))
-                 (format nil "Activated ~A.~@[ Tools: ~{~A~^, ~}.~]~@[ Skills: ~{~A~^, ~}.~]"
-                         system tools skills)))
-              (lode-operation-fail
-               (format nil "Activation of ~A ended as ~A~@[: ~A~]~@[; cleanup failures: ~{~A~^; ~}~]."
-                       system
-                       (autolith-manager:run-status run)
-                       (autolith-manager:run-entry-error run)
-                       (autolith-manager:run-failures run))
-               :code ':activation-failed)))
-      ((or lode-declaration-error lode-installation-error) (condition)
-        (lode-operation-fail (princ-to-string condition)
-                             :code ':activation-failed)))))
+    (lode--operation-activate context system nil)))
 
 (define-lode-operation deactivate
     (:group            :base
@@ -232,7 +176,7 @@
       (lode-operation-fail "lode.deactivate requires a nonempty system name."
                            :code ':invalid-arguments))
     (let ((run (lode-run-for system)))
-      (unless run
+      (unless (lode--active-run-p run)
         (lode-operation-fail
          (format nil "The lode ~S is not active." system)
          :code ':not-active))

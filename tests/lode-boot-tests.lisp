@@ -42,34 +42,32 @@
 
 (-> test-lode-startup-installs-and-activates-declared () null)
 (defun test-lode-startup-installs-and-activates-declared ()
-  "Test that configuration startup verifies, enables, and activates a declared lode."
+  "Test that startup resolves and enables new lodes in activation dependency order."
   (let ((*lode-manager*        (make-instance 'autolith-manager:manager))
         (*lode-runs*           (make-hash-table :test #'equal))
         (*lode-installations*  (make-hash-table :test #'eq))
         (*lode-skill-registry* (make-hash-table :test #'equal)))
-    (lode-activation-tests--register-fixture "lode-basic")
     (with-test-configuration (configuration)
       (lode-declaration-tests--call-with-empty-registry
        (lambda ()
          (test-write-text
           (configuration-user-init-path configuration)
-          (format nil "(declare-lode :system \"lode-basic\" :source '(:file ~S))"
-                  (namestring
-                   (lode-activation-tests--fixture-directory "lode-basic"))))
+          (format nil "~{(declare-lode :system ~S :source '(:file ~S))~%~}"
+                  (loop for system in '("lode-dependent" "lode-basic")
+                        append (list system (namestring (lode-activation-tests--fixture-directory system))))))
          (unwind-protect
               (progn
-                  (test-assert (null (application--load-extension-configuration configuration))
-                               "startup reports no lode failures")
-                (test-assert (member "lode-basic"
-                                     (lode-enabled-set configuration)
-                                     :test #'string=)
-                             "startup verifies and enables the declared lode")
-                (test-assert
-                 (eq (autolith-manager:run-status (lode-run-for "lode-basic"))
-                     ':active)
-                 "startup activates the enabled lode"))
-           (dolist (run (lode-active-runs))
-             (lode-deactivate run))))))))
+                (test-assert (null (application--load-extension-configuration configuration))
+                             "startup resolves and activates the two lodes")
+                (test-assert (equal (lode-enabled-set configuration) '("lode-basic" "lode-dependent"))
+                             "startup enables both new lodes")
+                (test-assert (lode--active-run-p (lode-run-for "lode-dependent"))
+                             "the dependent lode starts with its required lode active"))
+           (dolist (system '("lode-dependent" "lode-basic"))
+             (let ((run (lode-run-for system)))
+               (when (lode--active-run-p run)
+                 (lode-deactivate run)))
+             (asdf:clear-system system))))))))
 
 (-> test-lode-startup-pristine-skips () null)
 (defun test-lode-startup-pristine-skips ()
@@ -134,7 +132,7 @@
 
 (-> test-lode-startup-reports-declaration-failure () null)
 (defun test-lode-startup-reports-declaration-failure ()
-  "Test that startup reports failed declaration verification and leaves it disabled."
+  "Test that source failures do not stop another lode from starting."
   (let ((*lode-manager*        (make-instance 'autolith-manager:manager))
         (*lode-runs*           (make-hash-table :test #'equal))
         (*lode-installations*  (make-hash-table :test #'eq))
@@ -142,53 +140,50 @@
     (with-test-configuration (configuration)
       (lode-declaration-tests--call-with-empty-registry
        (lambda ()
-         (test-write-text
-          (configuration-user-init-path configuration)
-          (format nil "(declare-lode :system \"missing-lode\" :source '(:file ~S))"
-                  (namestring
-                   (merge-pathnames "absent-lode/"
-                                    (test-configuration-root configuration)))))
-         (let ((failures (application--load-extension-configuration configuration)))
-           (test-assert (= (length failures) 1)
-                        "startup reports the failed declaration")
-           (test-assert (string= (first (first failures)) "missing-lode")
-                        "the failure names the declared system")
-           (test-assert (null (lode-state configuration "missing-lode"))
-                        "the failed declaration is not enabled")
-           (test-assert (null (lode-run-for "missing-lode"))
-                        "the failed declaration is not activated")))))))
+         (let* ((missing   (namestring (merge-pathnames "absent-lode/" (test-configuration-root configuration))))
+                (fetch     (fdefinition 'lode-source-fetch))
+                (condition (make-condition 'serious-condition)))
+           (test-write-text
+            (configuration-user-init-path configuration)
+            (format nil "(declare-lode :system \"missing-lode\" :source '(:file ~S))~%~
+                         (declare-lode :system \"lode-basic\" :source '(:file ~S))"
+                    missing
+                    (namestring (lode-activation-tests--fixture-directory "lode-basic"))))
+           (unwind-protect
+                (let ((failures
+                        (test-call-with-function-replacements
+                         (list (list 'lode-source-fetch
+                                     (lambda (specification &key configuration)
+                                       (when (equal (second specification) missing)
+                                         (signal condition))
+                                       (funcall fetch specification :configuration configuration))))
+                         (lambda () (application--load-extension-configuration configuration)))))
+                  (test-assert (equal failures (list (list "missing-lode" condition)))
+                               "startup records the exact serious source condition")
+                  (multiple-value-bind (runs failures) (lode-startup configuration)
+                    (declare (ignore runs))
+                    (destructuring-bind ((system condition)) failures
+                      (test-assert (and (string= system "missing-lode")
+                                        (typep condition 'lode-declaration-error))
+                                   "startup reports the real source failure on retry")))
+                  (test-assert (null (lode-state configuration "missing-lode"))
+                               "the failed declaration is not enabled")
+                  (test-assert (and (eq (lode-state configuration "lode-basic") ':enabled)
+                                    (lode--active-run-p (lode-run-for "lode-basic")))
+                               "startup activates and enables the other lode"))
+             (dolist (run (lode-active-runs))
+               (lode-deactivate run)))))))))
 
 (-> test-lode-startup-failure-document () null)
 (defun test-lode-startup-failure-document ()
   "Test that startup lode failures render actionable error documents."
-  (let* ((report
-           (make-instance
-            'lode-verification-report
-            :system "name"
-            :steps  (list (make-instance 'lode-verification-step
-                                         :name   ':load
-                                         :status ':failed
-                                         :report "missing helper"))))
-         (verification-document
-           (application-lode-startup-failure-document (list "name" report)))
-         (verification-text (document-text verification-document))
-         (condition-document
-           (application-lode-startup-failure-document
-            (list "other" (make-condition 'simple-error
-                                          :format-control "activation failed"))))
-         (condition-text    (document-text condition-document)))
-    (test-assert (eq (getf verification-document :level) ':error)
-                 "the failure notice is an error")
-    (test-assert (eq (getf verification-document :subject) ':lode-startup)
-                 "the failure notice identifies the lode startup domain")
-    (test-assert (and (search "name" verification-text)
-                      (search "load" verification-text)
-                      (search "missing helper" verification-text))
-                 "the failure notice names the lode and failed verification step")
-    (test-assert (search "lode.install" verification-text)
-                 "the failure notice tells the user how to retry installation")
-    (test-assert (search "activation failed" condition-text)
-                 "a boot failure shows its condition report")))
+  (let* ((condition (make-condition 'simple-error :format-control "Missing helper system."))
+         (notice    (application-lode-startup-failure-document (list "lode-name" condition)))
+         (text      (document-text notice)))
+    (test-assert (eq (getf notice :level) ':error) "the notice is an error")
+    (test-assert (eq (getf notice :subject) ':lode-startup) "the notice identifies the startup domain")
+    (test-assert (and (search "lode-name" text) (search (princ-to-string condition) text))
+                 "the notice identifies the lode and why it failed")))
 
 (-> test-lode-state-rejects-invalid-records () null)
 (defun test-lode-state-rejects-invalid-records ()

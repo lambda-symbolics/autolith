@@ -401,23 +401,13 @@
   test-lode-git-source-validation
   test-lode-git-resolve-refs
   test-lode-git-fetch-and-store
-  test-lode-preflight-valid-manifest
-  test-lode-preflight-invalid-manifests
-  test-lode-preflight-worker-failures
-  test-lode-preflight-active-image-isolation
-  test-lode-preflight-record-validation
-    test-lode-preflight-distinct-dependency-fasls
   test-lode-activation-contributes
   test-lode-activation-unwinds-on-failure
   test-lode-deactivation-drains
   test-lode-native-registry-lifecycle
   test-tool-registry-trusted-initializer
-  test-lode-verification-compile-failure
-  test-lode-verification-activation-probe
-  test-lode-verification-dependency-names
-  test-lode-verification-external-dependency
-  test-lode-verification-feature-dependency
-  test-lode-install-tool-verifies-and-enables
+  test-lode-install-tool-activates-and-enables
+  test-lode-install-resolves-sibling-dependencies
   test-lode-activate-tool-contributes
   test-lode-deactivate-tool-drains
   test-lode-uninstall-tool

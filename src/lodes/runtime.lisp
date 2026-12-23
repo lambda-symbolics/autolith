@@ -18,6 +18,11 @@
   "Return the current activation run of SYSTEM, or NIL."
   (values (gethash (string-downcase (string system)) *lode-runs*)))
 
+(-> lode--active-run-p ((option autolith-manager:activation-run)) boolean)
+(defun lode--active-run-p (run)
+  "Return true if RUN represents an active lode."
+  (and run (eq (autolith-manager:run-status run) ':active)))
+
 (-> lode--ensure-load-hook () t)
 (defun lode--ensure-load-hook ()
   "Reinstall the autolith-asdf component hook when another library took the method.
@@ -33,60 +38,106 @@ lose their component paths and a reload cannot prune them."
                  (autolith-asdf::call-with-lode-file lode file #'call-next-method)
                  (call-next-method))))))
 
+(-> lode--manifest-lookup (string pathname list) function)
+(defun lode--manifest-lookup (system manifest manifests)
+  "Return a scoped ASDF search function for SYSTEM and its sibling MANIFESTS."
+  (let ((primary (asdf:primary-system-name system)))
+    (lambda (name)
+      (when (equal name (asdf:primary-system-name name))
+        (let ((candidate (if (equal name primary)
+                             manifest
+                             (find name manifests :key #'pathname-name :test #'equal))))
+          (when candidate
+            (let* ((registered (asdf:registered-system name))
+                   (source     (and registered (asdf:system-source-file registered))))
+              (if (and registered
+                       (not (and source (probe-file source)
+                                 (equal (platform-truename *platform* source) candidate))))
+                  registered
+                  candidate))))))))
+
 (-> lode-register-declared-system
     (string &key (:configuration (option configuration)))
-    (option asdf:system))
+    (values asdf:system (option function)))
 (defun lode-register-declared-system (system &key configuration)
-  "Make the declared lode SYSTEM findable by ASDF and return it.
+  "Resolve SYSTEM and return it and its scoped ASDF search function, if any.
 
-An explicit declaration must match the manifest of an existing registration.
-Otherwise load the manifests of its fetched source without activating its code.
-Without a declaration, use the ordinary ASDF lookup."
+An explicit declaration owns its manifest. For a directory, use ASDF's primary
+system filename convention. Sibling manifests are available on demand, while
+other lookups use normal ASDF discovery."
   (let ((declaration (lode-declaration-find system)))
-    (if declaration
-        (let* ((record   (lode-source-fetch (lode-declaration-source declaration)
-                                            :configuration configuration))
-               (location (lode-source-record-pathname record)))
-          (when-let ((registered (asdf:registered-system system)))
-            (return-from lode-register-declared-system
-              (lode--check-system-source registered record)))
-          (dolist (manifest (lode--manifest-pathnames location))
-            (handler-case
-                (asdf:load-asd manifest)
-              (error (condition)
-                (error 'lode-declaration-error
-                       :message (format nil "The lode manifest ~A failed: ~A"
-                                        manifest condition)
-                       :field   ':source
-                       :system  system))))
-          (let ((registered (asdf:registered-system system)))
-            (unless registered
-              (error 'lode-declaration-error
-                     :message (format nil "The lode source ~A defines no ASDF system named ~S."
-                                      (lode-source-record-location record) system)
-                     :field   ':system
-                     :system  system))
-            (lode--check-system-source registered record)))
-        (asdf:find-system system nil))))
+    (unless declaration
+      (return-from lode-register-declared-system
+        (values (or (asdf:find-system system nil)
+                    (lode--missing-system system nil))
+                nil)))
+    (let* ((record     (lode-source-fetch (lode-declaration-source declaration)
+                                         :configuration configuration))
+           (location   (lode-source-record-pathname record))
+           (manifests  (mapcar (lambda (path) (platform-truename *platform* path))
+                               (lode--manifest-pathnames location)))
+           (registered (or (asdf:registered-system system)
+                           (asdf:registered-system (asdf:primary-system-name system))))
+           (source     (and registered (asdf:system-source-file registered)))
+           (canonical  (and source (probe-file source) (platform-truename *platform* source)))
+           (manifest   (if registered
+                           (if (member canonical manifests :test #'equal)
+                               canonical
+                               (error 'lode-source-conflict
+                                      :system              system
+                                      :field               ':source
+                                      :registered-manifest source
+                                      :declared-location   location
+                                      :message             (format nil "The registered manifest ~S does not match the declared source ~S."
+                                                                   source location)))
+                           (if (uiop:directory-pathname-p location)
+                               (find (asdf:primary-system-name system) manifests
+                                     :key #'pathname-name :test #'equal)
+                               (first manifests)))))
+      (unless manifest
+        (lode--missing-system system location))
+      (let* ((siblings (if (uiop:directory-pathname-p location)
+                           manifests
+                           (lode--directory-manifests (uiop:pathname-directory-pathname manifest))))
+             (search   (lode--manifest-lookup system manifest siblings))
+             (asdf:*system-definition-search-functions*
+               (cons search asdf:*system-definition-search-functions*))
+             (resolved (handler-case (asdf:find-system system nil)
+                         (error (condition)
+                           (error 'lode-declaration-error
+                                  :message (format nil "The lode manifest ~A failed: ~A"
+                                                   manifest condition)
+                                  :field   ':source
+                                  :system  system)))))
+        (unless resolved
+          (lode--missing-system system location))
+        (lode--check-system-source resolved manifest location)
+        (values resolved search)))))
 
-(-> lode--check-system-source (asdf:system lode-source-record) asdf:system)
-(defun lode--check-system-source (system record)
-  "Return SYSTEM if its manifest belongs to RECORD, or signal a source conflict."
-  (let* ((manifest   (asdf:system-source-file system))
-         (registered (and manifest (probe-file manifest)
-                          (platform-truename *platform* manifest)))
-         (location   (lode-source-record-pathname record))
-         (manifests  (mapcar (lambda (path) (platform-truename *platform* path))
-                             (lode--manifest-pathnames location))))
-    (unless (member registered manifests :test #'equal)
+(-> lode--check-system-source (asdf:system pathname pathname) asdf:system)
+(defun lode--check-system-source (system manifest location)
+  "Return SYSTEM if its canonical source is MANIFEST at the declared LOCATION."
+  (let ((source (asdf:system-source-file system)))
+    (unless (and source (probe-file source)
+                 (equal (platform-truename *platform* source) manifest))
       (error 'lode-source-conflict
              :system              (asdf:component-name system)
              :field               ':source
-             :registered-manifest manifest
+             :registered-manifest source
              :declared-location   location
              :message             (format nil "The registered manifest ~S does not match the declared source ~S."
-                                          manifest location)))
-    system))
+                                          source location))))
+  system)
+
+(-> lode--missing-system (string (option pathname)) nil)
+(defun lode--missing-system (system location)
+  "Signal that no ASDF system named SYSTEM was found at LOCATION."
+  (error 'lode-declaration-error
+         :message (if location
+                      (format nil "The lode source ~A defines no ASDF system named ~S." location system)
+                      (format nil "No ASDF system or declaration provides ~S." system))
+         :field   ':system
+         :system  system))
 
 (defvar *lode-draining-systems* (make-hash-table :test #'equal)
   "Lodes whose detached registrations are being drained outside the extension lock.")
@@ -116,14 +167,17 @@ Without a declaration, use the ordinary ASDF lookup."
 
 (-> lode-activate
     ((or string symbol) &key (:registry (option tool-registry)) (:context t)
-     (:configuration (option configuration)) (:force-p boolean))
+     (:configuration (option configuration)) (:force-p boolean)
+     (:resolved-system (option asdf:system)) (:manifest-lookup (option function)))
     autolith-manager:activation-run)
-(defun lode-activate (system &key registry context configuration force-p)
+(defun lode-activate (system &key registry context configuration force-p
+                                  resolved-system manifest-lookup)
   "Activate SYSTEM and publish its definitions and native registrations.
 
 Return the SDK run. A failed SDK run publishes nothing. If publication fails,
 undo the partially installed registrations before signaling LODE-INSTALLATION-ERROR.
-When FORCE-P is true, reload the ASDF system before activation."
+When FORCE-P is true, reload the ASDF system before activation. Startup supplies
+RESOLVED-SYSTEM and MANIFEST-LOOKUP from its dependency ordering pass."
   (let* ((name          (string-downcase (string system)))
          (source        (lode-registration-source name))
          (pending       (list nil))
@@ -132,11 +186,10 @@ When FORCE-P is true, reload the ASDF system before activation."
          (failure       nil)
          (run           nil))
     (with-extension-registry-transaction
-      (let ((lode (or (lode-register-declared-system name :configuration configuration)
-                      (error 'lode-declaration-error
-                             :message (format nil "No ASDF system or declaration provides ~S." name)
-                             :field   ':system
-                             :system  name))))
+      (multiple-value-bind (lode search)
+          (if resolved-system
+              (values resolved-system manifest-lookup)
+              (lode-register-declared-system name :configuration configuration))
         (unless (typep lode 'autolith-asdf:system)
           (error 'lode-declaration-error :system name :field ':system
                  :message (format nil "The ASDF system ~S is not a lode." name)))
@@ -158,8 +211,12 @@ When FORCE-P is true, reload the ASDF system before activation."
               (progn
                 (when (or force-p (not (asdf:component-loaded-p lode)))
                   (lode--ensure-load-hook)
-                  (let ((autolith-asdf::*current-lode* lode))
-                    (asdf:load-system name :force force-p)))
+                  (let ((autolith-asdf::*current-lode* lode)
+                        (asdf:*system-definition-search-functions*
+                          (if search
+                              (cons search asdf:*system-definition-search-functions*)
+                              asdf:*system-definition-search-functions*)))
+                    (asdf:load-system lode :force force-p)))
                 (when configuration
                   (lode-changes-apply configuration name))
                 (setf run (autolith-manager:activate *lode-manager* lode :context context))
@@ -172,7 +229,7 @@ When FORCE-P is true, reload the ASDF system before activation."
                 (setf (gethash name *lode-runs*) run))
             (serious-condition (condition)
               (setf failure condition))))
-        (when (or failure (not (eq (autolith-manager:run-status run) ':active)))
+        (when (or failure (not (lode--active-run-p run)))
           (setf actions (lode-uninstall-definitions source :registry registry))
           (when (and run (eq (autolith-manager:run-status run) ':active))
             (setf (gethash name *lode-draining-systems*) t)))))
@@ -225,25 +282,6 @@ RUN has an active dependent."
       (with-extension-registry-transaction
         (remhash system *lode-runs*)
         (remhash system *lode-draining-systems*)))))
-
-(-> lode--verify-activation (string t) null)
-(defun lode--verify-activation (system context)
-  "Exercise native activation and deactivation in the isolated verification worker."
-  (let* ((configuration (make-configuration :provider-validation-p nil))
-         (registry      (make-default-tool-registry :configuration configuration)))
-    (unwind-protect
-         (let ((run (lode-activate system :registry registry :context context)))
-           (unless (eq (autolith-manager:run-status run) ':active)
-             (error 'lode-installation-error :system system
-                    :cause                           (or (autolith-manager:run-entry-error run)
-                                                         (autolith-manager:run-status run))
-                    :cleanup-failures                (autolith-manager:run-failures run)))
-           (let ((failures (lode-deactivate run :registry registry)))
-             (when failures
-               (error 'lode-installation-error :system system :cause "activation cleanup failed"
-                      :cleanup-failures failures))))
-      (tool-registry-close-runtime-state registry)))
-  nil)
 
 (-> lode-uninstall--manifest-declares-system-p (pathname string) boolean)
 (defun lode-uninstall--manifest-declares-system-p (manifest system)

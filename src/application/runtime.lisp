@@ -246,7 +246,7 @@
     :initform      nil
     :accessor      application-lode-startup-failures
     :type          list
-    :documentation "Lode declarations that failed startup verification or activation.")
+    :documentation "Lodes that failed to start, with reasons.")
    (pristine-p
     :initarg       :pristine-p
     :initform      nil
@@ -570,61 +570,22 @@ Supply both when rolling back an application registry swap under the extension l
           (string-downcase (symbol-name (type-of detail)))))))
    :limit 2000))
 
-(-> application--lode-verification-issues (lode-verification-report) list)
-(defun application--lode-verification-issues (report)
-  "Return document blocks naming the failed verification steps of REPORT."
-  (let ((issues
-          (remove-if-not
-           (lambda (step)
-             (eq (lode-verification-step-status step) ':failed))
-           (lode-verification-report-steps report))))
-    (if issues
-        (list
-         (document-list
-          (mapcar
-           (lambda (step)
-             (let ((detail (lode-verification-step-report step)))
-               (document-item
-                (document-span
-                 ':code
-                 (string-downcase
-                  (symbol-name (lode-verification-step-name step))))
-                :detail
-                (and detail (bounded-string detail :limit 2000)))))
-           issues)))
-        (list
-         (document-paragraph
-          (document-span ':warning "Verification reported no failed step."))))))
-
 (-> application-lode-startup-failure-document (list) list)
 (defun application-lode-startup-failure-document (failure)
   "Return the startup notice for one (SYSTEM DETAIL) lode startup failure."
   (destructuring-bind (system detail) failure
-    (let ((verification-p (typep detail 'lode-verification-report)))
-      (document
-       (append
-        (list
-         (document-paragraph
-          (list "Lode "
-                (document-span ':identifier (format nil "~S" system))
-                (if verification-p
-                    " did not start because verification failed."
-                    " did not start."))))
-        (if verification-p
-            (application--lode-verification-issues detail)
-            (list
-             (document-paragraph
-              (document-span
-               ':failure
-               (application--lode-startup-failure-detail detail)))))
-        (list
-         (document-paragraph
-          (document-span
-           ':hint
-           (format nil "Fix the cause, then run lode.install for ~S or restart Autolith."
-                   system)))))
-       :level   ':error
-       :subject ':lode-startup))))
+    (document
+     (list
+      (document-paragraph
+       (list "Lode " (document-span ':identifier (format nil "~S" system)) " did not start."))
+      (document-paragraph
+       (document-span ':failure (application--lode-startup-failure-detail detail)))
+      (document-paragraph
+       (document-span ':hint
+                      (format nil "Fix the cause, then run (lode.install :system ~S) or restart Autolith."
+                              system))))
+     :level   ':error
+     :subject ':lode-startup)))
 
 (-> application--load-extension-configuration
     (configuration &key (:pristine-p boolean))
@@ -1087,7 +1048,7 @@ AGENT, when supplied, retains its participant state and execution resources."
 Load CONVERSATION-ID if supplied; otherwise create a fresh conversation.
 Call MARK with a keyword after each startup milestone.
 MUTATION-REPLAY-FAILURES are the private image replay diagnostics to report.
-LODE-STARTUP-FAILURES are lode verification or boot failures to report.
+LODE-STARTUP-FAILURES are the lode startup failures to report.
 CLIENT-PANE is a plist of the :ROWS and :COLUMNS of the client a hosted
 channel opens for. Without it, use this process's terminal setup.
 TOOL-REGISTRY-FUNCTION receives the conversation configuration and target conversation.

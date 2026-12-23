@@ -157,101 +157,94 @@
         :key  (lambda (declaration) (lode-declaration-system declaration))
         :test #'string=))
 
-(-> lode-boot-order (list) list)
-(defun lode-boot-order (systems)
-  "Return SYSTEMS in activation-dependency order.
+(-> lode--start
+    (configuration string &key (:registry (option tool-registry))
+     (:mode (member :activate :boot :install))
+     (:resolved-system (option asdf:system)) (:manifest-lookup (option function)))
+    autolith-manager:activation-run)
+(defun lode--start (configuration system &key registry (mode ':boot) resolved-system manifest-lookup)
+  "Activate SYSTEM and complete the lifecycle transition selected by MODE.
 
-Only SYSTEMS are ordered. A dependency outside SYSTEMS is left to the
-manager's active-run check."
-  (let ((remaining (copy-list systems))
-        (ordered   nil)
-        (enabled   (mapcar (lambda (system) (string-downcase (string system))) systems)))
-    (labels ((visit (system)
-               (let ((name (string-downcase (string system))))
-                 (when (member name remaining :test #'string=)
-                   (let ((manifest (asdf:find-system name nil)))
-                     (when manifest
-                       (dolist (dependency (autolith-asdf:activation-depends-on manifest))
-                         (when (member (string-downcase (string dependency)) enabled
-                                       :test #'string=)
-                           (visit dependency)))))
-                   (setf remaining (remove name remaining :test #'string=))
-                   (push name ordered)))))
-      (dolist (system systems)
-        (visit system)))
-    (nreverse ordered)))
+Boot and install run the configuration hook. Install enables the lode, and
+explicit activation clears a disabled mark. If the transition fails after
+activation, remove the active run's contributions."
+  (let ((run (lode-activate system :configuration   configuration
+                                   :registry        registry
+                                   :resolved-system resolved-system
+                                   :manifest-lookup manifest-lookup)))
+    (when (lode--active-run-p run)
+      (handler-case
+          (progn
+            (unless (eq mode ':activate)
+              (when-let ((declaration (lode-declaration-find system)))
+                (when-let ((hook (lode-declaration-config declaration)))
+                  (funcall hook))))
+            (ecase mode
+              (:activate
+               (when (eq (lode-state configuration system) ':disabled)
+                 (setf (lode-state configuration system) nil)))
+              (:boot
+               nil)
+              (:install
+               (setf (lode-state configuration system) ':enabled))))
+        (serious-condition (condition)
+          (let ((failures (handler-case (lode-deactivate run :registry registry)
+                            (serious-condition (cleanup) (list cleanup)))))
+            (error 'lode-installation-error :system system :cause condition
+                   :cleanup-failures failures)))))
+    run))
+
+(-> lode--boot (configuration list &key (:registry (option tool-registry)))
+    (values list list))
+(defun lode--boot (configuration entries &key registry)
+  "Start ENTRIES in activation dependency order and return runs and failures.
+
+Each entry pairs a system name with its persisted state, or NIL for a new lode."
+  (setf entries (remove ':disabled entries :key #'rest))
+  (let ((visited  (make-hash-table :test #'equal))
+        (runs     nil)
+        (failures nil))
+    (labels ((visit (entry)
+               (destructuring-bind (system . state) entry
+                 (unless (or (gethash system visited) (lode--active-run-p (lode-run-for system)))
+                   (setf (gethash system visited) t)
+                   (handler-case
+                       (multiple-value-bind (lode lookup)
+                           (with-extension-registry-transaction
+                             (lode-register-declared-system system :configuration configuration))
+                         (when (typep lode 'autolith-asdf:system)
+                           (dolist (dependency (autolith-asdf:activation-depends-on lode))
+                             (when-let ((dependency-entry (assoc dependency entries :test #'equal)))
+                               (visit dependency-entry))))
+                         (let ((run (lode--start configuration system
+                                                 :registry        registry
+                                                 :mode            (if state ':boot ':install)
+                                                 :resolved-system lode
+                                                 :manifest-lookup lookup)))
+                           (if (lode--active-run-p run)
+                               (push run runs)
+                               (push (list system run) failures))))
+                     (serious-condition (condition)
+                       (push (list system condition) failures)))))))
+      (map nil #'visit entries))
+    (values (nreverse runs) (nreverse failures))))
 
 (-> lode-boot (configuration &key (:registry (option tool-registry)))
     (values list list))
 (defun lode-boot (configuration &key registry)
-  "Activate the enabled lode set in dependency order.
-
-  Return the active runs and the failures. An already active lode is left
-  active. A failed run or a failed config hook does not stop the remaining
-  activations."
-      (let ((runs     nil)
-            (failures nil))
-        (dolist (system (lode-boot-order (lode-enabled-set configuration)))
-         (let ((existing (lode-run-for system)))
-           (unless (and existing
-                        (eq (autolith-manager:run-status existing) ':active))
-             (handler-case
-                 (let ((run (lode-activate system
-                                           :registry      registry
-                                           :configuration configuration)))
-                   (if (eq (autolith-manager:run-status run) ':active)
-                       (progn
-                         (push run runs)
-                         (let ((declaration (lode-declaration-find system)))
-                           (when (and declaration (lode-declaration-config declaration))
-                             (handler-case
-                                 (funcall (lode-declaration-config declaration))
-                               (error (condition)
-                                 (push (list system condition) failures))))))
-                       (push (list system run) failures)))
-               (error (condition)
-                 (push (list system condition) failures))))))
-       (values (nreverse runs) (nreverse failures))))
-
-(-> lode-install-declared (configuration) (values list list))
-(defun lode-install-declared (configuration)
-    "Verify and enable untracked declared lodes.
-
-  Return the newly enabled system names and the install failures. Each
-  declaration contributes at most one install attempt, and a blocking
-  verification leaves the system untracked."
-      (let ((seen      nil)
-            (installed nil)
-            (failures  nil))
-        (dolist (declaration (lode-declaration-list))
-          (let ((system (lode-declaration-system declaration)))
-            (unless (or (member system seen :test #'string=)
-                        (lode-state configuration system))
-              (push system seen)
-              (handler-case
-                  (let ((report (lode-declaration-verification-report
-                                 configuration declaration)))
-                    (if (lode-verification-blocking-p report)
-                        (push (list system report) failures)
-                        (progn
-                          (setf (lode-state configuration system) :enabled)
-                          (push system installed))))
-                (error (condition)
-                  (push (list system condition) failures))))))
-        (values (nreverse installed) (nreverse failures))))
+  "Activate the enabled lodes and return the new runs and failures."
+  (lode--boot configuration (lode-state-entries configuration) :registry registry))
 
 (-> lode-startup (configuration &key (:registry (option tool-registry)))
     (values list list))
 (defun lode-startup (configuration &key registry)
-  "Install newly declared lodes and activate the enabled set.
-
-  Return the active runs and the combined install and activation failures."
-  (multiple-value-bind (installed install-failures)
-      (lode-install-declared configuration)
-    (declare (ignore installed))
-    (multiple-value-bind (runs boot-failures)
-        (lode-boot configuration :registry registry)
-      (values runs (append install-failures boot-failures)))))
+  "Activate enabled and newly declared lodes and return the new runs and failures."
+  (let ((entries (lode-state-entries configuration)))
+    (dolist (declaration (lode-declaration-list))
+      (let ((system (lode-declaration-system declaration)))
+        (unless (assoc system entries :test #'equal)
+          (push (cons system nil) entries))))
+    (lode--boot configuration (nreverse entries) :registry registry)))
 
 (-> lode-rebuild (configuration &key (:registry (option tool-registry)))
     (values list list))
