@@ -201,33 +201,41 @@
 (defun test-emacs-tools-registration ()
   "The emacs.* tools and emacs: scheme exist only while a configured Emacs server socket exists."
   (with-test-configuration (base root)
-    (declare (ignore base))
-    (flet ((registered-p (configuration)
-             (let ((registry (make-default-tool-registry :configuration configuration)))
-               (unwind-protect
-                    (let ((tool-p   (and (tool-registry-find registry "emacs" "visit") t))
-                          (scheme-p (and (search "emacs:current"
-                                                 (tool-description
-                                                  (tool-registry-find registry "resource" "read")))
-                                         t)))
-                      (test-assert (eq tool-p scheme-p)
-                                   "The emacs.* tools and the emacs: scheme appear together.")
-                      tool-p)
-                 (tool-registry-close-runtime-state registry)))))
-      (test-assert (not (registered-p (emacs-test-configuration root nil)))
-                   "Without a socket setting nothing Emacs is registered.")
-      (test-assert (not (registered-p (emacs-test-configuration
-                                       root (merge-pathnames "missing/server" root))))
-                   "A named socket that does not exist registers nothing.")
-      (with-platform-capability (':local-sockets "Emacs tool registration")
-        (let* ((directory (emacs-test-short-directory))
-               (socket    (merge-pathnames "server" directory))
-               (listener  (platform-local-listener *platform* socket)))
-          (unwind-protect
-               (test-assert (registered-p (emacs-test-configuration root socket))
-                            "An existing Emacs server socket registers the tools and scheme.")
-            (sb-bsd-sockets:socket-close listener)
-            (platform-delete-directory-tree *platform* directory :validate t :if-does-not-exist ':ignore))))))
+    (let ((system "autolith-emacs"))
+      (flet ((registered-p (registry)
+               (let ((tool   (tool-registry-find registry "emacs" "visit"))
+                     (scheme (cl-resources:resource-registry-find
+                              (tool-registry-resource-registry registry) "emacs")))
+                 (test-assert (eq (not (null tool)) (not (null scheme)))
+                              "Emacs tool lookup and URI resolution agree.")
+                 (not (null tool)))))
+        (with-platform-capability (':local-sockets "Emacs tool registration")
+          (let* ((directory (emacs-test-short-directory))
+                 (socket    (merge-pathnames "server" directory))
+                 (listener  (platform-local-listener *platform* socket))
+                 (settings  (list (emacs-test-configuration root socket)
+                                  (emacs-test-configuration root nil)
+                                  (emacs-test-configuration root (merge-pathnames "missing/server" root))))
+                 (early     (mapcar (lambda (configuration) (make-default-tool-registry :configuration configuration))
+                                    settings))
+                 (late      nil)
+                 (run       nil))
+            (unwind-protect
+                 (progn
+                   (test-assert (notany #'registered-p early) "Loading the lode does not publish tools or URI schemes.")
+                   (setf run (lode-activate system :configuration base))
+                   (test-assert (eq ':active (autolith-manager:run-status run)) "The Emacs manifest activates.")
+                   (setf late (mapcar (lambda (configuration) (make-default-tool-registry :configuration configuration))
+                                      settings))
+                   (dolist (registries (list early late))
+                     (test-assert (equal '(t nil nil) (mapcar #'registered-p registries))
+                                  "The lode only registers tools for an existing socket."))
+                   (test-assert (null (lode-deactivate run)) "The Emacs lode deactivates cleanly.")
+                   (test-assert (notany #'registered-p (append early late)) "Deactivation removes tools and URI schemes."))
+              (when (lode-run-for system) (lode-deactivate (lode-run-for system)))
+              (mapc #'tool-registry-close-runtime-state (append early late))
+              (sb-bsd-sockets:socket-close listener)
+              (platform-delete-directory-tree *platform* directory :validate t :if-does-not-exist ':ignore)))))))
   nil)
 
 
@@ -448,7 +456,7 @@
 
 (-> test-autolith-el-compiles () null)
 (defun test-autolith-el-compiles ()
-  "emacs/autolith.el byte-compiles warning-free without sly or agent-shell installed."
+  "Test that autolith.el byte-compiles without sly or agent-shell installed."
   (let ((emacs (emacs-test-executable)))
     (if (null emacs)
         (test-withheld ':emacs "autolith.el byte compilation")
@@ -456,8 +464,7 @@
           (declare (ignore base))
           (let ((copy (merge-pathnames "autolith.el" root)))
             (publish-file copy (uiop:read-file-string
-                                (merge-pathnames "emacs/autolith.el"
-                                                 (asdf:system-source-directory :autolith))))
+                                (asdf:system-relative-pathname "autolith-emacs" "autolith.el")))
             (multiple-value-bind (output error-output status)
                 (uiop:run-program (list (uiop:native-namestring emacs) "-Q" "--batch"
                                         "--eval" "(setq byte-compile-error-on-warn t)"
@@ -478,14 +485,14 @@
   (let ((emacs (emacs-test-executable)))
     (if (null emacs)
         (test-withheld ':emacs "autolith.el IDE layout")
-        (let ((source (asdf:system-source-directory :autolith)))
+        (let ((source (asdf:system-source-directory "autolith-emacs")))
           (multiple-value-bind (output error-output status)
               (uiop:run-program
                (list (uiop:native-namestring emacs) "-Q" "--batch"
                      "--load" (uiop:native-namestring
-                               (merge-pathnames "emacs/autolith.el" source))
+                                (merge-pathnames "autolith.el" source))
                      "--load" (uiop:native-namestring
-                                (merge-pathnames "tests/emacs/ert-tests.el" source))
+                                (merge-pathnames "ert-tests.el" source))
                      "-f" "ert-run-tests-batch-and-exit")
                :output ':string :error-output ':string :ignore-error-status t)
             (test-assert (zerop status)

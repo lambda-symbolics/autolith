@@ -499,23 +499,23 @@ application; annotated confirmations use the command-authorization boundary.
 
 ** Emacs and Slynk
 
-=src/slynk/endpoint.lisp= owns one process-wide Slynk server serving the active
-image on loopback, loaded by exact path from the person's own sly installation.
-ACP serving and the terminal session own its lifetime. Slynk's global debugger,
-stream redirection and log output stay off, so Autolith's threads never report
-into a sly connection.
-=src/emacs/server.lisp= builds base64-argument forms and decodes JSON results;
-=lisp-em= provides the bounded Emacs server protocol client over the configured
-Unix socket.
-=src/emacs/resource.lisp= resolves the =emacs:= scheme: =emacs:current= renders
-the visible windows, region and file buffers, and =emacs:buffer/NAME= snapshots a
-whole widened buffer as a workspace-style observation. Edits reuse the
-original-line operations and observation state of workspace files, but publish
-by one Emacs request that compares the buffer with the observed text and calls
-=replace-buffer-contents=, so concurrent typing makes the edit stale and never
-lost. =src/emacs/tools.lisp= holds the action tools, =emacs.visit= and
-=emacs.eval=, and registers them with the scheme only while that socket exists.
-=emacs/autolith.el= wires both from Emacs.
+The =autolith-emacs= lode owns the Emacs tools and the Slynk server. On
+activation, it starts Slynk for a ready world with a configured sly directory.
+It also starts Slynk for worlds that become ready later. Each world drains the
+endpoint it started when it closes. Lode removal drains world endpoints and
+endpoints started through =(slynk)=. Autolith loads Slynk by exact path from the
+person's sly installation and binds it to loopback with global debugger and
+stream redirection disabled.
+
+=lodes/emacs/server.lisp= builds base64-argument forms and decodes JSON results.
+=lisp-em= provides a bounded Emacs server protocol client over the configured
+Unix socket. =lodes/emacs/resource.lisp= resolves the =emacs:= scheme.
+=emacs:current= renders the visible windows, region and file buffers.
+=emacs:buffer/NAME= snapshots the entire buffer as a workspace observation.
+Edits reuse workspace file operations and compare the current buffer with the
+observation before replacing its contents. The lode registers the scheme and
+its =emacs.visit= and =emacs.eval= tools only when the configured socket exists.
+Load =lodes/emacs/autolith.el= in Emacs to use both integrations.
 
 * Terminal
 

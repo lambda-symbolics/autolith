@@ -1636,45 +1636,6 @@ The item of a setting contains the name, the value, the source and the documenta
       (application-settings-command application name))
   ':continue)
 
-(-> application-slynk-command (application &optional t) null)
-(defun application-slynk-command (application &optional (action ':start))
-  "Start, stop, or show APPLICATION's Slynk endpoint using a keyword ACTION."
-  (application--control-choice action '(:start :stop :status))
-  (let ((configuration (application-configuration application)))
-    (cond
-      ((eq action ':stop)
-       (slynk-stop)
-       (application-present-document
-        application (document-line "Slynk stopped. sly connections to this image are closed.")))
-      ((and (eq action ':start) (null (config :slynk-directory configuration)))
-       (application-present-document
-        application
-        (document-line
-         "Slynk is unavailable: set AUTOLITH_SLYNK_DIRECTORY to your sly installation's slynk/ directory, or start Autolith from M-x autolith-ide.")))
-      (t
-       (when (eq action ':start)
-         (slynk-start configuration))
-       (destructuring-bind (&key state port message &allow-other-keys) (slynk-status)
-         (application-present-document
-          application
-          (document-line
-           (if (eq state ':running)
-               (format nil "Slynk serves this image on ~A:~D. In Emacs: M-x sly-connect RET ~A RET ~D."
-                       *slynk-interface* port *slynk-interface* port)
-               (format nil "Slynk is ~(~A~)~@[: ~A~]." state message))))))))
-  nil)
-
-(define-application-command application--builtin-slynk-command
-    (:name              "slynk"
-     :description       "serve this image to sly"
-     :tip               "Use `(slynk)` to start Slynk and show its port for M-x sly-connect, or `(slynk :stop)` to close it."
-     :busy-behavior     :inspect
-     :terminal-behavior :shared
-     :static-options    (:start :stop :status))
-    (application &optional (action ':start))
-  (application-slynk-command application action)
-  ':continue)
-
 
 ;;;; -- Built-in Interactive Commands --
 

@@ -337,7 +337,7 @@ evaluates without interleaving the person's commands.")
 
 (-> emacs-buffer--observation
     (emacs-buffer-resource json-object non-empty-string)
-    emacs-buffer-observation)
+    (values emacs-buffer-observation &optional))
 (defun emacs-buffer--observation (resource snapshot tool-name)
   "Return RESOURCE's observation from the Emacs SNAPSHOT reply, reporting errors under TOOL-NAME."
   (let ((status (json-get snapshot "status"))
@@ -405,7 +405,7 @@ evaluates without interleaving the person's commands.")
 (-> emacs-buffer--replace
     (emacs-buffer-resource tool-context
      &key (:base emacs-buffer-observation) (:content string))
-    emacs-buffer-observation)
+    (values emacs-buffer-observation &optional))
 (defun emacs-buffer--replace (resource context &key base content)
   "Replace RESOURCE's text with CONTENT in Emacs while it still equals BASE's text."
   (when (> (length content) *emacs-buffer-maximum-characters*)

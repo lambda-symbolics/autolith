@@ -770,9 +770,7 @@ them."
 (defun make-default-tool-registry (&key immutable-p configuration)
   "Create Autolith's tool registry, omitting mutable self tools when requested.
 
-LSP tools register only when CONFIGURATION enables a language server, and the
-emacs.* tools and emacs: resources only when it names a reachable Emacs server
-socket."
+LSP tools register only when CONFIGURATION enables a language server."
   (let ((registry                        (make-instance 'tool-registry))
         (*extension-registration-source* ':builtin)
         (search-worker                   (search-worker-create :configuration configuration)))
@@ -802,8 +800,6 @@ socket."
     (default-tools--register-lisp registry)
     (when (and configuration (lsp-configuration-enabled-p configuration))
       (lsp-register-tools registry))
-    (when (emacs-server-available-p configuration)
-      (emacs-register-tools registry))
     (default-tools--register-self registry)
     (rlm-register-tools registry)
     (mission-register-tools registry)

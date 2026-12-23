@@ -628,12 +628,6 @@
                     (lambda (candidate replacement &key conversation)
                       (declare (ignore conversation))
                       (setf (application-configuration candidate) replacement)))
-              (list 'slynk-start
-                    (lambda (configuration)
-                      (declare (ignore configuration))
-                      (push ':start (first observations))))
-              (list 'slynk-stop (lambda () (push ':stop (first observations))))
-              (list 'slynk-status (lambda () (list :state ':stopped)))
               (list 'mcp-tool-registry-refresh
                     (lambda (registry)
                       (declare (ignore registry))
@@ -687,25 +681,23 @@
   "Test keyword service and permission actions through native Lisp."
   (test-call-with-typed-control-application
    (lambda (application root observations)
+     (declare (ignore root))
      (let ((configuration (application-configuration application)))
-       (setf (config :slynk-directory configuration) root)
        (dolist
            (source
-            '("(slynk :start)" "(slynk :status)" "(slynk :stop)" "(mcp :refresh)"
-              "(mcp :reload)" "(mcp :status)"))
+            '("(mcp :refresh)" "(mcp :reload)" "(mcp :status)"))
          (test-assert
           (eq
            (application-lisp-evaluation-status
             (application-lisp-evaluate source :application application))
            ':ok)
           "keyword service controls execute through local Lisp"))
-       (test-assert (equal (reverse (first observations)) '(:start :stop :refresh :reload))
-                    "status does not start, stop, refresh, or reload a service")
+       (test-assert (equal (reverse (first observations)) '(:refresh :reload))
+                    "Status does not refresh or reload MCP.")
        (let ((before (first observations)))
          (dolist
              (call
-              '((slynk "stop") (slynk :unknown) (mcp "refresh") (mcp nil) (permissions "full")
-                (permissions nil)))
+              '((mcp "refresh") (mcp nil) (permissions "full") (permissions nil)))
            (test-assert
             (handler-case
              (progn

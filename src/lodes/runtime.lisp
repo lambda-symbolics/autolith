@@ -102,12 +102,13 @@ code."
 Return the SDK run. A failed SDK run publishes nothing. If publication fails,
 undo the partially installed registrations before signaling LODE-INSTALLATION-ERROR.
 When FORCE-P is true, reload the ASDF system before activation."
-  (let* ((name    (string-downcase (string system)))
-         (source  (lode-registration-source name))
-         (pending (list nil))
-         (actions nil)
-         (failure nil)
-         (run     nil))
+  (let* ((name          (string-downcase (string system)))
+         (source        (lode-registration-source name))
+         (pending       (list nil))
+         (world-pending (list nil))
+         (actions       nil)
+         (failure       nil)
+         (run           nil))
     (with-extension-registry-transaction
       (let ((lode (or (lode-register-declared-system name :configuration configuration)
                       (error 'lode-declaration-error
@@ -128,7 +129,9 @@ When FORCE-P is true, reload the ASDF system before activation."
           (unless (nth-value 1 (gethash registry *live-tool-registries*))
             (lode-apply-installations registry configuration)))
         (let ((*extension-registration-source*      source)
-              (*tool-registry-pending-initializers* pending))
+              (*tool-registry-pending-initializers* pending)
+              (*world-ready-pending-initializers*   world-pending))
+          (declare (special *world-ready-pending-initializers*))
           (handler-case
               (progn
                 (when (or force-p (not (asdf:component-loaded-p lode)))
@@ -142,6 +145,7 @@ When FORCE-P is true, reload the ASDF system before activation."
                   (lode-install-definitions source (autolith-asdf:lode-definitions lode)
                                             :registry registry :system name)
                   (tool-registry--publish-initializers (nreverse (rest pending)))
+                  (world-ready--publish (nreverse (rest world-pending)))
                   (setf (gethash run *lode-activation-contexts*) context))
                 (setf (gethash name *lode-runs*) run))
             (serious-condition (condition)

@@ -342,17 +342,15 @@
   "Prepare this process as the world server for CONFIGURATION and publish the endpoint.
 
 LAUNCH-ID identifies this startup in the locator. CREATED-AT is the startup time.
-Fresh values are generated if these arguments are omitted. The management REPL
-and Slynk start with the server."
+Fresh values are generated if these arguments are omitted. Start the management
+REPL and run extension initializers after startup completes."
     (let* ((failures              (application--prepare-process
                                    configuration
                                    :pristine-p *world-pristine-p*))
-           (lode-startup-failures nil)
+           (lode-startup-failures (application--load-extension-configuration
+                                   configuration :pristine-p *world-pristine-p*))
            (bootstrapped          (with-extension-registry-transaction
-                                    (setf lode-startup-failures
-                                          (application--load-extension-configuration
-                                           configuration :pristine-p *world-pristine-p*))
-                                    (provider-bootstrap-configuration configuration)))
+                                   (provider-bootstrap-configuration configuration)))
            (server                (make-instance 'world-server
                                                  :configuration            bootstrapped
                                                  :permission-mode          permission-mode
@@ -377,7 +375,7 @@ and Slynk start with the server."
             (world-server--runtime-start server :launch-id launch-id :created-at created-at)
             (world-startup-finish-startup)
             (management-repl-start server)
-            (slynk-start bootstrapped :background-p t)
+            (world-ready--open server)
             (setf completed-p t)
             server)
        (unless completed-p
@@ -818,6 +816,7 @@ its agent, serves it again."
              (handler-case (funcall function)
                (serious-condition (condition)
                  (unless failure (setf failure condition))))))
+      (attempt (lambda () (world-ready--close server)))
       (let ((reason (if connection "World server stopped." (world-server-stop-reason server)))
             (hosts  (world-server--hosts server)))
         (when reason
@@ -845,7 +844,6 @@ its agent, serves it again."
       (attempt (lambda () (job-pool-close (world-server-child-update-pool server))))
       (attempt (lambda () (mcp-manager-pool-close (world-server-mcp-pool server))))
       (attempt (lambda () (management-repl-stop server)))
-      (attempt #'slynk-stop)
       (attempt #'rlm-environment-pool-flush)
       (attempt (lambda () (telemetry--call-safely #'telemetry-shutdown)))
       (attempt (lambda () (world-server--unregister-local server)))
