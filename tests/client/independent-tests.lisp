@@ -148,8 +148,15 @@
           (test-assert (and (non-empty-string-p (getf onboarding :revision))
                             (null (getf onboarding :value t)))
                        "The settings read confirms that onboarding is disabled in this session."))
-        (let* ((admission   (request ':submit :channel-id id :subscription-id "1"
-                                              :operation-id operation :text "(delete)"))
+        (let* ((command     "echo local-lisp-approval")
+               (source      (format nil
+                                    "(handler-case (shell.run :command ~S)
+                                       (shell-command-error (failure)
+                                         (unless (tool-result-denied-p (shell-command-error-result failure))
+                                           (error failure))))"
+                                    command))
+               (admission   (request ':submit :channel-id id :subscription-id "1"
+                                              :operation-id operation :text source))
                (submission  (getf admission :submission-id))
                (interaction (await-topic ':interaction-opened ':work-finished))
                (descriptor  (getf interaction :data))
@@ -163,6 +170,8 @@
                             (non-empty-string-p identity)
                             (typep revision '(integer 1))
                             (getf (getf descriptor :content) :choices)
+                            (find (list :name "command" :value command)
+                                  (getf (getf descriptor :content) :fields) :test #'equal)
                             (member descriptor (getf state :interactions) :test #'equal))
                        "The routed state includes the approval opened by the Lisp submission.")
           (let* ((answer     (request ':answer-interaction :channel-id id :subscription-id "1"
@@ -214,7 +223,7 @@
 
 (-> test-independent-client-loopback () null)
 (defun test-independent-client-loopback ()
-  "Test that a TCP client can browse unloaded history, cancel deletion and approve a hosted shell call."
+  "Test that a TCP client can browse history and answer approvals for Lisp and agent tool calls."
   (with-test-configuration (configuration root)
     (let* ((configuration (configuration-copy configuration :working-directory root :session-title-generation-p nil))
            (channel       "independent-client")

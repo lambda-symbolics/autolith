@@ -40,14 +40,20 @@
      configuration
      (lambda (service client)
        (declare (ignore service))
-       (let ((identifier (agentcomms:client-new-session client (namestring root)))
-             (original   (symbol-function 'world-mux-await-call)))
+       (let ((identifier  (agentcomms:client-new-session client (namestring root)))
+             (original    (symbol-function 'world-mux-await-call))
+             (interrupted nil))
          (test-call-with-function-replacements
           (list (list 'world-mux-await-call
                       (lambda (connection ticket)
                         (when (eq (world-mux-ticket-method ticket) ':submit)
-                          (error 'world-mux-interrupted :message      "Injected lost reply."
-                                                        :identifier 7 :method ':submit))
+                          (setf interrupted ticket)
+                          (error 'world-mux-interrupted
+                                 :message             "Injected lost reply."
+                                 :identifier          (autolith-protocol::world-mux-ticket-identifier ticket)
+                                 :method              (world-mux-ticket-method ticket)
+                                 :operation-id        (world-mux-ticket-operation-id ticket)
+                                 :possibly-executed-p t))
                         (funcall original connection ticket))))
           (lambda ()
             (let* ((failure (handler-case
@@ -58,13 +64,16 @@
                               (agentcomms:acp-remote-error (condition) condition)))
                    (data    (and failure (agentcomms:acp-method-error-data failure))))
               (test-assert failure "the lost reply is an ACP request error")
-              (test-assert
-               (and data
-                    (equal "interrupted" (agentcomms:json-get data "outcome"))
-                    (equal "unknown" (agentcomms:json-get data "executionOutcome"))
-                    (eql 7 (agentcomms:json-get data "requestId"))
-                    (equal "submit" (agentcomms:json-get data "command")))
-               "wire error data retains the transmitted request's uncertain execution"))))))))
+              (let ((operation-id (and interrupted (world-mux-ticket-operation-id interrupted))))
+                (test-assert
+                 (and data operation-id
+                      (equal "interrupted" (agentcomms:json-get data "outcome"))
+                      (equal "unknown" (agentcomms:json-get data "executionOutcome"))
+                      (eql (autolith-protocol::world-mux-ticket-identifier interrupted)
+                           (agentcomms:json-get data "requestId"))
+                      (equal operation-id (agentcomms:json-get data "operationId"))
+                      (equal "submit" (agentcomms:json-get data "command")))
+                 "wire error data retains the transmitted request's uncertain execution and identity")))))))))
   nil)
 
 (-> test-acp-session-close-preserves-replacement () null)

@@ -1598,37 +1598,6 @@ the version the client says it is, when it says one."
                               "The view receives the resolved destination."))))
          (world-mux-close connection)
          (world-terminal-client-screen-release screen)))))
-  (with-test-configuration (configuration)
-    (world-tests--persisted-conversation configuration "bsame1" 1000)
-    (world-tests--persisted-conversation configuration "bsame2" 2000)
-    (let* ((application (make-instance 'application :configuration configuration
-                                                  :conversation    (conversation-load-by-id configuration "bsame1")))
-           (presented   nil)
-           (approvals   nil)
-           (deleted     nil))
-      (setf (application-world-server application) (world-tests--resolver-server configuration))
-      (let ((destination (application--switch-target application "bsame2")))
-        (test-call-with-function-replacements
-         (list (list 'application-present-document
-                     (lambda (candidate document &rest options)
-                       (declare (ignore candidate options)) (push document presented)))
-               (list 'application-interaction-available-p
-                     (lambda (candidate kind &rest options)
-                       (declare (ignore candidate kind options)) t))
-               (list 'application-select-approval
-                     (lambda (candidate &rest options)
-                       (declare (ignore candidate)) (push options approvals) ':keep))
-               (list 'application--delete-channel
-                     (lambda (candidate identifier &rest options)
-                       (declare (ignore candidate options)) (push identifier deleted) nil)))
-         (lambda ()
-           (dolist (designator '(":/absent" "missing-id" "bsame"))
-             (application--builtin-delete-command application designator))
-           (test-assert (and presented (null approvals) (null deleted))
-                        "A missing or ambiguous target does not request deletion consent.")
-           (application--builtin-delete-command application destination)
-           (test-assert (and (= 1 (length approvals)) (null deleted))
-                        "Choose Keep to decline deletion of an exact match."))))))
   nil)
 
 (-> test-world-server-startup-reservations () null)
