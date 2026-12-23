@@ -616,7 +616,9 @@ exit \"$AUTOLITH_TEST_STATUS\"
                           "--from-source" "--worker")
                     :directory root :input input :output ':string :error-output ':string
                     :ignore-error-status t)
-                 (test-assert (zerop status) "the source worker exits successfully")
+                 (test-assert (zerop status)
+                              (format nil "The source worker exited with status ~D.~%Child stderr:~%~A"
+                                      status diagnostics))
                  (test-assert (search "bootstrap-stdout" diagnostics)
                               "bootstrap standard output reaches stderr")
                  (test-assert (search "bootstrap-trace" diagnostics)

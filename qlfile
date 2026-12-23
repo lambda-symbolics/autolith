@@ -54,7 +54,7 @@ git sbcl-generations https://github.com/lambda-symbolics/sbcl-generations.git :r
 git sexp-config https://github.com/lambda-symbolics/sexp-config.git :ref e32f763ede30334b77426bdefc3351e5fd95a795
 git sexp-store https://github.com/lambda-symbolics/sexp-store.git :ref 8745812c9aa39f41bd938d16ce3debc4125cc6c8
 git sophisticated-clipboard https://github.com/lambda-symbolics/sophisticated-clipboard.git :ref cd42130f481ffb6d9c555fabb731aa526107ea44
-git sbcl-workers https://github.com/lambda-symbolics/sbcl-workers.git :ref bf346b7700cdf1593ba7157701c36dee5315889e
+git sbcl-workers https://github.com/lambda-symbolics/sbcl-workers.git :ref d35a1c37f8ebccb82e6927f120b66c9de187274c
 git surgeon https://github.com/lambda-symbolics/surgeon.git :ref 8e65190bcbc4e5e5a5bb0fff6594d5e5256c518d
 git structlisp https://github.com/lambda-symbolics/structlisp.git :ref ec25eaeef981c72279fe0352abe1de0e71a0248a
 git llh2 https://github.com/lambda-symbolics/llh2.git :ref 3d4dab65b1995dfdb767db67b447a73b161c30b6
