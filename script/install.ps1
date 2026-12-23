@@ -104,9 +104,9 @@ function Sync-AutolithCommands {
       'where pwsh.exe >nul 2>nul',
       'if errorlevel 1 goto windows_powershell',
       'rem Read the invocation and exit together because uninstall can remove this file.',
-      'pwsh.exe -NoProfile -ExecutionPolicy Bypass -File "%~dp0autolith.ps1" %* & call exit /b %%errorlevel%%',
+      'pwsh.exe -NoProfile -ExecutionPolicy Bypass -File "%~dp0autolith.ps1" %* & exit /b',
       ':windows_powershell',
-      'powershell.exe -NoProfile -ExecutionPolicy Bypass -File "%~dp0autolith.ps1" %* & call exit /b %%errorlevel%%') |
+      'powershell.exe -NoProfile -ExecutionPolicy Bypass -File "%~dp0autolith.ps1" %* & exit /b') |
       Set-Content -LiteralPath (Join-Path $Directory 'autolith.cmd') -Encoding ascii
 
     $environment = Get-Item HKCU:\Environment

@@ -47,13 +47,46 @@ function Assert-AuiCommands([string]$Directory, [string]$Label) {
   }
 }
 
+function Assert-AutolithCommand([string]$Directory) {
+  $PSNativeCommandUseErrorActionPreference = $false
+  $previousCommandPath = $env:PATH
+  try {
+    foreach ($windowsPowerShell in $false, $true) {
+      $env:PATH = if ($windowsPowerShell) {
+        "$env:SystemRoot\System32;$env:SystemRoot\System32\WindowsPowerShell\v1.0"
+      } else { $previousCommandPath }
+      foreach ($status in 0, 64) {
+        foreach ($remove in $false, $true) {
+          $command = Join-Path $Directory ('autolith-exit-' + [guid]::NewGuid() + '.cmd')
+          Copy-Item -LiteralPath (Join-Path $Directory 'autolith.cmd') -Destination $command
+          $operands = @('-Status', "$status", '-Operand', 'space ! marker')
+          if ($remove) { $operands += @('-RemoveCommand', '-CommandPath', $command) }
+          $output = @(& $command @operands)
+          if ($LASTEXITCODE -ne $status -or $output.Count -ne 1 -or $output[0] -cne 'space ! marker') {
+            throw "The CMD launcher lost arguments or exit status $status (self-removal=$remove, Windows PowerShell=$windowsPowerShell)."
+          }
+          if ((Test-Path -LiteralPath $command) -ne (-not $remove)) {
+            throw 'The CMD fixture did not perform the requested self-removal.'
+          }
+          if (-not $remove) { Remove-Item -LiteralPath $command }
+        }
+      }
+    }
+  } finally { $env:PATH = $previousCommandPath }
+}
+
 try {
   $source = Join-Path $root $name
   $sourceBin = Join-Path $source 'bin'
   New-Item -ItemType Directory -Force -Path $sourceBin | Out-Null
   Set-Content -Encoding ascii -LiteralPath (Join-Path $source 'RELEASE') -Value 'platform=x86_64-windows'
-  Set-Content -Encoding ascii -LiteralPath (Join-Path $sourceBin 'autolith.cmd') -Value '@echo fixture launched'
-  Set-Content -Encoding ascii -LiteralPath (Join-Path $sourceBin 'autolith.ps1') -Value @("'fixture launched'", 'exit 0')
+  Copy-Item -LiteralPath (Join-Path (Split-Path -Parent $PSScriptRoot) 'bin\autolith.cmd') -Destination $sourceBin
+  Set-Content -Encoding ascii -LiteralPath (Join-Path $sourceBin 'autolith.ps1') -Value @'
+param([int]$Status = 0, [string]$Operand = 'fixture launched', [switch]$RemoveCommand, [string]$CommandPath)
+if ($RemoveCommand) { Remove-Item -LiteralPath $CommandPath }
+$Operand
+exit $Status
+'@
   Set-Content -Encoding ascii -LiteralPath (Join-Path $sourceBin 'autolithd.ps1') -Value @("'server launched'", 'exit 0')
   $archive = Join-Path $root "$name.zip"
   Compress-Archive -LiteralPath $source -DestinationPath $archive
@@ -94,6 +127,9 @@ try {
   if ($LASTEXITCODE -ne 0 -or $output -ne 'server launched') {
     throw 'The installed server launcher did not run the selected release.'
   }
+
+  Assert-AutolithCommand $bin
+  Assert-AutolithCommand (Join-Path $target 'bin')
 
   Set-Content -Encoding ascii -LiteralPath $checksum -Value (('0' * 64) + " *$name.zip")
   $rejected = $false
