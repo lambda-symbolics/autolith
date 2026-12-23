@@ -1180,15 +1180,18 @@ that family so a missing file signals an error rather than hiding a definition."
 
 (-> self-source--withheld-files () list)
 (defun self-source--withheld-files ()
-  "Return the relative paths of source files that are unavailable in this image.
+  "Return the repository-relative paths of source files unavailable in this image.
 
-Paths are relative to the ASDF system that declares each file. A file shared
+Paths are relative to the repository of the loaded Autolith system. A file shared
 with a loaded system is available if that system loads it."
-  (let* ((loaded    (asdf:already-loaded-systems))
+  (let* ((root      (asdf:system-source-directory "autolith"))
+         (loaded    (asdf:already-loaded-systems))
          (systems   (loop for name in (asdf:registered-systems)
+                          for system = (asdf:registered-system name)
                           when (or (string= name "autolith")
-                                   (uiop:string-prefix-p "autolith/" name))
-                            collect (asdf:registered-system name)))
+                                   (uiop:string-prefix-p "autolith/" name)
+                                   (uiop:subpathp (asdf:system-source-directory system) root))
+                            collect system))
          (available (loop for system in systems
                           when (member (asdf:component-name system) loaded :test #'string-equal)
                             append (surgeon:asdf-source-pathnames system))))
@@ -1204,7 +1207,10 @@ with a loaded system is available if that system loads it."
                    ((and (typep component 'asdf:cl-source-file) withheld-p)
                     (let ((pathname (asdf:component-pathname component)))
                       (unless (member pathname available :test #'uiop:pathname-equal)
-                        (list (self-source--component-relative-pathname pathname system-root)))))
+                        (list (merge-pathnames
+                               (self-source--component-relative-pathname pathname system-root)
+                               ;; Autolith subsystems can declare a separate source root.
+                               (or (uiop:subpathp system-root root) #P""))))))
                    (t
                     nil)))))
       (remove-duplicates
