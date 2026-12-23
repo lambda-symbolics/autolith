@@ -61,8 +61,9 @@ function Assert-AutolithCommand([string]$Directory) {
           Copy-Item -LiteralPath (Join-Path $Directory 'autolith.cmd') -Destination $command
           $operands = @('-Status', "$status", '-Operand', 'space ! marker')
           if ($remove) { $operands += @('-RemoveCommand', '-CommandPath', $command) }
-          $output = @(& $command @operands)
-          if ($LASTEXITCODE -ne $status -or $output.Count -ne 1 -or $output[0] -cne 'space ! marker') {
+          $output = @(& $command @operands 2>&1)
+          $major = if ($windowsPowerShell) { 5 } else { 7 }
+          if ($LASTEXITCODE -ne $status -or $output.Count -ne 1 -or $output[0] -cne "${major}:space ! marker") {
             throw "The CMD launcher lost arguments or exit status $status (self-removal=$remove, Windows PowerShell=$windowsPowerShell)."
           }
           if ((Test-Path -LiteralPath $command) -ne (-not $remove)) {
@@ -73,6 +74,26 @@ function Assert-AutolithCommand([string]$Directory) {
       }
     }
   } finally { $env:PATH = $previousCommandPath }
+
+  # Verify that a CMD caller can continue after the invoked launcher removes itself.
+  $caller = Join-Path $Directory ('autolith-caller-' + [guid]::NewGuid() + '.cmd')
+  $command = Join-Path $Directory ('autolith-exit-' + [guid]::NewGuid() + '.cmd')
+  Copy-Item -LiteralPath (Join-Path $Directory 'autolith.cmd') -Destination $command
+  Set-Content -Encoding ascii -LiteralPath $caller -Value @'
+@echo off
+setlocal DisableDelayedExpansion
+call "%~1" -Status 64 -Operand "space ! marker" -RemoveCommand -CommandPath "%~1"
+set "status=%errorlevel%"
+echo CMD caller resumed
+exit /b %status%
+'@
+  try {
+    $output = @(& $caller $command 2>&1)
+    if ($LASTEXITCODE -ne 64 -or $output.Count -ne 2 -or $output[0] -cne '7:space ! marker' -or
+        $output[1] -cne 'CMD caller resumed' -or (Test-Path -LiteralPath $command)) {
+      throw 'The CMD caller did not resume with the expected status after self-removal.'
+    }
+  } finally { Remove-Item -LiteralPath $caller }
 }
 
 try {
@@ -84,7 +105,7 @@ try {
   Set-Content -Encoding ascii -LiteralPath (Join-Path $sourceBin 'autolith.ps1') -Value @'
 param([int]$Status = 0, [string]$Operand = 'fixture launched', [switch]$RemoveCommand, [string]$CommandPath)
 if ($RemoveCommand) { Remove-Item -LiteralPath $CommandPath }
-$Operand
+if ($PSBoundParameters.ContainsKey('Status')) { "$($PSVersionTable.PSVersion.Major):$Operand" } else { $Operand }
 exit $Status
 '@
   Set-Content -Encoding ascii -LiteralPath (Join-Path $sourceBin 'autolithd.ps1') -Value @("'server launched'", 'exit 0')
