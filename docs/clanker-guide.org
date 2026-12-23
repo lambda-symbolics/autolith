@@ -2178,22 +2178,27 @@ before repeating a call that can change state.
 
 ** Structural code edits
 
-Load the optional system and configure =ast-grep= before creating the registry:
+Set =CLASTED_AST_GREP= to the absolute path of the =ast-grep= executable. If you
+use a source checkout, declare the structural lode in your Autolith init file
+with the absolute path to its directory:
 
 #+BEGIN_SRC lisp
-(asdf:load-system "autolith/structural")
-(setf autolith:*structural-program* "/path/to/ast-grep")
+(declare-lode :system "autolith-structural"
+              :source '(:file "/path/to/autolith/lodes/structural/"))
 #+END_SRC
+
+Run =(lode.install :system "autolith-structural")= to verify and enable it for
+startup. Run =(lode.activate :system "autolith-structural")= to use it in the
+current image. Activation registers tools without starting =ast-grep=.
 
 1. Call =structural.query= with a workspace URI and revision you have read.
 2. Call =structural.rewrite= and inspect the preview.
 3. Publish with =structural.apply=. Proposals are single-use, owned by the
    conversation and subject to the same revision checks as resource edits.
 
-For an existing registry, call =structural-register-tools= with =:program=.
-Ordinary executable and file authorization apply. To test the backend, set
-=CLASTED_AST_GREP= to the backend path and run
-=(asdf:test-system "autolith/structural/tests")=.
+Ordinary executable and file authorization apply. To run the standalone tests,
+set =CLASTED_AST_GREP= and load =autolith-asdf= before discovering the lode
+manifest. Run =(asdf:test-system "autolith-structural/tests")=.
 
 ** Debug adapter sessions
 

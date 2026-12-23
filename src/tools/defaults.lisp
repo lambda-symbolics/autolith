@@ -811,9 +811,7 @@ socket."
     (mission-schedule-register-tools registry)
     (skill-augment-tool-registry registry)
     (executable-skill-register-tools registry)
-    ;; These registrations are defined in optional systems.
-    (when (fboundp 'structural-register-default-tools)
-      (funcall (fdefinition 'structural-register-default-tools) registry))
+    ;; The optional debugger registers through its ASDF subsystem.
     (when (fboundp 'debug-register-default-tools)
       (funcall (fdefinition 'debug-register-default-tools) registry))
     (when immutable-p
