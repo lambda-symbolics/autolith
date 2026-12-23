@@ -1026,11 +1026,19 @@ so direct adapter calls never accumulate notes in the global value.")
     :documentation
     "Subsystem-specific bindings used to reconcile shared dynamic runtimes.")
    (resource-registry
-    :initform      (make-resource-registry)
-    :initarg       :resource-registry
-    :reader        tool-registry-resource-registry
-    :type          resource-registry
-    :documentation "The per-agent registry of authority-neutral resource resolvers."))
+    :initform       (make-resource-registry)
+    :initarg        :resource-registry
+    :reader         tool-registry-resource-registry
+    :type           resource-registry
+     :documentation "The per-agent registry of authority-neutral resource resolvers.")
+   (resolver-sources
+    :initform      (make-hash-table :test #'equal)
+    :reader        tool-registry--resolver-sources
+    :documentation "Sources of the resolvers registered through Autolith.")
+   (initializer-cleanups
+    :initform      nil
+    :accessor      tool-registry--initializer-cleanups
+    :documentation "Installed initializers and their optional cleanup functions, newest first."))
   (:documentation "The model-visible tools and their active dispatch objects."))
 
 (-> tool-registry-tools (tool-registry) list)
@@ -1144,9 +1152,11 @@ so direct adapter calls never accumulate notes in the global value.")
 
 (-> tool-registry-close-runtime-state (tool-registry) null)
 (defun tool-registry-close-runtime-state (registry)
-  "Stop the runtimes of REGISTRY by dependency priority, then in reverse registration order."
-  (tool-registry--apply-runtime-operation
-   registry #'tool-runtime-close :reverse-p t :priority-p t))
+  "Stop the runtimes and release the initializer registrations of REGISTRY."
+  (unwind-protect
+       (tool-registry--apply-runtime-operation
+        registry #'tool-runtime-close :reverse-p t :priority-p t)
+    (tool-registry--retire-initializers registry)))
 
 (-> tool-registry-resume-runtime-state
     (tool-registry &key (:tools list))
@@ -1172,6 +1182,12 @@ so direct adapter calls never accumulate notes in the global value.")
         (error first-failure))))
   nil)
 
+(defvar *tool-registry-installing-source* nil
+  "The source installing tools and resolvers as one registry contribution.")
+
+(defvar *tool-registry-initializer-registrations* nil
+  "The registry and newly registered tools and resolvers for one initializer call.")
+
 (-> tool-registry-register
     (tool-registry tool &key (:source registration-source-designator))
     tool)
@@ -1190,6 +1206,12 @@ group. An existing name keeps its presentation position."
              (index      (tool-registry--callable-tools registry))
              (previous   (ordered-map-get map name))
              (existing   (gethash key index)))
+        (when (and previous
+                   (or (eq registry (first *tool-registry-initializer-registrations*))
+                       (and *tool-registry-installing-source*
+                            (not (eq source (ordered-map-get source-map name))))))
+          (error 'configuration-error
+                 :message (format nil "An extension already supplies tool ~S." name)))
         (when callable-p
           (when (and existing (not (eq existing previous)))
             (error 'configuration-error
@@ -1203,6 +1225,8 @@ group. An existing name keeps its presentation position."
             (setf (gethash key index) tool))
            ((eq existing previous)
             (remhash key index)))
+         (when (eq registry (first *tool-registry-initializer-registrations*))
+           (push tool (second *tool-registry-initializer-registrations*)))
          (extension-registry--advance-generation)))))
 
 (-> tool-registry-source (tool-registry tool) (option registration-source-designator))
@@ -1223,6 +1247,45 @@ group. An existing name keeps its presentation position."
          (push tool removed)
          t)))
     (nreverse removed)))
+
+(-> tool-registry-register-resolver
+    (tool-registry resource-resolver &key (:source registration-source-designator))
+    (values resource-resolver (option resource-resolver)))
+(defun tool-registry-register-resolver (registry resolver &key (source (current-registration-source)))
+  "Register RESOLVER under SOURCE, returning it and the previous resolver."
+  (with-extension-registry-transaction
+    (let* ((resources (tool-registry-resource-registry registry))
+           (scheme    (cl-resources:resource-resolver-scheme resolver))
+           (sources   (tool-registry--resolver-sources registry))
+           (source    (registration-source-coerce source)))
+      (when (and (cl-resources:resource-registry-find resources scheme)
+                 (or (eq registry (first *tool-registry-initializer-registrations*))
+                     (and *tool-registry-installing-source*
+                          (not (eq source (gethash scheme sources))))))
+        (error 'configuration-error
+               :message (format nil "An extension already supplies resource scheme ~S." scheme)))
+      (multiple-value-prog1 (resource-registry-register resources resolver)
+        (setf (gethash scheme sources) source)
+        (when (eq registry (first *tool-registry-initializer-registrations*))
+          (push resolver (third *tool-registry-initializer-registrations*)))
+        (extension-registry--advance-generation)))))
+
+(-> tool-registry-resolver-source (tool-registry string) (option registration-source))
+(defun tool-registry-resolver-source (registry scheme)
+  "Return the source of the resolver for SCHEME, or NIL."
+  (values (gethash scheme (tool-registry--resolver-sources registry))))
+
+(-> tool-registry--remove-resolver-source (tool-registry registration-source) null)
+(defun tool-registry--remove-resolver-source (registry source)
+  "Remove the resolvers registered under SOURCE."
+  (let ((sources   (tool-registry--resolver-sources registry))
+        (resources (tool-registry-resource-registry registry)))
+    (maphash (lambda (scheme owner)
+               (when (eq owner source)
+                 (cl-resources:resource-registry-unregister resources scheme)
+                 (remhash scheme sources)))
+             sources))
+  nil)
 
 (-> tool-registry-delete-if (tool-registry function) tool-registry)
 (defun tool-registry-delete-if (registry predicate)

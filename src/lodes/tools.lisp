@@ -217,7 +217,7 @@
                        (autolith-manager:run-entry-error run)
                        (autolith-manager:run-failures run))
                :code ':activation-failed)))
-      (lode-declaration-error (condition)
+      ((or lode-declaration-error lode-installation-error) (condition)
         (lode-operation-fail (princ-to-string condition)
                              :code ':activation-failed)))))
 

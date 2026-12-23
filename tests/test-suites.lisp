@@ -430,6 +430,8 @@
   test-lode-activation-contributes
   test-lode-activation-unwinds-on-failure
   test-lode-deactivation-drains
+  test-lode-native-registry-lifecycle
+  test-tool-registry-trusted-initializer
   test-lode-verification-compile-failure
   test-lode-verification-activation-probe
   test-lode-verification-dependency-names
