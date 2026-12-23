@@ -1014,20 +1014,6 @@ NIL and :STATUS show the goal. :UPDATE takes one string objective; :PAUSE,
        (application-mission-command application ':run))))
   nil)
 
-(-> application--channel-remove-confirm-items (list) list)
-(defun application--channel-remove-confirm-items (item)
-  "Return the remove/keep confirmation items for channel ITEM."
-  (list
-   (list :name        "remove"
-         :value       ':remove
-         :argument    nil
-         :description (format nil "delete ~A for good: its agent, its history and the channels nested in it"
-                              (string-trim " " (getf item :name))))
-   (list :name        "keep"
-         :value       ':keep
-         :argument    nil
-         :description "keep this channel")))
-
 (-> application--channel-items (application) list)
 (defun application--channel-items (application)
   "Return picker items grouped by originating local repository, children under parents.

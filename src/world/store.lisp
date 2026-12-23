@@ -1576,19 +1576,23 @@ none of them is reassigned or chosen as the heir."
 
 (-> world-channels-delete
     (configuration list &key (:participants list) (:now timestamp)
-                             (:prepare-function (option function)))
+                             (:validate-function (option function))
+                             (:prepare-function (option function)) (:on-commit (option function)))
     list)
 (defun world-channels-delete (configuration identifiers &key participants (now (get-universal-time))
-                                                           prepare-function)
+                                                             validate-function prepare-function on-commit)
   "Delete IDENTIFIERS deepest first in one transaction, returning deleted participants.
 
-Every resident and its descendants must occur in PARTICIPANTS. Validate the
-complete batch before publication. PREPARE-FUNCTION, when supplied, receives
-the actual deleted participant IDs under the store lock after validation and
-before publication. It must not destructively modify storage."
+Every resident and its descendants must occur in PARTICIPANTS. Under the store
+lock, call VALIDATE-FUNCTION with the fresh world before building the batch.
+Call PREPARE-FUNCTION with the actual deleted participant IDs after validating
+the batch and before publication. It must not destructively modify storage.
+Call ON-COMMIT after publication."
   (world--transact
    configuration
    (lambda (world)
+     (when validate-function
+       (funcall validate-function world))
      (let ((preview (world--copy world))
            (records nil)
            (deleted nil))
@@ -1604,7 +1608,8 @@ before publication. It must not destructively modify storage."
        (world--check-integrity (configuration-world-path configuration) preview :operation ':write)
        (when prepare-function
          (funcall prepare-function deleted))
-       (values records deleted)))))
+       (values records deleted)))
+   :on-commit on-commit))
 
 (-> world--channel-deletion-records
     (world string &key (:participants list) (:now timestamp))

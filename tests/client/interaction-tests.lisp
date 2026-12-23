@@ -139,8 +139,7 @@ Test that disconnect preserves an accepted durable answer."
 (-> test-semantic-approval-admission () null)
 (defun test-semantic-approval-admission ()
   "Test that eligible approvers can see and answer a shared approval.
-Test that losing the last approver denies an unanswered approval.
-Test that channel deletion is owned by the submitting route if an owner is present."
+Test that losing the last approver denies an unanswered approval."
   (interaction-tests--run
    (lambda (application event admit)
      (flet ((approve (&optional (kind ':command))
@@ -232,41 +231,7 @@ Test that channel deletion is owned by the submitting route if an owner is prese
                             (lambda ()
                               (funcall event ':interaction-opened)
                               (funcall admit nil))))
-                    "loss of the last approver denies an unanswered approval")
-       (dolist (owner '("owner" nil))
-         (funcall admit '("owner"))
-         (test-assert
-          (equal '(:allow)
-                 (interaction-tests--produce
-                  application
-                  (lambda ()
-                    (let ((*application-interaction-owner* owner))
-                      (approve ':channel-deletion)))
-                  (lambda ()
-                    (let* ((descriptor   (funcall event ':interaction-opened))
-                           (hub          (application-client-hub application))
-                           (second-route (interaction-tests--route "owner")))
-                      (with-lock-held ((client-hub-lock hub))
-                        (push second-route (client-hub-routes hub)))
-                      (test-assert
-                       (eq (if owner ':conflict ':accepted)
-                           (interaction-tests--answer application descriptor ':choose
-                                                      :route second-route :value "allow"))
-                       "Only approvals without a submitting owner are accepted from the second route.")
-                      (when owner
-                        (let ((*application-client-route* second-route))
-                          (test-assert (handler-case
-                                           (progn (application-client-interaction-detail
-                                                   application :interaction-id (getf descriptor :id) :revision 1) nil)
-                                         (world-mux-request-error () t))
-                                       "A sibling route cannot read an owned deletion request.")))
-                      (if owner
-                          (test-assert
-                           (eq ':accepted
-                               (interaction-tests--answer application descriptor ':choose :value "allow"))
-                           "Approval from the submitting route is accepted."))
-                      (funcall event ':interaction-settled)))))
-          "The selected native value is returned for channel deletion.")))))
+                    "loss of the last approver denies an unanswered approval"))))
   nil)
 
 (-> test-semantic-restart-arguments () null)

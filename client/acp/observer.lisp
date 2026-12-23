@@ -587,7 +587,7 @@
                (agentcomms:acp-update-agent-message
                 (agentcomms:acp-text-content
                  (acp-plain-text->markdown
-                  (terminal--spans-text (channel-view-interaction--approval-spans (getf request :content)))))))
+                   (acp-session--external-approval-text (getf request :content))))))
               (acp-session-flush session))))
       (world-mux-request-error (condition)
         (unless (eq (world-mux-request-error-code condition) ':conflict)
@@ -612,6 +612,19 @@
           (world-mux-request-error () nil)
           (world-mux-interrupted () nil)))))
   nil)
+
+(-> acp-session--external-approval-text (list) string)
+(defun acp-session--external-approval-text (content)
+  "Return the external command arguments and warning from approval CONTENT."
+  (with-output-to-string (output)
+    (write-line "External tool permission" output)
+    (if-let ((fields (getf content :fields)))
+      (dolist (field fields)
+        (format output "~A: ~A~%"
+                (sanitize-text (getf field :name) :single-line-p t)
+                (sanitize-text (getf field :value))))
+      (write-line (sanitize-text (or (getf content :entry) "")) output))
+    (write-string "External execution is not confined by the local command sandbox." output)))
 
 (-> acp-session--request-approval
     (acp-session &key (:id string) (:offer acp-approval-offer) (:report hash-table) (:choices list))

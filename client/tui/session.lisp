@@ -422,6 +422,7 @@ The boot pump handles client cancellation. With CANCELLABLE-P, let Escape cancel
                 (loop with origin = nil
                       with origin-incarnation = nil
                       with switching-p = nil
+                      with deletion-destination-p = nil
                       with restoring-p = nil
                       with client-version = *autolith-version*
                       with notice = pristine-warning
@@ -451,6 +452,7 @@ The boot pump handles client cancellation. With CANCELLABLE-P, let Escape cancel
                                                                 last-channel session-id
                                                                 switching-p nil
                                                                 restoring-p nil
+                                                                deletion-destination-p nil
                                                                 started-p nil)))
                                   (setf pending-input nil)))
                            (terminal-fullscreen-unavailable (condition)
@@ -461,16 +463,19 @@ The boot pump handles client cancellation. With CANCELLABLE-P, let Escape cancel
                                  ((or world-mux-request-error world-mux-interrupted) ()
                                    nil)))
                             (cond
-                              (switching-p
-                                (setf notice (main--switch-failure session-id condition)
-                                      pending-input nil)
-                               (list ':return))
-                              (restoring-p
-                               (setf last-channel nil)
-                               (list :status 1 :message
-                                     (main--channel-failure "Could not restore the source channel" condition)))
-                              (t
-                               (error condition)))))
+                             (deletion-destination-p
+                              (list ':attachment-lost :message
+                                    (main--channel-failure "Channel deleted. Could not attach to the inbox" condition)))
+                             (switching-p
+                               (setf notice (main--switch-failure session-id condition)
+                                     pending-input nil)
+                              (list ':return))
+                             (restoring-p
+                              (setf last-channel nil)
+                              (list :status 1 :message
+                                    (main--channel-failure "Could not restore the source channel" condition)))
+                             (t
+                              (error condition)))))
                       do (case (first exit)
                            (:attachment-lost
                             (setf final-exit (list :status 1 :message (getf (rest exit) :message)))
@@ -481,39 +486,63 @@ The boot pump handles client cancellation. With CANCELLABLE-P, let Escape cancel
                                   restoring-p (not (null origin))
                                   switching-p nil
                                   started-p nil))
-                           (:switch
-                            (let ((target (getf (rest exit) :session-id)))
-                              (setf origin session-id
-                                    origin-incarnation incarnation
-                                    pending-input (getf (rest exit) :initial-input))
-                              (handler-case
-                                  (progn
-                                    (multiple-value-setq (session-id started-p incarnation)
-                                      (main--call-with-channel-loading
-                                       screen (if target "Loading channel" "Opening channel")
-                                       (lambda (progress)
-                                         (world-client-open connection :channel           target
-                                                                       :directory         (unless origin launch-directory)
-                                                                       :new-p             (getf (rest exit) :new-p)
-                                                                       :launch            (unless origin launch)
-                                                                       :permission-mode   permission-mode
-                                                                       :switch-p          (not (null target))
-                                                                       :progress-function progress))
-                                       :cancellable-p t
-                                       :agent-name    (when target (world-sidebar-agent-name panel target))))
-                                    (setf switching-p t))
-                                (terminal-fullscreen-unavailable (condition)
-                                  (error condition))
-                                (error (condition)
-                                  (setf notice (if target
-                                                   (main--switch-failure target condition)
-                                                   (main--channel-failure "Could not open a channel" condition))
-                                        session-id origin
-                                        incarnation origin-incarnation
-                                         pending-input nil
-                                        restoring-p (not (null origin))
-                                        switching-p nil
-                                        started-p nil)))))
+                           (:retry-deletion-source
+                            (handler-case
+                                 (multiple-value-bind (source started source-incarnation)
+                                     (world-client-open connection :channel session-id :permission-mode permission-mode
+                                                                   :switch-p t)
+                                   (unless (equal source session-id)
+                                     (error 'configuration-error :message "The server did not reopen the source channel."))
+                                   (setf started-p started
+                                         incarnation source-incarnation
+                                         notice (getf (rest exit) :message)
+                                         restoring-p t switching-p nil))
+                              (error (condition)
+                                (setf final-exit (list :status 1 :message
+                                                      (main--channel-failure "Could not restore the source channel" condition)))
+                                (return))))
+                           ((:switch :deleted-switch)
+                            (let* ((target    (getf (rest exit) :session-id))
+                                   (deleted-p (eq (first exit) ':deleted-switch)))
+                              (setf origin (unless deleted-p session-id)
+                                    origin-incarnation (unless deleted-p incarnation)
+                                   pending-input (getf (rest exit) :initial-input))
+                              (when deleted-p
+                                (setf last-channel nil deletion-destination-p t))
+                             (handler-case
+                                 (progn
+                                   (multiple-value-setq (session-id started-p incarnation)
+                                     (main--call-with-channel-loading
+                                      screen (if target "Loading channel" "Opening channel")
+                                      (lambda (progress)
+                                        (world-client-open connection :channel           target
+                                                                       :directory        (unless (or origin deleted-p) launch-directory)
+                                                                       :new-p            (getf (rest exit) :new-p)
+                                                                       :launch           (unless (or origin deleted-p) launch)
+                                                                      :permission-mode   permission-mode
+                                                                      :switch-p          (not (null target))
+                                                                      :progress-function progress))
+                                      :cancellable-p t
+                                      :agent-name    (when target (world-sidebar-agent-name panel target))))
+                                   (when (and deleted-p (not (equal target session-id)))
+                                     (error 'configuration-error :message "The server did not open the deletion destination."))
+                                   (setf switching-p t))
+                               (terminal-fullscreen-unavailable (condition)
+                                 (error condition))
+                               (error (condition)
+                                (when deleted-p
+                                 (setf final-exit (list :status 1 :message
+                                                       (main--channel-failure "Channel deleted. Could not open the inbox" condition)))
+                                 (return))
+                                (setf notice (if target
+                                                 (main--switch-failure target condition)
+                                                 (main--channel-failure "Could not open a channel" condition))
+                                      session-id origin
+                                      incarnation origin-incarnation
+                                       pending-input nil
+                                      restoring-p (not (null origin))
+                                      switching-p nil
+                                      started-p nil)))))
                            (otherwise
                             (setf final-exit exit)
                             (return))))))

@@ -731,30 +731,57 @@ channel that cannot be served keeps its message waiting."
          (not (and controller (application-input-controller--busy-locked-p controller)))
          (not (and orchestrator (plusp (task-orchestrator-session-live-count orchestrator)))))))
 
-(-> world-server--commit-idle-close (world-host) keyword)
-(defun world-server--commit-idle-close (host)
-  "Commit an idle HOST to close, or return the state that prevented closure."
+(-> world-server--commit-idle-close (world-host &key (:route (option world-mux-route)) (:operation-id (option string))) keyword)
+(defun world-server--commit-idle-close (host &key route operation-id)
+  "Commit an idle HOST to close, or return the state that prevented closure.
+
+For Delete, require that ROUTE is its sole live attachment and retire it with
+its operation ID before releasing the admission locks."
   (let* ((application (world-host-application host))
          (session     (application-channel-endpoint application))
          (controller  (application-input-controller application))
          (hub         (application-client-hub application)))
-    (if (and session controller)
-        (with-lock-held ((application-input-controller-lock controller))
-          (with-lock-held ((client-hub-lock hub))
-            (with-lock-held ((channel-endpoint-lock session))
-              (cond
-                ((client-hub-routes hub)
-                 ':attached)
-                ((or (channel-endpoint-paused-p session)
-                     (not (world-server--host-idle-locked-p host nil)))
-                 ':running)
-                ((application-input-controller--request-idle-exit-locked controller)
-                 (setf (channel-endpoint-closing-p session) t
-                       (world-host-state host) ':closing)
-                 ':closing)
-                (t
-                 ':hosted)))))
-        ':hosted)))
+    (flet ((commit ()
+             (when (application-input-controller--request-idle-exit-locked controller)
+               (setf (channel-endpoint-closing-p session) t))))
+      (cond
+        ((not (and session controller))
+         ':hosted)
+        (t
+         (with-lock-held ((application-input-controller-lock controller))
+           (with-lock-held ((client-hub-lock hub))
+             (with-lock-held ((channel-endpoint-lock session))
+               (cond
+                 ((if route
+                      (not (equal (client-hub-routes hub) (list route)))
+                      (client-hub-routes hub))
+                  ':attached)
+                 ((or (channel-endpoint-paused-p session)
+                      (not (world-server--host-idle-locked-p host nil)))
+                  ':running)
+                 ((not (channel-endpoint-admits-attachment-p session))
+                  ':hosted)
+                 (route
+                  (let* ((connection (world-mux-route-connection route))
+                         (state      (with-lock-held ((world-mux-connection-lock connection))
+                                       (cond
+                                         ((not (application-client--deletion-route-live-p route))
+                                          ':stale)
+                                         ((commit)
+                                          (world-mux--retire-locked route ':deletion-pending :cursor (client-hub-cursor hub)
+                                                                                           :data     (list :operation-id operation-id))
+                                          ':closing)
+                                         (t
+                                          ':hosted)))))
+                    ;; Publishing host state can send an event on this connection.
+                    (when (eq state ':closing)
+                      (setf (world-host-state host) ':closing))
+                    state))
+                 ((commit)
+                  (setf (world-host-state host) ':closing)
+                  ':closing)
+                 (t
+                  ':hosted))))))))))
 
 (-> world-server--retire-unhealthy-hosts (world-server) null)
 (defun world-server--retire-unhealthy-hosts (server)

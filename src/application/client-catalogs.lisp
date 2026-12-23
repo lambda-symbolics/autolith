@@ -109,17 +109,20 @@
                              :message "Input must contain one registered command.")))
          (decoded (cond
                     ((typep backend 'application-command-operation)
-                     (let* ((command   (application-operation-backend backend))
-                            (arguments (if form
-                                           (mapcar #'application-client--source-argument (rest form))
-                                           (mapcar #'application-client--command-value arguments))))
-                       (when (and (eq (application-command-definition-name command)
-                                      'application--builtin-settings-command)
-                                  (rest arguments)
-                                  (typep (first arguments) '(or string symbol)))
-                         (setf (second arguments)
-                               (application-client--setting-value (first arguments) (second arguments))))
-                       (application-operation--command-invocation command arguments)))
+                     (let ((command (application-operation-backend backend)))
+                       (when (eq (application-command-definition-name command)
+                                 'application--builtin-delete-command)
+                         (world-mux-reject ':invalid-arguments *application-delete-confirmation-message*))
+                       (let ((arguments (if form
+                                            (mapcar #'application-client--source-argument (rest form))
+                                            (mapcar #'application-client--command-value arguments))))
+                         (when (and (eq (application-command-definition-name command)
+                                        'application--builtin-settings-command)
+                                    (rest arguments)
+                                    (typep (first arguments) '(or string symbol)))
+                           (setf (second arguments)
+                                 (application-client--setting-value (first arguments) (second arguments))))
+                         (application-operation--command-invocation command arguments))))
                     (input
                      (error 'application-client-invalid-argument
                             :message "Call a tool by name with structured arguments."))

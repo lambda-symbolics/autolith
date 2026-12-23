@@ -111,6 +111,10 @@ only when ROUTE is exactly SUBMIT-ORIGIN."
                             (list :reason (world-frame-error-reason condition))))))
       ((:onboarding-state :onboarding-record)
        (application-client-onboarding *configuration* method fields))
+      (:resolve-channel-deletion
+       (application-client-resolve-deletion application route (getf fields :target)))
+      (:delete-channel
+       (application-client-delete-channel application route fields))
       (:user-operation
        (let ((source (getf fields :source))
              (status (getf fields :status))

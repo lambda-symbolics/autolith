@@ -1,7 +1,5 @@
 (in-package #:autolith)
 
-(pushnew "client/shared/" *runtime-source-directories* :test #'equal)
-
 ;;;; -- Panel Lifecycle --
 
 (defgeneric screen-panel-refresh (panel)

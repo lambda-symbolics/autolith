@@ -1360,7 +1360,7 @@ the version the client says it is, when it says one."
 
 (-> test-world-server-tell-lisp () null)
 (defun test-world-server-tell-lisp ()
-  "Test that a tell runs Lisp in a cold channel and approves the channel deletion of its own input."
+  "Test cold Lisp evaluation and explicit local confirmation in the tell command."
   (world-server-tests--call
    (lambda (server configuration root)
      (declare (ignore root))
@@ -1387,16 +1387,32 @@ the version the client says it is, when it says one."
             (test-assert (and (search (conversation-identifier-display "btell31") output)
                               (not (search "hello from autolith tell" output)))
                          "tell acknowledges the channel and does not print the output of the evaluation"))
-          (world-server-tests--tell "btell31" "(delete \"btell32\")")
-          (test-assert (task-tests--wait-until
-                        (lambda () (null (world-channel-find (world-load configuration) "btell32"))) 20)
-                       "tell approves the deletion that its own input asks to confirm")
-          (test-assert (world-channel-find (world-load configuration) "btell31")
-                       "the deletion of another channel leaves the target of the tell in place")
-          (world-server-tests--tell "tell31" "(delete)")
-          (test-assert (task-tests--wait-until
-                        (lambda () (null (world-channel-find (world-load configuration) "btell31"))) 20)
-                       "a bare delete removes the target of the tell"))))))
+          (let ((*query-io* (make-two-way-stream (make-string-input-stream "Delete") (make-string-output-stream))))
+            (test-assert (test-caught-error 'configuration-error
+                                            (lambda () (world-server-tests--tell "btell31" "(delete \"btell32\")")))
+                         "Input from a noninteractive stream cannot confirm Delete."))
+          (flet ((tell-delete (target text answer)
+                   "Run the CLI with ANSWER on a simulated terminal and return its prompt and output."
+                   (let* ((prompt (make-string-output-stream))
+                          (stream (make-two-way-stream (make-string-input-stream answer) prompt)))
+                     (test-call-with-function-replacements
+                      (list (list 'main--world-delete-terminal (lambda () stream)))
+                      (lambda ()
+                        (let ((output (world-server-tests--tell target text)))
+                          (values (get-output-stream-string prompt) output)))))))
+            (multiple-value-bind (prompt output) (tell-delete "btell31" "(delete \"btell32\")" "")
+              (test-assert (and (search "btell32" prompt) (search "cancelled" output)
+                                (world-channel-find (world-load configuration) "btell32"))
+                           "The CLI shows the resolved channel and treats EOF as cancellation."))
+            (multiple-value-bind (prompt output) (tell-delete "btell31" "(delete \"btell32\")" "Delete")
+              (declare (ignore prompt))
+              (test-assert (and (search (conversation-identifier-display "btell32") output)
+                                (not (world-channel-find (world-load configuration) "btell32"))
+                                (world-channel-find (world-load configuration) "btell31"))
+                           "Explicit confirmation deletes the selected channel and reports that channel."))
+            (tell-delete "tell31" "(delete)" "Delete")
+            (test-assert (not (world-channel-find (world-load configuration) "btell31"))
+                         "Explicit confirmation of bare Delete removes the channel receiving tell.")))))))
   nil)
 
 (-> test-world-server-hosting () null)

@@ -946,6 +946,8 @@
 (define-test-suite channel-deletion
   test-delete-channel-targets
   test-delete-channel-hosted
+  test-terminal-delete-confirmation
+  test-delete-channel-commit-boundary
   test-delete-channel-hosted-refusals)
 
 (define-test-suite application-command
@@ -1768,6 +1770,7 @@
   test-acp-extension-settings-types-and-mutation
   test-acp-extension-model-verification
   test-acp-extension-operations-and-invoke
+  test-acp-extension-delete-confirmation
   test-acp-extension-conversations-paging-and-fields
   test-acp-extension-conversations-live-tool-result
   test-acp-extension-conversations-invalid-bounds

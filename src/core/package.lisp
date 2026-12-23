@@ -132,6 +132,7 @@
    #:world-mux-route-principal
    #:world-mux-route-publish
    #:world-mux-route-ready-p
+   #:world-mux-route-received-close-reason
    #:world-mux-route-request-id
    #:world-mux-route-resize-output-item
    #:world-mux-route-retire

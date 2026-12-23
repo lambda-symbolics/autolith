@@ -11,7 +11,9 @@
                       :documentation "Chronological boundary, stream and permission evidence, newest first.")
    (permission-gate   :initform      nil
                       :accessor      acp-session-test-permission-gate
-                      :documentation "An optional callback before the client selects its permission option."))
+                      :documentation "An optional callback before the client selects its permission option.")
+   (delete-confirmation :initform nil :accessor acp-session-test-delete-confirmation
+                        :documentation "An optional function that answers Delete confirmation requests."))
   (:documentation "A deterministic ACP client for session lifecycle tests."))
 
 (defmethod agentcomms:client-session-update
@@ -28,6 +30,12 @@
   (when (equal method "_autolith/event")
     (push (cons ':extension params) (acp-session-test-wire-events client)))
   nil)
+
+(defmethod agentcomms:client-extension-request ((client acp-session-test-client) method params)
+  "Return the test editor's Delete decision if it implements confirmation."
+  (if (and (equal method "_autolith/confirmDelete") (acp-session-test-delete-confirmation client))
+      (funcall (acp-session-test-delete-confirmation client) params)
+      (call-next-method)))
 
 (-> acp-session-test-turn-events (acp-session-test-client) list)
 (defun acp-session-test-turn-events (client)

@@ -348,13 +348,102 @@
                                                                       (not (getf row :accepts-empty-p)))
                                     row))))
 
+(-> acp-extension--confirm-delete (acp-session list) boolean)
+(defun acp-extension--confirm-delete (session scope)
+  "Ask the editor to confirm the exact resolved SCOPE. Only JSON true authorizes submission."
+  (let ((connection (agentcomms:acp-agent-connection (acp-session-service session))))
+    (unless connection
+      (error 'agentcomms:acp-connection-closed))
+    (let ((answer (handler-case
+                      (agentcomms:connection-request
+                       connection "_autolith/confirmDelete"
+                       (agentcomms:json-object
+                        "sessionId" (channel-subscription-identifier session)
+                        "source" (getf scope :source) "target" (getf scope :target)
+                        "channels" (coerce (getf scope :channels) 'vector) "title" (getf scope :title)))
+                    (agentcomms:acp-remote-error ()
+                      (error 'acp-extension-unavailable :reason "The editor did not provide Delete confirmation.")))))
+      (eq t (agentcomms:json-get answer "confirmed")))))
+
+(-> acp-extension--delete-route (acp-session) world-mux-route)
+(defun acp-extension--delete-route (session)
+  "Return the route eligible for a new Delete. Hold the subscription lock."
+  (unless (and (not (acp-service-closed-p (acp-session-service session)))
+               (not (acp-session-deletion-ticket session))
+               (channel-subscription-connection-id session)
+               (not (channel-subscription-closing-p session))
+               (not (channel-subscription-closed-p session))
+               (channel-subscription-route session))
+    (error 'agentcomms:acp-state-error :message "The ACP session cannot submit Delete."))
+  (channel-subscription-route session))
+
+(-> acp-extension--await-delete (acp-session world-mux-ticket list) list)
+(defun acp-extension--await-delete (session ticket scope)
+  "Wait for the physical receipt and close SESSION only when that receipt removes its source."
+  (let* ((receipt (world-mux-await-call (channel-subscription-connection session) ticket))
+         (source  (getf scope :source))
+         (removed (member source (getf scope :channels) :test #'equal))
+         (id      (world-mux-ticket-operation-id ticket)))
+    (unless (and (eq (getf receipt :status) ':deleted)
+                 (equal source (getf receipt :source))
+                 (equal (getf scope :target) (getf receipt :target))
+                 (equal id (getf receipt :operation-id))
+                 (eq (not (null removed)) (not (null (getf receipt :destination)))))
+      (error 'world-mux-interrupted :message             "The Delete receipt did not match the confirmed scope."
+                                    :identifier          (world-mux-ticket-identifier ticket)
+                                    :method              ':delete-channel
+                                    :operation-id        id
+                                    :possibly-executed-p t))
+    (when removed (channel-subscription-close session))
+    receipt))
+
+(-> acp-extension--delete (acp-session list) hash-table)
+(defun acp-extension--delete (session arguments)
+  "Resolve, confirm and submit one Delete. A request that loses its reply is never resent."
+  (when (rest arguments)
+    (agentcomms:acp-invalid-params "Delete takes at most one target."))
+  (let ((target (first arguments)))
+    (when (and arguments (not (and (stringp target) (plusp (length target)))))
+      (agentcomms:acp-invalid-params "The Delete target must be a nonempty string."))
+    (let* ((source     (channel-subscription-identifier session))
+           (connection (channel-subscription-connection session))
+           (route      (with-lock-held ((channel-subscription-lock session))
+                         (acp-extension--delete-route session)))
+           (ticket     nil))
+      (handler-case
+          (let ((scope (world-mux-call connection ':resolve-channel-deletion :channel-id source :route route
+                                                                             :fields (when target (list :target target)))))
+            (unless (equal source (getf scope :source))
+              (error 'agentcomms:acp-state-error :message "The Delete scope did not match the session."))
+            (unless (acp-extension--confirm-delete session scope)
+              (return-from acp-extension--delete (acp-extension-result ':cancelled)))
+            (unwind-protect
+                 (progn
+                   (with-lock-held ((channel-subscription-lock session))
+                     (unless (eq route (acp-extension--delete-route session))
+                       (error 'agentcomms:acp-state-error :message "The channel route changed during Delete confirmation."))
+                     (setf ticket (world-mux-begin-call
+                                   connection ':delete-channel :channel-id source :route route
+                                   :fields   (list :source source :target (getf scope :target)
+                                                   :channels (getf scope :channels)))
+                           (acp-session-deletion-ticket session) ticket))
+                   (acp-extension-result ':ok :value (list :result (acp-extension--await-delete session ticket scope))))
+              (when ticket
+                (when (with-lock-held ((channel-subscription-lock session))
+                        (setf (acp-session-deletion-ticket session) nil)
+                        (channel-subscription-closed-p session))
+                  (channel-subscription-forget session)))))
+        (world-mux-interrupted (condition)
+          (acp-mux-interrupted condition))))))
+
 (-> acp-extension-call (acp-session keyword hash-table) hash-table)
 (defun acp-extension-call (session command params)
   "Translate ACP parameters and encode a plain native result as an ACP outcome."
   (when (eq command ':conversations)
     (return-from acp-extension-call
       (acp-extension-result ':ok :value (acp-extension-conversations session params))))
-  (let ((operation-kind nil))
+  (let ((operation-kind nil)
+        (delete-p       nil))
     (when (eq command ':invoke)
       (let* ((name    (agentcomms:acp-field params "operation" :type ':string :required-p t))
              (catalog (channel-subscription-call session ':operations))
@@ -364,10 +453,13 @@
                                (getf catalog :items))))
         (unless row
           (error 'acp-extension-unavailable :reason "The requested operation does not exist."))
-        (setf operation-kind (getf row :kind))))
+        (setf operation-kind (getf row :kind)
+              delete-p       (and (eq operation-kind ':command) (string-equal "delete" (getf row :name))))))
     (let ((arguments (acp-extension--arguments command params operation-kind)))
       (if (eq command ':invoke)
-          (acp-extension--invocation-outcome (acp-session-await-invocation session arguments))
+          (if delete-p
+              (acp-extension--delete session (getf arguments :arguments))
+              (acp-extension--invocation-outcome (acp-session-await-invocation session arguments)))
           (let ((result (handler-case (apply #'channel-subscription-call session command arguments)
                           (world-mux-request-error (condition)
                             (if (and (eq command ':set-setting)
@@ -422,5 +514,6 @@
    "features" (agentcomms:json-object
                 "events" t "sessionScoped" t
                 "turnEvents" t
+                "deleteConfirmation" "_autolith/confirmDelete"
                 "resourceSchemes" (vector "workspace" "shell-log")
                 "automaticContinuation" t)))

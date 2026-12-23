@@ -2,25 +2,23 @@
 
 ;;;; -- Channel Removal --
 
-(-> channel-remove (configuration list &key (:tool-name string)) (integer 0))
-(defun channel-remove (configuration channels &key (tool-name "child.remove"))
+(-> channel-remove (configuration list &key (:tool-name string) (:expected-scope (option list))
+                                            (:quiesce-function (option function)) (:on-commit (option function)))
+    (integer 0))
+(defun channel-remove (configuration channels &key (tool-name "child.remove") expected-scope
+                                                   quiesce-function on-commit)
   "Remove CHANNELS after validating fresh world state and preparing every root.
 
+Compare EXPECTED-SCOPE with the ordered subtree, if supplied. Use QUIESCE-FUNCTION
+instead of ordinary quiescence if the caller needs to retire its own route.
 All leases precede publication. A durable cleanup intent precedes the atomic
-world deletion; destructive storage cleanup follows it. Failed cleanup retains
-that intent and the private contexts for retry at server start or RETRY-CLEANUP."
+world deletion. Call ON-COMMIT after publication and before cleanup."
   (channel-remove-recover configuration)
   (call-with-file-lock
    (channel--removal-lock-pathname configuration)
    (lambda ()
      (let* ((world        (world-load configuration))
-            (all          (remove-duplicates
-                           (loop for channel in channels
-                                 do (when (channel-inbox-p (world--require-channel world channel ':delete-channel))
-                                      (error 'task-error :message   "The inbox stays; only other channels can be removed."
-                                                         :tool-name tool-name))
-                                 append (channel--subtree world channel))
-                           :test #'string= :from-end t))
+            (all          (channel--removal-scope world channels tool-name))
             (identities   (conversation-pathnames-for-ids configuration all))
             (participants (remove-duplicates
                            (loop for identifier in all
@@ -32,13 +30,26 @@ that intent and the private contexts for retry at server start or RETRY-CLEANUP.
                            :test #'string=))
             (intent       (merge-pathnames (format nil "~A.sexp" (first all))
                                            (channel--removal-root configuration))))
-       (channel--quiesce configuration all tool-name)
+       (when (and expected-scope (not (equal all expected-scope)))
+         (channel--scope-changed tool-name))
+       (if quiesce-function
+           (funcall quiesce-function all)
+           (channel--quiesce configuration all tool-name))
        (channel--call-with-removal-leases
         configuration all
         :identities identities
         :function   (lambda ()
                       (world-channels-delete
                        configuration (reverse all) :participants participants
+                        :validate-function
+                        (lambda (fresh)
+                          (unless (equal all (channel--removal-scope fresh channels tool-name))
+                            (channel--scope-changed tool-name))
+                          (let ((current (conversation-pathnames-for-ids configuration all)))
+                            (unless (every (lambda (id) (equal (gethash id current) (gethash id identities))) all)
+                             (error 'channel-removal-refusal :tool-name tool-name
+                                                            :message    "The channel storage changed. Nothing was deleted."))))
+                        :on-commit                               on-commit
                        :prepare-function
                        (lambda (deleted)
                          ;; Validation and preparation hold the world store lock.
@@ -52,6 +63,24 @@ that intent and the private contexts for retry at server start or RETRY-CLEANUP.
                       (channel--finish-removal configuration intent))
         :tool-name  tool-name)
        (length all)))))
+
+(-> channel--removal-scope (world list string) list)
+(defun channel--removal-scope (world roots tool-name)
+  "Return the ordered deletion scope of ROOTS in WORLD, or refuse a protected root."
+  (remove-duplicates
+   (loop for channel in roots
+         do (when (channel-inbox-p (world--require-channel world channel ':delete-channel))
+               (error 'channel-removal-refusal :message "The inbox cannot be deleted." :tool-name tool-name))
+         append (channel--subtree world channel))
+   :test #'string= :from-end t))
+
+(-> channel--scope-changed (string) nil)
+(defun channel--scope-changed (tool-name)
+  "Report a stale deletion scope to the caller of TOOL-NAME."
+  (error 'channel-removal-scope-changed
+         :operation ':delete-channel
+         :tool-name tool-name
+         :message   "The deletion scope changed. Nothing was deleted."))
 
 (-> channel-remove-recover (configuration) null)
 (defun channel-remove-recover (configuration)
@@ -202,7 +231,7 @@ An exception leaves the intent on disk and exposes RETRY-CLEANUP."
 (-> channel--busy (string string &key (:state keyword)) nil)
 (defun channel--busy (channel tool-name &key (state ':leased))
   "Refuse TOOL-NAME with the specific reason CHANNEL cannot be leased."
-  (error 'task-error
+  (error 'channel-removal-refusal
          :message   (format nil "Channel ~A ~A"
                             (conversation-identifier-display channel)
                             (case state
@@ -223,3 +252,9 @@ An exception leaves the intent on disk and exposes RETRY-CLEANUP."
   (cons channel
         (loop for child in (world-channel-children world channel)
               append (channel--subtree world (channel-identifier child)))))
+
+(define-condition channel-removal-refusal (task-error) ()
+  (:documentation "A refusal whose message is safe to send to a channel deletion client."))
+
+(define-condition channel-removal-scope-changed (channel-removal-refusal world-error) ()
+  (:documentation "The current world no longer matches the planned deletion scope."))

@@ -179,25 +179,16 @@ The world server runs agents. Clients connect to the world once and use
 channel identifiers for navigation and requests. See the [[file:client-protocol.org][native protocol]] for
 the message formats and recovery rules.
 
-The =autolith= system contains the server and shared code in =src/=. The
-=autolith/client= system contains the sidebar model, panel lifecycle and
-command-line operations in =client/shared/=. Graphical clients can load this
-system to inspect sidebar entries and use the command catalogue without
-loading the terminal interface. The terminal client is in =client/tui/= in
-=autolith/tui=. It depends on =autolith/client=. The ACP client is in
-=client/acp/= in =autolith/acp=. Both client systems depend on =autolith=.
-Neither client is a dependency of the server.
+The =autolith= system contains the server and native client transport in
+=src/=. The server owns the channel catalogue, channel identities, hierarchy
+and status. Clients read them through the native protocol and choose how to
+display them.
 
-Use =world-sidebar-result= and =sidebar-item-entry= to inspect the visible
-entries. Use =world-sidebar-index= and =sidebar-index-roots= to inspect the
-projected tree. Call =screen-panel-refresh= to publish prepared observations.
-Use =screen-panel-set-visible= to suspend and resume gathering.
-
-The Clingon launch parser belongs to =autolith=. Use
-=main--top-level-command= to construct its command and =main--launch-options=
-to extract explicit channel launch options after parsing. Load
-=autolith/client= before constructing the command to include the usage and
-world management commands, such as =status=.
+The terminal client in =client/tui/= owns its sidebar, presentation and world
+management commands. The ACP client in =client/acp/= owns its command and
+converts native data into ACP messages. The =autolith/tui= and =autolith/acp=
+systems each depend on =autolith=. The =autolith/clients= system builds both
+frontends for the launcher. The server does not depend on either frontend.
 
 The supervisor starts =bin/autolithd= on POSIX. On Windows it runs
 =bin/autolithd.lisp= with the selected Lisp runtime. The server claims the

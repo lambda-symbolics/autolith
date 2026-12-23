@@ -209,6 +209,8 @@ The caller must hold the presentation lock of UI."
                        :documentation "The history cut, used to discard replies to superseded page requests.")
    (history-fill-p :initform nil :accessor channel-view-history-fill-p :type boolean
                    :documentation "Whether to fill the viewport after a fresh cut or pane expansion.")
+   (deletion-operation :initform nil :accessor channel-view-deletion-operation :type (option string)
+                       :documentation "The exact Delete ticket being awaited. Protected by the UI presentation lock.")
    (exit :initform nil :accessor channel-view-exit :type list
           :documentation "The exit reason, or NIL while the view runs. Protected by the UI presentation lock.")
    (read-only-p :initarg :read-only-p :reader channel-view-read-only-p :type boolean
@@ -333,15 +335,16 @@ The caller must hold the presentation lock of UI."
     (terminal-ui-set-route-judgments (channel-view-ui view) nil)
     (when wire-p
       (let ((kind (if (consp reason) (getf reason :reason) reason)))
-        (channel-view--finish
-         view (case kind
-                (:channel-exit
-                 (cons ':exit (or (and (consp reason) (getf reason :data)) (list :status 0))))
-                (:detached
-                 (list ':detached))
-                (otherwise
-                 (list ':attachment-lost :kind ':transport-failure
-                       :message                "The channel connection closed.")))))))
+        (unless (terminal-delete-close-p reason (channel-view-deletion-operation view))
+          (channel-view--finish
+           view (case kind
+                  (:channel-exit
+                   (cons ':exit (or (and (consp reason) (getf reason :data)) (list :status 0))))
+                  (:detached
+                   (list ':detached))
+                  (otherwise
+                   (list ':attachment-lost :kind ':transport-failure
+                         :message                "The channel connection closed."))))))))
   nil)
 
 (-> channel-view--show-pending-input (channel-view list) null)
@@ -597,12 +600,7 @@ Clear the notice if the cancelling turn ended. Hold the UI lock."
                (when-let ((evaluator (channel-view-evaluator view)))
                  (client-evaluator-cancel evaluator (getf data :id))))
               (:work-finished
-               (let ((result (getf data :result)))
-                 (when (and (eq (getf data :kind) ':channel-deletion)
-                            (non-empty-string-p (getf data :submission-id))
-                            (listp result) (eq (getf result :deletion) ':accepted)
-                            (non-empty-string-p (getf result :destination)))
-                   (channel-view--finish view (list ':switch :session-id (getf result :destination))))))
+               nil)
               (otherwise
                (channel-view--show-form view event)))))))
   nil)
@@ -829,6 +827,65 @@ REQUESTS replaces the initial requests for mentions and paths."
   "Return the negotiated identity of the current physical connection of VIEW."
   (getf (world-mux-connection-hello (channel-subscription-connection view)) :connection-id))
 
+(-> channel-view--confirm-delete (channel-view list) boolean)
+(defun channel-view--confirm-delete (view scope)
+  "Ask locally for consent to delete every channel in SCOPE."
+  (let ((channels (getf scope :channels)))
+    (multiple-value-bind (action selection)
+        (channel-view-pick
+         view (list :kind    ':picker
+                    :title   (format nil "Delete ~A (~D channel~:P)?"
+                                     (terminal-delete-label scope) (length channels))
+                    :content (list :default-id "cancel"
+                                   :choices    (list* (list :id "cancel" :label "Cancel")
+                                                     (list :id "delete" :label "Delete" :description "Delete all listed channels")
+                                                     (loop for id in channels
+                                                           collect (list :id (concatenate 'string "channel:" id) :label id))))))
+      (and (eq action ':result) (equal selection "delete")))))
+
+(-> channel-view--delete (channel-view (option string)) null)
+(defun channel-view--delete (view target)
+  "Resolve TARGET, ask locally, and follow only the exact physical Delete receipt."
+  (let* ((route (terminal-delete-route view))
+         (scope (terminal-delete-resolve view route target))
+         (ui    (channel-view-ui view)))
+    (when (channel-view--confirm-delete view scope)
+      (when-let ((ticket (with-terminal-ui-locked (ui)
+                           (unless (channel-view-exit view)
+                             (let ((ticket (terminal-delete-begin view route ':delete-channel
+                                                                  :fields (terminal-delete-fields scope))))
+                               (setf (channel-view-deletion-operation view) (world-mux-ticket-operation-id ticket))
+                               ticket)))))
+        (unwind-protect
+             (handler-case
+                 (let ((receipt (terminal-delete-await route ticket scope)))
+                   (if-let ((destination (getf receipt :destination)))
+                     (channel-view--finish view (list ':deleted-switch :session-id destination))
+                     (terminal-ui-set-notice ui "Channel deleted." :duration-seconds 4)))
+               (world-mux-request-error (condition)
+                 (let* ((operation-id (world-mux-ticket-operation-id ticket))
+                        (details      (world-mux-request-error-details condition))
+                        (reason       (with-lock-held ((world-mux-connection-lock (world-mux-route-connection route)))
+                                         (or (world-mux-route-received-close-reason route)
+                                             (world-mux-route-close-reason route))))
+                        (message      (autolith-error-message condition)))
+                   (if reason
+                       (channel-view--finish
+                        view (if (and (terminal-delete-close-p reason operation-id)
+                                      (equal (getf details :operation-id) operation-id)
+                                      (equal (getf details :source) (channel-subscription-identifier view))
+                                      (eq (getf details :source-available-p) t))
+                                 (list ':retry-deletion-source :message message)
+                                 (list ':attachment-lost :message message)))
+                       (channel-view--failure view condition))))
+               ((or world-mux-interrupted channel-subscription-unavailable) (condition)
+                 (channel-view--finish view (list ':attachment-lost :kind ':transport-failure
+                                                 :message                 "The deletion outcome is unknown."))
+                 (channel-view--failure view condition)))
+          (with-terminal-ui-locked (ui)
+            (setf (channel-view-deletion-operation view) nil))))))
+  nil)
+
 (-> channel-view--physical-call (channel-view keyword &key (:connection-id (option string)) (:fields list)) t)
 (defun channel-view--physical-call (view method &key connection-id fields)
   "Call METHOD without moving connection-owned values to a replacement connection."
@@ -958,9 +1015,11 @@ REQUESTS replaces the initial requests for mentions and paths."
 
 (-> channel-view--local-command (channel-view string) boolean)
 (defun channel-view--local-command (view source)
-  "Run SOURCE if it is a local command and report it to the server. Return true if handled.
-
-The server shows SOURCE and the outcome in the transcript and stores them as a user operation."
+  "Run SOURCE locally if recognized and return true. Report ordinary operations to the server."
+  (multiple-value-bind (delete-p target) (terminal-delete-invocation source)
+    (when delete-p
+      (channel-view--delete view target)
+      (return-from channel-view--local-command t)))
   (let* ((form   (application-client--read-invocation source))
          (action (channel-view--local-action view form)))
     (when action
@@ -1102,15 +1161,10 @@ The server shows SOURCE and the outcome in the transcript and stores them as a u
           (:result
            (return id))
           (:remove
-           (if (equal id current)
-               (terminal-ui-append-finalized (channel-view-ui view) (list ':view-notice (make-identifier))
-                                             (terminal-failure-line "this terminal shows that channel; switch away to remove it"))
-               (progn
-                 (channel-subscription-await-operation
-                  view ':submit :fields (list :text (format nil "(delete ~S)" id))
-                  :await-function       #'channel-view--await-removal)
-                 (setf choices (channel-view--channel-choices (channel-view--catalogue view) current))
-                 (unless choices (return nil)))))
+           (channel-view--local-command view (format nil "(delete ~S)" id))
+           (when (channel-view-exit view) (return nil))
+           (setf choices (channel-view--channel-choices (channel-view--catalogue view) current))
+           (unless choices (return nil)))
           (otherwise
            (return nil)))))))
 
@@ -1408,19 +1462,6 @@ During submission, leave composer input queued and never start a nested submissi
          (channel-view--complete-more view)
          (channel-view--complete view))))
     t))
-
-(-> channel-view--await-removal (channel-view world-mux-ticket function) null)
-(defun channel-view--await-removal (view ticket settled-p)
-  "Process confirmation on VIEW until TICKET settles so the next catalogue reflects removal."
-  (channel-view--await-admission view ticket)
-  (loop until (funcall settled-p)
-        do (when (channel-view-exit view)
-             (channel-subscription-close view)
-             (return))
-           (channel-view--follow-size view)
-           (unless (channel-view--read-input view :dialog-only-p t)
-             (sleep *channel-view-poll-seconds*)))
-  nil)
 
 (-> channel-view--await-admission (channel-view world-mux-ticket) list)
 (defun channel-view--await-admission (view ticket)

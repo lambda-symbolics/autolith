@@ -209,9 +209,14 @@
   (world-mux-begin-close (acp-service-connection service)))
 
 (defmethod channel-subscription-forget ((session acp-session) &key wire-p reason)
-  "Remove SESSION from the service and ACP library registries."
-  (declare (ignore wire-p reason))
+  "Remove SESSION from both registries unless REASON marks a pending Delete."
+  (declare (ignore wire-p))
   (acp-session--withdraw-approvals session)
+  (when (and (consp reason) (eq (getf reason :reason) ':deletion-pending)
+             (with-lock-held ((channel-subscription-lock session))
+               (when-let ((ticket (acp-session-deletion-ticket session)))
+                 (equal (getf (getf reason :data) :operation-id) (world-mux-ticket-operation-id ticket)))))
+    (return-from channel-subscription-forget nil))
   (let ((service    (acp-session-service session))
         (identifier (channel-subscription-identifier session)))
     (with-lock-held ((acp-service-lock service))

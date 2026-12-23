@@ -188,6 +188,8 @@ route-private data and for mutations.
 | =:operations= | none | =:topic= | no |
 | =:complete= | =:kind=, =:query= | =:limit= | no |
 | =:invoke= | none | =:operation=, =:arguments=, =:input= | yes |
+| =:resolve-channel-deletion= | =:subscription-id= | =:target= | no |
+| =:delete-channel= | =:subscription-id=, =:source=, =:target=, =:channels= | none | yes |
 | =:jobs= | none | =:cursor=, =:limit= | no |
 | =:job= | =:job-id= | none | no |
 | =:job-transcript= | =:job-id= | =:output=, =:offset=, =:before=, =:limit= | no |
@@ -422,13 +424,38 @@ confirms the request. Wait for =:work-finished= to find out whether the
 work was cancelled. If the server crashes before cancellation completes,
 it can recover the original queued input.
 
-If you submitted =(delete)=, check =:kind= in the matching event data.
-For =:channel-deletion=, read =:deletion= and =:destination= from =:result=.
-If the user accepted deletion (=:accepted=), leave the old subscription.
-The server waits for the submitting route to close before deleting the channel.
-In an interactive client, switch to the session named by =:destination=.
-In a one-shot client, close the connection. Ignore deletion results for
-other submissions.
+** Delete a channel
+
+The catalogue lists =(delete [TARGET])=. Resolve it on the exact source
+subscription with =:resolve-channel-deletion=. A nonempty =:target= selects
+another channel or agent. Omit it to select the source channel. The server
+returns the exact =:source= and =:target= IDs, the target followed by its nested
+channels in =:channels=, and optionally the target =:title=.
+
+Apply your local confirmation policy to that scope. To confirm deletion, send
+=:delete-channel= on the same subscription with the exact source, target and
+ordered channel list. Include the usual mutation operation ID. The server
+requires an authenticated, writable subscription. An independent client can use
+this method without negotiating tool approval or subscribing to interaction
+messages. The server refuses to delete the inbox, a changed scope or a channel
+with running or queued work. Raw =:invoke= and Lisp evaluation do not delete
+channels.
+
+If the scope includes the source, the server may first close its subscription
+with =:reason :deletion-pending= and =:data (:operation-id OP)=. This close
+retires the subscription, but does not confirm deletion. Wait for the physical
+reply, or check the same operation ID with =:operation-status= after a loss.
+Treat only a matching =(:status :deleted :source SOURCE :target TARGET
+:operation-id OP)= result as success. If it contains =:destination=, use that
+exact inbox ID for interactive navigation. An unrelated deletion does not
+supply a destination. A one-shot client can close its connection after the reply.
+
+After a provisional close, reopen the exact source only if the final error
+confirms its availability in =:details (:operation-id OP :source SOURCE
+:source-available-p t)=. If the result is unknown, do not move or repeat the
+mutation. If a peer does not support Delete, report that refusal.
+
+** Interrupt the current turn and inspect queued input
 
 To interrupt the turn on screen, send =:interrupt-turn= on the same
 writable subscription. Include the opaque =:turn-token= from the last

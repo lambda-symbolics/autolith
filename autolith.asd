@@ -410,32 +410,25 @@
                                           (:file "startup/active-image"))))
   :in-order-to             ((asdf:test-op (asdf:test-op #:autolith/tests))))
 
-(asdf:defsystem #:autolith/client
-  :description             "The Autolith client model, command line and output formatting."
-  :depends-on              (#:autolith
-                            (:feature (:not :win32) #:clinedi/posix)
-                            (:feature :win32 #:clinedi/win32))
-  :default-component-class autolith-source-file
-  :serial                  t
-  :components              ((:module     "client/shared"
-                             :serial     t
-                             :components ((:file "panel-protocol")
-                                          (:file "sidebar")
-                                          (:file "style")
-                                          (:file "output")
-                                          (:file "usage")
-                                          (:file "usage-command")
-                                          (:file "world-commands")))))
-
 (asdf:defsystem #:autolith/tui
   :description             "The Autolith terminal client."
-  :depends-on              (#:autolith/client
+  :depends-on              (#:autolith
+                            (:feature (:not :win32) #:clinedi/posix)
+                            (:feature :win32 #:clinedi/win32)
                             #:sophisticated-clipboard)
   :default-component-class autolith-source-file
   :serial                  t
   :components              ((:module     "client/tui"
                              :serial     t
-                             :components ((:file "syntax-highlighting")
+                             :components ((:file "panel-protocol")
+                                          (:file "sidebar")
+                                          (:file "terminal-style")
+                                          (:file "output")
+                                          (:file "usage")
+                                          (:file "usage-command")
+                                          (:file "deletion")
+                                          (:file "world-commands")
+                                          (:file "syntax-highlighting")
                                           (:file "command-labels")
                                           (:file "tool-outcome")
                                           (:file "marked-lines")
@@ -511,7 +504,7 @@
                                           (:file "release-archive")
                                           (:file "release-main")))))
 
-;; Load the shared dependencies of both clients in one ASDF plan.
+;; Build both frontends in one ASDF plan.
 (asdf:defsystem #:autolith/clients
   :depends-on (#:autolith/tui #:autolith/acp))
 

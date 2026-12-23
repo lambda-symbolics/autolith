@@ -137,3 +137,83 @@
                                    operation (agentcomms:json-encode response)))))
          (test-assert (= 1 (application-operation-test-tool-calls tool)) "the tool executes exactly once")))))
   nil)
+
+(-> test-acp-extension-delete-confirmation () null)
+(defun test-acp-extension-delete-confirmation ()
+  "Test explicit Delete consent and receipt ordering over ACP."
+  (with-test-configuration (configuration root)
+    (acp-session-test--call-with-client
+     configuration
+     (lambda (service client)
+       (let* ((source      (agentcomms:client-new-session client (namestring root)))
+              (session     (acp-service--session service source))
+              (route       (channel-subscription-route session))
+              (channels    (list "parent" source))
+              (scope       (list :source source :target "parent" :channels channels))
+              (identifier  "delete-test:1")
+              (invocation  (agentcomms:json-object "sessionId" source "operation" "DELETE" "arguments" #("parent-name")))
+              (begin       (symbol-function 'world-mux-begin-call))
+              (await       (symbol-function 'world-mux-await-call))
+              (submissions 0)
+              (choice      nil))
+         (test-call-with-function-replacements
+          (list
+           (list 'world-mux-begin-call
+                 (lambda (connection method &rest arguments)
+                   (case method
+                     ((:resolve-channel-deletion :delete-channel)
+                      (test-assert (and (eq route (getf arguments :route))
+                                        (equal source (getf arguments :channel-id)))
+                                   "Resolve and submit Delete on the same route.")
+                      (if (eq method ':delete-channel)
+                          (progn
+                            (incf submissions)
+                            (test-assert (equal scope (getf arguments :fields)) "Submit the exact resolved scope."))
+                          (test-assert (equal '(:target "parent-name") (getf arguments :fields))
+                                       "Resolve the requested designator."))
+                      (make-world-mux-ticket :identifier 1 :method method :operation-id identifier))
+                     (otherwise
+                      (apply begin connection method arguments)))))
+           (list 'world-mux-await-call
+                 (lambda (connection ticket)
+                   (case (world-mux-ticket-method ticket)
+                     (:resolve-channel-deletion
+                      scope)
+                     (:delete-channel
+                      (autolith-protocol::channel-subscription--close
+                       session :wire-p t :reason (list :reason ':deletion-pending :data (list :operation-id identifier)))
+                      (test-assert (eq session (acp-service--session service source))
+                                   "The provisional close does not unregister the ACP session.")
+                      (list :status ':deleted :source source :target "parent" :operation-id identifier :destination "inbox"))
+                     (otherwise
+                      (funcall await connection ticket))))))
+          (lambda ()
+            (flet ((submit ()
+                     "Return the response to the editor invocation."
+                     (agentcomms:client-agent-request client "_autolith/invoke" invocation)))
+              (test-assert (equal "unsupported" (agentcomms:json-get (submit) "outcome"))
+                           "An editor without the dedicated confirmation cannot submit Delete.")
+              (setf (acp-session-test-delete-confirmation client)
+                    (lambda (request)
+                      (test-assert (and (equal source (agentcomms:json-get request "sessionId"))
+                                        (equal source (agentcomms:json-get request "source"))
+                                        (equal "parent" (agentcomms:json-get request "target"))
+                                        (equalp (coerce channels 'vector) (agentcomms:json-get request "channels")))
+                                   "The editor receives the server's exact deletion scope.")
+                      (agentcomms:json-object "confirmed" choice)))
+              (dolist (answer (list (argo:json-false) "true"))
+                (setf choice answer)
+                (test-assert (equal "cancelled" (agentcomms:json-get (submit) "outcome"))
+                             "Only JSON true confirms Delete."))
+              (test-assert (zerop submissions) "A declined or unsupported confirmation never submits a mutation.")
+              (setf choice t)
+              (let* ((response (submit))
+                     (result   (agentcomms:json-get (agentcomms:json-get response "value") "result")))
+                (test-assert (and (= 1 submissions) (equal "ok" (agentcomms:json-get response "outcome"))
+                                  (equal "deleted" (agentcomms:json-get result "status"))
+                                  (equal identifier (agentcomms:json-get result "operationId"))
+                                  (equal "inbox" (agentcomms:json-get result "destination")))
+                             "Return the destination with the durable receipt."))
+              (test-assert (not (gethash source (acp-service-sessions service)))
+                           "Unregister the deleted source after completion."))))))))
+  nil)

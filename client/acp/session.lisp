@@ -43,6 +43,8 @@
             :documentation "The endpoint owning this session.")
    (cancellation :initform nil :accessor acp-session-cancellation :type list
                  :documentation "The identity of the last prompt targeted for cancellation and the associated ticket.")
+   (deletion-ticket :initform nil :accessor acp-session-deletion-ticket :type (option world-mux-ticket)
+                    :documentation "The physical Delete request awaiting its receipt, protected by the subscription lock.")
    (mode :initarg :mode :initform ':ask :accessor acp-session-mode
          :documentation "The channel's permission mode as last reported.")
    (modes :initform nil :accessor acp-session-modes :type list
@@ -122,8 +124,9 @@
                    "outcome" "interrupted"
                    "executionOutcome" (if (world-mux-interrupted-possibly-executed-p condition)
                                           "unknown" "not-executed")
-                   "requestId" (world-mux-interrupted-identifier condition)
-                   "command" (string-downcase (symbol-name (world-mux-interrupted-method condition))))))
+                    "requestId" (world-mux-interrupted-identifier condition)
+                    "operationId" (world-mux-interrupted-operation-id condition)
+                    "command" (string-downcase (symbol-name (world-mux-interrupted-method condition))))))
 
 (-> acp-session-await-invocation (acp-session list) list)
 (defun acp-session-await-invocation (session fields)

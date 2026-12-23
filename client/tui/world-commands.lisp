@@ -90,6 +90,63 @@
                  (world-terminal--status-output-styled-p *standard-output*)))
            (when connection (world-mux-close connection))))))))
 
+(defclass terminal-tell-subscription (channel-subscription)
+  ()
+  (:documentation "A terminal client subscription for the duration of one Tell command."))
+
+(defmethod channel-subscription-present-event ((subscription terminal-tell-subscription) event)
+  "Leave presentation empty after the subscription processes settlement for EVENT."
+  (declare (ignore subscription event))
+  nil)
+
+(-> main--world-delete-terminal () stream)
+(defun main--world-delete-terminal ()
+  "Return the interactive query stream or refuse to open a channel for Delete."
+  (unless (interactive-stream-p *query-io*)
+    (error 'configuration-error :message "Delete requires an interactive terminal."))
+  *query-io*)
+
+(-> main--world-confirm-delete (list stream) boolean)
+(defun main--world-confirm-delete (scope stream)
+  "Show SCOPE on STREAM and return true only for the explicit answer Delete."
+  (format stream "~&Delete ~A? These channels will be deleted:~%~{  ~A~%~}Type Delete to confirm: "
+          (terminal-delete-label scope) (getf scope :channels))
+  (finish-output stream)
+  (equal (read-line stream nil nil) "Delete"))
+
+(-> main--world-tell (world-mux-connection string string) (values string keyword))
+(defun main--world-tell (connection designator text)
+  "Send TEXT to DESIGNATOR, or ask locally and await the final receipt for Delete."
+  (multiple-value-bind (delete-p target) (terminal-delete-invocation text)
+    (let* ((terminal     (when delete-p (main--world-delete-terminal)))
+           (opened       (world-mux-call connection ':open :fields (list :channel designator)))
+           (channel      (getf opened :channel-id))
+           (subscription (make-instance 'terminal-tell-subscription
+                                        :connection connection
+                                        :identifier channel
+                                        :topics     (if terminal (cons ':work-finished *application-interaction-topics*)
+                                                        '(:work-finished))
+                                        :fields     (list :incarnation (getf opened :incarnation) :approves-p t))))
+      (unwind-protect
+           (progn
+             (channel-subscription-attach subscription)
+             (cond
+               (terminal
+                (let* ((route (terminal-delete-route subscription))
+                       (scope (terminal-delete-resolve subscription route target)))
+                  (if (main--world-confirm-delete scope terminal)
+                      (let* ((ticket  (terminal-delete-begin subscription route ':delete-channel
+                                                            :fields (terminal-delete-fields scope)))
+                             (receipt (terminal-delete-await route ticket scope)))
+                        (values (getf receipt :target) ':deleted))
+                      (values channel ':cancelled))))
+               (t
+                (if (input-lisp-p text)
+                    (channel-subscription-await-submission subscription text)
+                    (channel-subscription-submit subscription text :steer-p t))
+                (values channel ':sent))))
+        (channel-subscription-close subscription)))))
+
 (-> main--world-tell-command () clingon:command)
 (defun main--world-tell-command ()
   "Return the command for sending a user message to a channel."
@@ -106,12 +163,18 @@
          (unless connection
            (error 'configuration-error :message "No world server is running; start it with autolith start."))
          (unwind-protect
-              (let ((channel (world-client-tell connection (first arguments) (second arguments))))
-                (world-terminal--write-styled-line
-                 *standard-output*
-                 (list (terminal-span ':notice
-                                      (format nil "· sent to ~A" (conversation-identifier-display channel))))
-                 (world-terminal--status-output-styled-p *standard-output*)))
+               (multiple-value-bind (channel status) (main--world-tell connection (first arguments) (second arguments))
+                 (world-terminal--write-styled-line
+                  *standard-output*
+                  (list (terminal-span ':notice
+                                       (case status
+                                         (:sent
+                                          (format nil "· sent to ~A" (conversation-identifier-display channel)))
+                                         (:deleted
+                                          (format nil "· deleted ~A" (conversation-identifier-display channel)))
+                                         (:cancelled
+                                          "· deletion cancelled"))))
+                  (world-terminal--status-output-styled-p *standard-output*)))
            (world-mux-close connection)))))))
 
 (-> main--world-start-command () clingon:command)
