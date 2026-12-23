@@ -16,6 +16,11 @@
     :reader        slynk-endpoint-port-file
     :type          (option pathname)
     :documentation "The file where the editor reads the port or an error message.")
+   (owner
+    :initarg       :owner
+    :initform      nil
+    :reader        slynk-endpoint-owner
+    :documentation "The identity of the activation or world that requested this endpoint.")
    (port
     :initarg       :port
     :initform      nil
@@ -89,10 +94,10 @@
 
 ;;;; -- Starting and Stopping --
 
-(-> slynk-start (configuration &key (:port (integer 0 65535)) (:background-p boolean))
-    (option slynk-endpoint))
-(defun slynk-start (configuration &key (port 0) background-p)
-  "Start Slynk from CONFIGURATION's :SLYNK-DIRECTORY and return the endpoint.
+(-> slynk-start (configuration &key (:port (integer 0 65535)) (:background-p boolean) (:owner t))
+    (values (option slynk-endpoint) boolean))
+(defun slynk-start (configuration &key (port 0) background-p owner)
+  "Return the configured Slynk endpoint and whether this call created it.
 
 Return NIL when no directory is configured. A running or starting endpoint is
 returned unchanged. PORT 0 asks for a free port. With BACKGROUND-P, loading and
@@ -102,23 +107,24 @@ otherwise the call returns once the endpoint is :RUNNING or :FAILED."
     (with-recursive-lock-held (*slynk-lock*)
       (block nil
         (unless directory
-          (return nil))
+          (return (values nil nil)))
         (when (and *slynk-endpoint*
                    (slynk-endpoint-wanted-p *slynk-endpoint*)
                    (member (slynk-endpoint-state *slynk-endpoint*) '(:starting :running)))
-          (return *slynk-endpoint*))
+          (return (values *slynk-endpoint* nil)))
         (when *slynk-endpoint*
           (slynk--stop-endpoint *slynk-endpoint*))
         (let ((endpoint (make-instance 'slynk-endpoint
                                        :directory directory
                                        :port      port
-                                       :port-file (config :slynk-port-file configuration))))
+                                       :port-file (config :slynk-port-file configuration)
+                                       :owner     owner)))
           (setf *slynk-endpoint* endpoint)
           (if background-p
               (make-thread (lambda () (slynk--serve endpoint))
                            :name "Autolith Slynk start")
               (slynk--serve endpoint))
-          endpoint)))))
+          (values endpoint t))))))
 
 (-> slynk-stop () null)
 (defun slynk-stop ()
@@ -127,6 +133,22 @@ otherwise the call returns once the endpoint is :RUNNING or :FAILED."
     (when *slynk-endpoint*
       (setf (slynk-endpoint-wanted-p *slynk-endpoint*) nil)
       (slynk--stop-endpoint *slynk-endpoint*)))
+  nil)
+
+(-> slynk--stop-owned ((option slynk-endpoint)) null)
+(defun slynk--stop-owned (endpoint)
+  "Stop ENDPOINT if it is still the current endpoint."
+  (with-recursive-lock-held (*slynk-lock*)
+    (when (and endpoint (eq endpoint *slynk-endpoint*))
+      (slynk-stop)))
+  nil)
+
+(-> slynk--stop-owner (t) null)
+(defun slynk--stop-owner (owner)
+  "Stop the current endpoint if OWNER started it."
+  (with-recursive-lock-held (*slynk-lock*)
+    (when (and *slynk-endpoint* (eq owner (slynk-endpoint-owner *slynk-endpoint*)))
+      (slynk-stop)))
   nil)
 
 (-> slynk-status () list)
@@ -143,10 +165,10 @@ otherwise the call returns once the endpoint is :RUNNING or :FAILED."
 (-> call-with-slynk-endpoint (configuration function) t)
 (defun call-with-slynk-endpoint (configuration function)
   "Call FUNCTION while CONFIGURATION's Slynk starts in the background, stopping it after."
-  (slynk-start configuration :background-p t)
-  (unwind-protect
-       (funcall function)
-    (slynk-stop)))
+  (multiple-value-bind (endpoint created-p) (slynk-start configuration :background-p t)
+    (unwind-protect
+         (funcall function)
+      (when created-p (slynk--stop-owned endpoint)))))
 
 (defmacro with-slynk-endpoint ((configuration) &body body)
   "Evaluate BODY while CONFIGURATION's Slynk serves, when one is configured.
@@ -158,7 +180,8 @@ BODY never waits for it to compile, and stops when BODY exits by any means."
 
 ;;;; -- Request Context --
 
-(define-context-contributor slynk-shared-image (request)
+(-> slynk-shared-image ((option request-context)) (option context-contribution))
+(defun slynk-shared-image (request)
   "Tell the agent, while Slynk serves, that a person develops in this same image."
   (declare (ignore request))
   (destructuring-bind (&key state port &allow-other-keys) (slynk-status)

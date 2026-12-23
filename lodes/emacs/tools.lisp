@@ -97,11 +97,7 @@
 (-> emacs-register-tools (tool-registry) tool-registry)
 (defun emacs-register-tools (registry)
   "Register the emacs.* tools and the emacs: resource scheme in REGISTRY."
-  (tool-registry-describe-namespace
-   registry "emacs"
-   "Actions in the person's running Emacs. Read and edit what they see and their live buffers through resource.read and resource.edit with emacs: URIs.")
-  (resource-registry-register (tool-registry-resource-registry registry)
-                              (make-instance 'emacs-resolver :scheme "emacs"))
+  (tool-registry-register-resolver registry (make-instance 'emacs-resolver :scheme "emacs"))
   (dolist (specification
            (list
             (list 'emacs-visit-tool "emacs" "visit"
@@ -124,6 +120,9 @@
                                              :name        name
                                              :description description
                                              :parameters  parameters))))
+  (tool-registry-describe-namespace
+   registry "emacs"
+   "Actions in the person's running Emacs. Read and edit what they see and their live buffers through resource.read and resource.edit with emacs: URIs.")
   registry)
 
 (-> emacs-tool--authorized-p (tool-context string) boolean)

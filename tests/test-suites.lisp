@@ -135,7 +135,6 @@
   test-telemetry-tool-denial-hooks
   test-telemetry-recovered-denial-hook
   test-telemetry-mcp-policy-denial-hook
-  test-telemetry-emacs-buffer-denial-hook
   test-telemetry-managed-denial-hook
   test-telemetry-outside-path-denial-hooks
   test-telemetry-resource-policy-denial-hooks
@@ -1317,31 +1316,6 @@
   test-management-repl-configuration
   test-management-repl-unix-lifecycle
   test-management-repl-tcp-lifecycle)
-
-(define-test-suite slynk
-  test-slynk-start-uses-configured-directory
-  test-slynk-start-without-directory
-  test-slynk-start-failure-reports-port-file
-  test-slynk-missing-system-fails
-  test-slynk-load-reentrant-cancellation
-  test-slynk-independent-listener-stop
-  test-slynk-partial-load-retry
-  test-slynk-startup-races
-  test-slynk-scope-cancels-queued-start
-  test-slynk-publication-failure-drains-listener
-  test-slynk-stop-timeout-and-closed-channel
-  test-slynk-unsupported-shutdown-protocol
-  test-slynk-real-evaluation-stop
-  test-slynk-real-server
-  test-slynk-context-note)
-
-(define-test-suite emacs
-  test-emacs-executable-discovery
-  test-emacs-server-fake-replies
-  test-emacs-tools-registration
-  test-emacs-tools-real-daemon
-  test-autolith-el-compiles
-  test-autolith-el-layout)
 
 (define-test-suite active-image
   test-active-image-build-record

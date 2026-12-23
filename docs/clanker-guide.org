@@ -2752,19 +2752,22 @@ an inference failure pauses continuation; submit an explicit prompt to resume.
 
 * Emacs and sly
 
-Use =emacs/autolith.el= from the source tree to edit code, work in a sly REPL,
+Use =lodes/emacs/autolith.el= from the source tree to edit code, work in a sly REPL,
 and talk to Autolith in one Emacs frame. The REPL connects to the same Lisp
 image as Autolith. The REPL spans the bottom quarter of the frame. Above it,
 code is on the left and the agent-shell conversation is in the right third.
 
 1. Install sly and agent-shell.
-2. Load the integration file:
+2. Declare =autolith-emacs= in =init.lisp=, using the Autolith checkout as its
+   source. Stop any running world before starting the IDE so the new world
+   reads the declaration and the Emacs environment.
+3. Load the integration file:
 
    #+BEGIN_SRC emacs-lisp
-   (load "/path/to/autolith/emacs/autolith.el")
+   (load "/path/to/autolith/lodes/emacs/autolith.el")
    #+END_SRC
 
-3. In the buffer you want to edit, run =M-x autolith-ide=. The command starts
+4. In the buffer you want to edit, run =M-x autolith-ide=. The command starts
    the Emacs server if needed, launches the agent, and connects sly.
 
 Optional Sly contribs need their Lisp dependencies in Autolith's image. For

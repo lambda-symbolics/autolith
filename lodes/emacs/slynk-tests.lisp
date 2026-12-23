@@ -66,8 +66,8 @@
     (setf *slynk-closed-connections* nil
           *slynk-closed-threads* nil))
   (asdf:clear-system "slynk")
-  (let ((package (find-package '#:slynk)))
-    (when package
+  (dolist (name '("SLYNK" "SLYNK-IO-PACKAGE"))
+    (when-let ((package (find-package name)))
       (dolist (user (package-used-by-list package))
         (unuse-package package user))
       (delete-package package)))
@@ -263,16 +263,18 @@ AUTOLITH_TEST_SLYNK_DIRECTORY wins; otherwise the newest Quicklisp sly release."
     (let* ((*slynk-endpoint* nil)
            (directory        (slynk-test-write-stub root))
            (configuration    (slynk-test-configuration root directory)))
-      (publish-file (merge-pathnames "slynk.lisp" directory)
+      (publish-file (merge-pathnames "slynk.asd" directory)
+                    "(asdf:defsystem \"slynk\" :components ((:file \"partial\")))")
+      (publish-file (merge-pathnames "partial.lisp" directory)
                     "(defpackage #:slynk (:use #:cl)) (error \"partial library load\")")
       (let ((endpoint (slynk-start configuration)))
         (test-assert (eq (slynk-endpoint-state endpoint) ':failed)
                      "The partial load fails before binding.")
         (test-assert (not (slynk-endpoint-initialized-p endpoint))
                      "The failed package is not mistaken for an initialized adapter."))
-      (publish-file (merge-pathnames "slynk.lisp" directory) *slynk-test-stub-source*)
-      ;; The failed load produced a FASL earlier in this same timestamp second.
-      (asdf:load-system "slynk" :force t)
+      ;; The repaired system uses a different component, regardless of timestamp resolution.
+      (publish-file (merge-pathnames "slynk.asd" directory) *slynk-test-stub-system*)
+      (asdf:clear-system "slynk")
       (test-assert (eq (slynk-endpoint-state (slynk-start configuration)) ':running)
                    "Serving can be retried once the library has been repaired.")
       (slynk-stop)))

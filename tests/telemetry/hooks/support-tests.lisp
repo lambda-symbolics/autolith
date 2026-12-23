@@ -73,7 +73,7 @@
 (defun test-telemetry-hooks--tool-attempts
     (configuration calls &key (observer (make-instance 'agent-observer)) restricted-p
                               (conversation (conversation-create configuration))
-                              (registry (emacs-register-tools (make-default-tool-registry))) agent)
+                              (registry (make-default-tool-registry)) agent)
   "Return exported tools, model-visible outputs and upload for sequential real CALLS."
   (let* ((provider
            (make-instance

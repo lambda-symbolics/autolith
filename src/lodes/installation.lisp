@@ -219,7 +219,8 @@ Use LODE-APPLY-INSTALLATIONS to install the recorded tools in a future registry.
         (remhash source *lode-installations*)))
     (dolist (lifecycle *extension-registry-lifecycles*)
       (registry-remove-source lifecycle source))
-    (tool-registry--detach-source source registry)))
+    (nconc (tool-registry--detach-source source registry)
+           (world-ready--detach-source source))))
 
 (-> lode-installation-for (registration-source) (option lode-installation))
 (defun lode-installation-for (source)

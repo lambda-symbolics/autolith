@@ -439,8 +439,9 @@ recorded tool handler also replaces the handler in the definition record."
              :message (format nil "The lode ~S is not active." name)))
     (handler-case
         (if (with-extension-registry-transaction
-              (find (lode-registration-source name) *tool-registry-initializers*
-                    :key #'tool-registry-initializer-source))
+              (let ((source (lode-registration-source name)))
+                (or (find source *tool-registry-initializers* :key #'tool-registry-initializer-source)
+                    (world-ready--source-p source))))
             (let ((failures (lode-deactivate old-run :registry registry)))
               (when failures
                 (error 'lode-change-error :operation ':reload :system name

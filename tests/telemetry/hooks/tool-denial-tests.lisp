@@ -169,33 +169,6 @@
          (mcp-manager-close manager)))))
   nil)
 
-(-> test-telemetry-emacs-buffer-denial-hook () null)
-(defun test-telemetry-emacs-buffer-denial-hook ()
-  "Read a non-file buffer with sandbox-only approval through resource.read."
-  (test-telemetry--call
-   (lambda (configuration)
-     (let ((metadata-calls 0))
-       (test-call-with-function-replacements
-        (list (list 'emacs-resource--call
-                    (lambda (context tool-name form &rest arguments)
-                      (declare (ignore context tool-name arguments))
-                      (test-assert (equal form *emacs-buffer-metadata-elisp*)
-                                   "Only buffer metadata is fetched before approval.")
-                      (incf metadata-calls)
-                      (json-object "status" "ok" "buffer" "*private-notes*"))))
-        (lambda ()
-          (let* ((observer (callback-agent-observer-create
-                            :command-authorization-callback
-                            (lambda (command directory) (declare (ignore command directory)) ':sandboxed)))
-                 (spans    (test-telemetry-hooks--tool-attempts
-                            configuration
-                            (list (agent-test-call :call-id "buffer" :namespace "resource" :name "read"
-                                                   :arguments (json-encode (json-object "uri" (emacs-buffer-uri "*private-notes*")))))
-                            :observer observer)))
-            (test-assert (= 1 metadata-calls) "The actual non-file buffer emitter runs.")
-            (test-telemetry-hooks--assert-failure (first spans) "permission_denied" "permission-denied")))))))
-  nil)
-
 (defclass telemetry-test-managed-denial-tool (agent-test-echo-tool) ()
   (:documentation "Carry a real shell authorization refusal through managed execution."))
 

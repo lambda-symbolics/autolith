@@ -75,7 +75,6 @@
                             #:ironclad/mac/siphash
                             #:komissar
                             #:lambda-debugger
-                            #:lisp-em
                             #:lisp-layout
                             #:ls-flock
                             #:bordeaux-threads
@@ -250,9 +249,6 @@
                                           (:file "lsp/tools")
                                           (:file "lsp/semantic-proposals")
                                           (:file "lsp/semantic-tools")
-                                          (:file "emacs/server")
-                                          (:file "emacs/resource")
-                                          (:file "emacs/tools")
                                           (:file "resource/agenda")
                                           (:file "resource/fact")
                                           (:file "resource/fact-knowledge")
@@ -358,7 +354,6 @@
                                           (:file "resource/conversation")
                                           (:file "world/resource")
                                           (:file "management/repl")
-                                          (:file "slynk/endpoint")
                                           (:file "application/lisp-tokens")
                                           (:file "application/recovery")
                                           (:file "application/context-presentation")
@@ -416,6 +411,7 @@
                                           (:file "startup/session-cli")
                                           (:file "startup/main")
                                           (:file "world/server")
+                                          (:file "world/initializers")
                                           (:file "world/child-update")
                                           (:file "world/client")
                                           (:file "startup/active-image"))))
@@ -647,8 +643,6 @@
                                           (:file "tools/tests")
                                           (:file "search/tool-tests")
                                           (:file "management/repl-tests")
-                                          (:file "slynk/tests")
-                                          (:file "emacs/tests")
                                           (:file "active/image-tests")
                                           (:file "recovery/tests")
                                           (:file "lisp/worker-tests")

@@ -1300,6 +1300,8 @@
            #:setkey
            #:unregister-application-command
            #:unregister-context-contributor
+           #:world-ready-register-initializer
+           #:world-ready-unregister-initializer
            #:vault-contents
            #:*structural-program*
            #:structural-register-tools
