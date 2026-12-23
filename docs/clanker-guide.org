@@ -839,20 +839,21 @@ Diagnostics for those omissions are recorded in the provider metadata.
 
 At 30 pending traces, Autolith starts a background review of experience,
 Lisp procedures and derivation rules. The threshold is 10 if the workspace
-has no active procedures or rules. A due procedure or rule also triggers
-review. Below the trace threshold, automatic discovery starts after 80 completed
-model rounds in the unreviewed, uncompacted conversation range. Due objects can
-use that range earlier. Both triggers include pending traces alongside the range.
+has no active procedures or rules. Below that threshold, 80 completed model
+rounds in the unreviewed, uncompacted conversation range can start a review.
+That range counts as one evidence item, and the review also includes pending
+traces. Both kinds of review include due procedures and rules. If only a tracked
+rule change makes review urgent, Autolith reviews urgent rules without selecting
+pending traces, a shorter conversation range or other due definitions.
 
 Each completed ordinary model request/response round receives maturity credit
 once its output has been persisted, independently of compaction. Credit is
 recovered after a restart and deduplicated by conversation and sequence.
-A procedure or rule becomes due after =750 × age= credited model turns, even
-if no experience traces were captured. Age starts at one and increases by one
-on supported retention. Redefinition reduces age to =max(1, age - 1)= and
-resets turn credit. Changing stored procedures does not trigger review by
-itself. Rule definition and dependency changes can make tracked rules due
-earlier. Rule dependencies include predicate schemas and upstream rule definitions.
+A procedure or rule becomes eligible for the next review after =750 × age=
+credited model turns. Age starts at one and increases by one on supported
+retention. Redefinition reduces age to =max(1, age - 1)= and resets turn credit.
+A tracked rule becomes urgent if its definition or dependencies change.
+Rule dependencies include predicate schemas and upstream rule definitions.
 
 New and revised procedures must compile successfully in a disposable worker.
 Verification does not call the compiled procedure or require full access.

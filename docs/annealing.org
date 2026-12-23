@@ -11,10 +11,10 @@ Annealing is a background review for improving *workspace procedures and rules*.
 1. *Capture experience.* During compaction, the model records attempts,
    corrections and outcomes, with references to the conversation.
 2. *Select a batch.* At a request boundary, start a review if there are
-   *30 pending traces* or *a due procedure or rule*. Use *10 traces* if the
-   workspace has no active procedures or rules. Below that trace threshold,
-   start discovery after *42 unreviewed ordinary model turns* in the current
-   uncompacted conversation. Select up to *42 stored traces* and *eight due objects*.
+   *30 pending traces*. Use *10 traces* if the workspace has no active
+   procedures or rules. Below that threshold, start a review after *80
+   unreviewed ordinary model turns* in the current uncompacted conversation.
+   Select up to *21 stored traces* and *eight due objects*.
 3. *Investigate.* A background reviewer retrieves supporting passages using
    read-only tools. Ordinary channel work continues.
 4. *Decide.* Submit one =annealing.submit= call:
@@ -40,9 +40,13 @@ Annealing is a background review for improving *workspace procedures and rules*.
 
 - Select traces oldest first, with ID as the tie-breaker. Select urgent
   objects before those due by turn count.
-- Below the trace threshold, a due object or enough new conversation turns can
-  trigger a review of both pending traces and the range since the last compaction
-  or successful range review.
+- A conversation range since the last compaction or successful range review
+  counts as one evidence item. A review that starts at the conversation turn
+  threshold also selects pending traces.
+- Maturity makes procedures and rules eligible for an evidence batch. An urgent
+  rule change can start a review of urgent rules alone when neither evidence
+  threshold is met. That review leaves pending traces, short ranges and other
+  due definitions for a future batch.
 - Allow *one active review per workspace* in the process.
 - Retry failures, conflicts and deferred due objects after at least *600 seconds*,
   at request boundaries.
@@ -52,10 +56,7 @@ Annealing is a background review for improving *workspace procedures and rules*.
 
 * When a procedure or rule becomes due
 
-- An object is due after =684 × age= credited model turns. This baseline is
-  twice the original 342-turn interval. The original interval was three times
-  the measured mean of about 113.69 model turns per compaction, rounded up
-  (1,096 complete intervals across 15 root conversations).
+- An object is due after =750 × age= credited model turns.
 - A model turn is one completed ordinary provider request and response. Credit
   it after the response has been persisted, independently of compaction and
   experience traces. Recover credit from durable provider metadata after restart.

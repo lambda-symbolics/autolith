@@ -51,10 +51,10 @@
                    "One completed model turn is below the discovery threshold.")
       (conversation-append-provider-metadata conversation '(:response-id "second" :annealing-turn-p t))
       (test-call-with-function-replacements
-       (list (list 'annealing-start
-                   (lambda (configuration &key conversation observer)
-                     (declare (ignore observer))
-                     (setf scheduled (annealing-snapshot configuration :conversation conversation))
+       (list (list 'annealing--submit
+                   (lambda (configuration snapshot &key workspace preparation now observer)
+                     (declare (ignore configuration workspace preparation now observer))
+                     (setf scheduled snapshot)
                      nil)))
        (lambda () (annealing-prepare configuration conversation)))
       (test-assert (and (getf scheduled :manual-range) (null (getf scheduled :objects))
@@ -64,25 +64,50 @@
       (knowledge-tests--reread configuration)
       (test-assert (null (annealing-snapshot configuration :force-p t :conversation conversation))
                    "Both inputs to discovery are consumed after replay.")
-      (procedure-define configuration "amount" "(lambda nil \"Return an amount.\" 1)")
+      (procedure-define configuration "amount" "(lambda nil \"Return a value.\" 1)")
       (conversation-append-provider-metadata conversation '(:response-id "third" :annealing-turn-p t))
       (experience-recover-compactions configuration conversation)
-      (experience--record configuration
-                          (list (experience-tests--record configuration "due/1" "Review the completed work.")))
-      (let* ((snapshot (annealing-snapshot configuration :conversation conversation))
+      (dotimes (index (+ 2 *annealing-object-limit*))
+        (procedure-define configuration (format nil "backlog-~D" index) "(lambda nil \"Return a value.\" 1)"))
+      (annealing-note-turn configuration :conversation "prior-work" :sequence 1)
+      (setf scheduled nil)
+      (test-call-with-function-replacements
+       (list (list 'annealing--submit
+                   (lambda (configuration snapshot &key workspace preparation now observer)
+                     (declare (ignore configuration workspace preparation now observer))
+                     (setf scheduled snapshot)
+                     nil)))
+       (lambda ()
+         (annealing-prepare configuration conversation)
+         (test-assert (null scheduled) "A mature backlog and a one-turn range do not submit a review.")
+         (experience--record configuration
+                             (list (experience-tests--record configuration "due/1" "Review the completed work.")))
+         (annealing-prepare configuration conversation)
+         (test-assert (null scheduled) "One stored trace and a one-turn range do not submit a mature backlog.")
+         (annealing-start configuration :force-p t :conversation conversation)
+         (test-assert (and (getf scheduled :manual-range)
+                           (member "due/1" (annealing--selected-trace-ids scheduled) :test #'equal)
+                           (= *annealing-object-limit* (length (getf scheduled :objects))))
+                      "A forced review can submit the same sparse evidence and mature backlog.")
+         (setf scheduled nil)
+         (conversation-append-provider-metadata conversation '(:response-id "fourth" :annealing-turn-p t))
+         (annealing-prepare configuration conversation)))
+      (let* ((snapshot scheduled)
              (evidence (annealing--selected-trace-ids snapshot))
              (decisions
                (annealing--decisions
                 `(:object ("decisions" (:array
                                         (:object ("id" "amount") ("kind" "procedure") ("action" "retain")
                                          ("source" "") ("supported" t)
-                                         ("reason" "The reviewed turn supports retention.")
-                                         ("evidence" (:array ,@evidence))))))
-                snapshot)))
-        (test-assert (and (getf snapshot :manual-range) (= 2 (length evidence))
-                          (= 1 (length (getf snapshot :objects)))
+                                          ("reason" "The reviewed turns support retention.")
+                                          ("evidence" (:array ,@evidence))))))
+                 snapshot)))
+        (test-assert (and (getf snapshot :manual-range)
+                          (= 2 (length evidence))
+                          (equal "amount" (getf (first (getf snapshot :objects)) :id))
+                          (= *annealing-object-limit* (length (getf snapshot :objects)))
                           (eq ':published (annealing-publish configuration snapshot decisions)))
-                     "An ordinarily due procedure can cite range evidence for supported retention.")
+                     "At the range threshold the scheduler admits the pending trace and the mature backlog.")
         (test-assert (= 2 (getf (annealing--object-state
                                  (annealing--state (knowledge-tests--reread configuration)
                                                    (knowledge--workspace configuration)) "amount") :age))
@@ -265,6 +290,7 @@
            (*annealing-trace-threshold*            15)
            (*annealing-cold-start-trace-threshold* 5)
            (*annealing-trace-limit*                14)
+           (*annealing-base-turns*                 1)
            (now                                    (get-universal-time)))
       (experience--record configuration
                           (loop for index from 1 to 4
@@ -276,6 +302,9 @@
       (test-assert (= 5 (length (getf (annealing-snapshot configuration :now now) :traces)))
                    "five pending traces trigger review without active workspace definitions")
       (procedure-define configuration "amount" "(lambda nil \"Return an amount.\" 1)")
+      (annealing-note-turn configuration :conversation "prior-work" :sequence 1)
+      (test-assert (null (annealing-snapshot configuration :now now))
+                   "A mature procedure does not turn a cold-start-sized batch into a regular batch.")
       (experience--record configuration
                           (loop for index from 6 to 14
                                 collect (experience-tests--record configuration (format nil "trace-~2,'0D" index)
@@ -284,8 +313,9 @@
                    "fourteen pending traces do not trigger review with an active workspace definition")
       (experience--record configuration (list (experience-tests--record configuration "trace-15" "Another attempt." :time now)))
       (let ((snapshot (annealing-snapshot configuration :now now)))
-        (test-assert (= 14 (length (getf snapshot :traces)))
-                     "the threshold and selection limit count individual traces")
+        (test-assert (and (= 14 (length (getf snapshot :traces)))
+                          (equal '((:procedure "amount")) (mapcar #'annealing--key (getf snapshot :objects))))
+                     "At the normal trace threshold, the bounded batch includes the mature procedure.")
         (test-assert (eq ':invalid-review
                          (knowledge-tests--error-code
                            (lambda () (annealing-publish configuration snapshot
@@ -367,17 +397,17 @@
                "Publish supported retention of the due procedure."
                (test-assert
                 (eq ':published
-                    (annealing-publish configuration (annealing-snapshot configuration)
+                     (annealing-publish configuration (annealing-snapshot configuration :force-p t)
                                        (list (list :id "amount" :kind ':procedure :action "retain" :supported-p t
                                                    :reason "Observed successful behavior."))))
                 "Supported retention publishes the due procedure.")))
         (procedure-define configuration "amount" "(lambda nil \"Return an amount.\" 1)")
         (credit 6)
-        (test-assert (null (annealing-snapshot configuration)) "six turns are not enough at age one")
+        (test-assert (null (annealing-snapshot configuration :force-p t)) "Six turns are below the age-one threshold.")
         (credit 1)
-        (let ((snapshot (annealing-snapshot configuration)))
+        (let ((snapshot (annealing-snapshot configuration :force-p t)))
           (test-assert (and (null (getf snapshot :traces)) (= 1 (length (getf snapshot :objects))))
-                       "seven model turns make a procedure due without traces")
+                       "Manual review can select a mature procedure without traces.")
           (credit 2)
           (test-assert (eq ':published
                            (annealing-publish configuration snapshot
@@ -388,13 +418,13 @@
           (test-assert (and (= 2 (getf object :age)) (= 2 (getf object :turns)))
                        "supported retention increases age and preserves turns added after the snapshot"))
         (credit 11)
-        (test-assert (null (annealing-snapshot configuration)) "thirteen turns are not enough at age two")
+        (test-assert (null (annealing-snapshot configuration :force-p t)) "Thirteen turns are below the age-two threshold.")
         (credit 1)
-        (test-assert (= 1 (length (getf (annealing-snapshot configuration) :objects)))
+        (test-assert (= 1 (length (getf (annealing-snapshot configuration :force-p t) :objects)))
                      "fourteen turns make the retained procedure due again")
         (retain)
         (credit 21)
-        (let ((snapshot (annealing-snapshot configuration)))
+        (let ((snapshot (annealing-snapshot configuration :force-p t)))
           (credit 2)
           (test-assert
            (eq ':published
@@ -416,7 +446,7 @@
                    (test-assert (and (= age (getf object :age)) (zerop (getf object :turns)))
                                 "Consecutive stored revisions reduce age to at least one and reset credit after replay.")))
         (credit 7)
-        (let ((object   (first (getf (annealing-snapshot configuration) :objects)))
+        (let ((object   (first (getf (annealing-snapshot configuration :force-p t) :objects)))
               (replayed (metadata)))
           (test-assert (and (equal "amount" (getf object :id))
                             (= 1 (getf (getf object :metadata) :age))
@@ -440,7 +470,7 @@
       (annealing-tests--credit-turns configuration conversation *annealing-base-turns*)
       (experience--record configuration
                           (list (experience-tests--record configuration "worker/1" "Reuse an amount operation.")))
-      (let ((snapshot (annealing-snapshot configuration)))
+      (let ((snapshot (annealing-snapshot configuration :force-p t)))
         (flet ((review (&rest arguments)
                  (declare (ignore arguments))
                  (let ((bad  '(:object ("id" "amount") ("kind" "procedure") ("action" "define")
@@ -456,8 +486,9 @@
              (test-assert (eq ':verification-failed
                               (knowledge-tests--error-code (lambda () (annealing-review configuration snapshot))))
                           "A review with only a compilation failure cannot publish.")
-             (test-assert (equal '("worker/1") (annealing--selected-trace-ids (annealing-snapshot configuration)))
-                          "An all-rejected review leaves its trace pending.")
+             (test-assert (equal '("worker/1") (annealing--selected-trace-ids
+                                                (annealing-snapshot configuration :force-p t)))
+                         "An all-rejected review leaves its trace pending.")
              (setf safe-p t)
              (multiple-value-bind (status decisions deferred-p) (annealing-review configuration snapshot)
                (test-assert (and (eq status ':published) deferred-p
@@ -465,7 +496,7 @@
                             "The independent procedure compiles and publishes without being called."))
              (let* ((base     (knowledge-tests--reread configuration))
                     (state    (annealing--state base workspace))
-                    (retry    (annealing-snapshot configuration))
+                    (retry    (annealing-snapshot configuration :force-p t))
                     (due      (first (getf retry :objects)))
                     (metadata (annealing--object-state state "safe")))
                (test-assert (and (equal safe-source (getf (knowledge-base-procedure base workspace "safe") :source))
@@ -724,7 +755,7 @@
                                                       :arguments '((:name "item" :type :entity)
                                                                    (:name "amount" :type :number)))))
     (let* ((workspace     (knowledge--workspace configuration))
-           (conversation  (conversation-identifier (conversation-create configuration)))
+           (conversation  (conversation-create configuration))
            (late-conflict nil)
            (source        "{\"premises\":[[\"item.input\",\"?item\",\"?n\"]],\"guards\":[],\"bindings\":[[\"?result\",[\"*\",\"?n\",~D]]],\"conclusion\":[\"item.output\",\"?item\",\"?result\"]}"))
       (procedure-define configuration "calculate" "(lambda nil \"Return a number.\" 1)")
@@ -749,7 +780,32 @@
                           (null (holds 12)) (holds 16))
                      "Revising the rule replaces its old conclusions.")
         (annealing-tests--trace configuration 3 "Retire the rule; its computation is no longer needed.")
-        (annealing-tests--credit-turns configuration conversation *annealing-base-turns*)
+        (annealing-tests--credit-turns configuration (conversation-identifier conversation) *annealing-base-turns*)
+        (conversation-append-provider-metadata conversation '(:response-id "changed-rule" :annealing-turn-p t))
+        (knowledge-define-rule configuration
+                               '(:id "calculate" :premises (("item.input" "?item" "?n"))
+                                 :bindings (("?result" ("*" "?n" 4)))
+                                 :conclusion ("item.output" "?item" "?result")
+                                 :description "Multiply each input by four."))
+        (let* ((before (annealing-snapshot configuration :force-p t :conversation conversation))
+               (urgent (annealing-snapshot configuration :conversation conversation)))
+          (test-assert (and (equal '((:rule "calculate")) (mapcar #'annealing--key (getf urgent :objects)))
+                            (null (getf urgent :traces)) (null (getf urgent :manual-range)))
+                       "A tracked rule change triggers review without selecting sparse evidence or mature procedures.")
+          (test-assert (eq ':published
+                           (annealing-publish configuration urgent
+                                              '((:kind :rule :id "calculate" :action "retain"
+                                                 :reason "Keep the verified rule revision."))))
+                       "The urgent rule revision can be reviewed without experience traces.")
+          (knowledge-tests--reread configuration)
+          (let ((after (annealing-snapshot configuration :force-p t :conversation conversation)))
+            (test-assert (and (getf before :manual-range)
+                              (equal (getf before :manual-range) (getf after :manual-range))
+                              (equal (annealing--selected-trace-ids before) (annealing--selected-trace-ids after))
+                              (member "rule-review/3" (annealing--selected-trace-ids after) :test #'equal)
+                              (null (annealing-snapshot configuration :conversation conversation)))
+                         "Publishing the urgent review consumes neither the stored trace nor the short range.")))
+        (annealing-tests--credit-turns configuration (conversation-identifier conversation) *annealing-base-turns*)
         (test-assert (and (eq ':published
                               (annealing-tests--review configuration
                                                        (list (annealing-tests--rule-decision

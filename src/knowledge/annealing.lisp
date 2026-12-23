@@ -396,10 +396,11 @@
 (-> annealing-snapshot
     (configuration &key (:force-p boolean) (:conversation (option conversation)) (:now timestamp)) (option list))
 (defun annealing-snapshot (configuration &key force-p conversation (now (get-universal-time)))
-  "Capture pending traces and due objects, or return NIL if no review is due.
+  "Capture a review batch, or return NIL if no review is due.
 
-Include unreviewed CONVERSATION evidence on demand or when it helps trigger a
-review before the trace threshold. FORCE-P bypasses thresholds."
+Automatic reviews require enough pending traces or unreviewed turns in
+CONVERSATION to include experience and ordinary due objects. Urgent rules can
+be reviewed on their own. FORCE-P bypasses the evidence thresholds."
   (unless (knowledge-active-p configuration) (return-from annealing-snapshot nil))
   (let* ((base      (knowledge-base-read configuration))
          (workspace (knowledge--workspace configuration))
@@ -413,45 +414,47 @@ review before the trace threshold. FORCE-P bypasses thresholds."
                               (not (member (second key) (getf state :processed) :test #'equal)))
                     collect trace)
               #'annealing--trace-before-p))
-           (entries     (annealing--entries base workspace))
+           (entries           (annealing--entries base workspace))
            (objects
             (loop for (kind . entry) in entries
                   when (if (eq kind ':rule)
                            (getf entry :active)
                            (not (getf entry :retired-p)))
                   collect (annealing--object base workspace kind :entry entry :state state)))
-           (due
-            (sort (remove-if-not (lambda (object) (annealing--due-p object)) objects)
-                  (lambda (left right)
-                    (if (eq (annealing--urgent-p left) (annealing--urgent-p right))
-                        (> (getf (getf left :metadata) :turns 0)
-                           (getf (getf right :metadata) :turns 0))
-                        (annealing--urgent-p left)))))
-           (trace-due-p (>= (length traces) (if objects
-                                               *annealing-trace-threshold*
-                                               (min *annealing-cold-start-trace-threshold*
-                                                    *annealing-trace-threshold*))))
-           (range       (when (and conversation (or force-p (not trace-due-p)))
-                          (let ((range (annealing--manual-range conversation state)))
-                            (when (and range (or force-p due (annealing--conversation-due-p conversation range)))
-                              range)))))
-      (when (or range (and force-p traces) trace-due-p due)
+           (trace-due-p       (>= (length traces) (if objects
+                                                      *annealing-trace-threshold*
+                                                      (min *annealing-cold-start-trace-threshold*
+                                                           *annealing-trace-threshold*))))
+           (range             (when (and conversation (or force-p (not trace-due-p)))
+                                (let ((range (annealing--manual-range conversation state)))
+                                  (when (and range (or force-p (annealing--conversation-due-p conversation range)))
+                                    range))))
+           (review-evidence-p (or force-p trace-due-p (not (null range))))
+           (due               (sort (remove-if-not (if review-evidence-p #'annealing--due-p #'annealing--urgent-p)
+                                                  objects)
+                                    (lambda (left right)
+                                      (if (eq (annealing--urgent-p left) (annealing--urgent-p right))
+                                          (> (getf (getf left :metadata) :turns 0)
+                                             (getf (getf right :metadata) :turns 0))
+                                          (annealing--urgent-p left))))))
+      (when (or range (and review-evidence-p traces) due)
         (list* :base base
                (copy-tree
                 (list :workspace workspace :time now :review-count (getf state :review-count 0)
                       :toggle-count (getf state :toggle-count 0) :manual-range range
-                       :traces (append (loop for trace in traces
-                                             repeat *annealing-trace-limit*
-                                             collect (rest (experience-trace->record trace)))
-                                       (when range
-                                         (list (list :id      (knowledge-digest-identifier #\m range)
-                                                     :goal    "Review the uncompacted conversation range."
-                                                     :sources (list range)))))
+                        :traces (append (when review-evidence-p
+                                          (loop for trace in traces
+                                                repeat *annealing-trace-limit*
+                                                collect (rest (experience-trace->record trace))))
+                                        (when range
+                                          (list (list :id      (knowledge-digest-identifier #\m range)
+                                                      :goal    "Review the uncompacted conversation range."
+                                                      :sources (list range)))))
                       :objects (subseq due 0 (min (length due) *annealing-object-limit*)) :observed
                       (loop for (kind . entry) in entries
                             collect (cons (list kind (getf entry :id))
                                           (annealing--revision kind entry)))
-                      :catalog (subseq objects 0 (min (length objects) 16)))))))))
+                      :catalog  (subseq objects 0 (min (length objects) 16)))))))))
 
 
 ;;;; -- Rule Verification --
