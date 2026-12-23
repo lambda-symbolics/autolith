@@ -219,7 +219,8 @@
         (test-assert (and (string= (lode-file-digest manifest)
                                    (string-downcase
                                     (ironclad:byte-array-to-hex-string
-                                     (ironclad:digest-file ':sha256 manifest))))
+                                     (ironclad:digest-sequence
+                                      ':sha256 (read-file-into-byte-vector manifest)))))
                           (= (length (lode-file-digest manifest)) 64))
                      "the file digest is the SHA-256 of the manifest bytes")
         (lode-distribution-tests--write-file
