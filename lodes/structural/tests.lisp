@@ -4,9 +4,18 @@
 
 (-> structural-tests--program () string)
 (defun structural-tests--program ()
-  "Require an explicitly configured real backend for the optional integration suite."
-  (or (uiop:getenv "CLASTED_AST_GREP") *structural-program*
-      (error "Set CLASTED_AST_GREP to a real ast-grep executable for structural integration tests.")))
+  "Return the configured real ast-grep executable or find it on the native PATH."
+  (or (uiop:getenv "CLASTED_AST_GREP")
+      *structural-program*
+      (loop for directory in (uiop:getenv-pathnames "PATH" :ensure-directory t)
+            when directory
+              do (loop for name in '("ast-grep" "ast-grep.exe")
+                       for candidate = (merge-pathnames name directory)
+                       when (platform-executable-file-p *platform* candidate)
+                         do (return-from structural-tests--program (uiop:native-namestring candidate))))
+      (error 'structural-workspace-error
+             :tool-name "structural" :code ':unavailable
+             :message "Set CLASTED_AST_GREP or put a real ast-grep executable on PATH for structural integration tests.")))
 
 (-> structural-tests--fixture (function) t)
 (defun structural-tests--fixture (function)
@@ -430,7 +439,7 @@
                               "query and apply share one registry store")
                  (test-assert (not (eq (structural-tool-state early-tool) (structural-tool-state late-tool)))
                               "separate registries have separate stores"))
-                (test-assert (null (lode-deactivate run :registry early)) "deactivation drains cleanly"))
+               (test-assert (null (lode-deactivate run :registry early)) "deactivation drains cleanly"))
              (test-assert (and (null (tool-registry-find early "structural" "query"))
                                (null (tool-registry-find late "structural" "query")))
                           "deactivation removes tools from both registries"))
