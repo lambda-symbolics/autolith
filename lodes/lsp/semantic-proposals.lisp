@@ -27,7 +27,10 @@
   "Preserve the semantic policy failure code while marking the authority refusal."
   ':tool-failure)
 
-(defclass lsp-semantic-state (edit-proposal-store) ()
+(defclass lsp-semantic-state (edit-proposal-store)
+  ((operation-lock :initform      (make-recursive-lock "LSP semantic operations")
+                   :reader        lsp-semantic-state-operation-lock
+                   :documentation "Serializes semantic operations independently of the server pool lock."))
   (:documentation "Semantic choices with independent entry and snapshot retention budgets."))
 
 (defclass lsp-semantic-observation-state (workspace-file-observation-state)

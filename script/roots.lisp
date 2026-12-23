@@ -61,6 +61,24 @@ only systems that the configured source registry already contains."
       (asdf:load-system system))
   nil)
 
+(defun autolith-script-register-repository-lodes (source-root)
+  "Register the ASDF manifests of repository lodes beneath SOURCE-ROOT."
+  (dolist (manifest (directory (merge-pathnames "lodes/*/*.asd" source-root)))
+    (asdf:load-asd manifest))
+  nil)
+
+(defun autolith-script-preload-repository-lodes (source-root)
+  "Load repository lode code before configuration without activating registrations.
+
+Record each source directory for image provenance."
+  (autolith-script-register-repository-lodes source-root)
+  (dolist (manifest (directory (merge-pathnames "lodes/*/*.asd" source-root)))
+    (asdf:load-system (pathname-name manifest))
+    (pushnew (enough-namestring (uiop:pathname-directory-pathname manifest) source-root)
+             (symbol-value (find-symbol "*RUNTIME-SOURCE-DIRECTORIES*" "AUTOLITH"))
+             :test #'equal))
+  nil)
+
 (defun autolith-script--configure-inherited-asdf ()
   "Configure ASDF from the environment for inherited dependencies.
 

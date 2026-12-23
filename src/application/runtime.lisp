@@ -767,88 +767,93 @@ the conversation. A warning follows if the previous runtime was not fully restor
          (failure                     nil)
          (failure-stage               ':prepare)
          (rollback-failures           nil)
-         (committed-p                 nil))
-    (with-extension-registry-transaction
-      (setf extension-registry-snapshot
-            (application--extension-registry-snapshot))
-      (unwind-protect
-           (handler-case
-               (progn
-                 (mcp-configuration-load configuration)
-                 (unless (application-pristine-p application)
-                   (user-init-load configuration))
-                 (setf configuration
-                       (provider-bootstrap-configuration configuration))
-                 (when old-provider
-                   (application--validate-provider-registration
-                    old-provider configuration))
-                 (setf new-provider
-                       (application--provider
-                        configuration
-                        :reasoning-summaries-p
-                        (application-reasoning-traces-p application))
-                       new-registry
-                       (application--create-tool-registry
-                        configuration :mcp-pool (application-mcp-pool application)))
-                 (multiple-value-setq (added-tools removed-tools)
-                   (tool-registry-capability-diff old-registry new-registry))
-                 (setf new-agent
-                       (agent-create
-                        :participant-state (application-participant-state application)
-                        :configuration     configuration
-                        :provider          new-provider
-                        :conversation      (application-conversation application)
-                        :tool-registry     new-registry
-                        :worker            (application-worker application))
-                       retirement-started-p t
-                       failure-stage ':retire)
-                 (application-disconnect-task-presentation application)
-                 (setf presentation-disconnected-p t)
-                 (multiple-value-bind (completed retirement-failure)
-                     (tool-registry-quiesce-runtime-state old-registry)
-                   (setf quiesced-tools completed)
-                   (when retirement-failure
-                     (error retirement-failure)))
-                 (setf failure-stage ':install
-                       application-swapped-p t
-                       (application-configuration application) configuration
-                       (application-provider application) new-provider
-                       (application-tool-registry application) new-registry
-                       (application-agent application) new-agent)
-                 (application-refresh-context-meter application)
-                 (application-connect-task-presentation application)
-                 (context-runtime-reset)
-                 (setf committed-p t))
-             (serious-condition (condition)
-               (setf failure condition)))
-        (unless committed-p
-          (when application-swapped-p
-            (handler-case
-                (application-disconnect-task-presentation application)
-              (serious-condition (condition)
-                (push condition rollback-failures))))
-          (application--extension-registry-restore
-           extension-registry-snapshot :application application :tool-registry old-registry)
-          (when application-swapped-p
-            (setf (application-configuration application) old-configuration
-                  (application-provider application) old-provider
-                  (application-tool-registry application) old-registry
-                  (application-agent application) old-agent)
-            (application-refresh-context-meter application))
-          (when new-registry
-            (handler-case
-                (tool-registry-close-runtime-state new-registry)
-              (serious-condition (condition)
-                (push condition rollback-failures))))
-          (when retirement-started-p
-            (setf rollback-failures
-                  (nconc
-                   rollback-failures
-                   (application--restore-retired-tool-registry
-                    application
-                    old-registry
-                    quiesced-tools
-                    :reconnect-p presentation-disconnected-p)))))))
+         (rollback-actions            nil)
+         (committed-p                 nil)
+         (transaction-returned-p      nil))
+    (unwind-protect
+         (progn
+           (with-extension-registry-transaction
+             (setf extension-registry-snapshot
+                   (application--extension-registry-snapshot))
+             (unwind-protect
+                  (handler-case
+                      (progn
+                        (mcp-configuration-load configuration)
+                        (unless (application-pristine-p application)
+                          (user-init-load configuration))
+                        (setf configuration
+                              (provider-bootstrap-configuration configuration))
+                        (when old-provider
+                          (application--validate-provider-registration
+                           old-provider configuration))
+                        (setf new-provider
+                              (application--provider
+                               configuration
+                               :reasoning-summaries-p
+                               (application-reasoning-traces-p application))
+                              new-registry
+                              (application--create-tool-registry
+                               configuration :mcp-pool (application-mcp-pool application)))
+                        (multiple-value-setq (added-tools removed-tools)
+                          (tool-registry-capability-diff old-registry new-registry))
+                        (setf new-agent
+                              (agent-create
+                               :participant-state (application-participant-state application)
+                               :configuration     configuration
+                               :provider          new-provider
+                               :conversation      (application-conversation application)
+                               :tool-registry     new-registry
+                               :worker            (application-worker application))
+                              retirement-started-p t
+                              failure-stage ':retire)
+                        (application-disconnect-task-presentation application)
+                        (setf presentation-disconnected-p t)
+                        (multiple-value-bind (completed retirement-failure)
+                            (tool-registry-quiesce-runtime-state old-registry)
+                          (setf quiesced-tools completed)
+                          (when retirement-failure
+                            (error retirement-failure)))
+                        (setf failure-stage ':install
+                              application-swapped-p t
+                              (application-configuration application) configuration
+                              (application-provider application) new-provider
+                              (application-tool-registry application) new-registry
+                              (application-agent application) new-agent)
+                        (application-refresh-context-meter application)
+                        (application-connect-task-presentation application)
+                        (context-runtime-reset)
+                        (setf committed-p t))
+                    (serious-condition (condition)
+                      (setf failure condition)))
+               (unless committed-p
+                 (when application-swapped-p
+                   (handler-case
+                       (application-disconnect-task-presentation application)
+                     (serious-condition (condition)
+                       (push condition rollback-failures))))
+                 (application--extension-registry-restore
+                  extension-registry-snapshot :application application :tool-registry old-registry)
+                 (when application-swapped-p
+                   (setf (application-configuration application) old-configuration
+                         (application-provider application) old-provider
+                         (application-tool-registry application) old-registry
+                         (application-agent application) old-agent)
+                   (application-refresh-context-meter application))
+                 (when new-registry
+                   (setf rollback-actions (tool-registry--take-final-actions new-registry nil)))
+                 (when retirement-started-p
+                   (setf rollback-failures
+                         (nconc
+                          rollback-failures
+                          (application--restore-retired-tool-registry
+                           application
+                           old-registry
+                           quiesced-tools
+                           :reconnect-p presentation-disconnected-p)))))))
+           (setf transaction-returned-p t))
+      (if transaction-returned-p
+          (setf rollback-failures (nconc rollback-failures (tool-registry--clean rollback-actions)))
+          (tool-registry--finish-cleanup rollback-actions :secondary-p t)))
     (when failure
       (if retirement-started-p
           (application--raise-runtime-replacement-error
@@ -857,7 +862,7 @@ the conversation. A warning follows if the previous runtime was not fully restor
            :cause           failure
            :rollback-causes rollback-failures)
           (error failure)))
-    (tool-registry--retire-initializers old-registry)
+    (tool-registry-close-runtime-state old-registry :quiesced-tools quiesced-tools)
     (values added-tools removed-tools)))
 
 (-> application--conversation-lease-select
@@ -1276,34 +1281,6 @@ still uses APPLICATION's active conversation."
         (setf (agent-tool-registry agent) registry))))
   nil)
 
-(-> application--prepare-runtime-replacement
-    (application configuration conversation)
-    (values (option model-provider) tool-registry agent))
-(defun application--prepare-runtime-replacement (application configuration conversation)
-  "Prepare a new provider, registry, and agent without changing APPLICATION."
-  (let ((registry    nil)
-        (completed-p nil))
-    (unwind-protect
-         (let* ((previous-provider (application-provider application))
-                (provider
-                  (application--provider configuration :previous-provider previous-provider)))
-           (setf registry (application--create-tool-registry
-                           configuration :mcp-pool (application-mcp-pool application)))
-           (let ((agent
-                   (agent-create :participant-state (application-participant-state application)
-                    :configuration                  configuration
-                    :provider                       provider
-                    :conversation                   conversation
-                    :tool-registry                  registry
-                    :worker                         (application-worker application))))
-             (setf completed-p t)
-             (values provider registry agent)))
-      (unless completed-p
-        (when registry
-          ; mallet:suppress no-ignore-errors -- best-effort cleanup of an incomplete registry
-          (ignore-errors
-            (tool-registry-close-runtime-state registry)))))))
-
 (-> application--working-directory-failure
     (&key (:requested-path t)
           (:previous-directory pathname)
@@ -1370,135 +1347,150 @@ commitment; later failures do not roll back the move."
          (presentation-disconnected-p nil)
          (quiesced-tools              nil)
          (committed-p                 nil)
+         (transaction-returned-p      nil)
          (failure                     nil)
          (failure-stage               ':tools)
          (rollback-failures           nil)
+         (rollback-actions            nil)
          (extension-registry-snapshot nil)
          (lode-startup-failures       nil))
-    (with-extension-registry-transaction
-      (setf extension-registry-snapshot
-            (application--extension-registry-snapshot))
-      (unwind-protect
-           (handler-case
-               (progn
-                 (setf retirement-started-p t
-                       failure-stage ':tools)
-                 (application-disconnect-task-presentation application)
-                 (setf presentation-disconnected-p t)
-                 (multiple-value-bind (completed retirement-failure)
-                     (tool-registry-quiesce-runtime-state previous-registry)
-                   (setf quiesced-tools completed)
-                   (when retirement-failure
-                     (error retirement-failure)))
-                 (setf failure-stage ':workers)
-                 (lisp-worker-manager-change-working-directory
-                  manager configuration)
-                 (setf workers-moved-p t
-                       failure-stage ':process)
-                 (uiop:chdir directory)
-                 (setf process-moved-p t
-                       *default-pathname-defaults* directory)
-                 (setf failure-stage ':tools)
-                 (setf lode-startup-failures
-                       (application--load-extension-configuration
-                        configuration
-                        :pristine-p (application-pristine-p application)))
-                 (setf configuration
-                       (provider-bootstrap-configuration configuration))
-                 (application--validate-provider-registration
-                  previous-provider configuration)
-                 (multiple-value-setq (provider registry agent)
-                   (application--prepare-runtime-replacement
-                    application configuration previous-conversation))
-                 (setf failure-stage ':application
-                       application-swapped-p t)
-                 (setf (application-configuration application) configuration
-                       (application-provider application) provider
-                       (application-tool-registry application) registry
-                       (application-agent application) agent)
-                 (application-refresh-context-meter application)
-                 (application-connect-task-presentation application)
-                 (context-runtime-reset)
-                 (sb-sys:without-interrupts
-                   (when (conversation-persisted-p previous-conversation)
-                     (world-register-conversation configuration previous-conversation)
-                     (world-channel-update configuration
-                                           (conversation-identifier previous-conversation)
-                                           :workspace (namestring directory)
-                                           :on-commit (lambda () (setf committed-p t))))
-                   (setf committed-p t)))
-             (serious-condition (condition)
-               (if committed-p
-                   (error condition)
-                   (setf failure condition))))
-        (unless committed-p
-          (when application-swapped-p
-            (handler-case
-                (application-disconnect-task-presentation application)
-              (serious-condition (condition)
-                (push condition rollback-failures))))
-          (handler-case
-              (application--extension-registry-restore
-               extension-registry-snapshot
-               :application   application
-               :tool-registry previous-registry)
-            (serious-condition (condition)
-              (push condition rollback-failures)))
-          (when application-swapped-p
-            (setf (application-configuration application)
-                  previous-configuration
-                  (application-conversation application)
-                  previous-conversation
-                  (application-provider application)
-                  previous-provider
-                  (application-tool-registry application)
-                  previous-registry
-                  (application-agent application)
-                  previous-agent)
-            (application-refresh-context-meter application))
-          (when process-moved-p
-            (handler-case
-                (progn
-                  (uiop:chdir previous-process-directory)
-                  (setf *default-pathname-defaults* previous-defaults))
-              (serious-condition (condition)
-                (push condition rollback-failures))))
-          (when workers-moved-p
-            (handler-case
-                (lisp-worker-manager-change-working-directory
-                 manager previous-configuration)
-              (serious-condition (condition)
-                (push condition rollback-failures))))
-          (when registry
-            (handler-case
-                (tool-registry-close-runtime-state registry)
-              (serious-condition (condition)
-                (push condition rollback-failures))))
-          (when retirement-started-p
-            (setf rollback-failures
-                  (nconc
-                   rollback-failures
-                   (application--restore-retired-tool-registry
-                    application
-                    previous-registry
-                    quiesced-tools
-                    :reconnect-p presentation-disconnected-p))))))
-      (when failure
-        (application--working-directory-failure
-         :requested-path     location
-         :previous-directory previous-directory
-         :stage              failure-stage
-         :cause              failure
-         :rollback-cause     (nreverse rollback-failures)))
-      (tool-registry--retire-initializers previous-registry)
-      (setf (application-lode-startup-failures application)
-            lode-startup-failures)
-      (dolist (lode-failure lode-startup-failures)
-        (application-present-document
-         application
-         (application-lode-startup-failure-document lode-failure)))
-      (application-clients-publish-state application)
-      directory)))
+    (unwind-protect
+         (progn
+          (with-extension-registry-transaction
+            (setf extension-registry-snapshot
+                  (application--extension-registry-snapshot))
+            (unwind-protect
+                 (handler-case
+                     (progn
+                       (setf retirement-started-p t
+                             failure-stage ':tools)
+                       (application-disconnect-task-presentation application)
+                       (setf presentation-disconnected-p t)
+                       (multiple-value-bind (completed retirement-failure)
+                           (tool-registry-quiesce-runtime-state previous-registry)
+                         (setf quiesced-tools completed)
+                         (when retirement-failure
+                           (error retirement-failure)))
+                       (setf failure-stage ':workers)
+                       (lisp-worker-manager-change-working-directory
+                        manager configuration)
+                       (setf workers-moved-p t
+                             failure-stage ':process)
+                       (uiop:chdir directory)
+                       (setf process-moved-p t
+                             *default-pathname-defaults* directory)
+                       (setf failure-stage ':tools)
+                       (setf lode-startup-failures
+                             (application--load-extension-configuration
+                              configuration
+                              :pristine-p (application-pristine-p application)))
+                       (setf configuration
+                             (provider-bootstrap-configuration configuration))
+                       (application--validate-provider-registration
+                        previous-provider configuration)
+                       (setf provider (application--provider configuration :previous-provider previous-provider)
+                             registry (application--create-tool-registry configuration :mcp-pool (application-mcp-pool application))
+                             agent    (agent-create :participant-state (application-participant-state application)
+                                                    :configuration     configuration
+                                                    :provider          provider
+                                                    :conversation      previous-conversation
+                                                    :tool-registry     registry
+                                                    :worker            manager))
+                       (setf failure-stage ':application
+                             application-swapped-p t)
+                       (setf (application-configuration application) configuration
+                             (application-provider application) provider
+                             (application-tool-registry application) registry
+                             (application-agent application) agent)
+                       (application-refresh-context-meter application)
+                       (application-connect-task-presentation application)
+                       (context-runtime-reset)
+                       (sb-sys:without-interrupts
+                         (when (conversation-persisted-p previous-conversation)
+                           (world-register-conversation configuration previous-conversation)
+                           (world-channel-update configuration
+                                                 (conversation-identifier previous-conversation)
+                                                 :workspace (namestring directory)
+                                                 :on-commit (lambda () (setf committed-p t))))
+                         (setf committed-p t)))
+                   (serious-condition (condition)
+                     (if committed-p
+                         (error condition)
+                         (setf failure condition))))
+              (unless committed-p
+                (when application-swapped-p
+                  (handler-case
+                      (application-disconnect-task-presentation application)
+                    (serious-condition (condition)
+                      (push condition rollback-failures))))
+                (handler-case
+                    (application--extension-registry-restore
+                     extension-registry-snapshot
+                     :application   application
+                     :tool-registry previous-registry)
+                  (serious-condition (condition)
+                    (push condition rollback-failures)))
+                (when application-swapped-p
+                  (setf (application-configuration application)
+                        previous-configuration
+                        (application-conversation application)
+                        previous-conversation
+                        (application-provider application)
+                        previous-provider
+                        (application-tool-registry application)
+                        previous-registry
+                        (application-agent application)
+                        previous-agent)
+                  (application-refresh-context-meter application))
+                (when process-moved-p
+                  (handler-case
+                      (progn
+                        (uiop:chdir previous-process-directory)
+                        (setf *default-pathname-defaults* previous-defaults))
+                    (serious-condition (condition)
+                      (push condition rollback-failures))))
+                (when workers-moved-p
+                  (handler-case
+                      (lisp-worker-manager-change-working-directory
+                       manager previous-configuration)
+                    (serious-condition (condition)
+                      (push condition rollback-failures))))
+                (when registry
+                  (setf rollback-actions (tool-registry--take-final-actions registry nil)))
+                (when retirement-started-p
+                  (setf rollback-failures
+                        (nconc
+                         rollback-failures
+                         (application--restore-retired-tool-registry
+                          application
+                          previous-registry
+                          quiesced-tools
+                           :reconnect-p presentation-disconnected-p)))))))
+          (setf transaction-returned-p t))
+      (cond
+        (committed-p
+         (tool-registry-close-runtime-state previous-registry
+                                            :quiesced-tools quiesced-tools
+                                            :secondary-p    (not transaction-returned-p)))
+        (transaction-returned-p
+         (setf rollback-failures (nconc rollback-failures (tool-registry--clean rollback-actions))))
+        (t
+         (tool-registry--finish-cleanup rollback-actions :secondary-p t))))
+    (when failure
+      (application--working-directory-failure
+       :requested-path     location
+       :previous-directory previous-directory
+       :stage              failure-stage
+       :cause              failure
+       :rollback-cause     (nreverse rollback-failures)))
+    (setf (application-lode-startup-failures application)
+          lode-startup-failures)
+    (dolist (lode-failure lode-startup-failures)
+      (application-present-document
+       application
+       (application-lode-startup-failure-document lode-failure)))
+    (application-clients-publish-state application)
+    directory))
 
 (-> application-input-history-page
     (application &key (:start (option (unsigned-byte 64))) (:before (option (unsigned-byte 64)))

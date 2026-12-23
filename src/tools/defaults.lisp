@@ -768,9 +768,9 @@ them."
     (&key (:immutable-p boolean) (:configuration (option configuration)))
     tool-registry)
 (defun make-default-tool-registry (&key immutable-p configuration)
-  "Create Autolith's tool registry, omitting mutable self tools when requested.
+  "Create the core registry and apply active lode initializers.
 
-LSP tools register only when CONFIGURATION enables a language server."
+Omit mutable self tools when IMMUTABLE-P is true."
   (let ((registry                        (make-instance 'tool-registry))
         (*extension-registration-source* ':builtin)
         (search-worker                   (search-worker-create :configuration configuration)))
@@ -798,8 +798,6 @@ LSP tools register only when CONFIGURATION enables a language server."
                (config :diagnosis-p configuration))
       (default-tools--register-diagnosis registry))
     (default-tools--register-lisp registry)
-    (when (and configuration (lsp-configuration-enabled-p configuration))
-      (lsp-register-tools registry))
     (default-tools--register-self registry)
     (rlm-register-tools registry)
     (mission-register-tools registry)
@@ -807,9 +805,6 @@ LSP tools register only when CONFIGURATION enables a language server."
     (mission-schedule-register-tools registry)
     (skill-augment-tool-registry registry)
     (executable-skill-register-tools registry)
-    ;; The optional debugger registers through its ASDF subsystem.
-    (when (fboundp 'debug-register-default-tools)
-      (funcall (fdefinition 'debug-register-default-tools) registry))
     (when immutable-p
       (default-tools--remove-mutable-self-tools registry))
     (lode-apply-installations registry configuration)))

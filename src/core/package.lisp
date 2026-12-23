@@ -335,27 +335,6 @@
                 #:job-state
                 #:job-terminal-p
                 #:make-job-pool)
-  (:import-from #:cl-lsp
-                #:lsp-error
-                #:lsp-server-configuration
-                #:lsp-server-configuration-name
-                #:lsp-server-configuration-extensions
-                #:lsp-server-configuration-disabled-p
-                #:lsp-manager
-                #:lsp-manager-lock
-                #:lsp-manager-close
-                #:lsp-client
-                #:lsp-client-transport
-                #:lsp-client-capabilities
-                #:lsp-client-diagnostics
-                #:lsp-document
-                #:lsp-document-text
-                #:lsp-read-configurations
-                #:lsp-text-position
-                #:lsp-client-query
-                #:*lsp-query-operations*
-                #:lsp-manager-map-file
-                #:lsp-transport-request)
   (:import-from #:cl-skills
                 #:*skill-catalog-character-budget*
                 #:*skill-instruction-character-limit*

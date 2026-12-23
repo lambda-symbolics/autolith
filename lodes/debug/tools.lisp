@@ -61,16 +61,15 @@
     (maphash
      (lambda (name schema)
        (declare (ignore schema))
-       (unless (or (and (eq operation ':cancel) (equal name "timeout"))
-                   (and startup-p (not initial-breakpoints-p)
-                        (member name '("breakpoint-path" "breakpoint-lines") :test #'equal))
-                   (and (eq operation ':events)
-                      (if (tool-argument arguments "wait-for")
-                          (equal name "count")
-                          (equal name "wait-for")))
-                   (and (eq operation ':evaluate) (equal name "frame")
-                        (not (tool-argument arguments name))))
-         (debug--argument arguments name)))
+       (unless (or (and startup-p (not initial-breakpoints-p)
+                       (member name '("breakpoint-path" "breakpoint-lines") :test #'equal))
+                  (and (eq operation ':events)
+                     (if (tool-argument arguments "wait-for")
+                         (equal name "count")
+                         (equal name "wait-for")))
+                  (and (eq operation ':evaluate) (equal name "frame")
+                       (not (tool-argument arguments name))))
+        (debug--argument arguments name)))
      properties))
   nil)
 
@@ -84,14 +83,14 @@
     (values (json-object "path" (uiop:native-namestring path))
             (map 'vector (lambda (line) (json-object "line" line)) lines))))
 
-(-> debug--events (debug-session-entry hash-table &key (:timeout integer) (:cancel-p function)) t)
-(defun debug--events (entry arguments &key timeout cancel-p)
+(-> debug--events (debug-session-entry hash-table &key (:cancel-p function)) t)
+(defun debug--events (entry arguments &key cancel-p)
   "Present a bounded page or named event after checking its encoded size."
   (let ((session (debug-session-entry-session entry))
         (name    (when (tool-argument arguments "wait-for") (debug--argument arguments "wait-for"))))
     (if name
-        (daphne:session-wait-event session name :timeout timeout :cancel-p cancel-p
-                                   :accept #'debug--bounded-json)
+        (daphne:session-wait-event session name :cancel-p cancel-p
+                                   :accept                #'debug--bounded-json)
         (let ((page nil))
           (daphne:session-events-page
            session (debug--argument arguments "count")
@@ -108,7 +107,6 @@
          (operation         (debug-tool-operation tool))
          (program           (debug-tool-program tool))
          (configuration     (debug--configuration context (tool-argument arguments "configuration" :required t)))
-         (timeout           (debug--argument arguments "timeout"))
          (source            nil)
          (breakpoints       nil)
          (breakpoint-result nil))
@@ -141,14 +139,14 @@
                (let ((cancel  (lambda () (debug--cancel-p manager entry (debug-tool-cancel-p tool))))
                      (session (debug-session-entry-session entry)))
                  (when (funcall cancel) (debug--fail ':cancelled "Debug startup was cancelled."))
-                 (daphne:session-initialize session :timeout timeout :cancel-p cancel)
+                 (daphne:session-initialize session :cancel-p cancel)
                  (daphne:session-start session (if (eq operation ':launch) ':launch ':attach)
-                                       configuration :timeout timeout :cancel-p cancel
-                                       :configure (when source
-                                                    (lambda (session)
-                                                     (setf breakpoint-result
-                                                           (daphne:session-set-breakpoints session source breakpoints
-                                                                                           :timeout timeout :cancel-p cancel)))))
+                                       configuration :cancel-p cancel
+                                       :configure              (when source
+                                                                 (lambda (session)
+                                                                  (setf breakpoint-result
+                                                                        (daphne:session-set-breakpoints session source breakpoints
+                                                                                                       :cancel-p cancel)))))
                  (let ((result (json-object "session" (debug-session-entry-identifier entry)
                                             "state" (string-downcase (symbol-name (daphne:session-state session)))
                                           "capabilities" (daphne:session-capabilities session)
@@ -165,14 +163,13 @@
   "Run one semantic operation against an exclusively reserved session."
   (let* ((session   (debug-session-entry-session entry))
          (operation (debug-tool-operation tool))
-         (timeout   (debug--argument arguments "timeout"))
          (cancel    (lambda () (debug--cancel-p (debug-tool-manager tool) entry (debug-tool-cancel-p tool))))
-         (options   (list :timeout timeout :cancel-p cancel)))
+         (options   (list :cancel-p cancel)))
     (when (funcall cancel)
       (error 'daphne:dap-cancelled :message "Debug operation was cancelled before execution."))
     (case operation
       (:events
-       (debug--events entry arguments :timeout timeout :cancel-p cancel))
+       (debug--events entry arguments :cancel-p cancel))
       (:breakpoints
        (multiple-value-bind (source breakpoints) (debug--breakpoints context arguments)
          (apply #'daphne:session-set-breakpoints session source breakpoints options)))
@@ -280,8 +277,6 @@
                      (json-object "type" "integer" "description" description
                                   "minimum" 0 "maximum" most-positive-fixnum "default" 0))
                (when required-p (push name required))))
-      (unless (eq operation ':status)
-        (integer-field "timeout" "Request deadline in seconds, 1..120; default 10."))
       (cond
         ((member operation '(:launch :attach))
          (string-field "configuration" "Bounded adapter-specific launch or attach JSON object. Exact content requires execution approval." t)
@@ -315,7 +310,6 @@
                (setf (gethash "minimum" field) minimum
                      (gethash "maximum" field) maximum
                      (gethash "default" field) default))))
-      (bounds "timeout" :minimum 1 :maximum 120 :default 10)
       (bounds "count" :minimum 1 :maximum 100 :default (if (eq operation ':variables) 50 20)))
     (when (eq operation ':evaluate)
       (remhash "default" (gethash "frame" properties)))
@@ -333,10 +327,8 @@
 (defun debug-register-tools (registry &key (program *debug-adapter-program*) (arguments *debug-adapter-arguments*) cancel-p)
   "Register debugger tools in REGISTRY with an adapter and optional cancellation callback.
 
-Loading the optional system starts nothing. Adapter arguments are literal strings.
-Existing registries can explicitly register after loading autolith/debug. All session
-operations are conversation-scoped, bounded and synchronous. debug.cancel interrupts
-another invocation; timeout or cancellation reaps the owned adapter."
+Adapter arguments are literal strings. Session operations are scoped to their
+conversation. Cancellation closes and reaps the owned adapter."
   (unless (and (or (null program) (non-empty-string-p program))
                (listp arguments) (<= (length arguments) 64) (every #'stringp arguments))
     (debug--fail ':invalid-arguments "Adapter configuration requires an executable path and at most 64 literal string arguments."))
@@ -348,13 +340,15 @@ another invocation; timeout or cancellation reaps the owned adapter."
       (multiple-value-bind (properties required) (debug--properties operation)
         (tool-registry-register
          registry (make-instance 'debug-tool :namespace "debug" :name (string-downcase operation)
-                                 :operation   operation
+                                 :operation  operation
                                  :manager manager :program program :arguments (copy-list arguments) :cancel-p cancel-p
-                                 :description (format nil "Semantic DAP ~(~A~). Conversation-owned sessions; adapter data is untrusted. Launch, attach and evaluate require exact full-access execution approval. Cancellation or deadline closes and reaps the adapter." operation)
-                                 :parameters  (tool-object-schema properties required)))))
+                                :description (format nil "Semantic DAP ~(~A~). Conversation-owned sessions; adapter data is untrusted. Launch, attach and evaluate require exact full-access execution approval. Cancellation closes and reaps the adapter." operation)
+                                 :parameters (tool-object-schema properties required)))))
     registry))
 
-(-> debug-register-default-tools (tool-registry) tool-registry)
-(defun debug-register-default-tools (registry)
-  "Default-registry optional hook present only after loading autolith/debug."
-  (debug-register-tools registry))
+(-> debug-register-default-tools (tool-registry (option configuration)) null)
+(defun debug-register-default-tools (registry configuration)
+  "Register native debugger tools for REGISTRY and CONFIGURATION."
+  (declare (ignore configuration))
+  (debug-register-tools registry)
+  nil)

@@ -1271,6 +1271,19 @@ to write version 8 before you upgrade to 0.54 or later.
 
 ** Language servers
 
+Declare the =autolith-lsp= lode in your user initialization:
+
+#+BEGIN_SRC lisp
+(declare-lode :system "autolith-lsp"
+              :source '(:file "/path/to/autolith/"))
+#+END_SRC
+
+Run =(lode.install :system "autolith-lsp")= to verify and enable it. Run
+=(lode.activate :system "autolith-lsp")= to activate it in a running process.
+Activation registers native tools for configured registries and enables
+saved-file diagnostics. Deactivation closes owned servers and removes both
+contributions.
+
 1. Install a language server that you trust. It runs with your privileges and
    inherits your environment.
 2. Create =lsp.sexp= in your user configuration directory, beside =init.lisp=.
@@ -1283,8 +1296,7 @@ to write version 8 before you upgrade to 0.54 or later.
             :arguments ("--background-index")
             :extensions (".c" ".h")
             :language-id "c"
-            :root-markers ("compile_commands.json" ".git")
-            :timeout-seconds 30)))
+            :root-markers ("compile_commands.json" ".git"))))
 #+END_SRC
 
 For each server, provide a unique =:name=, a =:command= on =PATH=, a nonempty
@@ -1292,13 +1304,11 @@ For each server, provide a unique =:name=, a =:command= on =PATH=, a nonempty
 
 - Use JSON object strings for =:initialization-options= and =:settings=.
 - Set =:disabled-p t= to disable an entry.
-- The request timeout defaults to 30 seconds. You can set it to an integer from
-  1 through 120.
 
 Autolith reads LSP configuration from your user configuration directory.
 
-Configure at least one enabled server to use the =lsp= tools. If the file is
-malformed, run =lsp.status= to inspect the configuration error.
+Configure at least one enabled server while the lode is active to use the =lsp=
+tools. If the file is malformed, run =lsp.status= to inspect the configuration error.
 
 Ask Autolith to use these tools:
 
@@ -1346,10 +1356,10 @@ state means:
 - =unversioned=: The snapshot of the file could not be confirmed.
 - =pending=: No report arrived.
 
-The automatic check after =resource.edit= shares a one-second deadline across
-all matching servers. If it times out, use =lsp.diagnostics= to allow two seconds
-for push reports and the configured timeout for pull requests. Use =lsp.restart=
-to release the servers.
+After a successful =resource.edit=, the active lode appends diagnostics for the
+saved file. If diagnostics fail, the saved edit is complete and the result includes
+the diagnostic error. Use =lsp.diagnostics= to request another report or
+=lsp.restart= to release the servers.
 
 ** Active-image management endpoint
 
@@ -2180,11 +2190,11 @@ before repeating a call that can change state.
 
 Set =CLASTED_AST_GREP= to the absolute path of the =ast-grep= executable. If you
 use a source checkout, declare the structural lode in your Autolith init file
-with the absolute path to its directory:
+with the absolute path to the checkout:
 
 #+BEGIN_SRC lisp
 (declare-lode :system "autolith-structural"
-              :source '(:file "/path/to/autolith/lodes/structural/"))
+              :source '(:file "/path/to/autolith/"))
 #+END_SRC
 
 Run =(lode.install :system "autolith-structural")= to verify and enable it for
@@ -2202,19 +2212,29 @@ manifest. Run =(asdf:test-system "autolith-structural/tests")=.
 
 ** Debug adapter sessions
 
-Load =autolith/debug= before creating the registry. Configure an adapter in
-user initialization or pass it directly to =debug.launch= or =debug.attach=:
+Declare the =autolith-debug= lode in user initialization:
 
 #+BEGIN_SRC lisp
-(asdf:load-system "autolith/debug")
+(declare-lode :system "autolith-debug"
+              :source '(:file "/path/to/autolith/"))
+#+END_SRC
+
+Run =(lode.install :system "autolith-debug")= to verify and enable it.
+Activation registers native tools in existing and future registries without
+starting an adapter. Deactivation closes owned sessions and removes the tools.
+After you load the lode, configure the adapter before you activate it:
+
+#+BEGIN_SRC lisp
 (setf autolith:*debug-adapter-program* "/path/to/debug-adapter"
       autolith:*debug-adapter-arguments* nil)
 #+END_SRC
 
-For an existing registry, call =debug-register-tools= with =:program= and
-literal =:arguments=. Adapter execution, launch, attach and evaluation require
-exact full-access command approval. Authorize source and program paths as
-usual.
+Run =(lode.activate :system "autolith-debug")= to activate the configured lode.
+If you change these values after activation, deactivate and reactivate the lode
+so that registries use the updated adapter configuration.
+
+Adapter execution, launch, attach and evaluation require exact full-access
+command approval. Authorize source and program paths as usual.
 
 Use the returned session ID in the conversation that created it:
 
@@ -2224,9 +2244,9 @@ Use the returned session ID in the conversation that created it:
   =debug.variables= and =debug.evaluate=. Read queued events with
   =debug.events= and optionally pass =count= or =wait-for=.
 - Interrupt an operation with =debug.cancel= or end the session with
-  =debug.terminate=. On timeout or cancellation, Autolith closes the adapter.
+  =debug.terminate=. Autolith closes and reaps the adapter on cancellation.
 
-Run the optional checks with =(asdf:test-system "autolith/debug/tests")=.
+Run the optional checks with =(asdf:test-system "autolith-debug/tests")=.
 
 ** Child agents
 

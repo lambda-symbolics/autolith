@@ -27,8 +27,18 @@
   (lsp-tool-manager tool))
 
 (defmethod tool-runtime-close ((tool lsp-tool))
-  "Stop registry-owned language servers on session retirement."
+  "Stop registry-owned language servers for reversible quiescence."
   (lsp-manager-close (lsp-tool-manager tool)))
+
+(defmethod tool-runtime-retire ((tool lsp-tool) &key already-quiesced-p)
+  "Permanently retire the manager even after reversible quiescence."
+  (declare (ignore already-quiesced-p))
+  (cl-lsp:lsp-manager-retire (lsp-tool-manager tool)))
+
+(defmethod tool-execute :around ((tool lsp-tool) (context tool-context) (arguments hash-table))
+  "Reject a retained tool of a retired manager before path authorization or configuration."
+  (cl-lsp:lsp-manager-check-active (lsp-tool-manager tool))
+  (call-next-method))
 
 (-> lsp-tool--path (tool-context string) pathname)
 (defun lsp-tool--path (context path)
@@ -57,18 +67,17 @@ outside the workspace."
     vector)
 (defun lsp-tool--call-for-file (manager context path &key function)
   "Run FUNCTION for each matching server and return independent success or failure rows."
-  (with-recursive-lock-held ((lsp-manager-lock manager))
-    (lsp-manager-configure manager (tool-context-configuration context))
-    (map 'vector
-         (lambda (row)
-           (if (getf row :error)
-               (json-object "server" (getf row :server)
-                            "error" (princ-to-string (getf row :error)))
-               (json-object "server" (getf row :server)
-                            "root" (namestring (getf row :root))
-                            "result" (getf row :result))))
-         (lsp-manager-map-file manager path function
-                               :boundary (lsp-tool--root-boundary context path)))))
+  (lsp-manager-configure manager (tool-context-configuration context))
+  (map 'vector
+       (lambda (row)
+         (if (getf row :error)
+           (json-object "server" (getf row :server)
+                        "error" (princ-to-string (getf row :error)))
+           (json-object "server" (getf row :server)
+                        "root" (namestring (getf row :root))
+                        "result" (getf row :result))))
+       (lsp-manager-map-file manager path function
+                             :boundary (lsp-tool--root-boundary context path))))
 
 (-> lsp-tool--bounded-value
     (t &key (:string-limit integer) (:item-limit integer) (:node-limit integer))
@@ -178,33 +187,31 @@ Bound data before serialization and retain a result and truncation note when spa
   "Inspect configured servers without launching them."
   (declare (ignore arguments))
   (let ((manager (lsp-tool-manager tool)))
-    (with-recursive-lock-held ((lsp-manager-lock manager))
-      (lsp-manager-configure manager (tool-context-configuration context))
-      (let ((status (cl-lsp:lsp-manager-status manager)))
-        (tool-success
-         (lsp-tool--render
-          (json-object
-           "configuration" (namestring (lsp-configuration-path (tool-context-configuration context)))
-           "servers" (map 'vector
-                          (lambda (configuration)
-                            (json-object "name" (lsp-server-configuration-name configuration)
-                                         "extensions" (coerce (lsp-server-configuration-extensions configuration) 'vector)
-                                         "disabled" (json-boolean (lsp-server-configuration-disabled-p configuration))))
-                          (getf status :configurations))
-           "clients" (map 'vector
-                          (lambda (row)
-                            (json-object "server" (getf row :server)
-                                         "root" (namestring (getf row :root))
-                                         "state" (if (getf row :live-p) "running" "stopped")))
-                          (getf status :clients)))))))))
+    (lsp-manager-configure manager (tool-context-configuration context))
+    (let ((status (cl-lsp:lsp-manager-status manager)))
+      (tool-success
+       (lsp-tool--render
+        (json-object
+         "configuration" (namestring (lsp-configuration-path (tool-context-configuration context)))
+         "servers" (map 'vector
+                        (lambda (configuration)
+                          (json-object "name" (lsp-server-configuration-name configuration)
+                                       "extensions" (coerce (lsp-server-configuration-extensions configuration) 'vector)
+                                       "disabled" (json-boolean (lsp-server-configuration-disabled-p configuration))))
+                        (getf status :configurations))
+         "clients" (map 'vector
+                        (lambda (row)
+                          (json-object "server" (getf row :server)
+                                       "root" (namestring (getf row :root))
+                                       "state" (if (getf row :live-p) "running" "stopped")))
+                        (getf status :clients))))))))
 
 (defmethod tool-execute ((tool lsp-restart-tool) (context tool-context) (arguments hash-table))
   "Stop all clients and reload configuration; restart lazily on the next file request."
   (declare (ignore arguments))
   (let ((manager (lsp-tool-manager tool)))
-    (with-recursive-lock-held ((lsp-manager-lock manager))
-      (lsp-manager-close manager)
-      (lsp-manager-configure manager (tool-context-configuration context))))
+    (lsp-manager-close manager)
+    (lsp-manager-configure manager (tool-context-configuration context)))
   (tool-success "Language servers stopped and configuration reloaded. Next file request starts matching servers."))
 
 (-> lsp-register-tools (tool-registry) tool-registry)
@@ -239,29 +246,37 @@ Bound data before serialization and retain a result and truncation note when spa
 
 ;;;; -- Saved File Diagnostics --
 
-(defmethod tool-execute :around ((tool resource-edit-tool) (context tool-context) (arguments hash-table))
-  "Append LSP diagnostics after successful workspace edits when configured."
-  (let* ((result           (call-next-method))
-         (uri              (tool-argument arguments "uri"))
-         (registry         (tool-context-registry context))
-         (diagnostics-tool (and registry (tool-registry-find registry "lsp" "diagnostics"))))
-    (if (and (tool-result-success-p result) diagnostics-tool
-             (stringp uri) (uiop:string-prefix-p "workspace:" uri))
-        (handler-case
-            (let* ((manager (lsp-tool-manager diagnostics-tool))
-                   (path    (lsp-tool--path context (workspace-file--decode-identifier "workspace" (subseq uri 10))))
-                   (reports (lsp-tool--call-for-file
-                             manager context path
-                             :function (lambda (client document)
-                                         (lsp-client-diagnostics client document :wait-seconds 0.5)))))
-              (tool-success (format nil "~A~%~%LSP diagnostics (zero-based UTF-16):~%~A"
-                                    (tool-result-content result) (lsp-tool--render reports 6000))
-                            :details (tool-result-details result)))
-          (cl-lsp:lsp-no-matching-server () result)
-          (error (condition)
-            (tool-success (format nil "~A~%~%LSP: ~A" (tool-result-content result) condition)
-                          :details (tool-result-details result))))
-        result)))
+(-> lsp-install-edit-diagnostics () function)
+(defun lsp-install-edit-diagnostics ()
+  "Install saved-file diagnostics and return a cleanup function for the method."
+  (let ((method
+          (defmethod tool-execute :around ((tool resource-edit-tool) (context tool-context) (arguments hash-table))
+            "Append LSP diagnostics after successful workspace edits when configured."
+            (let* ((result           (call-next-method))
+                   (uri              (tool-argument arguments "uri"))
+                   (registry         (tool-context-registry context))
+                   (diagnostics-tool (and registry (tool-registry-find registry "lsp" "diagnostics"))))
+              (if (and (tool-result-success-p result) diagnostics-tool
+                       (stringp uri) (uiop:string-prefix-p "workspace:" uri))
+                  (handler-case
+                      (let* ((manager (lsp-tool-manager diagnostics-tool))
+                             (path    (progn
+                                        (cl-lsp:lsp-manager-check-active manager)
+                                        (lsp-tool--path context (workspace-file--decode-identifier "workspace" (subseq uri 10)))))
+                             (reports (lsp-tool--call-for-file
+                                       manager context path
+                                       :function (lambda (client document)
+                                                   (lsp-client-diagnostics client document :wait-seconds 0.5)))))
+                        (tool-success (format nil "~A~%~%LSP diagnostics (zero-based UTF-16):~%~A"
+                                              (tool-result-content result) (lsp-tool--render reports 6000))
+                                      :details (tool-result-details result)))
+                    (cl-lsp:lsp-no-matching-server () result)
+                    (cl-lsp:lsp-cancelled () result)
+                    (error (condition)
+                      (tool-success (format nil "~A~%~%LSP: ~A" (tool-result-content result) condition)
+                                    :details (tool-result-details result))))
+                  result)))))
+    (lambda () (remove-method #'tool-execute method))))
 
 
 ;;;; -- Session Context --
@@ -295,7 +310,3 @@ Bound data before serialization and retain a result and truncation note when spa
          :priority          20
          :lifetime          ':while-relevant
          :deduplication-key "lsp-servers")))))
-
-(eval-when (:load-toplevel :execute)
-  (register-context-contributor
-   "lsp-servers" 'lsp-context-contribution :source ':built-in))

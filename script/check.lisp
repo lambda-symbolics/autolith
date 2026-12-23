@@ -516,12 +516,13 @@ that start fresh Autolith processes. Private XDG roots isolate user preferences.
                        (merge-pathnames ".qlot/" source-root))))
 
 (defun check--load-test-system (source-root)
-  "Load the runtime test system under the FASL lock."
+  "Load core and repository lode tests under the FASL lock."
   (asdf:load-system :ls-flock)
   (uiop:symbol-call '#:ls-flock '#:call-with-file-lock
                     (check--test-load-lock-pathname source-root)
                     (lambda ()
-                      (asdf:load-system :autolith/tests))))
+                      (autolith-script-register-repository-lodes source-root)
+                      (asdf:load-system :autolith/repository-tests))))
 
 (defun check--load-tests (source-root &key build-sandbox source-checks-p)
   "Load the test system and runtime libraries, and cheque with SOURCE-CHECKS-P; return the setup pathname."

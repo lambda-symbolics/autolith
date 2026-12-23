@@ -353,8 +353,8 @@
                        (declare (ignore manager context selected))
                        (vector (json-object "server" "fixture" "result" (funcall function client document)))))
                (list 'lsp-transport-request
-                     (lambda (transport method params &key timeout)
-                       (declare (ignore transport timeout))
+                      (lambda (transport method params &key cancel-p)
+                        (declare (ignore transport cancel-p))
                        (push (cons method params) observed)
                        (cond
                          ((equal method "textDocument/prepareRename")
@@ -371,7 +371,7 @@
                          ((equal method "workspace/willRenameFiles")
                           (json-object "changes" (json-object uri (vector (lsp-semantic-tests--text-edit 0 3 "ready")))))
                          (t
-                          (error "Unexpected fixture method ~A." method))))))
+                          (error 'test-fixture-error))))))
               (lambda ()
                 (let ((prepared (json-get (aref (value "operation" "prepare-rename" "path" (namestring path) "line" 1 "character" 1) 0) "result")))
                   (test-assert (= 3 (json-get prepared "endOffset")) "symbol preparation offsets exposed"))

@@ -474,28 +474,29 @@ values retain source access state before ordered moves remove their source paths
 
 ** Native language servers
 
-=src/lsp/configuration.lisp= validates user-owned =lsp.sexp= with the closed
+The =autolith-lsp= lode contains the native language server integration.
+=lodes/lsp/configuration.lisp= validates user-owned =lsp.sexp= with the closed
 =sexp-config= grammar and selects workspace-bounded project roots.
 =cl-lsp= implements binary Content-Length framing, request correlation, ordered
-server callbacks, deadlines, process/thread cleanup, initialization, disk
-synchronization, UTF-16 positions, and version-aware push/pull diagnostics.
-=src/lsp/tools.lisp= registers the query, diagnostics, status, and restart tools,
-appends bounded diagnostics after successful workspace resource edits, and
-contributes a request-context note naming enabled servers.
-=src/lsp/semantic-proposals.lisp= retains bounded conversation-scoped edit plans
+server callbacks, process and thread cleanup, initialization, disk synchronization,
+UTF-16 positions, and version-aware push and pull diagnostics.
+=lodes/lsp/activation.lisp= registers a native tool initializer and a context
+contributor through the shared core APIs. It installs saved-file diagnostics and
+returns explicit cleanup for the CLOS method.
+=lodes/lsp/semantic-proposals.lisp= retains bounded conversation-scoped edit plans
 and compiles ordered server proposals into resource change sets.
-=src/lsp/semantic-tools.lisp= registers semantic request, preview, resolution and
+=lodes/lsp/semantic-tools.lisp= registers semantic request, preview, resolution and
 apply operations. Each affected path is authorized and revalidated before
-application; annotated confirmations use the command-authorization boundary.
+application. Annotated confirmations use the command-authorization boundary.
 
-  Each registry owns one lazy manager. Registries create it and its tools only
-  when =lsp.sexp= enables at least one server. Operations share its recursive
-  lock; notification delivery uses the client state lock. Runtime retirement
-  closes the manager once through shared runtime identity. Saver-child detachment
-  closes inherited descriptors without signaling the parent's language servers.
-  Configured executables run as trusted local processes, separately from the
-  shell sandbox. Server-driven workspace edits are declined; file changes use
-  revision-gated resources. =cl-lsp= encodes language-server file URIs.
+Each configured registry owns one lazy manager while the lode is active.
+Operations share its recursive lock. Notification delivery uses the client state
+lock. Deactivation and runtime retirement close each manager through shared
+runtime identity. Saver-child detachment closes inherited descriptors without
+signaling the language servers of the parent process. Configured executables run
+as trusted local processes, separately from the shell sandbox. Server-driven
+workspace edits are declined. File changes use revision-gated resources.
+=cl-lsp= encodes language-server file URIs.
 
 ** Emacs and Slynk
 

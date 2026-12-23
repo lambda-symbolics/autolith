@@ -167,9 +167,9 @@
    :authorization (lambda (command directory) (declare (ignore command directory)) ':sandboxed))
   nil)
 
-(-> test-debug-cancellation-and-timeout () null)
-(defun test-debug-cancellation-and-timeout ()
-  "Cancel a real blocked ordinary invocation and verify deadline/supervisor adapter reaping."
+(-> test-debug-cancellation () null)
+(defun test-debug-cancellation ()
+  "Test that explicit and supervisor cancellation reap blocked adapters."
   (debug-tests--fixture
    (lambda (context commands)
      (declare (ignore commands))
@@ -178,7 +178,7 @@
             (result     nil)
             (thread     (sb-thread:make-thread
                          (lambda () (setf result (debug-tests--invoke context "events"
-                                                                      (json-object "session" identifier "wait-for" "never" "timeout" 30)))))))
+                                                                     (json-object "session" identifier "wait-for" "never")))))))
        (unwind-protect
             (progn
               (loop repeat 100 until (debug-session-entry-busy-p entry) do (sleep 0.01))
@@ -190,11 +190,7 @@
               (debug-tests--reaped entry))
          (when (sb-thread:thread-alive-p thread)
            (tool-runtime-close (tool-registry-find (tool-context-registry context) "debug" "status")))
-         (sb-thread:join-thread thread :timeout 5)))
-     (let* ((identifier (debug-tests--session context))
-            (entry      (debug-tests--entry context identifier)))
-       (test-assert (eq ':timeout (tool-result-error-code (debug-tests--invoke context "events" (json-object "session" identifier "wait-for" "never" "timeout" 1)))) "deadline projects typed timeout")
-       (debug-tests--reaped entry))))
+         (sb-thread:join-thread thread :timeout 5)))))
   (let ((cancelled nil))
     (debug-tests--fixture
      (lambda (context commands)
@@ -231,7 +227,7 @@
    (lambda (context commands)
      (let ((before (length (funcall commands))))
        (test-assert (eq ':invalid-arguments
-                        (tool-result-error-code (debug-tests--invoke context "launch" (json-object "configuration" "{}" "timeout" 0))))
+                        (tool-result-error-code (debug-tests--invoke context "launch" (json-object "configuration" "[]"))))
                     "startup contracts reject before adapter authorization")
        (test-assert (= before (length (funcall commands))) "invalid startup performs no authorization effect"))
      (let* ((*debug-conversation-session-limit* 1)
@@ -281,10 +277,10 @@
          (let ((stack     (rest (assoc "stack" seen :test #'equal)))
                (variables (rest (assoc "variables" seen :test #'equal)))
                (evaluate  (rest (assoc "evaluate" seen :test #'equal))))
-           (test-assert (and (= 0 (getf stack :start-frame)) (= 20 (getf stack :levels))
-                             (= 10 (getf stack :timeout))) "stack schema defaults reach the actual adapter call")
-           (test-assert (and (= 0 (getf variables :start)) (= 50 (getf variables :count))
-                             (= 10 (getf variables :timeout))) "variables schema defaults reach the actual adapter call")
+           (test-assert (and (= 0 (getf stack :start-frame)) (= 20 (getf stack :levels)))
+                        "stack schema defaults reach the actual adapter call")
+           (test-assert (and (= 0 (getf variables :start)) (= 50 (getf variables :count)))
+                        "variables schema defaults reach the actual adapter call")
            (test-assert (null (getf evaluate :frame-id)) "optional evaluate frame is not defaulted to zero")))
        (let ((*debug-result-byte-limit* 8))
          (test-assert (eq ':result-limit (tool-result-error-code (debug-tests--invoke context "threads" (json-object "session" identifier)))) "oversize response rejected as bounded typed result"))
@@ -355,11 +351,70 @@
             (when thread (sb-thread:join-thread thread :timeout 5))))))))
   nil)
 
+(-> test-debug-lode-lifecycle () null)
+(defun test-debug-lode-lifecycle ()
+  "Test that activation owns native tools and reaps adapters in every registry."
+  (with-test-configuration (configuration)
+    (multiple-value-bind (program arguments) (debug-tests--adapter)
+      (let* ((*lode-manager*            (make-instance 'autolith-manager:manager))
+             (*lode-runs*               (make-hash-table :test #'equal))
+             (*lode-installations*      (make-hash-table :test #'eq))
+             (*lode-skill-registry*     (make-hash-table :test #'equal))
+             (*debug-adapter-program*   program)
+             (*debug-adapter-arguments* arguments)
+             (early                     (make-default-tool-registry :configuration configuration))
+             (late                      nil)
+             (run                       nil)
+             (transport                 nil)
+             (start                     (symbol-function 'daphne:start-adapter)))
+        (unwind-protect
+             (test-call-with-function-replacements
+              (list (list 'daphne:start-adapter
+                          (lambda (&rest arguments)
+                            (multiple-value-bind (session adapter) (apply start arguments)
+                              (setf transport adapter)
+                              (values session adapter)))))
+              (lambda ()
+                (setf run (lode-activate "autolith-debug" :registry     early
+                                                         :configuration configuration)
+                      late (make-default-tool-registry :configuration configuration))
+                (test-assert (eq (autolith-manager:run-status run) ':active)
+                             "The debugger lode activates.")
+                (dolist (registry (list early late))
+                  (test-assert (typep (tool-registry-find registry "debug" "status") 'debug-tool)
+                               "Existing and future registries contain native debugger tools."))
+                (let* ((context    (make-instance 'tool-context
+                                                  :configuration configuration :registry early :worker nil
+                                                  :conversation (conversation-create configuration)
+                                                  :command-authorization-function
+                                                  (lambda (command directory)
+                                                    (declare (ignore command directory))
+                                                    ':full-access)))
+                       (identifier (debug-tests--session context)))
+                  (test-assert (stringp identifier) "A native tool starts a fixture adapter.")
+                  (lode-deactivate run)
+                  (test-assert (and transport
+                                    (member (sb-ext:process-status (daphne:adapter-process transport))
+                                            '(:exited :signaled)))
+                               "Deactivation reaps the owned adapter.")
+                  (dolist (registry (list early late))
+                    (test-assert (null (tool-registry-find registry "debug" "status"))
+                                 "Deactivation removes tools from both registries."))
+                  (setf run (lode-activate "autolith-debug" :registry     late
+                                                           :configuration configuration))
+                  (test-assert (typep (tool-registry-find early "debug" "status") 'debug-tool)
+                               "Reactivation installs a fresh runtime in an existing registry."))))
+          (when run (lode-deactivate run))
+          (when late (tool-registry-close-runtime-state late))
+          (tool-registry-close-runtime-state early)))))
+  nil)
+
 (eval-when (:load-toplevel :execute)
   (define-test-suite debug
+    test-debug-lode-lifecycle
     test-debug-semantic-lifecycle
     test-debug-authority-and-scoping
-    test-debug-cancellation-and-timeout
+    test-debug-cancellation
     test-debug-runtime-and-bounds
     test-debug-adapter-failure
     test-debug-shutdown-admission))

@@ -206,11 +206,20 @@
                 (test-assert (eq (tool-result-error-code result) ':not-deactivated)
                              "the enabled uninstall reports its code"))
               (setf (lode-state configuration "lode-basic") :disabled)
-              (let ((result (lode-tool-tests--call configuration registry
-                                                   :name "uninstall" :system "lode-basic")))
-                (test-assert (tool-result-success-p result)
-                             (format nil "lode.uninstall succeeds: ~A"
-                                     (tool-result-content result)))
+              (let ((drained nil))
+                (let ((*extension-registration-source* (lode-registration-source "lode-basic")))
+                  (tool-registry-register-initializer
+                   'test-lode-uninstall-cleanup
+                   (lambda (target configuration)
+                     (declare (ignore configuration))
+                     (when (eq target registry)
+                       (lambda () (setf drained t))))))
+                (test-assert
+                 (tool-result-success-p (lode-tool-tests--call configuration registry
+                                                               :name "uninstall" :system "lode-basic"))
+                 "An inactive lode with residual registrations uninstalls.")
+                (test-assert drained "Uninstall runs the cleanup of residual native registrations."))
+              (progn
                 (test-assert (null (lode-state configuration "lode-basic"))
                              "uninstall removes the persisted lode state")
                 (test-assert (not (uiop:directory-exists-p

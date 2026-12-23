@@ -320,25 +320,6 @@
   test-mission-schedule-lisp-restart-policy
   test-vault-edit-accepts-native-lisp)
 
-(define-test-suite lsp
-  test-lsp-configuration
-  test-lsp-result-bounds
-  test-lsp-tool-position-and-query
-  test-lsp-edit-diagnostics-completion
-  test-lsp-tool-conditional-registration
-  test-lsp-session-context)
-
-(define-test-suite lsp-semantic
-  test-lsp-semantic-ordered-resources
-  test-lsp-semantic-preconditions
-  test-lsp-semantic-stale-and-approval
-  test-lsp-semantic-conversation-bounds
-  test-lsp-semantic-proposal-ownership
-  test-lsp-semantic-tool-workflow
-  test-lsp-semantic-authority-and-validation
-  test-lsp-semantic-owned-snapshots
-  test-lsp-semantic-snapshot-budgets)
-
 (define-test-suite workspace-change
   test-workspace-change-publication
   test-workspace-change-stale-and-authority
@@ -1578,7 +1559,6 @@
   test-raw-diff-output-presentation
   test-resource-source-highlighting
   test-search-source-highlighting
-  test-lsp-result-visibility
   test-tool-execution-handoff-presentation
   test-fatal-boundaries-keep-backtraces
   test-crash-capsule-correlation

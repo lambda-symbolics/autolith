@@ -8,25 +8,41 @@
 
 (-> active-image-source-paths (pathname) list)
 (defun active-image-source-paths (source-root)
-  "Return sorted repository-relative inputs compiled into an active image."
-  (let ((lisp-paths (mapcar (lambda (pathname)
-                              (enough-namestring pathname source-root))
-                            (runtime-source-pathnames source-root))))
-    (sort (append '("bin/autolith"
-                    "bin/autolith-active"
-                    "bin/autolith-search-worker"
-                    "bin/autolith-runtime"
-                    "script/launcher-cli.sh"
-                    "script/build-active.lisp"
-                    "script/runtime-requirement.lisp"
-                    "script/windows-stat.lisp"
-                    "autolith.asd"
-                    "VERSION"
-                    "qlfile"
-                    "qlfile.lock"
-                    "sbcl-minimum.version"
-                    "sbcl.version")
-                  lisp-paths)
+  "Return sorted repository-relative inputs for an active image."
+  (let* ((repository-manifests (directory (merge-pathnames "lodes/*/*.asd" source-root)))
+         (lisp-paths           (mapcar
+                                (lambda (pathname)
+                                  (enough-namestring pathname source-root))
+                                (append (runtime-source-pathnames source-root)
+                                        (loop for manifest in repository-manifests
+                                              append (source-lisp-pathnames
+                                                      (uiop:pathname-directory-pathname manifest))))))
+         (manifests            (mapcar
+                                (lambda (pathname)
+                                  (enough-namestring pathname source-root))
+                                (append repository-manifests
+                                        (loop for directory in *runtime-source-directories*
+                                              for path = (merge-pathnames directory source-root)
+                                              when (uiop:directory-exists-p path)
+                                                append (uiop:directory-files path "*.asd"))))))
+    (sort (remove-duplicates
+           (append '("bin/autolith"
+                     "bin/autolith-active"
+                     "bin/autolith-search-worker"
+                     "bin/autolith-runtime"
+                     "script/launcher-cli.sh"
+                     "script/build-active.lisp"
+                     "script/roots.lisp"
+                     "script/runtime-requirement.lisp"
+                     "script/windows-stat.lisp"
+                     "autolith.asd"
+                     "VERSION"
+                     "qlfile"
+                     "qlfile.lock"
+                     "sbcl-minimum.version"
+                     "sbcl.version")
+                   lisp-paths manifests)
+           :test #'string=)
           #'string<)))
 
 (-> active-image-build-record-create

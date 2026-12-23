@@ -39,7 +39,6 @@
                             #:cl-jobpond/schedules
                             #:cl-jobpond/mailboxes
                             #:cl-jobpond/completions
-                            #:cl-lsp
                             #:cl-resources
                             #:cl-rfc8252
                             #:cl-rfc8628
@@ -245,10 +244,6 @@
                                           (:file "skills/tools")
                                           (:file "resource/workspace-changes")
                                           (:file "resource/edit-proposals")
-                                          (:file "lsp/configuration")
-                                          (:file "lsp/tools")
-                                          (:file "lsp/semantic-proposals")
-                                          (:file "lsp/semantic-tools")
                                           (:file "resource/agenda")
                                           (:file "resource/fact")
                                           (:file "resource/fact-knowledge")
@@ -600,9 +595,6 @@
                                           (:file "mcp/configuration-tests")
                                           (:file "directory/configuration-tests")
                                           (:file "mcp/tool-tests")
-                                          (:file "lsp/configuration-tests")
-                                          (:file "lsp/integration-tests")
-                                          (:file "lsp/semantic-tests")
                                           (:file "application/command-tests")
                                           (:file "channel/deletion-tests")
                                           (:file "project/adaptation-tests")
@@ -760,20 +752,15 @@
                              (declare (ignore operation component))
                              (uiop:symbol-call '#:autolith '#:run-tests)))
 
-(asdf:defsystem #:autolith/debug
-  :description             "Optional semantic Debug Adapter Protocol sessions."
-  :depends-on              (#:autolith #:daphne)
+(asdf:defsystem #:autolith/repository-tests
+  :description             "Autolith core and repository lode boundary checks."
+  :depends-on              (#:autolith/tests
+                            #:autolith-debug/tests
+                            #:autolith-lsp/tests
+                            #:autolith-structural/tests
+                            #:autolith-emacs/tests)
   :default-component-class autolith-source-file
-  :serial                  t
-  :components              ((:file "src/debug/sessions")
-                            (:file "src/debug/tools")))
-
-(asdf:defsystem #:autolith/debug/tests
-  :description             "Autolith debug tool boundary checks."
-  :depends-on              (#:autolith/debug #:autolith/tests #:daphne/test-support)
-  :default-component-class autolith-source-file
-  :serial                  t
-  :components              ((:file "tests/debug/tests"))
+  :components              ((:file "tests/structural-lsp-tests"))
   :perform                 (asdf:test-op (operation component)
                              (declare (ignore operation component))
-                             (uiop:symbol-call '#:autolith '#:run-tests :suites '("debug"))))
+                             (uiop:symbol-call '#:autolith '#:run-tests)))

@@ -155,8 +155,6 @@ same boundary, independently of adapter startup approval."
   (debug--fail (typecase condition
                  (daphne:dap-cancelled
                   ':cancelled)
-                 (daphne:dap-timeout
-                  ':timeout)
                  (daphne:dap-transport-error
                   ':adapter-died)
                  (daphne:dap-protocol-error

@@ -33,10 +33,12 @@
                                          '#:autolith-script-configure-locked-cffi
                                          '#:autolith-script-configure-cffi)))
                  (asdf:load-asd (merge-pathnames "autolith.asd" source-root))
+                 (uiop:symbol-call '#:cl-user '#:autolith-script-register-repository-lodes source-root)
                  (let ((daemon-p (equal (first arguments) "--autolith-daemon")))
                    (if daemon-p
                        (asdf:load-system :autolith)
                        (asdf:load-system :autolith/clients))
+                   (uiop:symbol-call '#:cl-user '#:autolith-script-preload-repository-lodes source-root)
                    (setf main (list (symbol-function
                                      (find-symbol (if daemon-p "DAEMON-MAIN" "MAIN") "AUTOLITH"))
                                     (if daemon-p (rest arguments) arguments))))))))

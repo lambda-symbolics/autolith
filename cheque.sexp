@@ -1,6 +1,10 @@
 (:package                    "autolith"
  :package-definition         "src/core/package.lisp"
- :package-directories        ("src/" "client/" "tests/" "release/")
- :typed-directories          ("src/" "client/" "tests/" "release/")
- :mallet-project-directories ("src/" "client/" "release/")
- :system-definitions         ("autolith.asd"))
+ :package-directories        ("src/" "client/" "tests/" "release/" "lodes/")
+ :typed-directories          ("src/" "client/" "tests/" "release/" "lodes/")
+ :mallet-project-directories ("src/" "client/" "release/" "lodes/")
+ :system-definitions         ("autolith.asd"
+                              "lodes/debug/autolith-debug.asd"
+                              "lodes/lsp/autolith-lsp.asd"
+                              "lodes/structural/autolith-structural.asd"
+                              "lodes/emacs/autolith-emacs.asd"))

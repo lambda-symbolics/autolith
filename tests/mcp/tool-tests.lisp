@@ -963,6 +963,161 @@
          root :validate t :if-does-not-exist ':ignore))))
   nil)
 
+(defclass test-registry-runtime-tool (tool)
+  ((identity :initarg :identity :reader tool-runtime-identity
+             :documentation "The identity shared by aliases.")
+   (operation :initarg :operation :reader test-registry-runtime-operation
+              :documentation "The function that records runtime operations.")
+   (priority :initarg :priority :initform 0 :reader tool-runtime-close-priority
+             :documentation "The desired shutdown priority."))
+  (:documentation "A reversible runtime for registry lifecycle checks."))
+
+(defclass test-registry-terminal-tool (test-registry-runtime-tool) ()
+  (:documentation "A runtime with separate reversible and terminal cleanup."))
+
+(defmethod tool-runtime-close ((tool test-registry-runtime-tool))
+  "Record reversible close."
+  (funcall (test-registry-runtime-operation tool) ':close tool))
+
+(defmethod tool-runtime-resume ((tool test-registry-runtime-tool) (registry tool-registry))
+  "Record reversible resume."
+  (declare (ignore registry))
+  (funcall (test-registry-runtime-operation tool) ':resume tool))
+
+(defmethod tool-runtime-retire ((tool test-registry-terminal-tool) &key already-quiesced-p)
+  "Record terminal retirement and the quiesce state."
+  (funcall (test-registry-runtime-operation tool)
+           (if already-quiesced-p ':retire-quiesced ':retire) tool))
+
+(-> test-mcp--register-runtime
+    (tool-registry string function &key (:class symbol) (:identity t) (:priority integer)
+     (:source registration-source-designator)) tool)
+(defun test-mcp--register-runtime
+    (registry name operation &key (class 'test-registry-runtime-tool) (identity (list name))
+                                  (priority 0) (source (current-registration-source)))
+  "Register a named runtime with an optional shared identity and source."
+  (tool-registry-register registry
+                          (make-instance class :namespace "test-runtime" :name name
+                                               :description "Test runtime." :parameters (json-object)
+                                               :operation operation :identity identity :priority priority)
+                          :source source))
+
+(-> test-mcp--registry-retirement-race () null)
+(defun test-mcp--registry-retirement-race ()
+  "Test that final close claims or joins detached runtime work and shares its result."
+  (dolist (running-p '(nil t))
+    (let* ((registry (make-instance 'tool-registry))
+           (source   (lode-registration-source "test-retirement-race"))
+           (entered  (sb-thread:make-semaphore))
+           (joining  (sb-thread:make-semaphore))
+           (release  (sb-thread:make-semaphore))
+           (failure  (make-condition 'test-mcp-fatal-condition))
+           (claim    (symbol-function 'tool-registry--claim-retirement))
+           (calls    0)
+           (drainer  nil)
+           (closer   nil))
+      (test-mcp--register-runtime
+       registry "detached"
+       (lambda (operation tool)
+         (declare (ignore operation tool))
+         (incf calls)
+         (tool-registry-close-runtime-state registry)
+         (when running-p
+           (sb-thread:signal-semaphore entered)
+           (sb-thread:wait-on-semaphore release :timeout 10))
+         (error failure))
+       :source source)
+      (let ((actions (tool-registry--detach-source source registry)))
+        (test-assert (null (tool-registry-find registry "test-runtime" "detached"))
+                     "The source is unpublished before terminal cleanup runs.")
+        (flet ((close-registry ()
+                 (handler-case (tool-registry-close-runtime-state registry)
+                   (test-mcp-fatal-condition (condition) condition))))
+          (if running-p
+              (unwind-protect
+                   (progn
+                     (setf drainer (sb-thread:make-thread (lambda () (tool-registry--clean actions))))
+                     (test-assert (sb-thread:wait-on-semaphore entered :timeout 10)
+                                  "The detached runtime is blocked in its close operation.")
+                     (test-call-with-function-replacements
+                      (list (list 'tool-registry--claim-retirement
+                                  (lambda (target entry)
+                                    (sb-thread:signal-semaphore joining)
+                                    (funcall claim target entry))))
+                      (lambda ()
+                        (setf closer (sb-thread:make-thread #'close-registry))
+                        (test-assert (sb-thread:wait-on-semaphore joining :timeout 10)
+                                     "Final close finds the running detached entry.")
+                        (with-extension-registry-transaction
+                          (sb-thread:signal-semaphore release))
+                        (test-assert (eq failure (sb-thread:join-thread closer :timeout 10 :default nil))
+                                     "The joining final close receives the exact failure.")))
+                     (test-assert (equal (list failure) (sb-thread:join-thread drainer :timeout 10 :default nil))
+                                  "The owning source drain receives the exact failure."))
+                (sb-thread:signal-semaphore release)
+                (dolist (thread (list closer drainer))
+                  (when thread
+                    (sb-thread:join-thread thread :timeout 10 :default nil))))
+              (progn
+                (test-assert (eq failure (close-registry)) "Final close claims a pending detached entry.")
+                (test-assert (equal (list failure) (tool-registry--clean actions))
+                             "A delayed source drain receives the same result.")))))
+      (test-assert (= calls 1) "The default close runs once per detached runtime.")))
+  nil)
+
+(-> test-mcp--registry-cleanup-unwind () null)
+(defun test-mcp--registry-cleanup-unwind ()
+  "Test that terminal cleanup finishes after an action exits nonlocally."
+  (dolist (stage '(:runtime :callback :ordinary))
+    (let ((registry       (make-instance 'tool-registry))
+          (escaped        (list stage))
+          (first-failure  (make-condition 'test-mcp-fatal-condition))
+          (second-failure (make-condition 'test-mcp-fatal-condition))
+          (warning-count  0)
+          (events         nil))
+      (flet ((retire (operation tool)
+               (declare (ignore operation))
+               (let ((name (tool-name tool)))
+                 (push name events)
+                 (cond
+                   ((equal name "first")
+                    (error first-failure))
+                   ((and (eq stage ':runtime) (equal name "middle"))
+                    (throw 'registry-cleanup escaped))))))
+        (test-mcp--register-runtime registry "first" #'retire :class 'test-registry-terminal-tool :priority 30)
+        (test-mcp--register-runtime registry "middle" #'retire :class 'test-registry-terminal-tool :priority 20)
+        (test-mcp--register-runtime registry "last" #'retire :class 'test-registry-terminal-tool :priority 10))
+      (flet ((register-callback (callback)
+               (push (list nil callback) (tool-registry--initializer-cleanups registry))))
+        (register-callback (lambda () (push ':last-callback events)))
+        (register-callback (lambda () (push ':failed-callback events) (error second-failure)))
+        (register-callback
+         (lambda ()
+           (push ':first-callback events)
+           (when (eq stage ':callback)
+             (throw 'registry-cleanup escaped)))))
+      (if (eq stage ':ordinary)
+          (test-assert
+           (equal (list first-failure second-failure)
+                  (tool-registry--clean
+                   (with-extension-registry-transaction
+                     (tool-registry--take-final-actions registry nil))))
+           "Cleanup returns the original conditions in action order.")
+          (test-assert
+           (eq escaped
+               (handler-bind ((warning (lambda (warning)
+                                         (incf warning-count)
+                                         (muffle-warning warning))))
+                 (catch 'registry-cleanup
+                   (tool-registry-close-runtime-state registry))))
+           "A nonlocal exit survives ordinary errors before and after the escaping action."))
+      (test-assert
+       (equal (reverse events) '("first" "middle" "last" :first-callback :failed-callback :last-callback))
+       "Terminal cleanup attempts each runtime and callback once in shutdown order.")
+      (unless (eq stage ':ordinary)
+        (test-assert (= 2 warning-count) "Both secondary cleanup errors are reported."))))
+  nil)
+
 (-> test-mcp-reload-transaction-boundary () null)
 (defun test-mcp-reload-transaction-boundary ()
   "Test pre-commit rollback and post-commit cleanup failure isolation."
@@ -994,6 +1149,13 @@
                     (old-registry               nil)
                     (new-registry               nil)
                     (new-registry-closed-p      nil)
+                    (candidate-cleanup-p        nil)
+                    (candidate-cleanup-warnings 0)
+                    (escape-value               (list stage))
+                    (creation-failure           (make-condition 'test-mcp-fatal-condition))
+                    (presentation-failure       (make-condition 'test-mcp-fatal-condition))
+                    (events                     nil)
+                    (retirement-failure         (make-condition 'simple-error :format-control "Retirement failed."))
                     (context-reset-p            nil)
                     (worker                     nil)
                     (application                nil))
@@ -1062,6 +1224,21 @@
                                  :tool-registry old-registry
                                  :worker        worker
                                  :agent         agent))))
+                      (flet ((record-event (operation tool)
+                               (push (list operation (tool-name tool)) events)
+                               (when (eq operation ':retire-quiesced)
+                                 (error retirement-failure))))
+                        (let ((identity (list ':legacy)))
+                          (test-mcp--register-runtime old-registry "legacy" #'record-event
+                                                      :identity identity :priority 40)
+                          (test-mcp--register-runtime old-registry "legacy-other" #'record-event
+                                                      :identity identity :priority 40))
+                        (test-mcp--register-runtime old-registry "old-tail" #'record-event
+                                                    :class 'test-registry-terminal-tool :priority 30)
+                        (test-mcp--register-runtime old-registry "old" #'record-event
+                                                    :class 'test-registry-terminal-tool :priority 40)
+                        (push (list nil (lambda () (push '(:cleanup "old") events)))
+                              (tool-registry--initializer-cleanups old-registry)))
                       (application-connect-task-presentation application)
                       (let ((mcp-registrations
                               (mcp--registry-snapshot))
@@ -1082,14 +1259,29 @@
                              (funcall context-reset)))
                           (list
                            'application--create-tool-registry
-                           (lambda (&rest arguments)
-                             (setf new-registry (apply registry-create arguments))))
+                            (lambda (&rest arguments)
+                              (setf new-registry (apply registry-create arguments))
+                              (test-mcp--register-runtime
+                               new-registry "candidate"
+                               (lambda (operation tool)
+                                 (declare (ignore tool))
+                                 (setf new-registry-closed-p (eq operation ':retire)))
+                               :class 'test-registry-terminal-tool)
+                              (push (list nil
+                                          (lambda ()
+                                            (setf candidate-cleanup-p
+                                                  (not (sb-thread:holding-mutex-p *extension-registry-transaction-lock*)))
+                                            (when (eq stage ':agent-escape)
+                                              (error retirement-failure))))
+                                    (tool-registry--initializer-cleanups new-registry))
+                              new-registry))
                           (list
                            'agent-create
                            (lambda (&rest arguments)
                              (when (eq stage ':agent-creation)
-                               (error
-                                "Injected reload agent creation failure."))
+                                (error creation-failure))
+                             (when (eq stage ':agent-escape)
+                               (throw 'reload-agent-creation escape-value))
                              (apply agent-create-function arguments)))
                           (list
                            'application-connect-task-presentation
@@ -1103,74 +1295,37 @@
                                     (eq
                                      (application-tool-registry target)
                                      new-registry))
-                                 (error
-                                  "Injected reload presentation failure.")))))
-                          (list
-                           'tool-registry-close-runtime-state
-                           (lambda (registry)
-                             (cond
-                               ((eq registry old-registry)
-                                (funcall registry-close registry)
-                                (when (eq stage ':old-runtime-close)
-                                  (error
-                                   "Injected reload old-runtime close failure.")))
-                               (t
-                                (when (eq registry new-registry)
-                                  (setf new-registry-closed-p t))
-                                (funcall registry-close registry))))))
+                                 (error presentation-failure))))))
                          (lambda ()
-                           (setf failure-p
-                                 (handler-case
-                                     (progn
-                                       (application-reload-mcp application)
-                                       nil)
-                                   (error (condition)
-                                     (case stage
-                                       (:agent-creation
-                                        (and
-                                         (typep condition 'simple-error)
-                                         (search
-                                          "Injected reload agent creation"
-                                          (format nil "~A" condition))
-                                         condition))
-                                       (:presentation
-                                        (and
-                                         (typep
-                                          condition
-                                          'application-runtime-replacement-error)
-                                         (eq
-                                          (application-runtime-replacement-error-operation
-                                           condition)
-                                          ':mcp-reload)
-                                         (eq
-                                          (application-runtime-replacement-error-stage
-                                           condition)
-                                          ':install)
-                                         (search
-                                          "Injected reload presentation"
-                                          (format
-                                           nil
-                                           "~A"
-                                           (application-runtime-replacement-error-cause
-                                            condition)))
-                                         condition))
-                                       (t
-                                        condition)))))))
+                           (handler-bind ((warning (lambda (warning)
+                                                     (when (eq stage ':agent-escape)
+                                                       (incf candidate-cleanup-warnings)
+                                                       (muffle-warning warning)))))
+                             (setf failure-p
+                                   (catch 'reload-agent-creation
+                                     (handler-case
+                                         (progn
+                                           (application-reload-mcp application)
+                                           nil)
+                                       (serious-condition (condition) condition)))))))
                         (ecase stage
-                          ((:agent-creation :presentation)
-                           (test-assert
-                            failure-p
-                            "reload propagates a pre-commit replacement failure")
+                          ((:agent-creation :agent-escape :presentation)
+                           (when (eq stage ':agent-creation)
+                             (test-assert (eq creation-failure failure-p)
+                                          "Reload propagates the original creation failure."))
+                           (when (eq stage ':agent-escape)
+                             (test-assert (eq escape-value failure-p)
+                                          "Reload preserves the original nonlocal exit.")
+                             (test-assert (= 1 candidate-cleanup-warnings)
+                                          "Reload reports the candidate cleanup failure during the unwind."))
                            (when (eq stage ':presentation)
                              (test-assert
-                              (and
-                               (typep
-                                failure-p
-                                'application-runtime-replacement-error)
-                               (null
-                                (application-runtime-replacement-error-rollback-causes
-                                 failure-p)))
-                              "presentation failure reports structured installation rollback"))
+                              (and (typep failure-p 'application-runtime-replacement-error)
+                                   (eq ':mcp-reload (application-runtime-replacement-error-operation failure-p))
+                                   (eq ':install (application-runtime-replacement-error-stage failure-p))
+                                   (eq presentation-failure (application-runtime-replacement-error-cause failure-p))
+                                   (null (application-runtime-replacement-error-rollback-causes failure-p)))
+                              "Presentation failure reports structured installation rollback."))
                            (test-assert
                             (and
                              (eq (application-tool-registry application)
@@ -1189,9 +1344,16 @@
                              (not context-reset-p))
                             "pre-commit failure restores the live old application")
                            (test-assert
+                            (equal (reverse events)
+                                   (when (eq stage ':presentation)
+                                     '((:close "old") (:close "legacy-other") (:close "old-tail")
+                                       (:resume "old-tail") (:resume "old") (:resume "legacy-other"))))
+                            "Rollback resumes only the quiesced old runtimes and does not retire them.")
+                           (test-assert
                             (and
                              new-registry
                              new-registry-closed-p
+                              candidate-cleanup-p
                              (eq
                               (task-orchestrator-lifecycle-state
                                (task-orchestrator-tool-orchestrator
@@ -1219,8 +1381,13 @@
                                    (application--task-orchestrator
                                     application)))
                              (test-assert
-                              (not failure-p)
-                              "old-runtime cleanup failure does not fail reload")
+                               (eq failure-p retirement-failure)
+                               "Reload reports the real retirement failure after commit.")
+                             (test-assert
+                              (equal (reverse events)
+                                     '((:close "old") (:close "legacy-other") (:close "old-tail")
+                                       (:retire-quiesced "old") (:retire-quiesced "old-tail") (:cleanup "old")))
+                              "Final disposal runs specialized retirement and callbacks in shutdown order without closing a quiesced default twice.")
                              (test-assert
                               (and
                                (eq
@@ -1312,9 +1479,79 @@
                  (platform-delete-directory-tree
                   *platform*
                   root :validate t :if-does-not-exist ':ignore)))))
+    (test-mcp--registry-retirement-race)
+    (test-mcp--registry-cleanup-unwind)
     (run-case ':agent-creation)
+    (run-case ':agent-escape)
     (run-case ':presentation)
     (run-case ':old-runtime-close))
+  (test-mcp--cwd-commit-retirement)
+  nil)
+
+
+;;;; -- Working Directory Runtime Retirement --
+
+(-> test-mcp--cwd-commit-retirement () null)
+(defun test-mcp--cwd-commit-retirement ()
+  "Test that a committed workspace change retires the old runtime during a delivery failure."
+  (with-test-configuration (base root)
+    (let* ((target        (ensure-directories-exist (merge-pathnames "next/" root)))
+           (configuration (configuration-copy base :working-directory root))
+           (conversation  (conversation-create configuration))
+           (provider      (provider-create configuration))
+           (registry      (application--create-tool-registry configuration))
+           (worker        (lisp-worker-pool-create configuration))
+           (agent         (agent-create :configuration configuration :provider provider
+                                        :conversation conversation :tool-registry registry :worker worker))
+           (application   (make-instance 'application :configuration configuration :provider provider
+                                                      :conversation conversation :tool-registry registry
+                                                      :worker worker :agent agent))
+           (primary       (make-condition 'simple-error :format-control "Workspace notification failed."))
+           (secondary     (make-condition 'simple-error :format-control "Old runtime retirement failed."))
+           (cwd           (uiop:getcwd))
+           (defaults      *default-pathname-defaults*)
+           (events        nil)
+           (warnings      nil))
+      (unwind-protect
+           (progn
+             (test-mcp--register-runtime
+              registry "cwd-runtime"
+              (lambda (operation tool)
+                (declare (ignore tool))
+                (push operation events)
+                (when (eq operation ':retire-quiesced)
+                  (error secondary)))
+              :class 'test-registry-terminal-tool)
+             (test-call-with-function-replacements
+              (list (list 'conversation-persisted-p (constantly t))
+                    (list 'world-register-conversation (constantly nil))
+                    (list 'world-channel-update
+                          (lambda (configuration identifier &key workspace on-commit)
+                            (declare (ignore configuration identifier workspace))
+                            (funcall on-commit)
+                            (error primary))))
+              (lambda ()
+                (handler-bind ((warning (lambda (condition)
+                                          (push condition warnings)
+                                          (muffle-warning condition))))
+                  (test-assert (eq primary (handler-case (application-set-working-directory application target)
+                                             (serious-condition (condition) condition)))
+                               "The exact post-commit failure propagates."))))
+             (test-assert (and (not (eq registry (application-tool-registry application)))
+                               (equal (platform-truename *platform* target) (uiop:getcwd)))
+                          "The new registry and working directory are selected.")
+             (test-assert (equal (reverse events) '(:close :retire-quiesced))
+                          "The old runtime is quiesced, then retired without resuming.")
+             (test-assert (some (lambda (condition)
+                                  (and (typep condition 'simple-warning)
+                                       (member secondary (simple-condition-format-arguments condition) :test #'eq)))
+                                warnings)
+                          "The retirement condition is reported as a secondary warning."))
+        (uiop:chdir cwd)
+        (setf *default-pathname-defaults* defaults)
+        (application-disconnect-task-presentation application)
+        (tool-registry-close-runtime-state (application-tool-registry application) :secondary-p t)
+        (lisp-worker-manager-stop worker))))
   nil)
 
 

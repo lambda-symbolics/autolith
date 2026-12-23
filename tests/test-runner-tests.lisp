@@ -417,7 +417,7 @@ Require a clean process first; this is not recovery for a real shutdown failure.
                  (list 'asdf:load-system
                        (lambda (system &rest arguments)
                          (declare (ignore arguments))
-                         (when (eq system :autolith/tests)
+                        (when (eq system :autolith/repository-tests)
                            (with-lock-held (state-lock)
                              (incf calls)
                              (incf active)

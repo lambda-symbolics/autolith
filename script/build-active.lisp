@@ -45,7 +45,9 @@
   (load (merge-pathnames "script/build-sandbox.lisp" source-root))
   (autolith-script-configure-locked-cffi)
   (asdf:load-asd (merge-pathnames "autolith.asd" source-root))
+  (autolith-script-register-repository-lodes source-root)
   (asdf:load-system :autolith/clients)
+  (autolith-script-preload-repository-lodes source-root)
   (cond
     (child-p
      (format t "~&Saving the preloaded active image.~%")

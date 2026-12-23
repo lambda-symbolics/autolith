@@ -101,7 +101,8 @@
 
 (defmethod tool-execute ((tool lsp-semantic-tool) (context tool-context) (arguments hash-table))
   "Expose explicit discovery, resolution, proposal and revisioned application stages."
-  (with-recursive-lock-held ((lsp-manager-lock (lsp-tool-manager tool)))
+  (with-recursive-lock-held ((lsp-semantic-state-operation-lock (lsp-semantic-tool-state tool)))
+    (cl-lsp:lsp-manager-check-active (lsp-tool-manager tool))
     (let ((operation (tool-argument arguments "operation" :required t))
           (state     (lsp-semantic-tool-state tool)))
       (tool-success

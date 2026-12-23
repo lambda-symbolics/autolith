@@ -322,7 +322,11 @@ rejected."
          (lode-operation-fail
           (format nil "No deactivated or previously installed lode names ~S." system)
           :code ':unknown-lode))))
-    (lode-uninstall-definitions (lode-registration-source name) :registry registry)
+    (when-let ((failures (tool-registry--clean
+                          (lode-uninstall-definitions (lode-registration-source name) :registry registry))))
+      (lode-operation-fail
+       (format nil "Could not finish uninstalling ~A because cleanup failed: ~{~A~^; ~}." name failures)
+       :code ':cleanup-failed))
     (setf (lode-state configuration name) nil)
     (lode-change-remove configuration name)
     (dolist (checkout (lode-uninstall--checkouts configuration name))

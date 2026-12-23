@@ -733,6 +733,15 @@ ARGUMENTS is a proper alternating key/value list. Preserve caller-owned data."))
   "Leave an ordinary stateless TOOL unchanged."
   nil)
 
+(defgeneric tool-runtime-retire (tool &key already-quiesced-p)
+  (:documentation "Dispose of TOOL's runtime permanently. ALREADY-QUIESCED-P records a successful close."))
+
+(defmethod tool-runtime-retire ((tool tool) &key already-quiesced-p)
+  "Close legacy runtimes only if they were not successfully quiesced."
+  (unless already-quiesced-p
+    (tool-runtime-close tool))
+  nil)
+
 (-> tool-argument (json-object string &key (:required boolean)) t)
 (defun tool-argument (arguments name &key required)
   "Return NAME from ARGUMENTS, signaling TOOL-ERROR when REQUIRED and absent."
@@ -995,6 +1004,21 @@ so direct adapter calls never accumulate notes in the global value.")
 
 ;;;; -- Registry and Dispatch --
 
+(defstruct (tool-runtime-retirement (:constructor make-tool-runtime-retirement (identity tool priority)))
+  "A representative and its shared terminal cleanup. Protect completion with LOCK."
+  (identity nil :read-only t)
+  (tool nil :type tool :read-only t)
+  (priority 0 :read-only t)
+  (already-quiesced-p nil :type boolean)
+  (lock (sb-thread:make-mutex :name "Tool runtime retirement") :read-only t)
+  (waitqueue (sb-thread:make-waitqueue :name "Tool runtime retirement") :read-only t)
+  (owner nil)
+  (completed-p nil :type boolean)
+  (failure nil :type (option serious-condition)))
+
+(defvar *tool-registry-retirement-stack* nil
+  "Registries with a terminal runtime cleanup on this thread's stack.")
+
 (defclass tool-registry ()
   ((tools
     :initform (make-ordered-map :test #'equal)
@@ -1036,9 +1060,17 @@ so direct adapter calls never accumulate notes in the global value.")
     :reader        tool-registry--resolver-sources
     :documentation "Sources of the resolvers registered through Autolith.")
    (initializer-cleanups
+    :initform       nil
+    :accessor       tool-registry--initializer-cleanups
+     :documentation "Installed initializers and their optional cleanup functions, newest first.")
+   (retirements
     :initform      nil
-    :accessor      tool-registry--initializer-cleanups
-    :documentation "Installed initializers and their optional cleanup functions, newest first."))
+    :accessor      tool-registry--retirements
+    :documentation "Pending and running retirements, in detach order. Use the extension lock.")
+   (retired-p
+    :initform      nil
+    :accessor      tool-registry--retired-p
+    :documentation "Whether final close has queued all registered runtimes. Use the extension lock."))
   (:documentation "The model-visible tools and their active dispatch objects."))
 
 (-> tool-registry-tools (tool-registry) list)
@@ -1126,21 +1158,70 @@ so direct adapter calls never accumulate notes in the global value.")
             (setf first-failure condition)))))
     (values (nreverse completed) first-failure)))
 
-(-> tool-registry--apply-runtime-operation
-    (tool-registry function &key (:reverse-p boolean) (:priority-p boolean))
-    null)
-(defun tool-registry--apply-runtime-operation (registry function &key reverse-p priority-p)
-  "Call FUNCTION once per runtime in registration or shutdown order."
-  (multiple-value-bind (completed first-failure)
-      (tool-registry--attempt-runtime-operation
-       (tool-registry--ordered-runtime-representatives
-        registry
-        :reverse-p  reverse-p
-        :priority-p priority-p)
-       function)
-    (declare (ignore completed))
-    (when first-failure
-      (error first-failure)))
+(-> tool-registry--queue-retirements (tool-registry list &key (:quiesced-tools list)) list)
+(defun tool-registry--queue-retirements (registry tools &key quiesced-tools)
+  "Record terminal cleanup for TOOLS in shutdown order while holding the extension lock."
+  (let ((quiesced-identities (mapcar #'tool-runtime-identity quiesced-tools))
+        (entries             nil))
+    (dolist (tool tools)
+      (when-let ((identity (tool-runtime-identity tool)))
+        (let ((entry (or (find identity (tool-registry--retirements registry)
+                              :key #'tool-runtime-retirement-identity :test #'eq)
+                         (let ((entry (make-tool-runtime-retirement
+                                       identity tool (tool-runtime-close-priority tool))))
+                           (setf (tool-registry--retirements registry)
+                                 (nconc (tool-registry--retirements registry) (list entry)))
+                           entry))))
+          (when (member identity quiesced-identities :test #'eq)
+            (sb-thread:with-mutex ((tool-runtime-retirement-lock entry))
+              (unless (or (tool-runtime-retirement-owner entry)
+                          (tool-runtime-retirement-completed-p entry))
+                (setf (tool-runtime-retirement-already-quiesced-p entry) t))))
+          (pushnew entry entries :test #'eq))))
+    (nreverse entries)))
+
+(-> tool-registry--claim-retirement (tool-registry tool-runtime-retirement) boolean)
+(defun tool-registry--claim-retirement (registry entry)
+  "Claim ENTRY or join its owner. Do not wait recursively."
+  (sb-thread:with-mutex ((tool-runtime-retirement-lock entry))
+    (loop while (tool-runtime-retirement-owner entry)
+          do (when (member registry *tool-registry-retirement-stack* :test #'eq)
+               (return-from tool-registry--claim-retirement nil))
+             (sb-thread:condition-wait (tool-runtime-retirement-waitqueue entry)
+                                       (tool-runtime-retirement-lock entry)))
+    (unless (tool-runtime-retirement-completed-p entry)
+      (setf (tool-runtime-retirement-owner entry) (current-thread))
+      t)))
+
+(-> tool-registry--run-retirement (tool-registry tool-runtime-retirement) null)
+(defun tool-registry--run-retirement (registry entry)
+  "Retire ENTRY once or join its owner without holding the extension lock."
+  (let ((claimed-p nil)
+        (failure   nil))
+    (sb-sys:without-interrupts
+      (unwind-protect
+           (if (setf claimed-p (sb-sys:allow-with-interrupts
+                                 (tool-registry--claim-retirement registry entry)))
+               (let ((*tool-registry-retirement-stack* (cons registry *tool-registry-retirement-stack*)))
+                 (handler-case
+                     (sb-sys:with-local-interrupts
+                       (tool-runtime-retire (tool-runtime-retirement-tool entry)
+                                            :already-quiesced-p (tool-runtime-retirement-already-quiesced-p entry)))
+                   (serious-condition (condition)
+                     (setf failure condition))))
+               (sb-thread:with-mutex ((tool-runtime-retirement-lock entry))
+                 (setf failure (tool-runtime-retirement-failure entry))))
+        (when claimed-p
+          (sb-thread:with-mutex ((tool-runtime-retirement-lock entry))
+            (setf (tool-runtime-retirement-failure entry)     failure
+                  (tool-runtime-retirement-completed-p entry) t
+                  (tool-runtime-retirement-owner entry)       nil)
+            (sb-thread:condition-broadcast (tool-runtime-retirement-waitqueue entry)))
+          (with-extension-registry-transaction
+            (setf (tool-registry--retirements registry)
+                  (remove entry (tool-registry--retirements registry) :test #'eq))))))
+    (when failure
+      (error failure)))
   nil)
 
 (-> tool-registry-quiesce-runtime-state (tool-registry) (values list (option serious-condition)))
@@ -1150,13 +1231,14 @@ so direct adapter calls never accumulate notes in the global value.")
    (tool-registry--ordered-runtime-representatives registry :reverse-p t :priority-p t)
    #'tool-runtime-close))
 
-(-> tool-registry-close-runtime-state (tool-registry) null)
-(defun tool-registry-close-runtime-state (registry)
-  "Stop the runtimes and release the initializer registrations of REGISTRY."
-  (unwind-protect
-       (tool-registry--apply-runtime-operation
-        registry #'tool-runtime-close :reverse-p t :priority-p t)
-    (tool-registry--retire-initializers registry)))
+(-> tool-registry-close-runtime-state
+    (tool-registry &key (:quiesced-tools list) (:secondary-p boolean)) null)
+(defun tool-registry-close-runtime-state (registry &key quiesced-tools secondary-p)
+  "Retire REGISTRY's runtimes, join detached retirements, and run initializer cleanups."
+  (tool-registry--finish-cleanup
+   (with-extension-registry-transaction
+     (tool-registry--take-final-actions registry quiesced-tools))
+   :secondary-p secondary-p))
 
 (-> tool-registry-resume-runtime-state
     (tool-registry &key (:tools list))

@@ -23,11 +23,12 @@
   "The URL prefix of every git source that the Nix package can fetch.")
 
 (defparameter *lock-nix-sources-package-roots*
-  '("autolith" "autolith/tui" "autolith/acp" "autolith/structural" "autolith/debug")
+  '("autolith" "autolith/tui" "autolith/acp"
+    "autolith-structural" "autolith-debug" "autolith-lsp" "autolith-emacs")
   "The Autolith systems that the Nix package builds.")
 
 (defparameter *lock-nix-sources-test-roots*
-  '("autolith/tests")
+  '("autolith/repository-tests")
   "The Autolith systems that the flake checks build in addition to the package.")
 
 
@@ -62,7 +63,10 @@
          (dists-root    (merge-pathnames ".qlot/dists/" source-root)))
     (lock-nix-sources--check-dists lock dists-root)
     (asdf:initialize-source-registry '(:source-registry :ignore-inherited-configuration))
+    (load (merge-pathnames ".qlot/setup.lisp" source-root))
+    (load (merge-pathnames "script/roots.lisp" source-root))
     (asdf:load-asd (merge-pathnames "autolith.asd" source-root))
+    (autolith-script-register-repository-lodes source-root)
     (multiple-value-bind (systems releases)
         (lock-nix-sources--read-dists dists-root)
       (let* ((test-roots    (append *lock-nix-sources-package-roots*
@@ -207,8 +211,8 @@ each release that provides a resolved system to that release."
 (defun lock-nix-sources--graph (roots systems)
   "Return a hash table that maps each release to the systems that ROOTS reach in it.
 
-ROOTS name Autolith systems, whose dependencies come from autolith.asd. Every
-other system comes from SYSTEMS, the resolved systems of the qlot dists."
+ROOTS name core and repository lode systems, whose dependencies come from their
+ASDF manifests. Every other system comes from the resolved qlot dists in SYSTEMS."
   (let ((graph   (make-hash-table :test 'equal))
         (visited (make-hash-table :test 'equal)))
     (labels ((visit (name)
@@ -356,8 +360,11 @@ The Nix builder keeps only the .asd files named after the systems it builds."
                name release file)))))
 
 (defun lock-nix-sources--autolith-system-p (name)
-  "Return T if NAME is the Autolith system or one of its secondary systems."
-  (if (or (string= name "autolith") (uiop:string-prefix-p "autolith/" name))
+  "Return T if NAME belongs to a packaged core or repository lode system."
+  (if (some (lambda (root)
+              (or (string= name root)
+                  (uiop:string-prefix-p (concatenate 'string root "/") name)))
+            *lock-nix-sources-package-roots*)
       t
       nil))
 
