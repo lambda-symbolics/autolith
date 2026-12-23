@@ -31,7 +31,7 @@ git cl-llm-provider-api https://github.com/lambda-symbolics/cl-llm-provider-api.
 git cl-lsp https://github.com/lambda-symbolics/cl-lsp.git :ref dfdff7967bb33f1d05b289f4e6d800534a61cbb9
 git cl-resources https://github.com/lambda-symbolics/cl-resources.git :ref 04704fd830f6bc485d825e9569994cf39c85e26a
 git clasted https://github.com/lambda-symbolics/clasted.git :ref 18df0948f9726d49706c5c0892290a05d97ae54c
-git daphne https://github.com/lambda-symbolics/daphne.git :ref c160824b07f0a48eb3978331015d7a1ab4d4819c
+git daphne https://github.com/lambda-symbolics/daphne.git :ref 637ab3396c8c48d60734d19d82f2fbe0ffc1cadb
 git datalisp https://github.com/lambda-symbolics/datalisp.git :ref a2514e98cd7230193a989ad73d47b66bfa8c83f0
 git cl-skills https://github.com/lambda-symbolics/cl-skills.git :ref 46bb7b82e2146cf0d033d3055634aff0837372a4
 git cl-termdown https://github.com/lambda-symbolics/cl-termdown.git :ref 8cecc038d9ad0b5a0bc4e238e0a5ee716fb7f328
