@@ -89,8 +89,8 @@ Nested calls reuse live boundaries; supervised jobs add independent boundaries."
 (-> shell-log--pending-owner-p
     (configuration &key (:root string) (:execution string) (:owner string)) boolean)
 (defun shell-log--pending-owner-p (configuration &key root execution owner)
-  "Require existing OWNER storage and its exact outstanding execution index.
-An indexed owner must have a readable header with its admitted identity."
+  "Test whether OWNER has an outstanding delivery for EXECUTION.
+Hold the shell-log lock. Defer reclamation if the indexed owner's source is busy."
   (let* ((identity   (shell-log--owner-identity configuration root owner))
          (group      (task--artifact-group-root configuration root))
          (index-path (shell-log--safe-path configuration
@@ -104,10 +104,21 @@ An indexed owner must have a readable header with its admitted identity."
                            (every #'shell-log--component-p (getf index :execution-ids)))))
         (shell-log--fail "Cannot establish pending shell log delivery from its index." index-path))
       (when (member execution (getf index :execution-ids) :test #'equal)
-        (let ((header (conversation-peek-header identity)))
-          (unless (and (consp header) (equal owner (getf (rest header) :id)))
-            (shell-log--fail "Cannot validate the pending shell log delivery owner." identity)))
-        t))))
+        ;; Removal and rotation take the source lock before entering shell-log code.
+        (let ((lock (shell-log--safe-path configuration
+                                         (conversation-picker-source-lock-pathname identity))))
+          (sb-sys:without-interrupts
+            (let ((lease (handler-case (lease-acquire lock)
+                           (file-lock-error ()
+                             (return-from shell-log--pending-owner-p t)))))
+              (unwind-protect
+                   (sb-sys:with-local-interrupts
+                     (when (conversation-storage-occupied-p identity)
+                       (let ((header (conversation-peek-header identity)))
+                         (unless (and (consp header) (equal owner (getf (rest header) :id)))
+                           (shell-log--fail "Cannot validate the pending shell log delivery owner." identity)))
+                       t))
+                (lease-release lease)))))))))
 
 (-> shell-log--publication-pending-p (configuration list) boolean)
 (defun shell-log--publication-pending-p (configuration metadata)

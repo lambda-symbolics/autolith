@@ -1567,7 +1567,7 @@
              (flet ((remove-owners ()
                        (channel-remove configuration (mapcar #'session-job-execution-identifier jobs))))
                (if around-removal
-                   (funcall around-removal configuration root #'remove-owners)
+                    (funcall around-removal configuration root #'remove-owners (second captures))
                    (remove-owners)))
              (dolist (job jobs)
                 (test-assert (not (probe-file (shell-log-tests--legacy-owner-root
@@ -1639,9 +1639,9 @@
               (when replacement (shell-log-release-artifact replacement))))))))
   nil)
 
-(-> shell-log-tests--owner-fixture (function) null)
-(defun shell-log-tests--owner-fixture (function)
-  "Provide a closed detached capture with exact durable child delivery evidence."
+(-> shell-log-tests--owner-fixture (function &key (:delivered-p boolean)) null)
+(defun shell-log-tests--owner-fixture (function &key (delivered-p t))
+  "Provide a closed detached capture and optionally record its delivery."
   (with-test-configuration (configuration)
     (let* ((*shell-log-active*             (make-hash-table :test #'equal))
            (*shell-log-capture-byte-limit* 32)
@@ -1663,8 +1663,9 @@
                 (setf (getf (shell-log-artifact-metadata artifact) :completion-owner-conversation) "000Owner")
                 (shell-log-tests--finish artifact #(65))
                 (shell-log-tests--publish-legacy-terminal artifact command publisher)
-                (shell-log-tests--receipt-append owner
-                  (task-completion--receipt (getf (shell-log-artifact-metadata artifact) :execution-id)))
+                (when delivered-p
+                  (shell-log-tests--receipt-append owner
+                    (task-completion--receipt (getf (shell-log-artifact-metadata artifact) :execution-id))))
                 (funcall function configuration runtime parent job owner artifact)))
         (task-orchestrator-close runtime))))
   nil)
@@ -2143,9 +2144,10 @@
   nil)
 
 (-> shell-log-tests--allocation-removal-race
-    (configuration conversation function &key (:during-index-p boolean)) null)
+    (&key (:configuration configuration) (:root conversation) (:remove function)
+     (:capture shell-log-artifact) (:during-index-p boolean)) null)
 (defun shell-log-tests--allocation-removal-race
-    (configuration root remove &key during-index-p)
+    (&key configuration root remove capture during-index-p)
   "Schedule actual owner removal before the index lock or during a historical batch."
   (let* ((identity         (shell-log--owner-identity configuration "Rmv1234" "Abc1234"))
          (owner-directory  (uiop:pathname-directory-pathname identity))
@@ -2202,6 +2204,9 @@
              (list 'platform-delete-directory-tree
                    (lambda (platform directory &key validate if-does-not-exist)
                      (when (and during-index-p (uiop:pathname-equal directory owner-directory))
+                         ;; Leave the chunk directory present after its last header is gone.
+                         (dolist (segment (conversation-storage-pathnames identity))
+                           (delete-file segment))
                        (sb-thread:signal-semaphore deletion-ready)
                        (wait-for deletion-go))
                      (funcall delete-function platform directory
@@ -2234,6 +2239,19 @@
                                  "Removal cannot delete storage during the allocation's historical batch")
                     (sb-thread:signal-semaphore allocation-go)
                     (wait-for deletion-ready)
+                    (let ((pending
+                            (handler-case
+                                (with-shell-log-lock (configuration)
+                                  (shell-log--publication-pending-p
+                                   configuration (shell-log-artifact-metadata capture)))
+                              (shell-log-error (condition) condition))))
+                      (test-assert (eq t pending)
+                                   (format nil "Pending delivery stays protected during owner deletion: ~A" pending)))
+                    (with-shell-log-lock (configuration)
+                      (test-assert (not (shell-log--prunable-p configuration
+                                                              (shell-log-capture-directory capture)
+                                                              (shell-log-artifact-metadata capture)))
+                                   "Quota pressure cannot reclaim a capture while its owner is being deleted"))
                     (setf probe
                           (make-thread
                            (lambda ()
@@ -2247,6 +2265,11 @@
                     (sb-thread:signal-semaphore deletion-go)
                     (test-assert (not (typep (sb-thread:join-thread remover) 'condition))
                                  "Concurrent owner removal completes without an indexing failure")
+                    (with-shell-log-lock (configuration)
+                      (test-assert (shell-log--prunable-p configuration
+                                                         (shell-log-capture-directory capture)
+                                                         (shell-log-artifact-metadata capture))
+                                   "Quota pressure can reclaim the capture once its owner is gone"))
                     (wait-for probe-ready)
                     (sb-thread:join-thread probe))
                   (progn
@@ -2266,6 +2289,61 @@
             (sb-thread:join-thread thread :timeout 15 :default nil))))))
   nil)
 
+(-> shell-log-tests--allocation-removal-pressure () null)
+(defun shell-log-tests--allocation-removal-pressure ()
+  "Refuse a reservation while its only source of space is protected by owner removal."
+  (shell-log-tests--owner-fixture
+   (lambda (configuration runtime parent job owner capture)
+     (declare (ignore runtime job))
+     (let* ((identity                         (conversation-pathname owner))
+            (directory                        (conversation-storage-directory-pathname identity))
+            (root                             (agent-conversation parent))
+            (context                          (make-instance 'tool-context :configuration configuration
+                                                 :worker nil :conversation root))
+            (deleting                         (sb-thread:make-semaphore))
+            (proceed                          (sb-thread:make-semaphore))
+            (remover                          nil)
+            (*shell-log-retention-byte-limit* *shell-log-capture-byte-limit*))
+       (unwind-protect
+            (progn
+              (setf remover
+                    (make-thread
+                     (lambda ()
+                       (shell-log-persist-owner-delivery
+                        configuration (conversation-identifier root) (list (conversation-identifier owner))
+                        :delete-function
+                        (lambda ()
+                          (dolist (segment (conversation-storage-pathnames identity))
+                            (delete-file segment))
+                          (sb-thread:signal-semaphore deleting)
+                          (unless (sb-thread:wait-on-semaphore proceed :timeout 10)
+                            (shell-log--fail "The allocation did not finish during owner removal."))
+                          (platform-delete-directory-tree *platform* directory :validate t))))))
+              (test-assert (sb-thread:wait-on-semaphore deleting :timeout 10)
+                           "The remover holds the owner source lease after the last header disappears")
+              (test-assert (not (shell-log-tests--marked-p configuration capture))
+                           "The sole capture has no durable delivery mark")
+              (with-shell-log-lock (configuration)
+                (test-assert (shell-log--publication-pending-p configuration (shell-log-artifact-metadata capture))
+                             "The outstanding detached capture is protected during removal"))
+              (let ((result (handler-case (shell-log-allocate context)
+                              (shell-log-error (condition) condition))))
+                (when (typep result 'shell-log-artifact)
+                  (shell-log-release-artifact result))
+                (test-assert (and (typep result 'shell-log-error)
+                                  (search "storage is full" (princ-to-string result)))
+                             (format nil "The protected capture prevents allocation: ~A" result)))
+              (sb-thread:signal-semaphore proceed)
+              (sb-thread:join-thread remover)
+              (shell-log-tests--finish (shell-log-allocate context) #(66))
+              (test-assert (eq ':pruned (getf (shell-log--read-manifest
+                                               configuration (shell-log-capture-directory capture)) :state))
+                           "Retry reclaims the original capture and reserves space"))
+         (sb-thread:signal-semaphore proceed)
+         (when remover
+           (sb-thread:join-thread remover :timeout 15 :default nil)))))
+   :delivered-p nil))
+
 (-> test-shell-log-backfill-removal-races () null)
 (defun test-shell-log-backfill-removal-races ()
   "Allocate successfully across both historical-index and owner-deletion races."
@@ -2277,7 +2355,11 @@
                     "Concurrent removal preserves the historical positive delivery evidence"))
      :backfill-p t
      :around-removal
-     (lambda (configuration root remove)
-       (shell-log-tests--allocation-removal-race configuration root remove
+     (lambda (configuration root remove capture)
+       (shell-log-tests--allocation-removal-race :configuration  configuration
+                                                 :root           root
+                                                 :remove         remove
+                                                 :capture        capture
                                                  :during-index-p during-index-p))))
+  (shell-log-tests--allocation-removal-pressure)
   nil)
