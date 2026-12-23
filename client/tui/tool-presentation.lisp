@@ -1178,7 +1178,11 @@ declared operation coordinates."
               :removed-start-line start
               :added-start-line   new-start-line
               :source-path        path)
-             (let* ((width (length (princ-to-string end)))
+             (let* ((added-start (or new-start-line 1))
+                    ;; A final LF terminates the last line without adding another line.
+                    (added-end   (+ added-start
+                                    (count #\Newline new-text :end (max 0 (1- (length new-text))))))
+                    (width       (length (princ-to-string (max end added-end))))
                     (message
                       (format nil "observed line~P ~D~:[~;-~D~] unavailable"
                               (1+ (- end start)) start (< start end) end)))
@@ -1193,9 +1197,11 @@ declared operation coordinates."
                   :span-function #'syntax--terminal-span))
                 (when (eq kind ':replace-lines)
                   (change-viewer-render
-                   :added-content    new-text
-                   :added-start-line new-start-line
-                   :source-path      path)))))))
+                   :added-content      new-text
+                   ;; The absent side contributes the last removed line to the gutter width.
+                   :removed-start-line end
+                   :added-start-line   added-start
+                   :source-path        path)))))))
       ((and (member kind '(:insert-before :insert-after :replace-empty))
             (stringp content))
        (change-viewer-render

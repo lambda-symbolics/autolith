@@ -54,3 +54,30 @@
                             replaced (search "2" (nth replaced text)))
                        "the replacement starts at the resolved line on both sides")))))
   nil)
+
+(-> test-application-resource-edit-unobserved-preview-gutter () null)
+(defun test-application-resource-edit-unobserved-preview-gutter ()
+  "Test that removed and added preview rows share a gutter without an observation."
+  (with-test-configuration (configuration)
+    (let* ((application (application-tool-outcome-tests--application configuration))
+           (tool        (tool-registry-find (application-tool-registry application) "resource" "edit")))
+      (dolist (case '((8 8 ("first" "second" "third") (7 7 7 7))
+                      (8 10 ("first") (7 7))))
+        (destructuring-bind (start end lines expected) case
+          (let* ((operation (json-object "op" "replace-lines" "start-line" start "end-line" end
+                                         "content" (format nil "~{~A~^~%~}" lines)))
+                 (arguments (json-object "uri" "workspace:example.txt" "base-revision" "missing"
+                                         "operations" (json-array operation)))
+                 (call      (list :name "resource.edit" :arguments arguments))
+                 (rows      (uiop:split-string
+                             (terminal--spans-text (application-tool-call-entry tool application call))
+                             :separator '(#\Newline)))
+                 (removed   (find-if (lambda (row) (search " unavailable" row)) rows))
+                 (added     (remove-if-not (lambda (row) (and (position #\│ row)
+                                                             (find #\+ row)))
+                                          rows))
+                 (columns   (mapcar (lambda (row) (position #\│ row)) (cons removed added))))
+            (test-assert (equal columns expected)
+                         (format nil "Unobserved replacement ~D-~D: gutter columns ~S in ~S."
+                                 start end columns (cons removed added))))))))
+  nil)

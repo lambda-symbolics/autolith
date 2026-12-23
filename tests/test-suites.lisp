@@ -1580,7 +1580,8 @@
   test-pending-input-persistence)
 
 (define-test-suite application-tool-outcomes
-  test-application-resource-edit-resolved-preview)
+  test-application-resource-edit-resolved-preview
+  test-application-resource-edit-unobserved-preview-gutter)
 
 (define-test-suite pending-native-work
   test-pending-native-work-form-rejections
