@@ -276,7 +276,10 @@
          (setf (config :working-directory configuration) workspace)
          (test-write-text (merge-pathnames "allowed.txt" workspace) "allowed content")
          (multiple-value-bind (spans outputs body)
-             (test-telemetry-hooks--tool-attempts configuration calls :observer observer)
+             (test-telemetry-hooks--tool-attempts
+              configuration calls
+              :observer observer
+              :registry (emacs-register-tools (make-default-tool-registry)))
            (test-assert (= (length spans) 5) "Every denied call and the following allowed call is exported.")
            (loop for span in (subseq spans 0 4)
                  for code in '("permission-denied" "permission-denied" "invalid-arguments" "invalid-arguments")
