@@ -2,7 +2,7 @@
   :description          "Structural code queries and revision-aware rewrites for Autolith."
   :version              (:read-file-line "../../VERSION")
   :defsystem-depends-on ("autolith-asdf")
-  :class                autolith-asdf:system
+  :class                "autolith-asdf:system"
   :depends-on           ("autolith" "clasted/ast-grep")
   :activate             "autolith:structural-activate"
   :serial               t
