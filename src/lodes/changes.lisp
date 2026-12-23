@@ -403,50 +403,66 @@ recorded tool handler also replaces the handler in the definition record."
 
 ;;;; -- Reload --
 
+(-> lode-change--reload-definitions (autolith-manager:activation-run &key
+                                     (:registry (option tool-registry))
+                                     (:configuration (option configuration)))
+    autolith-manager:activation-run)
+(defun lode-change--reload-definitions (run &key registry configuration)
+  "Reload the definitions of RUN, restoring published SDK rows on failure."
+  (let* ((lode     (autolith-manager:run-system run))
+         (name     (asdf:component-name lode))
+         (source   (lode-registration-source name))
+         (previous (autolith-asdf:lode-definitions lode)))
+    (handler-case
+        (let ((autolith-asdf::*current-lode*   lode)
+              (*extension-registration-source* source))
+          (lode--ensure-load-hook)
+          (asdf:load-system name :force t)
+          (when configuration
+            (lode-changes-apply configuration name))
+          (lode-change-reinstall name registry)
+          run)
+      (error (condition)
+        (lode-install-definitions source previous :registry registry :system name)
+        (error condition)))))
+
 (-> lode-reload
     ((or string symbol) &key (:registry (option tool-registry)) (:context t)
      (:configuration (option configuration)))
     autolith-manager:activation-run)
-(defun lode-reload (system &key registry context configuration)
-  "Reload the active lode SYSTEM and reinstall its definitions.
-
-The reload loads the pristine source again, applies the selected change set and
-the pending changes, and reinstalls the definitions. On failure it reinstalls the
-previous definitions and signals LODE-CHANGE-ERROR."
-  (declare (ignore context))
-  (let ((name (lode-change--name system)))
-    (unless (lode-run-for name)
-      (error 'lode-change-error
-             :message   (format nil "The lode ~S is not active." name)
-             :operation ':reload
-             :system    name))
-    (let* ((lode            (asdf:find-system name nil))
-           (old-definitions (and lode (autolith-asdf:lode-definitions lode))))
-      (unless lode
-        (error 'lode-change-error
-               :message   (format nil "The lode ~S is not registered." name)
-               :operation ':reload
-               :system    name))
-      (handler-case
-          (progn
-              (let ((autolith-asdf::*current-lode* lode))
-                (lode--ensure-load-hook)
-                (asdf:load-system name :force t))
-            (when configuration
-              (lode-changes-apply configuration name))
-            (lode-change-reinstall name registry)
-            (values (lode-run-for name)))
-        (error (condition)
-          (when old-definitions
-            (lode-install-definitions (lode-registration-source name)
-                                      old-definitions
-                                      :registry registry
-                                      :system   name))
-          (error 'lode-change-error
-                 :message   (format nil "The reload of ~A failed: ~A" name condition)
-                 :operation ':reload
-                 :system    name
-                 :cause     condition))))))
+(defun lode-reload (system &key registry (context nil context-p) configuration)
+  "Reload active SYSTEM. Drain native runtimes before activating them again."
+  (let* ((name    (lode-change--name system))
+         (old-run (lode-run-for name)))
+    (unless (and old-run (eq (autolith-manager:run-status old-run) ':active))
+      (error 'lode-change-error :operation ':reload :system name
+             :message (format nil "The lode ~S is not active." name)))
+    (handler-case
+        (if (with-extension-registry-transaction
+              (find (lode-registration-source name) *tool-registry-initializers*
+                    :key #'tool-registry-initializer-source))
+            (let ((failures (lode-deactivate old-run :registry registry)))
+              (when failures
+                (error 'lode-change-error :operation ':reload :system name
+                       :message (format nil "Could not drain ~A: ~{~A~^; ~}." name failures)))
+              (let ((run (lode-activate name :registry registry :configuration configuration
+                                        :context (if context-p context
+                                                     (lode--activation-context old-run))
+                                        :force-p t)))
+                (unless (eq (autolith-manager:run-status run) ':active)
+                  (error 'lode-change-error :operation ':reload :system name
+                         :message (format nil "Activation of ~A ended as ~A." name
+                                          (autolith-manager:run-status run))
+                         :cause   (autolith-manager:run-entry-error run)))
+                run))
+            (with-extension-registry-transaction
+              (lode-change--reload-definitions old-run :registry registry
+                                              :configuration     configuration)))
+      (lode-change-error (condition)
+        (error condition))
+      (error (condition)
+        (error 'lode-change-error :operation ':reload :system name :cause condition
+               :message (format nil "The reload of ~A failed: ~A" name condition))))))
 
 
 ;;;; -- Change Tools --

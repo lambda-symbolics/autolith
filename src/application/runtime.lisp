@@ -857,6 +857,7 @@ the conversation. A warning follows if the previous runtime was not fully restor
            :cause           failure
            :rollback-causes rollback-failures)
           (error failure)))
+    (tool-registry--retire-initializers old-registry)
     (values added-tools removed-tools)))
 
 (-> application--conversation-lease-select
@@ -1489,6 +1490,7 @@ commitment; later failures do not roll back the move."
          :stage              failure-stage
          :cause              failure
          :rollback-cause     (nreverse rollback-failures)))
+      (tool-registry--retire-initializers previous-registry)
       (setf (application-lode-startup-failures application)
             lode-startup-failures)
       (dolist (lode-failure lode-startup-failures)

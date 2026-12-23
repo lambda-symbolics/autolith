@@ -66,53 +66,158 @@ code."
                        :field   ':system
                        :system  system)))))))
 
+(defvar *lode-draining-systems* (make-hash-table :test #'equal)
+  "Lodes whose detached registrations are being drained outside the extension lock.")
+
+(defvar *lode-activation-contexts* (make-hash-table :test #'eq :weakness ':key)
+  "The context data supplied when each run activated.")
+
+(-> lode--activation-context (autolith-manager:activation-run) t)
+(defun lode--activation-context (run)
+  "Return the context supplied when RUN activated."
+  (with-extension-registry-transaction
+    (values (gethash run *lode-activation-contexts*))))
+
+(define-condition lode-installation-error (error)
+  ((system :initarg :system :reader lode-installation-error-system
+           :documentation "The system whose native registrations could not be published.")
+   (cause :initarg :cause :reader lode-installation-error-cause
+          :documentation "The condition that prevented publication.")
+   (cleanup-failures :initarg :cleanup-failures :reader lode-installation-error-cleanup-failures
+                     :documentation "Any failures encountered while undoing the installation."))
+  (:documentation "An error while installing an active lode's native registrations.")
+  (:report (lambda (condition stream)
+             (format stream "Could not install ~A: ~A~@[ (cleanup failures: ~{~A~^; ~})~]."
+                     (lode-installation-error-system condition)
+                     (lode-installation-error-cause condition)
+                     (lode-installation-error-cleanup-failures condition)))))
+
 (-> lode-activate
     ((or string symbol) &key (:registry (option tool-registry)) (:context t)
-     (:configuration (option configuration)))
+     (:configuration (option configuration)) (:force-p boolean))
     autolith-manager:activation-run)
-(defun lode-activate (system &key registry context configuration)
-  "Load SYSTEM, activate it, and install its definitions into REGISTRY.
+(defun lode-activate (system &key registry context configuration force-p)
+  "Activate SYSTEM and publish its definitions and native registrations.
 
-The declaration's source registers SYSTEM with ASDF when no system of that name
-is registered. Returns the activation run. A failed activation returns a failed
-run and installs no definitions."
-  (let* ((name (string-downcase (string system)))
-         (lode (or (lode-register-declared-system name :configuration configuration)
-                   (error 'lode-declaration-error
-                          :message (format nil "No ASDF system named ~S is registered and no lode declaration provides it."
-                                           name)
-                          :field   ':system
-                          :system  name))))
-    ;; The library binds *CURRENT-LODE* in its load-op :around method.
-    ;; Bind it here as well, so every ASDF configuration attributes the
-    ;; fixture's definition forms to LODE.
-      (unless (asdf:component-loaded-p lode)
-        (lode--ensure-load-hook)
-        (let ((autolith-asdf::*current-lode* lode))
-          (asdf:load-system name)))
-    (when configuration
-      (lode-changes-apply configuration name))
-    (let ((run (autolith-manager:activate *lode-manager* lode :context context)))
-      (when (eq (autolith-manager:run-status run) ':active)
-        (lode-install-definitions (lode-registration-source name)
-                                  (autolith-asdf:lode-definitions lode)
-                                  :registry registry
-                                  :system   name))
-      (setf (gethash name *lode-runs*) run)
-      run)))
+Return the SDK run. A failed SDK run publishes nothing. If publication fails,
+undo the partially installed registrations before signaling LODE-INSTALLATION-ERROR.
+When FORCE-P is true, reload the ASDF system before activation."
+  (let* ((name    (string-downcase (string system)))
+         (source  (lode-registration-source name))
+         (pending (list nil))
+         (actions nil)
+         (failure nil)
+         (run     nil))
+    (with-extension-registry-transaction
+      (let ((lode (or (lode-register-declared-system name :configuration configuration)
+                      (error 'lode-declaration-error
+                             :message (format nil "No ASDF system or declaration provides ~S." name)
+                             :field   ':system
+                             :system  name))))
+        (unless (typep lode 'autolith-asdf:system)
+          (error 'lode-declaration-error :system name :field ':system
+                 :message (format nil "The ASDF system ~S is not a lode." name)))
+        (when (or (gethash name *lode-draining-systems*)
+                  (some (lambda (dependency) (gethash dependency *lode-draining-systems*))
+                        (autolith-asdf:activation-depends-on lode)))
+          (error 'autolith-manager:activation-refused :lode lode :reason "a related lode is draining"))
+        (let ((existing (lode-run-for name)))
+          (when (and existing (eq (autolith-manager:run-status existing) ':active))
+            (error 'autolith-manager:activation-refused :lode lode :reason "the lode already has an active run")))
+        (when registry
+          (unless (nth-value 1 (gethash registry *live-tool-registries*))
+            (lode-apply-installations registry configuration)))
+        (let ((*extension-registration-source*      source)
+              (*tool-registry-pending-initializers* pending))
+          (handler-case
+              (progn
+                (when (or force-p (not (asdf:component-loaded-p lode)))
+                  (lode--ensure-load-hook)
+                  (let ((autolith-asdf::*current-lode* lode))
+                    (asdf:load-system name :force force-p)))
+                (when configuration
+                  (lode-changes-apply configuration name))
+                (setf run (autolith-manager:activate *lode-manager* lode :context context))
+                (when (eq (autolith-manager:run-status run) ':active)
+                  (lode-install-definitions source (autolith-asdf:lode-definitions lode)
+                                            :registry registry :system name)
+                  (tool-registry--publish-initializers (nreverse (rest pending)))
+                  (setf (gethash run *lode-activation-contexts*) context))
+                (setf (gethash name *lode-runs*) run))
+            (serious-condition (condition)
+              (setf failure condition))))
+        (when (or failure (not (eq (autolith-manager:run-status run) ':active)))
+          (setf actions (lode-uninstall-definitions source :registry registry))
+          (when (and run (eq (autolith-manager:run-status run) ':active))
+            (setf (gethash name *lode-draining-systems*) t)))))
+    (let ((cleanup-failures (tool-registry--clean actions)))
+      (when (and failure run (eq (autolith-manager:run-status run) ':active))
+        (unwind-protect
+             (let ((*extension-registration-source* source))
+               (setf cleanup-failures
+                     (append cleanup-failures (autolith-manager:deactivate *lode-manager* run))))
+          (with-extension-registry-transaction
+            (remhash name *lode-draining-systems*))))
+      (when failure
+        (error 'lode-installation-error :system name :cause failure :cleanup-failures cleanup-failures)))
+    run))
 
 (-> lode-deactivate
     (autolith-manager:activation-run &key (:registry (option tool-registry)))
     list)
 (defun lode-deactivate (run &key registry)
-  "Deactivate RUN and remove the definitions its lode installed.
+  "Unpublish and drain RUN's registrations, then invoke its SDK cleanup.
 
-Returns the cleanup failures that the manager collected."
-    (let ((system (asdf:component-name (autolith-manager:run-system run))))
-      (prog1 (autolith-manager:deactivate *lode-manager* run)
-        (lode-uninstall-definitions (lode-registration-source system)
-                                    :registry registry)
-        (remhash (string-downcase system) *lode-runs*))))
+Return failures from either cleanup path. Refuse before unpublishing anything if
+RUN has an active dependent."
+  (let* ((system (asdf:component-name (autolith-manager:run-system run)))
+         (source (lode-registration-source system))
+         (actions
+           (with-extension-registry-transaction
+             (unless (and (eq run (lode-run-for system))
+                          (eq (autolith-manager:run-status run) ':active)
+                          (not (gethash system *lode-draining-systems*)))
+               (error 'lode-declaration-error :system system :field ':system
+                      :message (format nil "No active run of ~A is available to deactivate." system)))
+             (let ((dependents
+                     (remove-if-not
+                      (lambda (other)
+                        (and (not (eq other run))
+                             (eq (autolith-manager:run-status other) ':active)
+                             (member system (autolith-asdf:activation-depends-on
+                                             (autolith-manager:run-system other))
+                                     :test #'string=)))
+                      (autolith-manager:manager-runs *lode-manager*))))
+               (when dependents
+                 (error 'autolith-manager:deactivation-refused :run run :dependents dependents)))
+             (prog1 (lode-uninstall-definitions source :registry registry)
+               (setf (gethash system *lode-draining-systems*) t)))))
+    (unwind-protect
+         (let* ((*extension-registration-source* source)
+                (failures                        (tool-registry--clean actions)))
+           (append failures (autolith-manager:deactivate *lode-manager* run)))
+      (with-extension-registry-transaction
+        (remhash system *lode-runs*)
+        (remhash system *lode-draining-systems*)))))
+
+(-> lode--verify-activation (string t) null)
+(defun lode--verify-activation (system context)
+  "Exercise native activation and deactivation in the isolated verification worker."
+  (let* ((configuration (make-configuration :provider-validation-p nil))
+         (registry      (make-default-tool-registry :configuration configuration)))
+    (unwind-protect
+         (let ((run (lode-activate system :registry registry :context context)))
+           (unless (eq (autolith-manager:run-status run) ':active)
+             (error 'lode-installation-error :system system
+                    :cause                           (or (autolith-manager:run-entry-error run)
+                                                         (autolith-manager:run-status run))
+                    :cleanup-failures                (autolith-manager:run-failures run)))
+           (let ((failures (lode-deactivate run :registry registry)))
+             (when failures
+               (error 'lode-installation-error :system system :cause "activation cleanup failed"
+                      :cleanup-failures failures))))
+      (tool-registry-close-runtime-state registry)))
+  nil)
 
 (-> lode-uninstall--manifest-declares-system-p (pathname string) boolean)
 (defun lode-uninstall--manifest-declares-system-p (manifest system)

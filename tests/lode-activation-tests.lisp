@@ -125,3 +125,84 @@
                    "deactivation removes the lode skill")
       (test-assert (zerop (hash-table-count *lode-installations*))
                    "deactivation leaves no installation behind"))))
+
+(-> test-lode-native-registry-lifecycle () null)
+(defun test-lode-native-registry-lifecycle ()
+  "Test publication, rollback, reload and retirement across registry configurations."
+  (with-test-configuration (configuration)
+    (let* ((*live-tool-registries* (make-hash-table :test #'eq))
+           (other                  (configuration-copy configuration))
+           (first                  (make-default-tool-registry :configuration configuration))
+           (second                 (make-default-tool-registry :configuration other))
+           (registries             (list first second))
+           (name                   (lode-activation-tests--register-fixture "lode-native"))
+           (source                 (lode-registration-source name))
+           (scheme                 "lode-native-fixture"))
+      (labels ((check-registrations (owner)
+                 (dolist (registry registries)
+                   (let ((tool (tool-registry-find registry scheme "test")))
+                     (fiveam:is (eq owner (and tool (tool-registry-source registry tool))))
+                     (fiveam:is (eq owner (tool-registry-resolver-source registry scheme))))))
+
+               (configurations ()
+                 (symbol-value '*lode-native-fixture-configurations*)))
+        (unwind-protect
+             (progn
+               (fiveam:signals lode-installation-error
+                 (lode-activate name :context (list ':fail t)))
+               (check-registrations nil)
+               (fiveam:is (null (configurations)))
+               (let ((run (lode-activate name)))
+                 (fiveam:is (eq ':active (autolith-manager:run-status run))
+                            "~A" (autolith-manager:run-entry-error run))
+                 (fiveam:is (alexandria:set-equal (list configuration other) (configurations)))
+                 (push (make-default-tool-registry :configuration other) registries)
+                 (check-registrations source)
+                 (fiveam:is (= 3 (length (configurations))))
+                 (tool-registry-close-runtime-state (pop registries))
+                 (fiveam:is (= 2 (length (configurations))))
+                 (setf run (lode-reload name))
+                 (check-registrations source)
+                 (fiveam:is (alexandria:set-equal (list configuration other) (configurations)))
+                 (fiveam:is (null (lode-deactivate run)))
+                 (check-registrations nil)
+                 (fiveam:is (null (configurations)))))
+          (dolist (registry registries)
+            (tool-registry-close-runtime-state registry))))))
+  nil)
+
+(-> test-tool-registry-trusted-initializer () null)
+(defun test-tool-registry-trusted-initializer ()
+  "Test direct registration and undo without a bound lode source."
+  (with-test-configuration (configuration)
+    (let* ((*live-tool-registries* (make-hash-table :test #'eq))
+           (registry               (make-default-tool-registry :configuration configuration))
+           (configured             nil))
+      (labels ((contribute (target)
+                 (tool-registry-register
+                  target (make-instance 'tool :namespace "trusted-fixture" :name "test"
+                                              :description "A trusted initializer fixture."
+                                              :parameters  (json-object)))))
+        (unwind-protect
+             (progn
+               (fiveam:signals configuration-error
+                 (tool-registry-register-initializer
+                  'trusted-fixture (lambda (target current)
+                                     (declare (ignore current))
+                                     (contribute target)
+                                     (error 'configuration-error :message "Failed trusted initializer."))))
+               (fiveam:is (null (tool-registry-find registry "trusted-fixture" "test")))
+               (tool-registry-register-initializer
+                'trusted-fixture (lambda (target current)
+                                   (contribute target)
+                                   (setf configured current)
+                                   (lambda () (setf configured nil))))
+               (fiveam:is (eq configuration configured))
+               (fiveam:is (tool-registry-find registry "trusted-fixture" "test"))
+               (fiveam:is (null (tool-registry-unregister-initializer 'trusted-fixture)))
+               (fiveam:is (null configured))
+               (fiveam:is (null (tool-registry-find registry "trusted-fixture" "test")))
+               (fiveam:is (tool-registry-find registry "resource" "read")))
+          (tool-registry-unregister-initializer 'trusted-fixture)
+          (tool-registry-close-runtime-state registry)))))
+  nil)

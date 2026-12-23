@@ -224,15 +224,17 @@
                 (handler-case
                     (if (or (autolith-asdf:activation system)
                             (autolith-asdf:capabilities system))
-                        (let* ((manager (make-instance 'autolith-manager:manager))
-                               (run     (autolith-manager:activate
-                                         manager system
-                                         :context (list :lode-verification t))))
-                          (unless (eq (autolith-manager:run-status run) ':active)
-; mallet:suppress error-without-custom-condition -- the lode preflight reports a manifest shape error
-                            (error "The activation run ended as ~A."
-                                   (autolith-manager:run-status run)))
-                          (autolith-manager:deactivate manager run)
+                        (let* ((package  (find-package "AUTOLITH"))
+                               (activate (and package (find-symbol "LODE--VERIFY-ACTIVATION" package)))
+                               (context  (list :lode-verification t)))
+                          (if (and activate (fboundp activate))
+                              (funcall activate ,system-name context)
+                              (let* ((manager (make-instance 'autolith-manager:manager))
+                                     (run     (autolith-manager:activate manager system :context context)))
+                                (unless (eq (autolith-manager:run-status run) ':active)
+; mallet:suppress error-without-custom-condition -- the worker records a portable failure report
+                                  (error "The activation run ended as ~A." (autolith-manager:run-status run)))
+                                (autolith-manager:deactivate manager run)))
                           (add :activation :ok))
                         (add :activation :skipped
                              "the lode declares no activation and no capabilities"))

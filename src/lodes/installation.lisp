@@ -148,26 +148,33 @@
     (registration-source list &key (:registry (option tool-registry)) (:system non-empty-string))
     lode-installation)
 (defun lode-install-definitions (source definitions &key registry system)
-  "Install DEFINITIONS under SOURCE in REGISTRY and the skill registry.
+  "Install DEFINITIONS under SOURCE in live tool registries and the skill registry.
 
-The installation record stays in *LODE-INSTALLATIONS*, so a tool registry that
-is created later receives the same tools through LODE-APPLY-INSTALLATIONS."
-  (let ((tools    (remove-if-not
-                   (lambda (definition)
-                     (typep definition 'autolith-asdf:tool-definition))
-                   definitions))
-        (skills   (remove-if-not
-                   (lambda (definition)
-                     (typep definition 'autolith-asdf:skill-definition))
-                   definitions))
-        (previous (gethash source *lode-installations*)))
+Use LODE-APPLY-INSTALLATIONS to install the recorded tools in a future registry."
+  (let ((tools      (remove-if-not
+                     (lambda (definition)
+                       (typep definition 'autolith-asdf:tool-definition))
+                     definitions))
+        (skills     (remove-if-not
+                     (lambda (definition)
+                       (typep definition 'autolith-asdf:skill-definition))
+                     definitions))
+        (previous   (gethash source *lode-installations*))
+        (registries (adjoin registry (tool-registry--live-list) :test #'eq)))
     (when previous
       (lode--remove-installed-skills previous))
-    (dolist (definition tools)
-      (when registry
-        (tool-registry-register registry
-                                (lode--tool-from-definition definition system)
-                                :source source)))
+    (dolist (target registries)
+      (when target
+        (when previous
+          (tool-registry-delete-if
+           target
+           (lambda (tool)
+             (and (typep tool 'lode-tool) (eq source (tool-registry-source target tool))))))
+        (let ((*tool-registry-installing-source* source))
+          (dolist (definition tools)
+            (tool-registry-register target
+                                    (lode--tool-from-definition definition system)
+                                    :source source)))))
     (dolist (definition skills)
       (setf (gethash (autolith-asdf:definition-name definition) *lode-skill-registry*)
             (make-instance 'lode-installed-skill
@@ -186,35 +193,33 @@ is created later receives the same tools through LODE-APPLY-INSTALLATIONS."
       (setf (gethash source *lode-installations*) installation)
       installation)))
 
-(-> lode-apply-installations (tool-registry) tool-registry)
-(defun lode-apply-installations (registry)
-  "Install the recorded lode definitions into REGISTRY and return REGISTRY.
-
-Use it when a tool registry is created while lodes are active."
-  (maphash (lambda (source installation)
-             (declare (ignore source))
-             (dolist (definition (lode-installation-tools installation))
-               (tool-registry-register
-                registry
-                (lode--tool-from-definition definition
-                                             (lode-installation-system installation))
-                :source (lode-installation-source installation))))
-           *lode-installations*)
-  registry)
+(-> lode-apply-installations (tool-registry &optional (option configuration)) tool-registry)
+(defun lode-apply-installations (registry &optional configuration)
+  "Install the active lode definitions in a newly created REGISTRY."
+  (tool-registry--track
+   registry configuration
+   (lambda ()
+     (maphash (lambda (source installation)
+                (dolist (definition (lode-installation-tools installation))
+                  (tool-registry-register
+                   registry
+                   (lode--tool-from-definition definition (lode-installation-system installation))
+                   :source source)))
+              *lode-installations*))))
 
 (-> lode-uninstall-definitions
     (registration-source &key (:registry (option tool-registry)))
-    null)
+    list)
 (defun lode-uninstall-definitions (source &key registry)
-  "Remove every definition SOURCE installed and forget its installation."
-  (let ((source       (registration-source-coerce source))
-        (installation (gethash source *lode-installations*)))
-    (when installation
-      (when registry
-        (tool-registry-remove-source registry source))
-      (lode--remove-installed-skills installation)
-      (remhash source *lode-installations*)))
-  nil)
+  "Unpublish SOURCE and return the actions that drain its detached registrations."
+  (with-extension-registry-transaction
+    (let ((installation (gethash source *lode-installations*)))
+      (when installation
+        (lode--remove-installed-skills installation)
+        (remhash source *lode-installations*)))
+    (dolist (lifecycle *extension-registry-lifecycles*)
+      (registry-remove-source lifecycle source))
+    (tool-registry--detach-source source registry)))
 
 (-> lode-installation-for (registration-source) (option lode-installation))
 (defun lode-installation-for (source)

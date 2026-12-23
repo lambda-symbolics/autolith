@@ -228,6 +228,7 @@
                                           (:file "resource/item-identity")
                                           (:file "inference/object")
                                           (:file "tools/registry")
+                                          (:file "tools/initializers")
                                           (:file "tools/action-contracts")
                                           (:file "mcp/tools")
                                           (:file "mcp/connection-pool")
