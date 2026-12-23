@@ -111,7 +111,8 @@ function Sync-AutolithCommands {
 
     $environment = Get-Item HKCU:\Environment
     $userPath = $environment.GetValue('Path', '', 'DoNotExpandEnvironmentNames')
-    $pathEntry = if ($null -ne $binding) { $binding.PathEntry }
+    $pathEntry = $null
+    if ($null -ne $binding) { $pathEntry = $binding.PathEntry }
     if (($userPath -split ';') -notcontains $Directory) {
       $pathEntry = $Directory
       $nextPath = if ($userPath) { "$userPath;$pathEntry" } else { $pathEntry }

@@ -134,6 +134,8 @@ exit $Status
     if (@($userPath -split ';' | Where-Object { $_ -eq $bin }).Count -ne 1) {
       throw 'The launcher directory must occur once in the user PATH.'
     }
+    $receipt = Get-Content -Raw -Encoding UTF8 -LiteralPath (Join-Path $installation 'uninstall.json') | ConvertFrom-Json
+    if ($receipt.Bindings[0].PathEntry -cne $bin) { throw 'The appended user PATH entry was not recorded.' }
   }
   foreach ($extension in 'ps1', 'cmd') {
     if (Test-Path -LiteralPath (Join-Path $bin "aui.$extension")) {
@@ -180,7 +182,17 @@ exit $Status
       ([Environment]::GetEnvironmentVariable('Path', 'User') -split ';') -contains $customBin) {
     throw 'WithoutCommandLink exposed the AUI command in a fresh installation.'
   }
+  $rawPath = (Get-Item HKCU:\Environment).GetValue('Path', '', 'DoNotExpandEnvironmentNames')
+  $customPath = "$rawPath;$customBin;;"
+  Set-ItemProperty HKCU:\Environment Path $customPath -Type $previousPathKind
   & $installer @custom @first
+  $receipt = Get-Content -Raw -Encoding UTF8 -LiteralPath (Join-Path $customRoot 'uninstall.json') | ConvertFrom-Json
+  if ($null -ne $receipt.Bindings[0].PathEntry) {
+    throw 'The pre-existing user PATH entry must not be recorded as owned.'
+  }
+  if ((Get-Item HKCU:\Environment).GetValue('Path', '', 'DoNotExpandEnvironmentNames') -cne $customPath) {
+    throw 'The pre-existing user PATH was changed.'
+  }
   Assert-AuiCommands $customBin 'first'
   & $installer @custom @next -WithoutCommandLink
   Assert-AuiCommands $customBin 'second'
