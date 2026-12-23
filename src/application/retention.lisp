@@ -26,7 +26,8 @@ The knowledge entries are NIL if the knowledge log cannot be read.
           :knowledge-supports (and base (hash-table-count (knowledge-base-supports base)))
           :knowledge-evidence (and base (hash-table-count (knowledge-base-evidence base)))
           :knowledge-archived (and base (knowledge-base-archived-supports base))
-          :heap-bytes         (sb-kernel:dynamic-usage))))
+          :heap-bytes         (#+sbcl sb-kernel:dynamic-usage
+                               #+miser miser-ext:dynamic-usage))))
 
 (-> application--retention-description (application) string)
 (defun application--retention-description (application)

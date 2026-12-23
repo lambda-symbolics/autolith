@@ -1,0 +1,244 @@
+diff --git a/ls-flock.asd b/ls-flock.asd
+index e6a93a6..fb1498b 100644
+--- a/ls-flock.asd
++++ b/ls-flock.asd
+@@ -5,7 +5,9 @@
+   :version     "0.1.0"
+   :serial      t
+   :depends-on  (#:bordeaux-threads
+-                #:sb-posix)
++                (:feature :sbcl #:sb-posix)
++                (:feature :miser #:cffi)
++                (:feature :miser #:babel))
+   :components  ((:module     "src"
+                  :serial     t
+                  :components ((:file "package")
+diff --git a/src/flock.lisp b/src/flock.lisp
+index 29d2bbe..80d774a 100644
+--- a/src/flock.lisp
++++ b/src/flock.lisp
+@@ -77,6 +77,8 @@
+ 
+ #+sbcl
+ (pushnew 'reset-after-restart sb-ext:*init-hooks*)
++#+miser
++(pushnew 'reset-after-restart miser-sys:*init-hooks*)
+ 
+ (defun reset-after-fork ()
+   "Close a fork child's inherited descriptors without touching inherited mutexes."
+@@ -99,7 +101,8 @@
+     (or *flock-state*
+         (let ((new (flock--make-state pid)))
+           #+sbcl (or (sb-ext:compare-and-swap (symbol-value '*flock-state*) nil new) new)
+-          #-sbcl (setf *flock-state* new)))))
++          #+miser (or (miser-thread:compare-and-swap (symbol-value '*flock-state*) nil new) new)
++          #-(or sbcl miser) (setf *flock-state* new)))))
+ 
+ (defun lease-held-p (lease)
+   "Return true only for an active lease in the current process and image."
+@@ -155,7 +158,8 @@
+               (setf (lease--descriptor lease) nil)
+               (remhash identity held)
+               (when (lease--queue lease)
+-                (sb-thread:condition-broadcast (lease--queue lease)))
++                (#+sbcl sb-thread:condition-broadcast #+miser miser-thread:condition-broadcast
++                 (lease--queue lease)))
+               (flock--unlock descriptor)
+               (flock--close descriptor)
+               (mapc #'flock--close (lease--deferred lease))
+@@ -176,10 +180,11 @@
+   (bordeaux-threads:with-lock-held ((flock-state-mutex (lease--state lease)))
+     (when (lease-held-p lease)
+       (unless (lease--queue lease)
+-        (setf (lease--queue lease) (sb-thread:make-waitqueue)))
+-      (sb-sys:with-interrupts
+-        (sb-thread:condition-wait (lease--queue lease)
+-                                  (flock-state-mutex (lease--state lease)))))))
++        (setf (lease--queue lease) (#+sbcl sb-thread:make-waitqueue #+miser miser-thread:make-waitqueue)))
++      (#+sbcl sb-sys:with-interrupts #+miser miser-thread:with-interrupts
++        (#+sbcl sb-thread:condition-wait #+miser miser-thread:condition-wait
++         (lease--queue lease)
++         (flock-state-mutex (lease--state lease)))))))
+ 
+ (defun flock--wait-acquire (pathname mode already-held)
+   "Wait for a native lock, or recognize an alias already in this ordered group."
+@@ -190,7 +195,7 @@
+         (let ((local (flock--busy-local-lease condition)))
+           (cond
+             ((not local)
+-             (sb-sys:with-interrupts (sleep 0.02)))
++             (#+sbcl sb-sys:with-interrupts #+miser miser-thread:with-interrupts (sleep 0.02)))
+             ((member local already-held)
+              (return (values local nil)))
+             ((eq (lease--thread local) (bordeaux-threads:current-thread))
+@@ -200,10 +205,10 @@
+ 
+ (defun call-with-file-lock (pathname function &key (mode #o600))
+   "Call FUNCTION under PATHNAME's exclusive lock. Keep the file on release."
+-  (sb-sys:without-interrupts
+-    (let ((lease (sb-sys:allow-with-interrupts
++  (#+sbcl sb-sys:without-interrupts #+miser miser-thread:without-interrupts
++    (let ((lease (#+sbcl sb-sys:allow-with-interrupts #+miser miser-thread:allow-with-interrupts
+                    (flock--wait-acquire (pathname pathname) mode nil))))
+-      (unwind-protect (sb-sys:with-local-interrupts (funcall function))
++      (unwind-protect (#+sbcl sb-sys:with-local-interrupts #+miser miser-thread:with-local-interrupts (funcall function))
+         (flock--release lease)))))
+ 
+ (defmacro with-file-lock ((pathname &key (mode #o600)) &body body)
+@@ -212,16 +217,16 @@
+ 
+ (defun call-with-file-locks (pathnames function &key (mode #o600))
+   "Acquire PATHNAMES in order, taking duplicate file identities once, then call FUNCTION."
+-  (sb-sys:without-interrupts
++  (#+sbcl sb-sys:without-interrupts #+miser miser-thread:without-interrupts
+     (let ((held nil))
+       (unwind-protect
+            (progn
+              (dolist (pathname pathnames)
+                (multiple-value-bind (lease new-p)
+-                   (sb-sys:allow-with-interrupts
++                   (#+sbcl sb-sys:allow-with-interrupts #+miser miser-thread:allow-with-interrupts
+                      (flock--wait-acquire (pathname pathname) mode held))
+                  (when new-p (push lease held))))
+-             (sb-sys:with-local-interrupts (funcall function)))
++             (#+sbcl sb-sys:with-local-interrupts #+miser miser-thread:with-local-interrupts (funcall function)))
+         (dolist (lease held) (flock--release lease))))))
+ 
+ 
+@@ -239,7 +244,7 @@ All participants of a removable lease must use the same lifecycle guard."
+   (let ((pathname (pathname pathname)))
+     (flock--check-guard pathname guard-pathname)
+     (flet ((acquire ()
+-             (sb-sys:without-interrupts
++             (#+sbcl sb-sys:without-interrupts #+miser miser-thread:without-interrupts
+                (flock--try-acquire pathname mode :guard guard-pathname))))
+       (if guard-pathname (call-with-file-lock guard-pathname #'acquire) (acquire)))))
+ 
+@@ -248,7 +253,7 @@ All participants of a removable lease must use the same lifecycle guard."
+   (when (lease-held-p lease)
+     (let ((guard (lease--guard lease)))
+       (flet ((release (&optional unlink-p)
+-               (sb-sys:without-interrupts
++               (#+sbcl sb-sys:without-interrupts #+miser miser-thread:without-interrupts
+                  (flock--release lease :unlink-p unlink-p))))
+         (if guard
+             (unwind-protect
+@@ -266,7 +271,7 @@ With GUARD-PATHNAME, hold the guard through the whole probe and any file removal
+     (flock--check-guard pathname guard-pathname)
+     (flet ((probe ()
+              (handler-case
+-                 (sb-sys:without-interrupts
++                 (#+sbcl sb-sys:without-interrupts #+miser miser-thread:without-interrupts
+                    (let ((lease (flock--try-acquire pathname mode :existing-only-p existing-only-p)))
+                      (when lease (flock--release lease :unlink-p (not (null guard-pathname))))
+                      (values nil nil)))
+diff --git a/src/win32.lisp b/src/win32.lisp
+index 44af4bb..4d27004 100644
+--- a/src/win32.lisp
++++ b/src/win32.lisp
+@@ -7,6 +7,8 @@
+ ;;; released when the handle closes, including when the process dies, which
+ ;;; matches the lockf(3) lifetime the POSIX half relies on.
+ 
++#+sbcl
++(progn
+ (sb-alien:define-alien-type flock--wide-string
+     (sb-alien:c-string :external-format :ucs-2le))
+ 
+@@ -51,6 +53,61 @@
+   (low (sb-alien:unsigned 32))
+   (high (sb-alien:unsigned 32))
+   (overlapped (* t)))
++)
++
++#+miser
++(progn
++  (cffi:define-foreign-library flock-kernel32
++    (:windows "kernel32.dll"))
++  (cffi:use-foreign-library flock-kernel32)
++  (defun flock--reload-libraries ()
++    (cffi:use-foreign-library flock-kernel32))
++  (pushnew 'flock--reload-libraries miser-sys:*init-hooks*)
++
++  (defun flock--get-last-error ()
++    (miser-ffi:foreign-last-error))
++
++  (cffi:defcfun ("CloseHandle" flock--close-handle) :int
++    (handle :int64))
++
++  (cffi:defcfun ("CreateFileW" %flock--create-file) :int64
++    (name :pointer)
++    (access :uint32)
++    (share :uint32)
++    (security :pointer)
++    (disposition :uint32)
++    (flags :uint32)
++    (template :int64))
++
++  (defun flock--create-file (name access share security disposition flags template)
++    (let* ((encoded (babel:string-to-octets name :encoding ':utf-16le))
++           (buf (make-array (+ (length encoded) 2) :element-type '(unsigned-byte 8) :initial-element 0)))
++      (replace buf encoded)
++      (cffi:with-pointer-to-vector-data (ptr buf)
++        (%flock--create-file ptr access share (or security (cffi:null-pointer))
++                             disposition flags template))))
++
++  (defun flock--process-id ()
++    (miser-sys:getpid))
++
++  (cffi:defcfun ("GetFileInformationByHandle" flock--file-information) :int
++    (handle :int64)
++    (information :pointer))
++
++  (cffi:defcfun ("LockFileEx" flock--lock-file-ex) :int
++    (handle :int64)
++    (flags :uint32)
++    (reserved :uint32)
++    (low :uint32)
++    (high :uint32)
++    (overlapped :pointer))
++
++  (cffi:defcfun ("UnlockFileEx" flock--unlock-file-ex) :int
++    (handle :int64)
++    (reserved :uint32)
++    (low :uint32)
++    (high :uint32)
++    (overlapped :pointer)))
+ 
+ (defparameter *flock-invalid-handle* -1
+   "The handle value CreateFileW returns on failure.")
+@@ -79,19 +136,32 @@ can open the lock file and its directory can be deleted while it is held.")
+ 
+ (defun flock--call-with-overlapped (function)
+   "Call FUNCTION with a zeroed OVERLAPPED structure locking byte zero."
++  #+sbcl
+   (sb-alien:with-alien ((overlapped (sb-alien:array (sb-alien:unsigned 8) 32)))
+     (dotimes (index 32)
+       (setf (sb-alien:deref overlapped index) 0))
+-    (funcall function (sb-alien:alien-sap overlapped))))
++    (funcall function (sb-alien:alien-sap overlapped)))
++  #+miser
++  (let ((overlapped (make-array 32 :element-type '(unsigned-byte 8) :initial-element 0)))
++    (cffi:with-pointer-to-vector-data (ptr overlapped)
++      (funcall function ptr))))
+ 
+ (defun flock--descriptor-key (descriptor)
+   "Return the volume serial and file index from the locking handle."
++  #+sbcl
+   (sb-alien:with-alien ((information (sb-alien:array (sb-alien:unsigned 32) 13)))
+     (when (zerop (flock--file-information descriptor (sb-alien:alien-sap information)))
+       (error "GetFileInformationByHandle failed: Windows error ~D" (flock--get-last-error)))
+     (cons (sb-alien:deref information 7)
+           (logior (ash (sb-alien:deref information 11) 32)
+-                  (sb-alien:deref information 12)))))
++                  (sb-alien:deref information 12))))
++  #+miser
++  (cffi:with-foreign-object (information ':uint32 13)
++    (when (zerop (flock--file-information descriptor information))
++      (error "GetFileInformationByHandle failed: Windows error ~D" (flock--get-last-error)))
++    (cons (cffi:mem-aref information ':uint32 7)
++          (logior (ash (cffi:mem-aref information ':uint32 11) 32)
++                  (cffi:mem-aref information ':uint32 12)))))
+ 
+ (defun flock--open-handle (pathname access existing-only-p)
+   "Open a file handle, distinguishing an absent existing-only file from failure."

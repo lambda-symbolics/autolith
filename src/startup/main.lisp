@@ -177,9 +177,13 @@ the terminal wraps the semantic spans."
     (when-let ((work (input-work-from-input initial-command)))
       (list work))))
 
+(defparameter *main-fatal-status* 70
+  "The process status for a fatal session failure.")
+
 (-> application--fatal-debugger-hook (application) function)
 (defun application--fatal-debugger-hook (application)
   "Return a noninteractive fatal debugger hook for APPLICATION."
+  #+sbcl
   (let ((sb-ext:*invoke-debugger-hook* nil)
         (sb-debug::*old-debugger-hook* nil))
     (sb-ext:disable-debugger)
@@ -190,7 +194,20 @@ the terminal wraps the semantic spans."
               (*debugger-hook*               nil))
           (funcall (fdefinition 'application-raise-fatal)
                    application condition (application-safe-backtrace))
-          (funcall fallback condition fallback))))))
+          (funcall fallback condition fallback)))))
+  #+miser
+  (let ((miser-ext:*invoke-debugger-hook* nil))
+    (miser-ext:disable-debugger)
+    (let ((fallback miser-ext:*invoke-debugger-hook*))
+      (lambda (condition previous-hook)
+        (declare (ignore previous-hook))
+        (let ((miser-ext:*invoke-debugger-hook* fallback)
+              (*debugger-hook*                  nil))
+          (funcall (fdefinition 'application-raise-fatal)
+                   application condition (application-safe-backtrace))
+          (if fallback
+              (funcall fallback condition fallback)
+              (uiop:quit *main-fatal-status*)))))))
 
 (-> application-serve
     (application &key (:initial-command (option string))
@@ -276,7 +293,8 @@ reason of the controller."
                        :cause    cause)))
              ;; Entering the interactive debugger would hang the raw
              ;; terminal, so debugger entry becomes fatal recovery.
-             (let ((sb-ext:*invoke-debugger-hook*
+             (let ((#+sbcl sb-ext:*invoke-debugger-hook*
+                    #+miser miser-ext:*invoke-debugger-hook*
                      (application--fatal-debugger-hook application)))
                (handler-case
                    (loop
@@ -320,9 +338,6 @@ reason of the controller."
 
 
 ;;;; -- Command-Line Entry --
-
-(defparameter *main-fatal-status* 70
-  "The process status for a fatal session failure.")
 
 (defgeneric main--launcher-exit (condition)
   (:documentation
@@ -871,7 +886,8 @@ variables for later user and child consumers are restored here."
       (uiop:quit 64))
     ;; Ctrl-C outside the raw-mode terminal interface ends the command, after
     ;; unwinding its cleanup, with the shell's interrupt status.
-    (sb-sys:interactive-interrupt ()
+    (#+sbcl sb-sys:interactive-interrupt
+     #+miser miser-sys:interactive-interrupt ()
       (uiop:quit 130)))
   nil)
 

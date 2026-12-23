@@ -1418,7 +1418,7 @@ commitment; later failures do not roll back the move."
                  (application-refresh-context-meter application)
                  (application-connect-task-presentation application)
                  (context-runtime-reset)
-                 (sb-sys:without-interrupts
+                 (without-interrupts
                    (when (conversation-persisted-p previous-conversation)
                      (world-register-conversation configuration previous-conversation)
                      (world-channel-update configuration

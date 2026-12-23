@@ -17,6 +17,8 @@
 
 ;;;; -- Alien Bindings --
 
+#+sbcl
+(progn
 (sb-alien:define-alien-type win32-wide-string
     (sb-alien:c-string :external-format :ucs-2le))
 
@@ -56,6 +58,59 @@
 (win32--define win32--get-console-screen-buffer-info "GetConsoleScreenBufferInfo"
     win32-bool
   (handle win32-handle) (information (* t)))
+)
+
+#+miser
+(progn
+  (cffi:define-foreign-library autolith-kernel32
+    (:windows "kernel32.dll"))
+  (cffi:use-foreign-library autolith-kernel32)
+  (defun win32--reload-libraries ()
+    (cffi:use-foreign-library autolith-kernel32))
+  (pushnew 'win32--reload-libraries miser-sys:*init-hooks*)
+
+  (defun win32--utf16 (string)
+    (let* ((encoded (babel:string-to-octets string :encoding ':utf-16le))
+           (buf (make-array (+ (length encoded) 2) :element-type '(unsigned-byte 8) :initial-element 0)))
+      (replace buf encoded)
+      buf))
+
+  (defun win32--get-last-error ()
+    (miser-ffi:foreign-last-error))
+
+  (cffi:defcfun ("FormatMessageW" win32--format-message) :uint32
+    (flags :uint32) (source :pointer) (message-id :uint32)
+    (language :uint32) (buffer :pointer) (size :uint32) (arguments :pointer))
+  (cffi:defcfun ("CloseHandle" win32--close-handle) :int (handle :int64))
+  (cffi:defcfun ("CreateMutexW" %win32--create-mutex) :int64
+    (security :pointer) (owner :int) (name :pointer))
+  (defun win32--create-mutex (security owner name)
+    (let ((buf (and name (win32--utf16 name))))
+      (if buf
+          (cffi:with-pointer-to-vector-data (ptr buf)
+            (%win32--create-mutex (or security (cffi:null-pointer)) owner ptr))
+          (%win32--create-mutex (or security (cffi:null-pointer)) owner (cffi:null-pointer)))))
+  (cffi:defcfun ("WaitForSingleObject" win32--wait-for-single-object) :uint32
+    (handle :int64) (milliseconds :uint32))
+  (cffi:defcfun ("ReleaseMutex" win32--release-mutex) :int (handle :int64))
+  (cffi:defcfun ("GetFileAttributesW" %win32--get-file-attributes) :uint32 (name :pointer))
+  (defun win32--get-file-attributes (name)
+    (let ((buf (win32--utf16 name)))
+      (cffi:with-pointer-to-vector-data (ptr buf)
+        (%win32--get-file-attributes ptr))))
+  (cffi:defcfun ("CreateDirectoryW" %win32--create-directory) :int
+    (name :pointer) (security :pointer))
+  (defun win32--create-directory (name security)
+    (let ((buf (win32--utf16 name)))
+      (cffi:with-pointer-to-vector-data (ptr buf)
+        (%win32--create-directory ptr (or security (cffi:null-pointer))))))
+  (cffi:defcfun ("OpenProcess" win32--open-process) :int64
+    (access :uint32) (inherit :int) (process-id :uint32))
+  (cffi:defcfun ("TerminateProcess" win32--terminate-process) :int
+    (handle :int64) (code :uint32))
+  (cffi:defcfun ("GetStdHandle" win32--get-std-handle) :int64 (which :uint32))
+  (cffi:defcfun ("GetConsoleScreenBufferInfo" win32--get-console-screen-buffer-info) :int
+    (handle :int64) (information :pointer)))
 
 
 ;;;; -- Win32 Constants --
@@ -99,6 +154,7 @@
 (-> win32--system-message (integer) string)
 (defun win32--system-message (code)
   "Return the operating system's text for error CODE."
+  #+sbcl
   (sb-alien:with-alien ((buffer (sb-alien:array (sb-alien:unsigned 16) 1024)))
     (let ((length (win32--format-message (logior #x1000 #x200) nil code 0
                                          (sb-alien:alien-sap buffer) 1024 nil)))
@@ -109,6 +165,17 @@
            (coerce (loop for index below length
                          collect (code-char (sb-sys:sap-ref-16 (sb-alien:alien-sap buffer)
                                                                (* 2 index))))
+                   'string)))))
+  #+miser
+  (cffi:with-foreign-object (buffer ':uint16 1024)
+    (let ((length (win32--format-message (logior #x1000 #x200) (cffi:null-pointer) code 0
+                                         buffer 1024 (cffi:null-pointer))))
+      (if (zerop length)
+          (format nil "Windows error ~D" code)
+          (string-right-trim
+           '(#\Return #\Newline #\Space #\.)
+           (coerce (loop for index below length
+                         collect (code-char (cffi:mem-aref buffer ':uint16 index)))
                    'string))))))
 
 (defmethod platform-permission-error-code-p ((platform win32-platform) (code integer))
@@ -186,12 +253,19 @@ Keep the separator on drive roots."
 (defmethod platform-session-launch-command ((platform win32-platform) source-root)
   "Run the server in SOURCE-ROOT without cmd.exe argument parsing."
   (declare (ignore platform))
+  #+sbcl
   (let ((launcher (merge-pathnames "bin/autolithd.lisp" source-root)))
     (unless (probe-file launcher)
       (error 'platform-error :operation ':launch :pathname launcher
              :message "The Autolith server launcher is unavailable."))
     (list (namestring sb-ext:*runtime-pathname*) "--noinform"
-          "--no-userinit" "--no-sysinit" "--script" (namestring launcher))))
+          "--no-userinit" "--no-sysinit" "--script" (namestring launcher)))
+  #+miser
+  (let ((launcher (merge-pathnames "script/run-miser.lisp" source-root)))
+    (unless (probe-file launcher)
+      (error 'platform-error :operation ':launch :pathname launcher
+             :message "The Autolith Miser launcher is unavailable."))
+    (list (sbcl-command) (uiop:native-namestring launcher) "--autolith-daemon")))
 
 (defmethod platform-process-group-alive-p ((platform win32-platform)
                                            process-group-id)
@@ -416,6 +490,7 @@ Autolith publishes read-only lives below a private root anyway."
 (-> win32--console-window-size () (option cons))
 (defun win32--console-window-size ()
   "Return the standard output console window as (ROWS . COLUMNS), or NIL."
+  #+sbcl
   (sb-alien:with-alien ((information (sb-alien:array (sb-alien:unsigned 8) 24)))
     (let ((sap (sb-alien:alien-sap information)))
       (if (zerop (win32--get-console-screen-buffer-info
@@ -424,7 +499,16 @@ Autolith publishes read-only lives below a private root anyway."
           (cons (1+ (- (sb-sys:signed-sap-ref-16 sap 16)
                        (sb-sys:signed-sap-ref-16 sap 12)))
                 (1+ (- (sb-sys:signed-sap-ref-16 sap 14)
-                       (sb-sys:signed-sap-ref-16 sap 10))))))))
+                       (sb-sys:signed-sap-ref-16 sap 10)))))))
+  #+miser
+  (cffi:with-foreign-object (information ':uint8 24)
+    (if (zerop (win32--get-console-screen-buffer-info
+                (win32--get-std-handle *win32-standard-output-handle*) information))
+        nil
+        (cons (1+ (- (cffi:mem-ref information ':int16 16)
+                     (cffi:mem-ref information ':int16 12)))
+              (1+ (- (cffi:mem-ref information ':int16 14)
+                     (cffi:mem-ref information ':int16 10)))))))
 
 (defclass win32-resize-watch ()
   ((thread
@@ -487,7 +571,7 @@ System application directories are available through AppContainer's system acces
     (unwind-protect
          (progn
            (loop until owned-p
-                 do (sb-sys:without-interrupts
+                 do (without-interrupts
                       (case (win32--wait-for-single-object mutex 100)
                         ((0 #x80)
                          (setf owned-p t))
@@ -532,7 +616,7 @@ System application directories are available through AppContainer's system acces
       (lambda (binding)
         (let ((equals (position #\= binding)))
           (and equals (member (subseq binding 0 equals) names :test #'string-equal))))
-      (sb-ext:posix-environ)))))
+      (#+sbcl sb-ext:posix-environ #+miser miser-sys:environment)))))
 
 (defmethod platform-call-with-command-sandbox ((platform win32-platform) workspace function
                                                &key writable-roots read-roots)

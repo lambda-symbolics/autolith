@@ -28,7 +28,9 @@
                      (with-lock-held ((client-hub-lock hub))
                        (gethash identifier (client-hub-submissions hub))))))
     (if metadata
-        (let ((*application-client-route*             (sb-ext:weak-pointer-value (getf metadata :route)))
+        (let ((*application-client-route*             (#+sbcl sb-ext:weak-pointer-value
+                                                       #+miser miser-ext:weak-pointer-value
+                                                       (getf metadata :route)))
               (*application-client-submission*        metadata)
               (*application-interaction-owner*        (getf metadata :principal))
               (*application-interaction-operation-id* (getf metadata :operation-id)))
@@ -63,7 +65,9 @@
 (defun application-client--origin-lost-p (metadata)
   "Return true if cancellation on disconnect is enabled and the physical route in METADATA was lost unexpectedly."
   (when (getf metadata :disconnect-p)
-    (when-let ((route (sb-ext:weak-pointer-value (getf metadata :route))))
+    (when-let ((route (#+sbcl sb-ext:weak-pointer-value
+                       #+miser miser-ext:weak-pointer-value
+                       (getf metadata :route))))
       (world-mux-route-unexpected-loss-p route))))
 
 (-> application-client--source-cancellation-p
@@ -144,7 +148,9 @@ pending Lisp execution for IDENTIFIER."
          (operation-id *application-interaction-operation-id*)
          (origin       (when *application-client-submit-handle*
                          (world-operation-handle-submit-origin *application-client-submit-handle*)))
-         (metadata     (list :route           (sb-ext:make-weak-pointer *application-client-route*)
+         (metadata     (list :route           (#+sbcl sb-ext:make-weak-pointer
+                                               #+miser miser-ext:make-weak-pointer
+                                               *application-client-route*)
                              :principal       *application-interaction-owner*
                              :scope           (application-client--route-scope *application-client-route*)
                              :operation-id    operation-id
@@ -601,7 +607,9 @@ Include RESULT if supplied and encodable, or a public result delivery error."
                           (loop for identifier being the hash-keys of (client-hub-submissions hub)
                                 using (hash-value metadata)
                                 when (and (getf metadata :disconnect-p)
-                                          (eq route (sb-ext:weak-pointer-value (getf metadata :route))))
+                                          (eq route (#+sbcl sb-ext:weak-pointer-value
+                                                     #+miser miser-ext:weak-pointer-value
+                                                     (getf metadata :route))))
                                   collect identifier))))
       (dolist (identifier identifiers)
         (handler-case (application-client--cancel-submission application controller identifier)

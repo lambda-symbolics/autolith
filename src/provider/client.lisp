@@ -758,7 +758,9 @@ and codes follow the Codex reference at commit 6f51c65958."
                          (let ((remaining (/ (- deadline (get-internal-real-time))
                                              internal-time-units-per-second)))
                            (unless (plusp remaining)
-                             (error 'sb-sys:deadline-timeout :seconds seconds))
+                             (error '#+sbcl sb-sys:deadline-timeout
+                                    #+miser miser-thread:timeout
+                                    :seconds seconds))
                            (let ((line (provider-call-with-response-deadline
                                         remaining
                                         (lambda () (sse-read-line-characters stream)))))
@@ -768,7 +770,7 @@ and codes follow the Codex reference at commit 6f51c65958."
                                (setf deadline (+ (get-internal-real-time)
                                                  (* seconds internal-time-units-per-second))))
                              line))
-                       (sb-sys:deadline-timeout ()
+                       (#+sbcl sb-sys:deadline-timeout #+miser miser-thread:timeout ()
                          (error 'response-stream-error
                                 :message (format nil "The provider stream delivered no data for ~A second~:P."
                                                  seconds)

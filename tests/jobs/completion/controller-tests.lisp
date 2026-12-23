@@ -374,9 +374,9 @@
                     (notice (find (session-job-identifier job) (task-completion-pending parent)
                                   :key (lambda (entry) (getf entry :job-id)) :test #'equal))
                     (work   (handler-case
-                                (sb-ext:with-timeout 5
+                                (#+sbcl sb-ext:with-timeout #+miser miser-thread:with-timeout 5
                                   (application-input-controller--next-work controller))
-                              (sb-ext:timeout () nil))))
+                              (#+sbcl sb-ext:timeout #+miser miser-thread:timeout () nil))))
                (test-assert (null (session-job-completion-mission-id job))
                             "new work after the terminal mission has no mission authority")
                (test-assert (eq (first work) ':job-completion)
@@ -767,8 +767,9 @@
      (declare (ignore application job))
      (test-assert (integerp (application-job-completions--next-time controller)) "a pending display has a wake deadline")
      (let ((work (handler-case
-                     (sb-ext:with-timeout 5 (application-input-controller--next-work controller))
-                   (sb-ext:timeout () nil))))
+                     (#+sbcl sb-ext:with-timeout #+miser miser-thread:with-timeout 5
+                       (application-input-controller--next-work controller))
+                   (#+sbcl sb-ext:timeout #+miser miser-thread:timeout () nil))))
        (test-assert (eq (first work) ':job-completion-maintenance) "the actual idle wait selects display when the deadline matures")
        (when work (application-input-controller--run-work controller work))
        (test-assert (null (task-completion-pending parent)) "the ready outcome is consumed without queue pressure")))

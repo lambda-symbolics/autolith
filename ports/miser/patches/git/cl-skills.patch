@@ -1,0 +1,41 @@
+diff --git a/src/cache.lisp b/src/cache.lisp
+index 5c9b31d..0ef9193 100644
+--- a/src/cache.lisp
++++ b/src/cache.lisp
+@@ -5,7 +5,7 @@
+   "Return a process-local identifier for one temporary cache file."
+   (format nil "~D-~D-~D"
+           (get-universal-time)
+-          (sb-posix:getpid)
++          (#+sbcl sb-posix:getpid #+miser miser-sys:getpid)
+           (random most-positive-fixnum)))
+ 
+ (-> skill--agent-native-source (string string string) string)
+diff --git a/src/discovery.lisp b/src/discovery.lisp
+index 4bc1b8d..bfe1ab0 100644
+--- a/src/discovery.lisp
++++ b/src/discovery.lisp
+@@ -53,8 +53,8 @@
+     pathname)
+ (defun skill--directory-entry-pathname (directory name &key directory-p)
+   "Return NAME beneath DIRECTORY using the host's literal filename syntax."
+-  (sb-ext:parse-native-namestring
+-   (concatenate 'string (sb-ext:native-namestring directory) name)
++  (#+sbcl sb-ext:parse-native-namestring #+miser miser-sys:parse-native-namestring
++   (concatenate 'string (#+sbcl sb-ext:native-namestring #+miser miser-sys:native-namestring directory) name)
+    nil
+    *default-pathname-defaults*
+    :as-directory directory-p))
+diff --git a/src/parsing.lisp b/src/parsing.lisp
+index 22ee1f6..94e8c51 100644
+--- a/src/parsing.lisp
++++ b/src/parsing.lisp
+@@ -339,7 +339,7 @@ COMMON-LISP from the reader package keeps a bare symbol from naming anything."
+      (loop for octet across
+            (digest-sequence
+             ':sha256
+-            (sb-ext:string-to-octets source :external-format ':utf-8))
++            (ls-compat:utf8-string-to-octets source))
+            do (format stream "~2,'0X" octet)))))
+ 
+ (-> skill--agent-frontmatter (string) (values string string))

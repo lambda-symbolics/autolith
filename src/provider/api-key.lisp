@@ -339,7 +339,7 @@ the stored key and the store remains the fallback."
       (progn
         (funcall thunk)
         nil)
-    (sb-sys:deadline-timeout ()
+    (#+sbcl sb-sys:deadline-timeout #+miser miser-thread:timeout ()
       (error 'authentication-error
              :message
              (format nil "The ~A API key validation exceeded its response deadline."

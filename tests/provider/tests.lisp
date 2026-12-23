@@ -2066,7 +2066,7 @@ a Responses function-call output has."
          (fallback (format nil "The provider rejected the current ~A credentials."
                            (provider-account-label provider))))
     (dolist (case (list (list body "Account refused" "invalid_api_key")
-                       (list (sb-ext:string-to-octets body) "Account refused" "invalid_api_key")
+                       (list (babel:string-to-octets body :encoding ':utf-8) "Account refused" "invalid_api_key")
                        (list stream "Account refused" "invalid_api_key")
                        (list (format nil "{\"error\":{\"message\":~S,\"code\":\"invalid_api_key\"}}"
                                      fallback) fallback "invalid_api_key")
@@ -2555,7 +2555,7 @@ a Responses function-call output has."
             'provider-call-with-response-deadline
             (lambda (seconds function)
               (declare (ignore seconds function))
-              (error 'sb-sys:deadline-timeout))))
+              (error '#+sbcl sb-sys:deadline-timeout #+miser miser-thread:timeout))))
           (lambda ()
             (flet ((signals-type-p (thunk type)
                      (handler-case
@@ -3152,7 +3152,7 @@ a Responses function-call output has."
     (:throw
      (throw 'test-error-body-exit :cancelled))
     (:deadline
-     (error 'sb-sys:deadline-timeout :seconds 2)))
+     (error '#+sbcl sb-sys:deadline-timeout #+miser miser-thread:timeout :seconds 2)))
   (call-next-method))
 
 (defmethod close ((stream test-error-body-character-stream) &key abort)
@@ -3164,7 +3164,7 @@ a Responses function-call output has."
     (:error
      (error "Synthetic diagnostic close failure."))
     (:deadline
-     (error 'sb-sys:deadline-timeout :seconds 2))))
+     (error '#+sbcl sb-sys:deadline-timeout #+miser miser-thread:timeout :seconds 2))))
 
 (defclass test-error-body-binary-stream
     (trivial-gray-streams:fundamental-binary-input-stream)
@@ -3213,12 +3213,12 @@ Transport is synthetic; retry delays are suppressed."
                    (:string
                     text)
                    (:octets
-                    (sb-ext:string-to-octets text :external-format :utf-8))
+                    (babel:string-to-octets text :encoding ':utf-8))
                    (:character
                     (make-instance 'test-error-body-character-stream :source text))
                    (:binary
                     (make-instance 'test-error-body-binary-stream
-                                   :source (sb-ext:string-to-octets text :external-format :utf-8)))))
+                                   :source (babel:string-to-octets text :encoding ':utf-8)))))
 
                (failure (content &optional (status 429))
                  (handler-case
@@ -3310,7 +3310,7 @@ Transport is synthetic; retry delays are suppressed."
                  (incf attempts)
                  (failure stream))
                (lambda (event) (declare (ignore event))))
-            (sb-sys:deadline-timeout () (setf escaped-p t)))
+            (#+sbcl sb-sys:deadline-timeout #+miser miser-thread:timeout () (setf escaped-p t)))
           (test-assert escaped-p "a native CLOSE deadline escapes before provider classification")
           (test-assert (= attempts 1) "a native CLOSE deadline is not retried")
           (closed stream))

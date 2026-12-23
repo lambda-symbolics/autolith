@@ -208,12 +208,12 @@ as messages. MENTION-FUNCTION completes @ participant names."
         (admission    (terminal-ui-admission-lock ui)))
     (if (sb-thread:holding-mutex-p presentation)
         (funcall function)
-        (sb-sys:without-interrupts
+        (without-interrupts
           (unwind-protect
                (progn
                  (sb-thread:with-mutex (admission)
-                   (sb-sys:with-local-interrupts (sb-thread:grab-mutex presentation)))
-                 (sb-sys:with-local-interrupts (funcall function)))
+                   (with-local-interrupts (sb-thread:grab-mutex presentation)))
+                 (with-local-interrupts (funcall function)))
             (when (sb-thread:holding-mutex-p presentation)
               (sb-thread:release-mutex presentation)))))))
 
@@ -261,10 +261,10 @@ emergency terminal input responsive while another thread owns presentation."
   (let ((lock (terminal-ui-lock ui)))
     (if (sb-thread:holding-mutex-p lock)
         (values (funcall function) t)
-        (sb-sys:without-interrupts
+        (without-interrupts
           (if (sb-thread:grab-mutex lock :waitp nil)
               (unwind-protect
-                   (sb-sys:with-interrupts
+                   (with-interrupts
                      (values (funcall function) t))
                 (sb-thread:release-mutex lock))
               (values nil nil))))))

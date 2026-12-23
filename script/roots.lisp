@@ -9,14 +9,17 @@ Some installations, such as the one from nixpkgs, keep each contrib both as
 contrib/NAME.asd and as contrib/NAME/NAME.asd. ASDF scans the implementation
 directory as a tree and warns about each such pair. Excluding the nested
 directories leaves one definition of each contrib for the first search."
-  (let ((contrib (merge-pathnames "contrib/" (uiop:lisp-implementation-directory))))
-    (dolist (directory (uiop:subdirectories contrib))
-      (let ((name (first (last (pathname-directory directory)))))
-        (when (probe-file (make-pathname :name name :type "asd" :defaults contrib))
-          (pushnew name asdf::*default-source-registry-exclusions* :test #'string=))))))
+  (let ((impl-dir (uiop:lisp-implementation-directory)))
+    (when impl-dir
+      (let ((contrib (merge-pathnames "contrib/" impl-dir)))
+        (when (uiop:directory-exists-p contrib)
+          (dolist (directory (uiop:subdirectories contrib))
+            (let ((name (first (last (pathname-directory directory)))))
+              (when (probe-file (make-pathname :name name :type "asd" :defaults contrib))
+                (pushnew name asdf::*default-source-registry-exclusions* :test #'string=)))))))))
 
 (autolith-script-exclude-nested-contribs)
-(require :sb-posix)
+#+sbcl (require :sb-posix)
 
 (defun autolith-script-project-setup (source-root)
   "Select the locked setup, using the release snapshot during packaged builds."
@@ -125,30 +128,38 @@ Windows keeps two environments: sb-posix:setenv updates the C runtime's copy,
 while children and uiop:getenv see the process block, which the runtime only
 updates for variables this process did not inherit. The block is set through
 SetEnvironmentVariableW, found at run time so POSIX hosts never reference it."
-  (sb-posix:setenv name value 1)
-  (when (uiop:os-windows-p)
-    (let ((address (sb-sys:find-foreign-symbol-address "SetEnvironmentVariableW")))
-      (when address
-        (sb-alien:alien-funcall
-         (sb-alien:sap-alien (sb-sys:int-sap address)
-                             (function sb-alien:int
-                                       (sb-alien:c-string :external-format :ucs-2le)
-                                       (sb-alien:c-string :external-format :ucs-2le)))
-         name value))))
+  #+miser
+  (setf (miser-sys:getenv name) value)
+  #+sbcl
+  (progn
+    (sb-posix:setenv name value 1)
+    (when (uiop:os-windows-p)
+      (let ((address (sb-sys:find-foreign-symbol-address "SetEnvironmentVariableW")))
+        (when address
+          (sb-alien:alien-funcall
+           (sb-alien:sap-alien (sb-sys:int-sap address)
+                               (function sb-alien:int
+                                         (sb-alien:c-string :external-format :ucs-2le)
+                                         (sb-alien:c-string :external-format :ucs-2le)))
+           name value)))))
   nil)
 
 (defun autolith-script-unsetenv (name)
   "Remove environment variable NAME for this process and its children."
-  (sb-posix:unsetenv name)
-  (when (uiop:os-windows-p)
-    (let ((address (sb-sys:find-foreign-symbol-address "SetEnvironmentVariableW")))
-      (when address
-        (sb-alien:alien-funcall
-         (sb-alien:sap-alien (sb-sys:int-sap address)
-                             (function sb-alien:int
-                                       (sb-alien:c-string :external-format :ucs-2le)
-                                       (sb-alien:c-string :external-format :ucs-2le)))
-         name nil))))
+  #+miser
+  (setf (miser-sys:getenv name) nil)
+  #+sbcl
+  (progn
+    (sb-posix:unsetenv name)
+    (when (uiop:os-windows-p)
+      (let ((address (sb-sys:find-foreign-symbol-address "SetEnvironmentVariableW")))
+        (when address
+          (sb-alien:alien-funcall
+           (sb-alien:sap-alien (sb-sys:int-sap address)
+                               (function sb-alien:int
+                                         (sb-alien:c-string :external-format :ucs-2le)
+                                         (sb-alien:c-string :external-format :ucs-2le)))
+           name nil)))))
   nil)
 
 (defun autolith-script-clear-read-only (pathname)
@@ -157,6 +168,7 @@ SetEnvironmentVariableW, found at run time so POSIX hosts never reference it."
 A file an older build protected with chmod carries the attribute, and Windows
 then refuses to rename over or delete it whatever its directory allows. POSIX
 hosts have no such attribute and return at once."
+  #+sbcl
   (when (and (uiop:os-windows-p) (probe-file pathname))
     (let ((get-address (sb-sys:find-foreign-symbol-address "GetFileAttributesW"))
           (set-address (sb-sys:find-foreign-symbol-address "SetFileAttributesW"))
@@ -175,6 +187,11 @@ hosts have no such attribute and return at once."
                                            (sb-alien:c-string :external-format :ucs-2le)
                                            (sb-alien:unsigned 32)))
              native (logandc2 attributes 1)))))))
+  #+miser
+  (when (and (uiop:os-windows-p) (probe-file pathname)
+             (find-package '#:ls-compat.posix))
+    (ignore-errors
+      (funcall (find-symbol "CLEAR-READ-ONLY" '#:ls-compat.posix) pathname)))
   nil)
 
 (defun autolith-script-replace-file (source target)
@@ -189,7 +206,10 @@ Windows keeps the access list the private data root gives its files: chmod
 there only sets the read-only attribute, which would block the replacement the
 next build performs."
   (unless (uiop:os-windows-p)
-    (sb-posix:chmod (uiop:native-namestring pathname) mode))
+    #+sbcl (sb-posix:chmod (uiop:native-namestring pathname) mode)
+    #+miser (when (find-package '#:ls-compat.posix)
+              (funcall (fdefinition (list 'setf (find-symbol "FILE-PERMISSIONS" '#:ls-compat.posix)))
+                       mode pathname)))
   nil)
 
 (defun autolith-script-environment-directory (variable)

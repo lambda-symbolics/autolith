@@ -295,7 +295,7 @@ from the client")))
     (test-assert (eq owner (client-evaluator-work-owner *client-evaluator-active*))
                  "Cancellation from another evaluator cannot abandon this owner.")
     (client-evaluator-close owner)
-    (list (sb-ext:make-weak-pointer owner))))
+    (list (#+sbcl sb-ext:make-weak-pointer #+miser miser-ext:make-weak-pointer owner))))
 
 (-> client-evaluation-tests--lifecycle () null)
 (defun client-evaluation-tests--lifecycle ()
@@ -315,7 +315,8 @@ from the client")))
        (unwind-protect
             (let* ((weak         nil)
                    (control      (make-instance 'client-evaluator))
-                   (control-weak (sb-ext:make-weak-pointer control))
+                   (control-weak (#+sbcl sb-ext:make-weak-pointer
+                                  #+miser miser-ext:make-weak-pointer control))
                    (replies      nil)
                    (other        (make-instance 'client-evaluator
                                                 :delivery (lambda (packet)
@@ -334,10 +335,14 @@ from the client")))
               (test-assert (and *client-evaluator-active*
                                 (null (client-evaluator-work-owner *client-evaluator-active*)))
                            "Abandoned work holds capacity without a delivery owner.")
-              (sb-ext:gc :full t)
-              (test-assert (eq control (sb-ext:weak-pointer-value control-weak))
+              (#+sbcl sb-ext:gc #+miser miser-ext:gc :full t)
+              (test-assert (eq control (#+sbcl sb-ext:weak-pointer-value
+                                        #+miser miser-ext:weak-pointer-value control-weak))
                            "The positive control deliberately retains its owner across collection.")
-              (test-assert (every (lambda (pointer) (null (sb-ext:weak-pointer-value pointer))) weak)
+              (test-assert (every (lambda (pointer)
+                                    (null (#+sbcl sb-ext:weak-pointer-value
+                                           #+miser miser-ext:weak-pointer-value pointer)))
+                                  weak)
                            "A blocked worker does not retain its previous owner.")
               (dotimes (index 3)
                 (test-assert

@@ -67,7 +67,8 @@ The caller owns termination. Keep startup stderr beside READY-PATH for failures.
   (let* ((core     (merge-pathnames "sbcl.core" (uiop:lisp-implementation-directory)))
          (process
            (apply launch
-                  (list (namestring sb-ext:*runtime-pathname*) "--noinform"
+                  (list (namestring #+sbcl sb-ext:*runtime-pathname*
+                                    #+miser (miser-sys:executable-pathname)) "--noinform"
                         "--core" (namestring core)
                         "--no-sysinit" "--no-userinit" "--non-interactive"
                         "--eval"

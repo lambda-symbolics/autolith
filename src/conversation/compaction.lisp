@@ -215,7 +215,7 @@ adopted context brought from another conversation."
                (funcall publication-function))
              (when previous-function
                (funcall previous-function published-conversation published-record)))))
-    (sb-sys:without-interrupts
+    (without-interrupts
       (let ((published (conversation-append-record conversation record)))
         (setf (slot-value conversation 'projection) projection
               (conversation-last-total-tokens conversation) 0)

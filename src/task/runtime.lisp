@@ -78,12 +78,12 @@
           (map 'string
                (lambda (character)
                  (if (or (alphanumericp character)
-                         (member character '(#\HYPHEN-MINUS #\LOW_LINE) :test
+                         (member character '(#\- #\_) :test
                                  #'char=))
                      character
-                     #\HYPHEN-MINUS))
+                     #\-))
                text))
-         (trimmed   (string-trim '(#\HYPHEN-MINUS) mapped)))
+         (trimmed   (string-trim '(#\-) mapped)))
     (and (non-empty-string-p trimmed) trimmed)))
 
 (-> task-execution--claim-directory (pathname) boolean)

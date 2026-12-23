@@ -243,7 +243,7 @@
     (cl-exec-sandbox:sandbox-process-cleanup-error pathname) null)
 (defun task-worktree--retain-cleanup (condition source)
   "Accept native ownership before the Git caller unwinds."
-  (sb-sys:without-interrupts
+  (without-interrupts
     (with-lock-held (*task-worktree-cleanup-lock*)
       (push (list :source    (pathname source)
                   :condition condition
@@ -314,7 +314,7 @@ Return the child configuration and the sidecar metadata as two values."
                            :writable-roots                          (cons container (task-worktree--git-admin-roots source)))))
       (ensure-directories-exist (merge-pathnames "probe" container))
       (labels ((publish (handle)
-                 (sb-sys:without-interrupts
+                 (without-interrupts
                    (snapshot-write metadata-path
                                    (task-worktree--metadata handle (getf isolation :artifact-kind)
                                                             (namestring metadata-path))))))

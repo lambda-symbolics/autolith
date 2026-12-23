@@ -311,7 +311,8 @@ Colocation lets older committed source use its original Git provenance code."
       (ensure-directories-exist root)
       (let ((temporary
               (merge-pathnames
-               (format nil ".~A.~D.tmp/" identifier (sb-posix:getpid))
+               (format nil ".~A.~D.tmp/" identifier
+                       (#+sbcl sb-posix:getpid #+miser miser-sys:getpid))
                root)))
         (when (probe-file temporary)
           (uiop:delete-directory-tree temporary
@@ -360,13 +361,16 @@ Colocation lets older committed source use its original Git provenance code."
     null)
 (defun recovery-prepare-source-environment (context source-root)
   "Point recovered children at SOURCE-ROOT and the original dependency store."
-  (sb-posix:setenv "AUTOLITH_SOURCE_ROOT" (namestring source-root) 1)
+  #+sbcl (sb-posix:setenv "AUTOLITH_SOURCE_ROOT" (namestring source-root) 1)
+  #+miser (setf (miser-sys:getenv "AUTOLITH_SOURCE_ROOT") (namestring source-root))
   (let ((project-setup (recovery-project-setup context)))
     (if project-setup
-        (sb-posix:setenv "AUTOLITH_PROJECT_SETUP"
-                        (namestring project-setup)
-                        1)
-        (sb-posix:unsetenv "AUTOLITH_PROJECT_SETUP")))
+        (progn
+          #+sbcl (sb-posix:setenv "AUTOLITH_PROJECT_SETUP" (namestring project-setup) 1)
+          #+miser (setf (miser-sys:getenv "AUTOLITH_PROJECT_SETUP") (namestring project-setup)))
+        (progn
+          #+sbcl (sb-posix:unsetenv "AUTOLITH_PROJECT_SETUP")
+          #+miser (setf (miser-sys:getenv "AUTOLITH_PROJECT_SETUP") nil))))
   nil)
 
 (serapeum:-> recovery-boot-source
@@ -377,11 +381,17 @@ Colocation lets older committed source use its original Git provenance code."
   (let* ((commit         (recovery-source-commit context))
          (identifier     (format nil "source-~A" commit))
          (checkout       (recovery-source-checkout context commit identifier))
-         (launcher       (merge-pathnames "bin/autolith-active" checkout))
-         (sbcl-command   (or (uiop:getenv "AUTOLITH_SBCL") "sbcl"))
+         (launcher       (merge-pathnames #+miser "script/run-miser.lisp"
+                                          #-miser "bin/autolith-active"
+                                          checkout))
+         (sbcl-command   #+miser (or (uiop:getenv "AUTOLITH_MISER")
+                                     (and (miser-sys:executable-pathname)
+                                          (uiop:native-namestring (miser-sys:executable-pathname)))
+                                     "miser")
+                         #-miser (or (uiop:getenv "AUTOLITH_SBCL") "sbcl"))
          (terminal-state (recovery-terminal-state-capture)))
     (unless (probe-file launcher)
-      (error "The clean source checkout lacks bin/autolith-active."))
+      (error "The clean source checkout lacks ~A." launcher))
     (format *error-output*
             "Starting clean committed source ~A.~%"
             (recovery-sanitize-text commit))
@@ -389,10 +399,11 @@ Colocation lets older committed source use its original Git provenance code."
     (unwind-protect
          (let ((process
                  (uiop:launch-program
-                  (append (list sbcl-command
-                                "--noinform"
-                                "--script"
-                                (namestring launcher))
+                  (append #+miser (list sbcl-command (uiop:native-namestring launcher))
+                          #-miser (list sbcl-command
+                                        "--noinform"
+                                        "--script"
+                                        (namestring launcher))
                           forwarded-arguments)
                   :directory    checkout
                   :input        ':interactive
@@ -449,12 +460,13 @@ Colocation lets older committed source use its original Git provenance code."
 (serapeum:-> recovery-main () null)
 (defun recovery-main ()
   "Run the pristine recovery core and terminate with its explicit status."
-  (sb-ext:disable-debugger)
+  (#+sbcl sb-ext:disable-debugger #+miser miser-ext:disable-debugger)
   (restart-case
       (handler-case
           (uiop:quit (recovery-run (uiop:command-line-arguments)))
         ;; Ctrl-C stops recovery after its cleanup unwinds, without a backtrace.
-        (sb-sys:interactive-interrupt ()
+        (#+sbcl sb-sys:interactive-interrupt
+         #+miser miser-sys:interactive-interrupt ()
           (uiop:quit 130))
         (error (condition)
           (format *error-output* "Recovery could not continue: ~A~%"
@@ -469,8 +481,14 @@ Colocation lets older committed source use its original Git provenance code."
 (defun recovery-image-save (pathname)
   "Save the current minimal image to PATHNAME with RECOVERY-MAIN as its entry."
   (ensure-directories-exist pathname)
+  #+sbcl
   (sb-ext:save-lisp-and-die (namestring pathname)
                             :toplevel    #'recovery-main
                             :executable  nil
                             :purify      t
-                            :compression nil))
+                            :compression nil)
+  #+miser
+  (miser-exe:save-the-world pathname
+                            :toplevel #'recovery-main
+                            :exit     nil)
+  nil)

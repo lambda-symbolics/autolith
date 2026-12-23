@@ -106,7 +106,8 @@
          runtime-config (format nil "LINKFLAGS = -Wl,-z,wxneeded~%"))
         (let ((build-flags nil)
               (installed-p nil))
-          (sb-ext:without-package-locks
+          (#+sbcl sb-ext:without-package-locks
+           #+miser miser-ext:without-package-locks
             (test-call-with-function-replacements
              (list
               (list 'software-type (lambda () platform))
@@ -2193,9 +2194,10 @@ printf 'RUNTIME=%s\\n' \"$*\" >> \"$AUTOLITH_TEST_LOG\"
            (current      (merge-pathnames "current" install-root))
            (image-marker (merge-pathnames "autolith/release-images" data-home)))
       (labels ((select-original ()
-                 (sb-posix:unlink (namestring current))
-                 (sb-posix:symlink (format nil "releases/~A" tag)
-                                   (namestring current))
+                 (test-fixture-remove-link *platform* (namestring current))
+                 (test-fixture-make-symbolic-link *platform*
+                                                  (format nil "releases/~A" tag)
+                                                  (namestring current))
                  (test-write-text log ""))
 
                (run-command (arguments &key (latest-tag next-tag)
@@ -2420,7 +2422,8 @@ printf 'INNER\\n' >> \"$AUTOLITH_TEST_LOG\"
     (test-write-text
      curl (release-script-tests--fixture-curl))
     (release-script-tests--chmod "755" curl)
-    (sb-posix:symlink
+    (test-fixture-make-symbolic-link
+     *platform*
      (format nil "releases/~A-~A" tag platform)
      (namestring (merge-pathnames "current" install-root)))
     (test-write-text
@@ -2648,7 +2651,7 @@ esac
         (uiop:copy-file (merge-pathnames (format nil "script/~A" name) source-root)
                         target)))
     (release-script-tests--chmod "755" adapter-target)
-    (sb-posix:symlink (namestring adapter-target) (namestring adapter))
+    (test-fixture-make-symbolic-link *platform* (namestring adapter-target) (namestring adapter))
     (test-write-text
      fake-readlink
      (format nil "#!/bin/sh
@@ -2729,7 +2732,9 @@ case \" $* \" in
   *' --script '*) printf 'ADAPTER-SCRIPT version=~A source=%s %s\\n' \"${AUTOLITH_SBCL_SOURCE_ROOT-}\" \"$*\" ;;
 esac
 "
-                        (test-fixture-shell-quote *platform* (namestring sb-ext:*runtime-pathname*))
+                        (test-fixture-shell-quote *platform*
+                                                  (namestring #+sbcl sb-ext:*runtime-pathname*
+                                                              #+miser (miser-sys:executable-pathname)))
                         (test-fixture-shell-quote
                          *platform*
                          (format nil "(progn (require :asdf) (sb-ext:without-package-locks (setf (symbol-function 'lisp-implementation-version) (lambda () ~S))))"
@@ -3407,13 +3412,13 @@ esac
          (file             (merge-pathnames "file.txt" source-directory))
          (link             (merge-pathnames "link.txt" source-directory)))
     (test-write-text file "payload")
-    (sb-posix:symlink "file.txt" (namestring link))
+    (test-fixture-make-symbolic-link *platform* "file.txt" (namestring link))
     (release-archive--copy source target)
     (test-assert
      (probe-file (merge-pathnames "file.txt" target-directory))
      "portable copy preserves regular files")
     (test-assert
-     (string= (sb-posix:readlink
+     (string= (#+sbcl sb-posix:readlink #+miser ls-compat.posix:read-link
                (namestring (merge-pathnames "link.txt" target-directory)))
               "file.txt")
      "portable copy preserves symbolic links without dereferencing them"))

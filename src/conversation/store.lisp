@@ -1389,7 +1389,7 @@ Run before post-publication adapters; callbacks must perform only local bookkeep
       (when picker-search-message
         (conversation-picker-search-invalidate conversation))
       (conversation-picker-metadata-invalidate conversation)
-      (sb-sys:without-interrupts
+      (without-interrupts
         (handler-case
             (if (conversation-persisted-p conversation)
                 (let ((pathname (conversation-log-pathname conversation)))

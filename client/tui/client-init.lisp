@@ -17,7 +17,8 @@
                   (terminal-init--load configuration)))
           (unless (eq previous (config :terminal-theme configuration))
             (terminal-theme-install (config :terminal-theme configuration)))))
-    (sb-sys:interactive-interrupt (condition)
+    (#+sbcl sb-sys:interactive-interrupt
+     #+miser miser-sys:interactive-interrupt (condition)
       (error condition))
     (serious-condition (condition)
       (let ((pathname (handler-case

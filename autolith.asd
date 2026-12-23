@@ -89,8 +89,14 @@
                             #:sito
                             #:alexandria
                             #:split-sequence
-                            #:sb-posix
-                            #:sb-bsd-sockets
+                            (:feature :sbcl #:sb-posix)
+                            (:feature :sbcl #:sb-bsd-sockets)
+                            (:feature :miser #:miser-thread)
+                            (:feature :miser #:miser-socket)
+                            (:feature :miser #:miser-ffi)
+                            (:feature :miser #:miser-gray)
+                            (:feature :miser #:miser-bsd-sockets)
+                            (:feature :miser #:cffi)
                             #:sbcl-generations
                             #:sbcl-workers
                             #:sbcl-workers/host-callbacks

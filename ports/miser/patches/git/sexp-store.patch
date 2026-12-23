@@ -1,0 +1,53 @@
+diff --git a/source/files.lisp b/source/files.lisp
+index 7c62612..97c28c4 100644
+--- a/source/files.lisp
++++ b/source/files.lisp
+@@ -232,5 +232,7 @@ Return the failures as plists of :PATHNAME, :BACKUP and :MESSAGE."
+   "Call FUNCTION so an asynchronous interrupt cannot separate a publication from its record."
+   #+sbcl
+   (sb-sys:without-interrupts (funcall function))
+-  #-sbcl
++  #+miser
++  (miser-thread:without-interrupts (funcall function))
++  #-(or sbcl miser)
+   (funcall function))
+diff --git a/source/store.lisp b/source/store.lisp
+index 8091069..6019b11 100644
+--- a/source/store.lisp
++++ b/source/store.lisp
+@@ -59,7 +59,15 @@ form, so a reader sees all of a transaction's records or none of them.")
+   "Read one persisted form with the same numeric syntax used for printing."
+   (let ((*read-base*                 10)
+         (*read-default-float-format* 'single-float))
+-    (read stream nil end-marker)))
++    #+sbcl
++    (read stream nil end-marker)
++    #+miser
++    (let ((form (read-preserving-whitespace stream nil end-marker)))
++      (unless (eq form end-marker)
++        (let ((next (peek-char nil stream nil nil)))
++          (when (and next (member next '(#\Space #\Tab #\Return #\Newline #\Page)))
++            (read-char stream nil nil))))
++      form)))
+ 
+ (defun snapshot-read (pathname &key grammar maximum-octets)
+   "Read PATHNAME with evaluation disabled.
+@@ -87,14 +95,15 @@ MAXIMUM-OCTETS bounds that capture. Reader errors are wrapped in STORE-ERROR."
+                    (format nil "Could not read a state snapshot: ~A" cause)
+                    :cause cause))))
+ 
+-#+sbcl
++#+(or sbcl miser)
+ (defun store--torn-utf8-p (stream cause)
+   "Recognize only a legal, unfinished UTF-8 character at the physical end of STREAM."
+-  (when (and (typep cause 'sb-int:stream-decoding-error)
++  (when (and (typep cause #+sbcl 'sb-int:stream-decoding-error #+miser 'miser-ext:stream-decoding-error)
+              (eq stream (stream-error-stream cause)))
+     ;; SBCL reports a full character's width of bad octets unless it hit EOF.
+     ;; FILE-POSITION can still point before buffered multibyte characters.
+-    (let* ((bytes (sb-int:character-decoding-error-octets cause))
++    (let* ((bytes (#+sbcl sb-int:character-decoding-error-octets
++                   #+miser miser-ext:stream-decoding-error-octets cause))
+            (size  (length bytes))
+            (lead  (and (plusp size) (aref bytes 0))))
+       (and lead

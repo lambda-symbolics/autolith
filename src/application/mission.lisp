@@ -322,7 +322,7 @@ preserving the calling thread's provider bindings and authorization callbacks."
             (cond
               ((eq (getf snapshot :state) ':completed)
                (getf snapshot :result))
-              ((typep terminal-condition 'sb-sys:deadline-timeout)
+              ((typep terminal-condition '#+sbcl sb-sys:deadline-timeout #+miser miser-thread:timeout)
                ;; The inline job is settled, but the caller owns this native deadline.
                (error terminal-condition))
               ((eq (getf snapshot :cancellation-reason) ':timeout)

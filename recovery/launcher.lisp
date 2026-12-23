@@ -3,7 +3,7 @@
 (require :asdf)
 (pushnew ".qlot" asdf::*default-source-registry-exclusions* :test #'string=)
 (asdf:initialize-source-registry)
-(require :sb-posix)
+#+sbcl (require :sb-posix)
 
 (let* ((arguments     (uiop:command-line-arguments))
        (source-root

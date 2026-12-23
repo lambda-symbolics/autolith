@@ -427,7 +427,8 @@ exit \"$AUTOLITH_TEST_STATUS\"
      (when (uiop:getenv "AUTOLITH_TEST_CALLER_SYSTEM")
        (read-from-string
         (uiop:run-program
-         (list (namestring sb-ext:*runtime-pathname*)
+         (list (namestring #+sbcl sb-ext:*runtime-pathname*
+                           #+miser (miser-sys:executable-pathname))
                "--noinform" "--no-sysinit" "--no-userinit" "--non-interactive"
                "--eval" "(require :asdf)"
                "--eval"

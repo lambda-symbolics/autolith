@@ -49,11 +49,13 @@ Require a clean process first; this is not recovery for a real shutdown failure.
   (assert (null *task-tests--orchestrators*))
   (let ((*test-case-running-p*       nil)
         (*task-tests--orchestrators* nil)
-        (failures                    (sb-ext:symbol-global-value '*task-tests--cleanup-failures*)))
+        (failures                    (#+sbcl sb-ext:symbol-global-value
+                                      #+miser miser-ext:symbol-global-value '*task-tests--cleanup-failures*)))
     (unwind-protect
          (test-call-with-function-replacements
           (list (list 'task-orchestrator-close close)) function)
-      (setf (sb-ext:symbol-global-value '*task-tests--cleanup-failures*) failures)
+      (setf (#+sbcl sb-ext:symbol-global-value
+             #+miser miser-ext:symbol-global-value '*task-tests--cleanup-failures*) failures)
       (identifier-clear-reservations)))
   nil)
 
@@ -136,7 +138,8 @@ Require a clean process first; this is not recovery for a real shutdown failure.
                                'test-cleanup-error)
                         "ordinary return reports incomplete cleanup"))))
                   (let ((record (assoc handle
-                                       (sb-ext:symbol-global-value
+                                       (#+sbcl sb-ext:symbol-global-value
+                                        #+miser miser-ext:symbol-global-value
                                         '*task-tests--cleanup-failures*))))
                     (test-assert record "the failed handle is recorded globally")
                     (test-assert (eq outcome (rest record))
@@ -289,10 +292,12 @@ Require a clean process first; this is not recovery for a real shutdown failure.
          (fixture-root  nil)
          (run-root      nil)
          (exit          nil)
-         (previous      (sb-ext:symbol-global-value '*test-temporary-root*))
+         (previous      (#+sbcl sb-ext:symbol-global-value
+                         #+miser miser-ext:symbol-global-value '*test-temporary-root*))
          (*cleanup-probe*
            (lambda ()
-             (setf run-root (sb-ext:symbol-global-value '*test-temporary-root*)
+             (setf run-root (#+sbcl sb-ext:symbol-global-value
+                             #+miser miser-ext:symbol-global-value '*test-temporary-root*)
                    fixture-root (test-configuration-root (test-configuration)))
              (case exit
                (:throw
@@ -321,7 +326,8 @@ Require a clean process first; this is not recovery for a real shutdown failure.
                                  run-root (not (probe-file run-root)))
                             "the runner deletes all unclaimed configuration fixtures")
                (test-assert
-                (equal previous (sb-ext:symbol-global-value '*test-temporary-root*))
+                (equal previous (#+sbcl sb-ext:symbol-global-value
+                                 #+miser miser-ext:symbol-global-value '*test-temporary-root*))
                 "the runner restores an enclosing fixture owner"))))
       (fiveam:rem-test 'runner-cleanup-probe)))
   nil)
@@ -605,9 +611,10 @@ Require a clean process first; this is not recovery for a real shutdown failure.
   (let ((core (uiop:getenv "AUTOLITH_TEST_WORKER_CORE")))
     (if core
         (test-assert
-         (and sb-ext:*core-pathname*
+         (and #+sbcl sb-ext:*core-pathname*
+              #+miser nil
               (equal (platform-truename *platform* (uiop:parse-native-namestring core))
-                     (platform-truename *platform* sb-ext:*core-pathname*)))
+                     (platform-truename *platform* #+sbcl sb-ext:*core-pathname* #+miser #P"")))
          "The case runs in the test image supplied by the CLI.")
         (fiveam:skip "Run this image-lifecycle check through script/check.")))
   nil)

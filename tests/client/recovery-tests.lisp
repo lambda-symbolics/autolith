@@ -403,7 +403,8 @@
                      (list 'terminal-input-ready-p (constantly t))
                      (list 'platform-watch-terminal-resize (constantly nil)))
                (lambda ()
-                 (sb-sys:with-deadline (:seconds 10)
+                 (#+sbcl sb-sys:with-deadline #+sbcl (:seconds 10)
+                  #+miser miser-thread:with-timeout #+miser 10
                    (test-assert
                     (null (channel-view-run
                            view :attached-function
