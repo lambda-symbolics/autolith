@@ -133,15 +133,6 @@
                collapsed)))
     (conversation-title-normalize candidate)))
 
-(-> conversation-title-valid-p (t) boolean)
-(defun conversation-title-valid-p (value)
-  "Return true when VALUE is already a normalized bounded session title."
-  (and (non-empty-string-p value)
-       (<= (length value) *conversation-title-maximum-characters*)
-       (let ((normalized (conversation-title-normalize value)))
-         (and normalized (string= value normalized)))
-       t))
-
 (defparameter *conversation-transcript-tail-record-limit* 128
   "The maximum number of durable records kept for a fresh terminal attachment.")
 
@@ -288,9 +279,6 @@ not yet been told that work from the previous process is gone.")
            (working-seconds :initform 0 :accessor conversation-working-seconds :type
             (integer 0) :documentation
             "Accumulated seconds of agent work, excluding gaps before user messages.")
-           (picker-search-message-count :initform 0 :accessor
-            conversation-picker-search-message-count :type (integer 0) :documentation
-            "The count of durable user and assistant search messages.")
            (pending-input-identifiers :initform nil :accessor
             conversation-durable-pending-input-identifiers :type list :documentation
             "Durable pending-input identifiers, newest first.")
@@ -522,56 +510,17 @@ compaction checkpoint cites records by these."
     :reader        conversation-picker-metadata-source-revision
     :type          (integer 0)
     :documentation "The durable picker-cache revision captured with the log.")
-   (working-seconds
-    :initarg       :working-seconds
-    :reader        conversation-picker-metadata-working-seconds
-    :type          (integer 0)
-    :documentation "The accumulated durable agent-working seconds.")
    (user-turn-count
     :initarg       :user-turn-count
     :reader        conversation-picker-metadata-user-turn-count
     :type          (integer 0)
     :documentation "The count of durable user-message records.")
-   (title
-    :initarg       :title
-    :initform      nil
-    :reader        conversation-picker-metadata-title
-    :type          (option non-empty-string)
-    :documentation "The current human-readable session title.")
-   (search-message-count
-    :initarg       :search-message-count
-    :reader        conversation-picker-metadata-search-message-count
-    :type          (integer 0)
-    :documentation "The count of indexed durable user and assistant messages.")
    (preview
     :initarg       :preview
     :reader        conversation-picker-metadata-preview
     :type          (option string)
-    :documentation "The newest user or assistant message text.")
-   (incomplete-tail-p
-    :initarg       :incomplete-tail-p
-    :reader        conversation-picker-metadata-incomplete-tail-p
-    :type          boolean
-    :documentation "Whether indexing stopped before an interrupted final form."))
+    :documentation "The newest user or assistant message text."))
   (:documentation "A validated compact cache of one conversation's picker fields."))
-
-(defclass conversation-picker-search-index ()
-  ((source-revision
-    :initarg       :source-revision
-    :reader        conversation-picker-search-index-source-revision
-    :type          (integer 0)
-    :documentation "The durable message-search revision captured with the log.")
-   (message-count
-    :initarg       :message-count
-    :reader        conversation-picker-search-index-message-count
-    :type          (integer 0)
-    :documentation "The count of indexed durable user and assistant messages.")
-   (messages
-    :initarg       :messages
-    :reader        conversation-picker-search-index-messages
-    :type          list
-    :documentation "Chronological durable user and assistant message text."))
-  (:documentation "A validated durable search index for one conversation picker."))
 
 
 ;;;; -- Primary Application Ownership --
@@ -769,13 +718,6 @@ a crash may leave one that a later lease acquisition can reuse safely."
            (error ()
              nil)))))))
 
-(-> conversation--note-picker-search-message (conversation string) string)
-(defun conversation--note-picker-search-message (conversation message)
-  "Retain MESSAGE as the newest preview and count it for search staleness."
-  (setf (conversation-picker-preview conversation) message)
-  (incf (conversation-picker-search-message-count conversation))
-  message)
-
 (-> conversation--note-pending-input-identifier (conversation list) null)
 (defun conversation--note-pending-input-identifier (conversation record)
   "Retain RECORD's durable pending-input identifier once, when present."
@@ -869,8 +811,9 @@ person's inbox says it is one."
                        collect name)))
          :working-seconds (conversation-working-seconds conversation) :user-turn-count
          (conversation-user-turn-count conversation) :last-activity-at
-         (conversation-last-activity-at conversation) :picker-search-message-count
-         (conversation-picker-search-message-count conversation) :picker-preview
+         (conversation-last-activity-at conversation)
+         ;; Releases through 0.79.1 refuse a chunk header without this count.
+         :picker-search-message-count 0 :picker-preview
          (let ((preview (conversation-picker-preview conversation)))
            (and preview (copy-seq preview)))
          :pending-input-identifiers
@@ -990,14 +933,8 @@ failed invalidation prevents the source mutation; cache publication is optional.
         :source-write-date
         (conversation-picker-metadata-source-write-date metadata)
         :source-revision (conversation-picker-metadata-source-revision metadata)
-        :working-seconds (conversation-picker-metadata-working-seconds metadata)
         :user-turn-count (conversation-picker-metadata-user-turn-count metadata)
-        :title           (conversation-picker-metadata-title metadata)
-        :search-message-count
-        (conversation-picker-metadata-search-message-count metadata)
-        :preview         (conversation-picker-metadata-preview metadata)
-        :incomplete-tail-p
-        (conversation-picker-metadata-incomplete-tail-p metadata)))
+        :preview         (conversation-picker-metadata-preview metadata)))
 
 (-> conversation-picker-metadata-from-record (t)
     (option conversation-picker-metadata))
@@ -1007,40 +944,25 @@ failed invalidation prevents the source mutation; cache publication is optional.
       (when (and (conversation--record-form-p record)
                  (eq (first record) :conversation-picker-metadata)
                  (= (or (getf (rest record) :version) 0) 3))
-        (let* ((source-segment       (getf (rest record) :source-segment))
-               (source-size          (getf (rest record) :source-size))
-               (source-write-date    (getf (rest record) :source-write-date))
-               (source-revision      (getf (rest record) :source-revision))
-               (working-seconds      (getf (rest record) :working-seconds))
-               (user-turn-count      (getf (rest record) :user-turn-count))
-               (title                (getf (rest record) :title))
-               (normalized-title
-                 (and (stringp title)
-                      (conversation-title-normalize title)))
-               (search-message-count (getf (rest record) :search-message-count))
-               (preview              (getf (rest record) :preview))
-               (incomplete-tail-p    (getf (rest record) :incomplete-tail-p)))
+        (let ((source-segment    (getf (rest record) :source-segment))
+              (source-size       (getf (rest record) :source-size))
+              (source-write-date (getf (rest record) :source-write-date))
+              (source-revision   (getf (rest record) :source-revision))
+              (user-turn-count   (getf (rest record) :user-turn-count))
+              (preview           (getf (rest record) :preview)))
           (when (and (non-empty-string-p source-segment)
                      (typep source-size '(integer 0))
                      (typep source-write-date '(integer 0))
                      (typep source-revision '(integer 0))
-                     (typep working-seconds '(integer 0))
                      (typep user-turn-count '(integer 0))
-                     (or (null title) normalized-title)
-                     (typep search-message-count '(integer 0))
-                     (or (null preview) (stringp preview))
-                     (typep incomplete-tail-p 'boolean))
+                     (or (null preview) (stringp preview)))
             (make-instance 'conversation-picker-metadata
-                           :source-segment       source-segment
-                           :source-size          source-size
-                           :source-write-date    source-write-date
-                           :source-revision      source-revision
-                           :working-seconds      working-seconds
-                           :user-turn-count      user-turn-count
-                           :title                normalized-title
-                           :search-message-count search-message-count
-                           :preview              preview
-                           :incomplete-tail-p    incomplete-tail-p))))
+                           :source-segment    source-segment
+                           :source-size       source-size
+                           :source-write-date source-write-date
+                           :source-revision   source-revision
+                           :user-turn-count   user-turn-count
+                           :preview           preview))))
     (error ()
       nil)))
 
@@ -1096,112 +1018,10 @@ failed invalidation prevents the source mutation; cache publication is optional.
                        :source-revision
                        (conversation-picker-revision-read
                         (conversation-pathname conversation))
-                       :working-seconds
-                       (conversation-working-seconds conversation)
                        :user-turn-count
                        (conversation-user-turn-count conversation)
-                       :title             (conversation-title conversation)
-                       :search-message-count
-                       (conversation-picker-search-message-count conversation)
-                       :preview           (conversation-picker-preview conversation)
-                       :incomplete-tail-p
-                       (conversation-incomplete-tail-p conversation)))))
+                       :preview           (conversation-picker-preview conversation)))))
   nil)
-
-
-;;;; -- Conversation Picker Search --
-
-(-> conversation-picker-search-revision-read (pathname) (integer 0))
-(defun conversation-picker-search-revision-read (conversation-pathname)
-  "Return the durable DATA search revision shared with source writers."
-  (sexp-store:revision-read
-   (conversation-picker-search-revision-pathname conversation-pathname)
-   :tag ':conversation-picker-search-revision))
-
-(-> conversation-picker-search-revision-write
-    (pathname (integer 0))
-    (integer 0))
-(defun conversation-picker-search-revision-write (conversation-pathname revision)
-  "Publish DATA search invalidation before source mutation under the source lock.
-
-The revision is durable source coordination, not a regenerable search payload."
-  (sexp-store:revision-write
-   (conversation-picker-search-revision-pathname conversation-pathname)
-   revision :tag ':conversation-picker-search-revision))
-
-(-> conversation-picker-search-invalidate (conversation) (integer 0))
-(defun conversation-picker-search-invalidate (conversation)
-  "Advance CONVERSATION's message-search revision before its log changes."
-  (let ((pathname (conversation-pathname conversation)))
-    (handler-case
-        (conversation-picker-search-revision-write
-         pathname
-         (1+ (conversation-picker-search-revision-read pathname)))
-      (error (condition)
-        (error 'conversation-invariant-error
-               :message
-               (format nil
-                       "Could not invalidate conversation picker search: ~A"
-                       condition)
-               :pathname pathname
-               :sequence (conversation-next-sequence conversation))))))
-
-(-> conversation-picker-search--messages-p (t) boolean)
-(defun conversation-picker-search--messages-p (value)
-  "Return true when VALUE is a finite proper list of strings."
-  (and (proper-list-p value) (every #'stringp value)))
-
-(-> conversation-picker-search-index-record
-    (conversation-picker-search-index)
-    list)
-(defun conversation-picker-search-index-record (index)
-  "Return INDEX as one portable atomically published search form."
-  (list :conversation-picker-search
-        :version 1
-        :source-revision
-        (conversation-picker-search-index-source-revision index)
-        :message-count
-        (conversation-picker-search-index-message-count index)
-        :messages
-        (conversation-picker-search-index-messages index)))
-
-(-> conversation-picker-search-index-from-record
-    (t)
-    (option conversation-picker-search-index))
-(defun conversation-picker-search-index-from-record (record)
-  "Return the validated picker search INDEX represented by RECORD, or NIL."
-  (handler-case
-      (when (and (listp record)
-                 (eq (first record) :conversation-picker-search)
-                 (= (or (getf (rest record) :version) 0) 1))
-        (let ((source-revision (getf (rest record) :source-revision))
-              (message-count   (getf (rest record) :message-count))
-              (messages        (getf (rest record) :messages)))
-          (when (and (typep source-revision '(integer 0))
-                     (typep message-count '(integer 0))
-                     (conversation-picker-search--messages-p messages)
-                     (= message-count (length messages)))
-            (make-instance 'conversation-picker-search-index
-                           :source-revision source-revision
-                           :message-count   message-count
-                           :messages        messages))))
-    (error ()
-      nil)))
-
-(-> conversation-picker-search-read
-    (pathname)
-    (option conversation-picker-search-index))
-(defun conversation-picker-search-read (pathname)
-  "Return current searchable text whose count agrees with the picker metadata."
-  (when-let ((metadata (conversation-picker-metadata-read pathname)))
-    (sexp-store:sidecar-read
-     (conversation-picker-search-pathname pathname)
-     :decode       #'conversation-picker-search-index-from-record
-     :source-token (lambda () (conversation-picker-search-revision-read pathname))
-     :value-token  #'conversation-picker-search-index-source-revision
-     :validate     (lambda (index)
-                     (= (conversation-picker-search-index-message-count index)
-                        (conversation-picker-metadata-search-message-count metadata))))))
 
 (-> conversation-create
     (configuration &key (:identifier (option string)) (:prompt-cache-key (option string))
@@ -1347,7 +1167,7 @@ Run before post-publication adapters; callbacks must perform only local bookkeep
   (:documentation "Append portable RECORD to CONVERSATION and return the sequenced form."))
 
 (defmethod conversation-append-record :around ((conversation conversation) (record list))
-  "Exclude picker reconstruction across invalidation, log writes and publication."
+  "Hold the source lock of CONVERSATION across the log write and the publication of the sidecars."
   (conversation--call-with-record-preparation
    conversation record
    (lambda ()
@@ -1368,20 +1188,16 @@ Run before post-publication adapters; callbacks must perform only local bookkeep
     (when (and (conversation-persisted-p conversation)
                (conversation-incomplete-tail-p conversation))
       (conversation--repair-incomplete-tail conversation))
-    (let* ((sequence              (conversation-next-sequence conversation))
-           (sequenced             (list* (first record)
-                                         :seq  sequence
-                                         :time (get-universal-time)
-                                         (rest record)))
-           (picker-search-message (conversation--record-preview sequenced)))
+    (let* ((sequence  (conversation-next-sequence conversation))
+           (sequenced (list* (first record)
+                             :seq  sequence
+                             :time (get-universal-time)
+                             (rest record)))
+           (preview   (conversation--record-preview sequenced)))
       (when (conversation--compaction-record-p sequenced)
         ;; Retired source segments remain authoritative if the cache is unavailable.
         ; mallet:suppress no-ignore-errors -- pre-warming input history must not prevent durable compaction
         (ignore-errors (conversation-input-history--ensure-current conversation)))
-      ;; Invalidate under the shared source lock before changing durable bytes.
-      ;; Cache reconstruction holds this same lock through publication.
-      (when picker-search-message
-        (conversation-picker-search-invalidate conversation))
       (conversation-picker-metadata-invalidate conversation)
       (sb-sys:without-interrupts
         (handler-case
@@ -1420,9 +1236,8 @@ Run before post-publication adapters; callbacks must perform only local bookkeep
           (funcall *conversation-append-publication-function* conversation record))
         (conversation--note-activity conversation sequenced)
         (conversation--note-pending-input-identifier conversation sequenced)
-        (when picker-search-message
-          (conversation--note-picker-search-message
-           conversation picker-search-message))
+        (when preview
+          (setf (conversation-picker-preview conversation) preview))
         (when (eq (first sequenced) :goal)
           (setf (conversation-latest-goal-record conversation) sequenced)))
       (conversation-input-history--publish conversation sequenced)
@@ -2908,173 +2723,6 @@ test one."
   "Return true when CONVERSATION durably records pending-input IDENTIFIER."
   (and (gethash identifier (conversation-pending-input-identifier-index conversation)) t))
 
-(-> conversation--map-picker-records
-    (pathname function &key (:source-locked-p boolean)) (values boolean integer))
-(defun conversation--map-picker-records (pathname function &key source-locked-p)
-  "Visit the active header, then the active records newest first."
-  (let ((active (conversation-storage-active-pathname pathname)))
-    (unless active
-      (return-from conversation--map-picker-records (values nil 0)))
-    (when-let ((header (conversation--peek-segment-header active)))
-      (funcall function header))
-    (conversation--map-storage-records-reverse
-     pathname function :segment active :source-locked-p source-locked-p)))
-
-(-> conversation-picker-metadata-scan (pathname &key (:source-locked-p boolean))
-    (option conversation-picker-metadata))
-(defun conversation-picker-metadata-scan (pathname &key source-locked-p)
-  "Rebuild picker metadata from the active checkpoint chunk."
-  (let ((working-seconds      0)
-        (user-turn-count      0)
-        (last-activity-at     nil)
-        (activity             nil)
-        (header-title         nil)
-        (title                nil)
-        (first-prompt         nil)
-        (search-message-count 0)
-        (header-preview       nil)
-        (preview              nil))
-    (handler-case
-        (multiple-value-bind
-            (initial-segment initial-size initial-write-date)
-            (conversation--file-identity pathname)
-          (let ((initial-revision (conversation-picker-revision-read pathname)))
-            (multiple-value-bind (incomplete-tail-p record-count)
-                (conversation--map-picker-records
-                 pathname
-                 (lambda (record)
-                   (let ((properties (rest record)))
-                     (if (eq (first record) :conversation)
-                         (progn
-                           (when (conversation-title-valid-p (getf properties :title))
-                             (setf header-title (getf properties :title)))
-                           (setf working-seconds      (getf properties :working-seconds)
-                                 user-turn-count      (getf properties :user-turn-count)
-                                 last-activity-at     (getf properties :last-activity-at)
-                                 search-message-count (getf properties :picker-search-message-count)
-                                 header-preview       (getf properties :picker-preview)))
-                         (let ((event (conversation--record-activity record)))
-                           (push event activity)
-                           (when (and (eq (first event) :user) (zerop user-turn-count))
-                             (setf first-prompt (getf properties :content)))
-                           (when (and (null title) (eq (first record) :title)
-                                      (conversation-title-valid-p (getf properties :value)))
-                             (setf title (getf properties :value)))
-                           (when-let ((message (conversation--record-preview record)))
-                             (incf search-message-count)
-                             (unless preview
-                               (setf preview message)))))))
-                 :source-locked-p source-locked-p)
-              ;; Timestamps can go backwards. Apply the same running maximum as live appends.
-              (dolist (event activity)
-                (multiple-value-setq (working-seconds user-turn-count last-activity-at)
-                  (conversation--activity-after-event event :working-seconds  working-seconds
-                                                            :user-turn-count  user-turn-count
-                                                            :last-activity-at last-activity-at)))
-              (when (plusp record-count)
-                (multiple-value-bind
-                    (final-segment final-size final-write-date)
-                    (conversation--file-identity pathname)
-                  (when (and (string= initial-segment final-segment)
-                             (= initial-size final-size)
-                             (= initial-write-date final-write-date)
-                             (= initial-revision
-                                (conversation-picker-revision-read pathname)))
-                    (make-instance 'conversation-picker-metadata
-                                   :source-segment       initial-segment
-                                   :source-size          initial-size
-                                   :source-write-date    initial-write-date
-                                   :source-revision      initial-revision
-                                   :working-seconds      working-seconds
-                                   :user-turn-count      user-turn-count
-                                   :title                (or title header-title
-                                                             (and (stringp first-prompt)
-                                                                  (conversation-title-derive first-prompt)))
-                                   :search-message-count search-message-count
-                                   :preview              (or preview header-preview)
-                                   :incomplete-tail-p    incomplete-tail-p)))))))
-      (error ()
-        nil))))
-
-(-> conversation-picker-metadata-find (pathname)
-    (option conversation-picker-metadata))
-(defun conversation-picker-metadata-find (pathname)
-  "Return PATHNAME's picker cache, rebuilding under the source writer lock."
-  (or (conversation-picker-metadata-read pathname)
-      (let ((metadata nil))
-        ; mallet:suppress no-ignore-errors -- a failed cache publication still returns the scanned metadata
-        (ignore-errors
-          (sexp-store:sidecar-rebuild
-           (conversation-picker-metadata-pathname pathname)
-           :lock-pathname (conversation-picker-source-lock-pathname pathname)
-           :build         (lambda ()
-                            (setf metadata (conversation-picker-metadata-scan pathname :source-locked-p t)))
-           :encode        #'conversation-picker-metadata-record
-           :source-token  (lambda () (conversation-picker-metadata-source-token pathname))
-           :value-token   #'conversation-picker-metadata-token))
-        metadata)))
-
-(-> conversation-picker-search-scan
-    (pathname &key (:source-locked-p boolean))
-    (option conversation-picker-search-index))
-(defun conversation-picker-search-scan (pathname &key source-locked-p)
-  "Collect durable user and assistant text. Pass SOURCE-LOCKED-P during sidecar rebuild."
-  (let ((messages      nil)
-        (message-count 0))
-    (handler-case
-        (multiple-value-bind
-            (initial-segment initial-size initial-write-date)
-            (conversation--file-identity pathname)
-          (let ((initial-search-revision
-                  (conversation-picker-search-revision-read pathname)))
-            (multiple-value-bind (incomplete-tail-p record-count)
-                (conversation--map-storage-records-reverse
-                 pathname
-                 (lambda (record)
-                   (when-let ((message (conversation--record-preview record)))
-                     (incf message-count)
-                     (push message messages)))
-                 :source-locked-p source-locked-p)
-              (declare (ignore incomplete-tail-p))
-              (when (plusp record-count)
-                (multiple-value-bind
-                    (final-segment final-size final-write-date)
-                    (conversation--file-identity pathname)
-                  (when (and (string= initial-segment final-segment)
-                             (= initial-size final-size)
-                             (= initial-write-date final-write-date)
-                             (= initial-search-revision
-                                (conversation-picker-search-revision-read
-                                 pathname)))
-                    (make-instance
-                     'conversation-picker-search-index
-                     :source-revision initial-search-revision
-                     :message-count   message-count
-                     :messages        messages)))))))
-      (error ()
-        nil))))
-
-(-> conversation-picker-search-find
-    (pathname)
-    (option conversation-picker-search-index))
-(defun conversation-picker-search-find (pathname)
-  "Return PATHNAME's search index, rebuilding under the source writer lock."
-  (or (conversation-picker-search-read pathname)
-      (when (conversation-picker-metadata-find pathname)
-        (or (conversation-picker-search-read pathname)
-            (let ((index nil))
-              ; mallet:suppress no-ignore-errors -- return the scanned index even when its cache publication fails
-              (ignore-errors
-                (sexp-store:sidecar-rebuild
-                 (conversation-picker-search-pathname pathname)
-                 :lock-pathname (conversation-picker-source-lock-pathname pathname)
-                 :build         (lambda ()
-                                  (setf index (conversation-picker-search-scan pathname :source-locked-p t)))
-                 :encode        #'conversation-picker-search-index-record
-                 :source-token  (lambda () (conversation-picker-search-revision-read pathname))
-                 :value-token   #'conversation-picker-search-index-source-revision))
-              index)))))
-
 (-> conversation--record-source-pathname (pathname) pathname)
 (defun conversation--record-source-pathname (pathname)
   "Return the physical segment read when PATHNAME denotes a conversation."
@@ -3420,14 +3068,14 @@ malformed current evidence returns NIL. Legacy format-one samples are unchanged.
   (unless (conversation--record-form-p record)
     (conversation--record-error
      conversation nil "A persisted conversation record is not a keyword property list."))
-  (let* ((kind                  (first record))
-         (properties            (rest record))
-         (sequence              (getf properties :seq))
-         (wire-json             (getf properties :wire-json))
-         (content-blocks-p      (plist-key-present-p properties :content-blocks))
-         (images-p              (plist-key-present-p properties :images))
-         (wire-json-p           (plist-key-present-p properties :wire-json))
-         (picker-search-message (conversation--record-preview record)))
+  (let* ((kind             (first record))
+         (properties       (rest record))
+         (sequence         (getf properties :seq))
+         (wire-json        (getf properties :wire-json))
+         (content-blocks-p (plist-key-present-p properties :content-blocks))
+         (images-p         (plist-key-present-p properties :images))
+         (wire-json-p      (plist-key-present-p properties :wire-json))
+         (preview          (conversation--record-preview record)))
     (when (eq kind :tool-result)
       (when (> (count t (list content-blocks-p images-p wire-json-p)) 1)
         (conversation--record-error
@@ -3440,9 +3088,8 @@ malformed current evidence returns NIL. Legacy format-one samples are unchanged.
          "A failed persisted tool result cannot contain image output.")))
     (conversation--note-activity conversation record)
     (conversation--note-pending-input-identifier conversation record)
-    (when picker-search-message
-      (conversation--note-picker-search-message
-       conversation picker-search-message))
+    (when preview
+      (setf (conversation-picker-preview conversation) preview))
     (when (eq kind :goal)
       (setf (conversation-latest-goal-record conversation) record))
     (when (and (eq kind :tool-result) (eq (getf properties :status) ':error))
@@ -3532,7 +3179,6 @@ malformed current evidence returns NIL. Legacy format-one samples are unchanged.
            (working-seconds             (getf properties :working-seconds))
            (user-turn-count             (getf properties :user-turn-count))
            (last-activity-at            (getf properties :last-activity-at))
-           (search-message-count        (getf properties :picker-search-message-count))
            (preview                     (getf properties :picker-preview))
            (pending-identifiers         (getf properties :pending-input-identifiers))
            (user-operation-records      (getf properties :user-operation-records))
@@ -3562,7 +3208,6 @@ malformed current evidence returns NIL. Legacy format-one samples are unchanged.
                (typep working-seconds '(integer 0))
                (typep user-turn-count '(integer 0))
                (or (null last-activity-at) (typep last-activity-at 'timestamp))
-               (typep search-message-count '(integer 0))
                (or (null preview) (stringp preview))
                (conversation--header-string-list-p pending-identifiers)
                (conversation--header-record-list-p user-operation-records
@@ -3607,8 +3252,6 @@ malformed current evidence returns NIL. Legacy format-one samples are unchanged.
         (setf (conversation-working-seconds conversation) working-seconds
               (conversation-user-turn-count conversation) user-turn-count
               (conversation-last-activity-at conversation) last-activity-at
-              (conversation-picker-search-message-count conversation)
-              search-message-count
               (conversation-picker-preview conversation)
               (and preview (copy-seq preview))
               (conversation-latest-goal-record conversation)

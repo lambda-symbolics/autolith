@@ -2264,24 +2264,18 @@ the version the client says it is, when it says one."
                (route        (world-mux-subscribe connection :channel-id other :topics '(:state)))
                (failure      (make-condition 'world-server-test-interruption))
                (original     (symbol-function 'conversation-lease-release))
-               (find-index   (symbol-function 'conversation-picker-search-find))
                (map-records  (symbol-function 'conversation--map-storage-records-reverse))
                (retry-p      nil)
-               (queries      0)
                (scans        0))
           (dotimes (index 128)
             (conversation-append-user-message conversation
                                               (format nil "~D ~A" index (make-string 1024 :initial-element #\x))))
-          (conversation-picker-search-find (conversation-pathname conversation))
-          (conversation-append-user-message conversation "Invalidate the search sidecar.")
           (unwind-protect
                (test-call-with-function-replacements
                 (list (list 'conversation-lease-release
                             (lambda (candidate)
                               (when (and (eq candidate lease) (not retry-p)) (error failure))
                               (funcall original candidate)))
-                      (list 'conversation-picker-search-find
-                            (lambda (pathname) (incf queries) (funcall find-index pathname)))
                       (list 'conversation--map-storage-records-reverse
                             (lambda (&rest arguments) (incf scans) (apply map-records arguments))))
                 (lambda ()
@@ -2296,10 +2290,10 @@ the version the client says it is, when it says one."
                                "The other channel can be read while retirement is pending.")
                   (setf retry-p t)
                   (world-server-close server identifier)
-                  (test-assert (and (zerop queries) (zerop scans)
+                  (test-assert (and (zerop scans)
                                     (not (conversation-lease-held-p lease))
                                     (eq (world-host-state host) ':retired))
-                               "The host is retired without a search query or an archive scan.")))
+                               "The host is retired without an archive scan.")))
             (world-mux-unsubscribe route)))))))
   nil)
 

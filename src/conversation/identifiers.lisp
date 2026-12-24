@@ -312,42 +312,20 @@ only changes replaceable output; its source lock and anchors never move."
   (make-pathname :type     "revision"
                  :defaults (conversation-sidecar-data-pathname conversation-pathname)))
 
-(-> conversation-picker-search-pathname (pathname) pathname)
-(defun conversation-picker-search-pathname (conversation-pathname)
-  "Return the regenerable message-search payload path for CONVERSATION-PATHNAME."
-  (let ((metadata-pathname
-          (conversation-picker-metadata-pathname conversation-pathname)))
-    (make-pathname :name     (format nil "~A.search"
-                                     (pathname-name metadata-pathname))
-                   :type     "sexp"
-                   :defaults metadata-pathname)))
-
-(-> conversation-picker-search-revision-pathname (pathname) pathname)
-(defun conversation-picker-search-revision-pathname (conversation-pathname)
-  "Return the durable DATA search revision shared by old and new source writers."
-  (let ((base (conversation-sidecar-data-pathname conversation-pathname)))
-    (make-pathname :name     (format nil "~A.search" (pathname-name base))
-                   :type     "revision"
-                   :defaults base)))
-
 (-> conversation-picker-sidecar-pathnames (pathname) list)
 (defun conversation-picker-sidecar-pathnames (conversation-pathname)
-  "Return regenerable picker/search caches and the complete paged input projection."
-  (let ((inputs (conversation-input-history-pathname conversation-pathname)))
-    (append (list (conversation-picker-metadata-pathname conversation-pathname)
-                  (conversation-picker-search-pathname conversation-pathname)
-                  inputs
-                  (conversation-input-history-index-pathname conversation-pathname))
-            (uiop:directory-files (uiop:pathname-directory-pathname inputs)
-                                  (format nil "~A.page.*.sexp" (pathname-name inputs))))))
+  "Return the existing cache files of CONVERSATION-PATHNAME: the picker metadata and the input history."
+  (let ((metadata (conversation-picker-metadata-pathname conversation-pathname)))
+    (append (when (probe-file metadata) (list metadata))
+            (uiop:directory-files (uiop:pathname-directory-pathname metadata)
+                                  (format nil "~A.*.sexp" (pathname-name metadata))))))
 
 (-> conversation-sidecar-pathnames (pathname) list)
 (defun conversation-sidecar-pathnames (conversation-pathname)
   "Return every sidecar CONVERSATION-PATHNAME may own, including its context anchors."
   (append (conversation-picker-sidecar-pathnames conversation-pathname)
           (list (conversation-context-anchors-pathname conversation-pathname)
-                (conversation-picker-revision-pathname conversation-pathname)
-                (conversation-picker-search-revision-pathname conversation-pathname))))
+                (conversation-picker-revision-pathname conversation-pathname))))
 
 (-> conversation-sidecars-delete (pathname) null)
 (defun conversation-sidecars-delete (conversation-pathname)

@@ -1399,11 +1399,7 @@
                                     (list :message :role ':user :content "small channel"))
         (world-channel-register configuration "small" :workspace (world-workspace-name root))
         (test-call-with-function-replacements
-         (list (list 'conversation--map-picker-records
-                     (lambda (&rest arguments)
-                       (declare (ignore arguments))
-                       (error "Cold readiness attempted a picker rebuild.")))
-               (list 'sexp-store:segment-map
+         (list (list 'sexp-store:segment-map
                      (lambda (function pathname &rest arguments)
                        (let ((unrelated (member (conversation-storage-identity-pathname pathname)
                                                 large-identities :test #'equal)))

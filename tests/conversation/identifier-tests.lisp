@@ -103,98 +103,43 @@ match a new library version is never the correct repair."
       (platform-delete-directory-tree *platform* root :validate t :if-does-not-exist ':ignore)))
   nil)
 
-(-> test-conversation-cache--with-legacy-paths (function) t)
-(defun test-conversation-cache--with-legacy-paths (function)
-  "Simulate a writer using the pre-relocation cache filenames."
-  (test-call-with-function-replacements
-   (list (list 'conversation-picker-metadata-pathname #'conversation-sidecar-data-pathname)
-         (list 'conversation-picker-search-pathname
-               (lambda (pathname)
-                 (let ((base (conversation-sidecar-data-pathname pathname)))
-                   (make-pathname :name (format nil "~A.search" (pathname-name base)) :defaults base))))
-         (list 'conversation-input-history-pathname
-               (lambda (pathname)
-                 (let ((base (conversation-sidecar-data-pathname pathname)))
-                   (make-pathname :name (format nil "~A.inputs" (pathname-name base)) :defaults base)))))
-   function))
-
-(-> test-conversation-cache-relocation () null)
-(defun test-conversation-cache-relocation ()
-  "Reconstruct relocated indexes from archived records without touching anchors or sources."
+(-> test-conversation-cache-reconstruction () null)
+(defun test-conversation-cache-reconstruction ()
+  "Test that input recall is rebuilt from archived records without a change to the anchors or the sources."
   (with-test-configuration (configuration)
-    (let ((conversation nil))
-      (test-conversation-cache--with-legacy-paths
-       (lambda ()
-         (setf conversation (conversation-create configuration))
-         (conversation-append-user-message conversation "archived input")
-         (conversation-append-summary conversation (make-continuation :intent "checkpoint"))
-         (conversation-append-user-message conversation "active input")
-         (conversation-append-user-operation
-          conversation :kind ':lisp :source "(+ 1 2)" :status ':ok :result "3")
-         (conversation-picker-search-find (conversation-pathname conversation))
-         (test-conversation-inputs conversation)))
-      (let* ((identity (conversation-pathname conversation))
-             (anchor   (conversation-context-anchors-pathname identity))
-             (sources  (conversation-storage-pathnames identity))
-             (contents (mapcar #'uiop:read-file-string sources)))
-        (with-open-file (stream anchor :direction ':output :if-exists ':supersede
-                                       :if-does-not-exist ':create)
-          (write-string "(:authoritative-context-anchor)" stream))
+    (let* ((conversation (conversation-create configuration))
+           (identity     (conversation-pathname conversation))
+           (anchor       (conversation-context-anchors-pathname identity))
+           (inputs       '("archived input" "active input" "(+ 1 2)")))
+      (conversation-append-user-message conversation "archived input")
+      (conversation-append-summary conversation (make-continuation :intent "checkpoint"))
+      (conversation-append-user-message conversation "active input")
+      (conversation-append-user-operation
+       conversation :kind ':lisp :source "(+ 1 2)" :status ':ok :result "3")
+      (test-assert (equal (test-conversation-inputs conversation) inputs)
+                   "input recall contains user messages and operations across rotation")
+      (with-open-file (stream anchor :direction ':output :if-exists ':supersede
+                                     :if-does-not-exist ':create)
+        (write-string "(:authoritative-context-anchor)" stream))
+      (let* ((sources  (conversation-storage-pathnames identity))
+             (contents (mapcar #'uiop:read-file-string sources))
+             (sidecars (conversation-picker-sidecar-pathnames identity)))
         (test-assert
-         (notany #'probe-file (conversation-picker-sidecar-pathnames identity))
-         "an old installation has no new cache files")
+         (and sidecars
+              (every (lambda (pathname)
+                       (uiop:subpathp pathname (config :cache-root configuration)))
+                     sidecars))
+         "all regenerable index payloads use the independent cache root")
+        (mapc #'delete-file sidecars)
         (test-assert (member identity (conversation-storage-identities (configuration-conversation-root configuration))
                              :test #'equal)
                      "conversation discovery uses authoritative data, not cache files")
-        (test-assert (conversation-picker-metadata-find identity)
-                     "picker metadata reconstructs in the new cache root")
-        (test-assert
-         (equal (conversation-picker-search-index-messages
-                 (conversation-picker-search-find identity))
-                '("archived input" "active input"))
-         "search reconstructs complete retired and active conversation text")
-        (test-assert
-         (equal (test-conversation-inputs (conversation-load identity))
-                '("archived input" "active input" "(+ 1 2)"))
-         "input recall reconstructs user messages and operations across rotation")
-        (test-assert
-         (every (lambda (pathname)
-                  (uiop:subpathp pathname (config :cache-root configuration)))
-                (conversation-picker-sidecar-pathnames identity))
-         "all regenerable index payloads use the independent cache root")
-        (test-assert
-         (equal anchor
-                (merge-pathnames
-                 (make-pathname :name (format nil "~A.anchors" (pathname-name identity))
-                                :type "sexp")
-                 (merge-pathnames "conversation-picker/" (config :data-root configuration))))
-         "anchors retain their exact historical data location")
-        (test-assert
-         (equal (conversation-picker-source-lock-pathname identity)
-                (make-pathname :type     "lock"
-                               :defaults (conversation-sidecar-data-pathname identity)))
-         "old and new releases retain the identical source lock")
-        (test-assert
-         (and (equal (conversation-picker-revision-pathname identity)
-                     (make-pathname :type     "revision"
-                                    :defaults (conversation-sidecar-data-pathname identity)))
-              (equal (conversation-picker-search-revision-pathname identity)
-                     (make-pathname :name     (format nil "~A.search" (pathname-name identity))
-                                    :type     "revision"
-                                    :defaults (conversation-sidecar-data-pathname identity))))
-         "both durable source revisions retain their historical DATA paths")
+        (test-assert (equal (test-conversation-inputs (conversation-load identity)) inputs)
+                     "input recall is rebuilt after the deletion of all cache files")
         (test-assert
          (and (equal contents (mapcar #'uiop:read-file-string sources))
               (string= "(:authoritative-context-anchor)" (uiop:read-file-string anchor)))
-         "reconstruction preserves every source and authoritative anchor")
-        (dolist (pathname (conversation-picker-sidecar-pathnames identity))
-          (when (probe-file pathname)
-            (delete-file pathname)))
-        (test-assert
-         (and (conversation-picker-search-find identity)
-              (equal (test-conversation-inputs (conversation-load identity))
-                     '("archived input" "active input" "(+ 1 2)")))
-         "clearing all new caches permits complete reconstruction again"))))
+         "the reconstruction preserves every source and the authoritative anchor"))))
   nil)
 
 (-> test-conversation-cache-namespaces () null)
@@ -230,98 +175,19 @@ match a new library version is never the correct repair."
         (loop for conversation in (list first second third)
               for input in '("first" "second" "third")
               do (test-assert
-                  (and (equal (test-conversation-inputs conversation) (list input))
-                       (equal (conversation-picker-search-index-messages
-                               (conversation-picker-search-find
-                                (conversation-pathname conversation)))
-                              (list input)))
-                  "equal identifiers never share another source's search or input index")))))
-  nil)
-
-(-> test-conversation-cache-old-writer () null)
-(defun test-conversation-cache-old-writer ()
-  "Honor old-release invalidation under the common source lock and survive publication failure."
-  (with-test-configuration (configuration)
-    (let* ((conversation (conversation-create configuration))
-           (identity     (conversation-pathname conversation)))
-      (conversation-append-user-message conversation "before")
-      (conversation-picker-search-find identity)
-      (let ((stamp (multiple-value-list (conversation--file-identity identity))))
-        (call-with-file-lock
-         (conversation-picker-source-lock-pathname identity)
-         (lambda ()
-           (sexp-store:revision-write
-            (conversation-picker-revision-pathname identity)
-            (1+ (conversation-picker-revision-read identity))
-            :tag ':conversation-picker-revision)
-           (sexp-store:revision-write
-            (conversation-picker-search-revision-pathname identity)
-            (1+ (conversation-picker-search-revision-read identity))
-            :tag ':conversation-picker-search-revision)))
-        (test-assert
-         (and (equal stamp (multiple-value-list (conversation--file-identity identity)))
-              (null (conversation-picker-metadata-read identity))
-              (null (conversation-picker-search-read identity)))
-         "old revision publication invalidates new caches even with identical source size and time"))
-      (test-conversation-cache--with-legacy-paths
-       (lambda ()
-         (let ((old (conversation-load identity)))
-           (conversation-append-user-message old "old writer")
-           (conversation-picker-search-find (conversation-pathname old)))))
-      (test-assert
-       (and (equal (conversation-picker-search-index-messages
-                    (conversation-picker-search-find identity))
-                   '("before" "old writer"))
-            (equal (test-conversation-inputs (conversation-load identity))
-                   '("before" "old writer")))
-       "new releases observe old-release appends and rebuild complete caches")
-      (let ((new (conversation-load identity)))
-        (conversation-append-user-message new "new writer"))
-      (test-conversation-cache--with-legacy-paths
-       (lambda ()
-         (test-assert
-          (and (equal (conversation-picker-search-index-messages
-                       (conversation-picker-search-find identity))
-                      '("before" "old writer" "new writer"))
-               (equal (test-conversation-inputs (conversation-load identity))
-                      '("before" "old writer" "new writer")))
-          "legacy readers observe new-release invalidation and retain all inputs")))
-      (let ((source-before
-              (mapcar #'uiop:read-file-string (conversation-storage-pathnames identity)))
-            (revision-write (symbol-function 'sexp-store:revision-write))
-            (new            (conversation-load identity)))
-        (test-call-with-function-replacements
-         (list (list 'sexp-store:revision-write
-                     (lambda (pathname revision &rest options)
-                       (when (equal pathname
-                                    (conversation-picker-revision-pathname identity))
-                         (error "Simulated DATA revision publication failure."))
-                       (apply revision-write pathname revision options))))
-         (lambda ()
-           (test-assert
-            (handler-case
-                (progn (conversation-append-user-message new "not written") nil)
-              (conversation-invariant-error () t))
-            "failed DATA invalidation prevents durable source mutation")))
-        (test-assert
-         (equal source-before
-                (mapcar #'uiop:read-file-string (conversation-storage-pathnames identity)))
-         "publication failure loses and appends no authoritative records"))))
+                  (equal (test-conversation-inputs conversation) (list input))
+                  "equal identifiers never share the input index of another source")))))
   nil)
 
 (-> test-conversation-cache-unavailable () null)
 (defun test-conversation-cache-unavailable ()
-  "Keep upgrade reads, writes and rotation available without generated cache storage."
+  "Test that input recall, writes and rotation work without generated cache storage."
   (dolist (existing-cache-p '(nil t))
     (with-test-configuration (configuration)
-      (let ((conversation nil))
-        (test-conversation-cache--with-legacy-paths
-         (lambda ()
-           (setf conversation (conversation-create configuration))
-           (conversation-append-user-message conversation "archived")
-           (conversation-append-summary conversation (make-continuation :intent "checkpoint"))
-           (conversation-append-user-message conversation "active")
-           (conversation-picker-search-find (conversation-pathname conversation))))
+      (let ((conversation (conversation-create configuration)))
+        (conversation-append-user-message conversation "archived")
+        (conversation-append-summary conversation (make-continuation :intent "checkpoint"))
+        (conversation-append-user-message conversation "active")
         (let* ((identity (conversation-pathname conversation))
                (anchor   (conversation-context-anchors-pathname identity))
                (lock     (conversation-picker-source-lock-pathname identity))
@@ -334,10 +200,10 @@ match a new library version is never the correct repair."
           (with-open-file (stream anchor :direction ':output :if-exists ':supersede
                                          :if-does-not-exist ':create)
             (write-string "(:authoritative-context-anchor)" stream))
-          (when existing-cache-p
-            (conversation-picker-search-find identity)
-            (test-conversation-inputs (conversation-load identity))
-            (rename-file cache saved))
+          (test-conversation-inputs (conversation-load identity))
+          (if existing-cache-p
+              (rename-file cache saved)
+              (platform-delete-directory-tree *platform* cache :validate t))
           (ensure-directories-exist blocker)
           (with-open-file (stream blocker :direction ':output :if-does-not-exist ':create)
             (write-string "Cache storage unavailable." stream))
@@ -346,13 +212,9 @@ match a new library version is never the correct repair."
                  (let ((sources (mapcar #'uiop:read-file-string
                                         (conversation-storage-pathnames identity))))
                    (test-assert
-                    (and (conversation-picker-metadata-find identity)
-                         (equal (conversation-picker-search-index-messages
-                                 (conversation-picker-search-find identity))
-                                '("archived" "active"))
-                         (equal (test-conversation-inputs (conversation-load identity))
-                                '("archived" "active")))
-                    "picker, search and input recall reconstruct without writable cache")
+                    (equal (test-conversation-inputs (conversation-load identity))
+                           '("archived" "active"))
+                    "input recall is rebuilt without a writable cache")
                    (test-assert
                     (equal sources (mapcar #'uiop:read-file-string
                                            (conversation-storage-pathnames identity)))
@@ -372,34 +234,19 @@ match a new library version is never the correct repair."
                              (when (string= input "active")
                                (return-from found t))))
                       nil)
-                    "fallback history streaming permits early exit"))
-                 (test-conversation-cache--with-legacy-paths
-                  (lambda ()
-                    (let ((old (conversation-load identity)))
-                      (conversation-append-user-message old "old writer"))))
-                 (test-assert
-                  (equal (conversation-picker-search-index-messages
-                          (conversation-picker-search-find identity))
-                         '("archived" "active" "during outage" "after rotation" "old writer"))
-                  "new readers include mixed old and new writes during a cache outage"))
+                    "fallback history streaming permits early exit")))
             (delete-file blocker)
             (when existing-cache-p
               (rename-file saved cache)))
           (test-assert
-           (and (null (conversation-picker-metadata-read identity))
-                (null (conversation-picker-search-read identity)))
-           "restored pre-outage caches are rejected rather than returned stale")
+           (null (conversation-picker-metadata-read identity))
+           "restored pre-outage metadata is rejected rather than returned stale")
           (let ((sources (mapcar #'uiop:read-file-string
                                  (conversation-storage-pathnames identity))))
             (test-assert
-             (and (equal (conversation-picker-search-index-messages
-                          (conversation-picker-search-find identity))
-                         '("archived" "active" "during outage" "after rotation" "old writer"))
-                  (equal (test-conversation-inputs (conversation-load identity))
-                         '("archived" "active" "during outage" "after rotation" "old writer"))
-                  (conversation-picker-metadata-read identity)
-                  (conversation-picker-search-read identity))
-             "restored cache storage supports complete reconstruction and persistent reuse")
+             (equal (test-conversation-inputs (conversation-load identity))
+                    '("archived" "active" "during outage" "after rotation"))
+             "restored cache storage supports the complete reconstruction of input recall")
             (test-assert
              (and (equal sources (mapcar #'uiop:read-file-string
                                         (conversation-storage-pathnames identity)))
@@ -418,7 +265,6 @@ match a new library version is never the correct repair."
            (cache-root   (config :cache-root configuration))
            (failures     0))
       (conversation-append-user-message conversation "before")
-      (conversation-picker-search-find identity)
       (test-conversation-inputs conversation)
       (let ((payloads (mapcar #'uiop:read-file-string
                               (conversation-picker-sidecar-pathnames identity))))
@@ -436,18 +282,13 @@ match a new library version is never the correct repair."
              (conversation-append-user-message conversation "during failure")
              (test-assert
               (and (null (conversation-picker-metadata-read identity))
-                   (null (conversation-picker-search-read identity))
                    (equal payloads
                           (mapcar #'uiop:read-file-string
                                   (conversation-picker-sidecar-pathnames identity))))
               "writable DATA invalidates unchanged, still-readable CACHE payloads")
              (test-assert
-              (and (conversation-picker-metadata-find identity)
-                   (equal (conversation-picker-search-index-messages
-                           (conversation-picker-search-find identity))
-                          '("before" "during failure"))
-                   (equal (test-conversation-inputs conversation)
-                          '("before" "during failure")))
+              (equal (test-conversation-inputs conversation)
+                     '("before" "during failure"))
               "failed payload publication returns fresh scans, never readable stale cache")
              (test-assert
               (handler-case
@@ -468,10 +309,7 @@ match a new library version is never the correct repair."
               "readable stale history does not hide inputs retired during cache failure"))))
         (test-assert (plusp failures) "the cache fault injection exercised publication failures")
         (test-assert
-         (and (equal (conversation-picker-search-index-messages
-                      (conversation-picker-search-find identity))
-                     '("before" "during failure" "after rotation"))
-              (equal (test-conversation-inputs (conversation-load identity))
-                     '("before" "during failure" "after rotation")))
-         "restored writable cache storage rebuilds complete picker search and input indexes"))))
+         (equal (test-conversation-inputs (conversation-load identity))
+                '("before" "during failure" "after rotation"))
+         "restored writable cache storage rebuilds the complete input index"))))
   nil)

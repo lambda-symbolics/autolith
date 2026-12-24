@@ -498,7 +498,6 @@
                       (getf (rest (conversation-latest-goal-record loaded))
                             :objective)
                       "Finish chunk storage.")
-                     (= (conversation-picker-search-message-count loaded) 1)
                      (string= (conversation-picker-preview loaded)
                               "before compaction"))
                 "the newest chunk restores all cumulative resumable state alone")
@@ -507,10 +506,6 @@
                                        :if-exists       ':append
                                        :external-format ':utf-8)
                  (write-string "(:interrupted" stream))
-               (let ((search-pathname
-                       (conversation-picker-search-pathname identity)))
-                 (when (probe-file search-pathname)
-                   (delete-file search-pathname)))
                (conversation-append-user-message loaded "after compaction")
                (let* ((unloaded (conversation-replay-load-identity identity))
                       (latest   (application-client-history-load unloaded :limit 2))
@@ -536,13 +531,7 @@
                  (test-assert (null (getf sparse :records))
                               "the sparse page has no projected records")
                  (test-assert (= (getf sparse :through-record-sequence) (1- summary-sequence))
-                              "the sparse page verifies the cut before compaction"))
-               (test-assert
-                (equal
-                 (conversation-picker-search-index-messages
-                  (conversation-picker-search-find identity))
-                 '("before compaction" "after compaction"))
-                "a search after a compacted append rebuilds cross-chunk text"))
+                              "the sparse page verifies the cut before compaction")))
              (let* ((loaded              (conversation-load-by-id configuration identifier))
                     (log-append-function (symbol-function 'log-append))
                     (failure-injected-p  nil)
@@ -2023,12 +2012,11 @@ Return the pathname of the chunk."
   (let* ((configuration (test-configuration))
          (root          (test-configuration-root configuration)))
     (unwind-protect
-         (let* ((pathname       (conversation-pathname-for-id configuration "worked"))
-                (chunk          (test-conversation--write-chunk-header configuration "worked"
-                                                                       :created-at 1000))
-                (message-json
-                  "{\"type\":\"message\",\"role\":\"user\",\"content\":[]}")
-                (reasoning-json "{\"type\":\"reasoning\",\"content\":[]}"))
+         (let ((chunk          (test-conversation--write-chunk-header configuration "worked"
+                                                                      :created-at 1000))
+               (message-json
+                 "{\"type\":\"message\",\"role\":\"user\",\"content\":[]}")
+               (reasoning-json "{\"type\":\"reasoning\",\"content\":[]}"))
            (dolist (record
                     (list
                      (list :message :seq 1 :time 1000 :role ':user
@@ -2044,40 +2032,6 @@ Return the pathname of the chunk."
                      (list :provider-item :seq 6 :time 1501
                            :wire-json reasoning-json)))
              (log-append chunk record))
-           (let* ((metadata        (conversation-picker-metadata-find pathname))
-                  (working-seconds (conversation-picker-metadata-working-seconds metadata))
-                  (user-turn-count (conversation-picker-metadata-user-turn-count metadata)))
-             (test-assert (= working-seconds 110)
-                          "activity summaries reproduce durable working time")
-             (test-assert (= user-turn-count 2)
-                          "activity summaries count durable user turns"))
-           (let ((metadata-pathname
-                   (conversation-picker-metadata-pathname pathname)))
-             (test-assert (probe-file metadata-pathname)
-                          "activity scans publish compact picker metadata")
-             (let ((metadata (conversation-picker-metadata-read pathname)))
-               (test-assert
-                (and metadata
-                     (= (conversation-picker-metadata-working-seconds metadata)
-                        110)
-                     (= (conversation-picker-metadata-user-turn-count metadata) 2)
-                     (string= (conversation-picker-metadata-preview metadata)
-                              "next"))
-                "picker metadata retains exact tallies and newest messages"))
-             (test-call-with-function-replacements
-              (list
-               (list
-                'sexp-store:segment-map-reverse
-                (lambda (&rest arguments)
-                  (declare (ignore arguments))
-                  (error "A valid picker cache must avoid a log scan."))))
-              (lambda ()
-                (let* ((metadata        (conversation-picker-metadata-find pathname))
-                       (working-seconds (conversation-picker-metadata-working-seconds metadata))
-                       (user-turn-count (conversation-picker-metadata-user-turn-count metadata)))
-                  (test-assert
-                   (and (= working-seconds 110) (= user-turn-count 2))
-                   "valid picker metadata avoids rescanning conversation logs")))))
            (let ((loaded (conversation-load-by-id configuration "worked")))
              (test-assert
               (= (conversation-working-seconds loaded) 110)
@@ -2094,421 +2048,6 @@ Return the pathname of the chunk."
               (= (conversation-working-seconds reloaded) 110)
               "replay reproduces the accumulated working seconds exactly")))
       (platform-delete-directory-tree *platform* root :validate t :if-does-not-exist ':ignore)))
-  nil)
-
-(-> test-conversation-picker-rebuild-exclusion () null)
-(defun test-conversation-picker-rebuild-exclusion ()
-  "Rebuild picker projections only after a paused append releases its source."
-  (with-test-configuration (configuration)
-    (dolist (kind '(:metadata :search))
-      (let* ((conversation    (conversation-create configuration))
-             (pathname        (conversation-pathname conversation))
-             (invalidated     (sb-thread:make-semaphore :count 0))
-             (continue-writer (sb-thread:make-semaphore :count 0))
-             (reader-started  (sb-thread:make-semaphore :count 0))
-             (reader-finished (sb-thread:make-semaphore :count 0))
-             (append-function (symbol-function 'log-append))
-             (threads         nil))
-        (conversation-append-record
-         conversation (list :message :role ':user :content "first"))
-        (unwind-protect
-             (test-call-with-function-replacements
-              (list
-               (list 'log-append
-                     (lambda (&rest arguments)
-                       (sb-thread:signal-semaphore invalidated)
-                       (sb-thread:wait-on-semaphore continue-writer)
-                       (apply append-function arguments)
-                       (error "Simulated failure after durable append."))))
-              (lambda ()
-                (push (sb-thread:make-thread
-                       (lambda ()
-                         (handler-case
-                             (conversation-append-record
-                              conversation (list :message :role ':user :content "second"))
-                           (conversation-invariant-error (condition)
-                             condition))))
-                      threads)
-                (test-assert (sb-thread:wait-on-semaphore invalidated :timeout 5)
-                             "the writer pauses after invalidating picker revisions")
-                (push (sb-thread:make-thread
-                       (lambda ()
-                         (sb-thread:signal-semaphore reader-started)
-                         (prog1 (ecase kind
-                                  (:metadata
-                                   (conversation-picker-metadata-find pathname))
-                                  (:search
-                                   (conversation-picker-search-find pathname)))
-                           (sb-thread:signal-semaphore reader-finished))))
-                      threads)
-                (test-assert (sb-thread:wait-on-semaphore reader-started :timeout 5)
-                             "a picker request starts during the pending append")
-                (sb-thread:signal-semaphore continue-writer)
-                (let ((value (sb-thread:join-thread (first threads) :timeout 5 :default nil)))
-                  (test-assert
-                   (and value
-                        (ecase kind
-                          (:metadata
-                           (and (= (conversation-picker-metadata-user-turn-count value) 2)
-                                (string= (conversation-picker-metadata-preview value) "second")))
-                          (:search
-                           (equal (conversation-picker-search-index-messages value)
-                                  '("first" "second")))))
-                   "reconstruction includes the durable append even after writer failure"))
-                (test-assert
-                 (typep (sb-thread:join-thread (second threads) :timeout 5 :default nil)
-                        'conversation-invariant-error)
-                 "the append failure releases its source lock")))
-          (sb-thread:signal-semaphore continue-writer)
-          (dolist (thread threads)
-            (when (sb-thread:thread-alive-p thread)
-              (sb-thread:terminate-thread thread))
-            (ignore-errors (sb-thread:join-thread thread :timeout 5 :default nil)))))))
-  nil)
-
-(-> test-conversation-picker-metadata-stability () null)
-(defun test-conversation-picker-metadata-stability ()
-  "Test that an append racing a cache scan cannot publish stale metadata."
-  (let* ((configuration (test-configuration))
-         (root          (test-configuration-root configuration))
-         (pathname      (conversation-pathname-for-id configuration "metadata-race")))
-    (unwind-protect
-         (let ((chunk (test-conversation--write-chunk-header configuration "metadata-race"
-                                                             :created-at 1000)))
-           (log-append chunk
-                       (list :message :seq 1 :time 1000 :role ':user
-                             :content "first"))
-           (let ((map-records-function (symbol-function 'conversation--map-storage-records-reverse)))
-             (test-assert
-              (null
-               (test-call-with-function-replacements
-                (list
-                 (list
-                  'conversation--map-storage-records-reverse
-                  (lambda (&rest arguments)
-                    (multiple-value-prog1
-                        (apply map-records-function arguments)
-                      (log-append chunk
-                                  (list :message :seq 2 :time 1010 :role ':user
-                                        :content "second"))))))
-                (lambda ()
-                  (conversation-picker-metadata-scan pathname))))
-              "a scan racing an append refuses to publish stale picker metadata"))
-           (let ((metadata (conversation-picker-metadata-find pathname)))
-             (test-assert
-              (and metadata
-                   (= (conversation-picker-metadata-user-turn-count metadata) 2)
-                   (string= (conversation-picker-metadata-title metadata) (conversation-title-derive "first"))
-                   (string= (conversation-picker-metadata-preview metadata)
-                            "second"))
-              "a later picker scan rebuilds metadata from the complete log"))
-           (let* ((conversation
-                   (conversation-create configuration
-                                        :identifier "metadata-rotation"))
-                  (identity  (conversation-pathname conversation))
-                  (map-records-function
-                   (symbol-function 'conversation--map-storage-records-reverse))
-                  (file-identity-function
-                   (symbol-function 'conversation--file-identity))
-                  (rotated-p nil))
-             (conversation-append-user-message conversation "before rotation")
-             (test-assert
-              (null
-               (test-call-with-function-replacements
-                (list
-                 (list
-                  'conversation--file-identity
-                  (lambda (mapped-pathname)
-                    (multiple-value-bind (segment size write-date)
-                        (funcall file-identity-function mapped-pathname)
-                      (declare (ignore size write-date))
-                      (values segment 100 200))))
-                 (list
-                  'conversation-picker-revision-read
-                  (lambda (mapped-pathname)
-                    (declare (ignore mapped-pathname))
-                    0))
-                 (list
-                  'conversation--map-storage-records-reverse
-                  (lambda (&rest arguments)
-                    (multiple-value-prog1
-                        (apply map-records-function arguments)
-                      (unless rotated-p
-                        (setf rotated-p t)
-                        (conversation-append-summary
-                         conversation (make-continuation :intent "rotation checkpoint")))))))
-                (lambda ()
-                  (conversation-picker-metadata-scan identity))))
-              "same-size same-date chunk rotation rejects stale picker metadata")
-             (let ((metadata (conversation-picker-metadata-find identity)))
-               (test-assert
-                (and metadata
-                     (string=
-                      (conversation-picker-metadata-source-segment metadata)
-                      (namestring (conversation-log-pathname conversation))))
-                "rebuilt picker metadata records the exact active segment"))))
-      (platform-delete-directory-tree *platform* root :validate t :if-does-not-exist ':ignore)))
-  nil)
-
-(-> test-conversation-picker-search () null)
-(defun test-conversation-picker-search ()
-  "Test durable message-only search indexes, rebuilding, and scan races."
-  (let* ((configuration   (test-configuration))
-         (root            (test-configuration-root configuration))
-         (conversation
-           (conversation-create configuration :identifier "search-index"))
-         (pathname        (conversation-pathname conversation))
-         (search-pathname (conversation-picker-search-pathname pathname))
-         (expected        (list "user needle" "assistant needle")))
-    (labels ((find-with-scan-count ()
-               "Find the index and return how many source scans it required."
-               (let ((count 0)
-                     (map-records-function
-                      (symbol-function 'sexp-store:segment-map-reverse)))
-                 (values
-                  (test-call-with-function-replacements
-                   (list
-                    (list
-                     'sexp-store:segment-map-reverse
-                     (lambda (function mapped-pathname &rest arguments)
-                       (incf count)
-                       (apply map-records-function function mapped-pathname arguments))))
-                   (lambda ()
-                     (conversation-picker-search-find pathname)))
-                  count))))
-      (unwind-protect
-           (progn
-             (conversation-append-user-message conversation "user needle")
-             (conversation-append-provider-item
-              conversation
-              (json-object
-               "type" "message"
-               "role" "assistant"
-               "content" (json-array
-                          (json-object
-                           "type" "output_text"
-                           "text" "assistant needle"))))
-             (let ((message-revision
-                     (conversation-picker-search-revision-read pathname)))
-               (conversation-append-provider-item
-                conversation
-                (json-object
-                 "type" "reasoning"
-                 "summary" (json-array
-                            (json-object
-                             "type" "summary_text"
-                             "text" "reasoning secret"))))
-               (conversation-append-record
-                conversation
-                (list :tool-result :status ':ok :output "tool secret"))
-               (conversation-append-summary conversation (make-continuation :intent "summary secret"))
-               (test-assert
-                (= (conversation-picker-search-revision-read pathname)
-                   message-revision)
-                "non-message records do not advance the search revision"))
-             (test-assert
-              (null (conversation-picker-search-read pathname))
-              "searchable appends leave the sidecar stale for on-demand rebuilding")
-             (conversation-picker-search-find (conversation-pathname conversation))
-             (let ((index (conversation-picker-search-read pathname)))
-               (test-assert
-                (and index
-                     (equal (conversation-picker-search-index-messages index)
-                            expected))
-                "the search publishes only chronological visible messages"))
-             (multiple-value-bind (index scan-count)
-                 (find-with-scan-count)
-               (test-assert
-                (and index (zerop scan-count))
-                "a valid search sidecar avoids scanning the conversation log"))
-             (let ((loaded (conversation-load pathname)))
-               (test-assert
-                (= (conversation-picker-search-message-count loaded) 2)
-                "newest-chunk replay restores the searchable message count")
-               (conversation-append-user-message loaded "later user")
-               (setf expected (append expected (list "later user")))
-               (test-assert
-                (null (conversation-picker-search-read pathname))
-                "an append invalidates the published search sidecar")
-               (multiple-value-bind (index scan-count)
-                   (find-with-scan-count)
-                 (test-assert
-                  (and index
-                       (plusp scan-count)
-                       (equal
-                        (conversation-picker-search-index-messages index)
-                        expected))
-                  "a search after appends rebuilds old and new text on demand"))
-               (delete-file search-pathname)
-               (multiple-value-bind (index scan-count)
-                   (find-with-scan-count)
-                 (test-assert
-                  (and index
-                       (= scan-count 2)
-                       (equal
-                        (conversation-picker-search-index-messages index)
-                        expected))
-                  "a missing search sidecar rebuilds from both chunks once"))
-               (multiple-value-bind (index scan-count)
-                   (find-with-scan-count)
-                 (test-assert
-                  (and index (zerop scan-count))
-                  "the rebuilt search sidecar serves later reads without scanning"))
-               (snapshot-write search-pathname '(:malformed))
-               (multiple-value-bind (index scan-count)
-                   (find-with-scan-count)
-                 (test-assert
-                  (and index
-                       (= scan-count 2)
-                       (equal
-                        (conversation-picker-search-index-messages index)
-                        expected))
-                  "a malformed search sidecar rebuilds both chunks once"))
-               (with-open-file (stream search-pathname
-                                       :direction       ':output
-                                       :if-exists       ':supersede
-                                       :external-format ':utf-8)
-                 (write-string "(:conversation-picker-search" stream))
-               (multiple-value-bind (index scan-count)
-                   (find-with-scan-count)
-                 (test-assert
-                  (and index
-                       (= scan-count 2)
-                       (equal
-                        (conversation-picker-search-index-messages index)
-                        expected))
-                  "a truncated search sidecar rebuilds both chunks once"))
-               (let* ((metadata (conversation-picker-metadata-read pathname))
-                      (revision
-                       (conversation-picker-search-revision-read pathname))
-                      (message-count
-                       (conversation-picker-metadata-search-message-count metadata)))
-                 (snapshot-write
-                  search-pathname
-                  (conversation-picker-search-index-record
-                   (make-instance
-                    'conversation-picker-search-index
-                    :source-revision (1- revision)
-                    :message-count   message-count
-                    :messages        (make-list message-count :initial-element "stale")))))
-               (multiple-value-bind (index scan-count)
-                   (find-with-scan-count)
-                 (test-assert
-                  (and index
-                       (= scan-count 2)
-                       (equal
-                        (conversation-picker-search-index-messages index)
-                        expected))
-                  "a stale search revision rebuilds both chunks once"))
-               (let ((map-records-function
-                      (symbol-function 'conversation--map-storage-records-reverse))
-                     (appended-p nil))
-                 (test-assert
-                  (null
-                   (test-call-with-function-replacements
-                    (list
-                     (list
-                      'conversation--map-storage-records-reverse
-                      (lambda (source visit &rest arguments)
-                        (apply map-records-function source
-                               (lambda (record)
-                                 (unless appended-p
-                                   (setf appended-p t)
-                                   (conversation-append-user-message loaded "racing message"))
-                                 (funcall visit record))
-                               arguments))))
-                    (lambda ()
-                      (conversation-picker-search-scan pathname))))
-                  "a searchable append racing a scan rejects the stale snapshot"))
-               (setf expected (append expected (list "racing message")))
-               (multiple-value-bind (index scan-count)
-                   (find-with-scan-count)
-                 (test-assert
-                  (and index
-                       (plusp scan-count)
-                       (equal
-                        (conversation-picker-search-index-messages index)
-                        expected))
-                  "a search after the racing append rebuilds the current corpus"))
-               (let ((log-append-function (symbol-function 'log-append))
-                     (pre-append-index    nil)
-                     (append-failed-p     nil))
-                 (handler-case
-                     (test-call-with-function-replacements
-                      (list
-                       (list
-                        'log-append
-                        (lambda (&rest arguments)
-                          (setf pre-append-index
-                                (conversation-picker-search-find pathname))
-                          (apply log-append-function arguments)
-                          (error "simulated failure after durable log append"))))
-                      (lambda ()
-                        (conversation-append-user-message
-                         loaded "post-append crash message")))
-                   (conversation-invariant-error ()
-                     (setf append-failed-p t)))
-                 (test-assert
-                   (and append-failed-p (null pre-append-index))
-                   "a reentrant picker request cannot rebuild during the append")
-                 (let ((stale-index
-                        (conversation-picker-search-index-from-record
-                         (snapshot-read search-pathname))))
-                   (test-assert
-                    (and stale-index
-                         (equal
-                          (conversation-picker-search-index-messages stale-index)
-                          expected))
-                    "the simulated crash leaves the pre-append sidecar on disk"))
-                 (test-assert
-                  (null (conversation-picker-search-read pathname))
-                  "stale picker metadata rejects the stale post-append sidecar")
-                 (test-assert
-                  (conversation-picker-metadata-find pathname)
-                  "picker metadata can rebuild independently after the crash")
-                 (test-assert
-                  (null (conversation-picker-search-read pathname))
-                  "current metadata still rejects a sidecar from the old file")
-                 (setf expected
-                       (append expected (list "post-append crash message")))
-                 (let ((rebuilt (conversation-picker-search-find pathname)))
-                   (test-assert
-                    (and rebuilt
-                         (equal
-                          (conversation-picker-search-index-messages rebuilt)
-                          expected))
-                    "a later find rebuilds search after the post-append crash")))
-               (delete-file search-pathname)
-               (with-open-file (stream (conversation-log-pathname loaded)
-                                       :direction       ':output
-                                       :if-exists       ':append
-                                       :external-format ':utf-8)
-                 (write-string "(:provider-item" stream))
-               (multiple-value-bind (index scan-count)
-                   (find-with-scan-count)
-                 (test-assert
-                  (and index
-                       (= scan-count 3)
-                       (equal
-                        (conversation-picker-search-index-messages index)
-                        expected))
-                  "tail recovery scans active metadata once and both chunks for requested search"))
-               (let ((reloaded (conversation-load pathname)))
-                 (test-assert
-                  (and (conversation-incomplete-tail-p reloaded)
-                       (= (conversation-picker-search-message-count reloaded)
-                          (length expected)))
-                  "newest-chunk replay retains cumulative search state before tail repair")
-                 (conversation-append-user-message reloaded "after repair")
-                 (setf expected (append expected (list "after repair")))
-                 (test-assert
-                  (and (not (conversation-incomplete-tail-p reloaded))
-                       (equal
-                        (conversation-picker-search-index-messages
-                         (conversation-picker-search-find pathname))
-                        expected))
-                  "tail repair leaves the complete history searchable on demand"))))
-        (platform-delete-directory-tree *platform* root :validate t :if-does-not-exist ':ignore))))
   nil)
 
 (-> test-conversation-tail-repair-interruptibility () null)
@@ -2691,7 +2230,7 @@ Return the pathname of the chunk."
          (pathname      (conversation-pathname conversation))
          (lease-pathname
            (conversation--lease-pathname configuration "delete-me"))
-         (sidecars      (conversation-picker-sidecar-pathnames pathname))
+         (sidecars      nil)
          (image-root
            (merge-pathnames "conversation-images/delete-me/"
                             (config :data-root configuration)))
@@ -2702,9 +2241,9 @@ Return the pathname of the chunk."
     (unwind-protect
          (progn
            (conversation-append-user-message conversation "temporary")
-           (conversation-picker-search-find (conversation-pathname conversation))
-           (test-assert (every #'probe-file sidecars)
-                        "appending and searching publish all picker sidecars")
+           (setf sidecars (conversation-picker-sidecar-pathnames pathname))
+           (test-assert (member (conversation-picker-metadata-pathname pathname) sidecars :test #'equal)
+                        "appending publishes the picker metadata")
            (snapshot-write (merge-pathnames "image.sexp" image-root)
                            '(:image))
            (snapshot-write (merge-pathnames "task/result.sexp" task-root)
@@ -2745,10 +2284,7 @@ Return the pathname of the chunk."
                      configuration
                      :identifier "initial-write-failure"))
                   (failed-initial-pathname
-                    (conversation-pathname failed-initial))
-                  (failed-initial-sidecars
-                    (conversation-picker-sidecar-pathnames
-                     failed-initial-pathname)))
+                    (conversation-pathname failed-initial)))
              (test-call-with-function-replacements
               (list
                (list
@@ -2770,15 +2306,13 @@ Return the pathname of the chunk."
               (and (not (conversation-persisted-p failed-initial))
                    (not (conversation-storage-occupied-p
                          failed-initial-pathname))
-                   (notany #'probe-file failed-initial-sidecars))
+                   (null (conversation-picker-sidecar-pathnames failed-initial-pathname)))
               "a failed initial write removes unpublished picker sidecars"))
            (let* ((failed
                     (conversation-create
                      configuration
                      :identifier "cleanup-failure"))
                   (failed-pathname (conversation-pathname failed))
-                  (failed-sidecars
-                    (conversation-picker-sidecar-pathnames failed-pathname))
                   (failed-image-root
                     (merge-pathnames
                      "conversation-images/cleanup-failure/"
@@ -2803,7 +2337,7 @@ Return the pathname of the chunk."
              (test-assert (not (probe-file failed-pathname))
                           "cleanup failure cannot leave a broken resumable conversation")
              (test-assert
-              (notany #'probe-file failed-sidecars)
+              (null (conversation-picker-sidecar-pathnames failed-pathname))
               "committed deletion removes sidecars before artifact cleanup")
              (test-assert (probe-file failed-image-root)
                           "cleanup failure leaves undeleted artifacts recoverable")))
@@ -2814,7 +2348,7 @@ Return the pathname of the chunk."
 
 (-> test-conversation-titles () null)
 (defun test-conversation-titles ()
-  "Test that titles persist through replacement, compaction, picker caches and replay."
+  "Test that titles persist through replacement, compaction and replay."
   (let* ((configuration (test-configuration))
          (root          (test-configuration-root configuration)))
     (unwind-protect
@@ -2857,12 +2391,9 @@ Return the pathname of the chunk."
              (test-assert
               (and (string= (conversation-title image-conversation)
                             "Image attachment")
-                   (equal
-                    (conversation-picker-search-index-messages
-                     (conversation-picker-search-find
-                      (conversation-pathname image-conversation)))
-                    '("Image attachment")))
-              "an image-only first turn gets a local title and provider context"))
+                   (equal (conversation-picker-preview image-conversation)
+                          "Image attachment"))
+              "an image-only first turn gets a local title and preview"))
            (conversation-append-user-message
             conversation
             "add titles to autolith sessions. Make them automatic.")
@@ -2871,18 +2402,11 @@ Return the pathname of the chunk."
                           "Add titles to autolith sessions")
                  (eq (conversation-title-source conversation) ':initial))
             "the first user prompt immediately names a conversation")
-           (let* ((pathname (conversation-pathname conversation))
-                  (header   (conversation-peek-header pathname))
-                  (metadata (conversation-picker-metadata-read pathname)))
+           (let ((header (conversation-peek-header (conversation-pathname conversation))))
              (test-assert
               (string= (getf (rest header) :title)
                        "Add titles to autolith sessions")
-              "the initial title is published in the first chunk header")
-             (test-assert
-              (and metadata
-                   (string= (conversation-picker-metadata-title metadata)
-                            "Add titles to autolith sessions"))
-              "picker metadata publishes the initial title"))
+              "the initial title is published in the first chunk header"))
            (test-assert
             (not (conversation-title-refresh-due-p conversation))
             "one user turn does not request a generated title")
@@ -2922,14 +2446,6 @@ Return the pathname of the chunk."
               (conversation-invariant-error ()
                 t))
             "a generated title cannot transition back to an initial title")
-           (let ((metadata
-                   (conversation-picker-metadata-read
-                    (conversation-pathname conversation))))
-             (test-assert
-              (and metadata
-                   (string= (conversation-picker-metadata-title metadata)
-                            "Automatic session titles"))
-              "picker metadata follows generated title records"))
            (let ((reloaded (conversation-load-by-id configuration "titles")))
              (test-assert
               (and (string= (conversation-title reloaded)
@@ -2940,15 +2456,10 @@ Return the pathname of the chunk."
                   (expected
                     (conversation-title-normalize "Automatic session titles"))
                   (reloaded
-                    (conversation-load-by-id configuration "titles"))
-                  (metadata
-                    (conversation-picker-metadata-read
-                     (conversation-pathname conversation))))
+                    (conversation-load-by-id configuration "titles")))
              (test-assert
               (and (string= (conversation-title reloaded) expected)
-                   (eq (conversation-title-source reloaded) ':generated)
-                   metadata
-                   (string= (conversation-picker-metadata-title metadata) expected))
+                   (eq (conversation-title-source reloaded) ':generated))
               "conversation reads normalize titles under current display policy"))
            (dolist (header-p '(nil t))
              (let* ((identifier (if header-p "duplicate-header-title" "duplicate-record-title"))
@@ -3064,14 +2575,9 @@ Return the pathname of the chunk."
              (let ((old-segment (conversation-log-pathname header-only)))
                (conversation-append-summary header-only (make-continuation :intent "compacted title context"))
                (delete-file old-segment))
-             (let ((metadata
-                     (conversation-picker-metadata-scan
-                      (conversation-pathname header-only))))
-               (test-assert
-                (and metadata
-                     (string= (conversation-picker-metadata-title metadata)
-                              "Generated header title"))
-                "picker rebuilds recover titles from self-contained chunk headers"))))
+             (test-assert (string= (conversation-title (conversation-load-by-id configuration "header-title"))
+                                   "Generated header title")
+                          "replay recovers the title from a self-contained chunk header")))
       (platform-delete-directory-tree *platform* root :validate t :if-does-not-exist ':ignore)))
   nil)
 
