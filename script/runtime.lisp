@@ -51,15 +51,6 @@
                             (runtime-hex-digest-p (first fields)))
                    (return (string-downcase (first fields)))))))))
 
-(defun runtime-program-available-p (program)
-  "Return true when PROGRAM can be found on the search path."
-  (and (uiop:run-program (list (if (uiop:os-windows-p) "where" "command")
-                               (if (uiop:os-windows-p) program "-v")
-                               (if (uiop:os-windows-p) "" program))
-                         :output nil :error-output nil :ignore-error-status t
-                         :force-shell (not (uiop:os-windows-p)))
-       t))
-
 (defun runtime-command-available-p (program)
   "Return true when PROGRAM runs from the search path."
   (handler-case
