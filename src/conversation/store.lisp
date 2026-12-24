@@ -1141,7 +1141,7 @@ Run before post-publication adapters; callbacks must perform only local bookkeep
                   (if (conversation--compaction-record-p sequenced)
                       (conversation--write-rotated-record conversation sequenced)
                       (progn
-                        (log-append pathname sequenced :repair-tail-p nil)
+                        (platform-append-conversation-form *platform* pathname sequenced)
                         (setf (conversation-incomplete-tail-p conversation) nil))))
                 (conversation--write-initial-record conversation sequenced))
           (error (condition)

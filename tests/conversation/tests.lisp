@@ -40,6 +40,55 @@
        (push record records)))
     (nreverse records)))
 
+(-> test-conversation-interrupted-append () null)
+(defun test-conversation-interrupted-append ()
+  "Test that a deferred interrupt does not lose or duplicate an appended record."
+  (with-test-configuration (configuration root)
+    (declare (ignore configuration))
+    (dolist (delimited-p '(t nil))
+      (let ((pathname (merge-pathnames "interrupted-log.sexp" root))
+            (ready    (sb-thread:make-semaphore))
+            (gate     (sb-thread:make-semaphore))
+            (entered  nil)
+            (seen     nil)
+            (deferred nil)
+            (result   nil)
+            (failure  nil))
+        (with-open-file (stream pathname :direction ':output :if-exists ':supersede)
+          (write-string "(:start)" stream)
+          (when delimited-p
+            (terpri stream)))
+        (let ((worker
+                (sb-thread:make-thread
+                 (lambda ()
+                   (unwind-protect
+                        (handler-case
+                            (sb-sys:without-interrupts
+                              (with-open-file (input pathname :element-type '(unsigned-byte 8))
+                                (read-byte input))
+                              (setf entered t)
+                              (sb-thread:signal-semaphore ready)
+                              (sb-thread:wait-on-semaphore gate)
+                              (setf result
+                                    (platform-append-conversation-form *platform* pathname '(:probe))
+                                    deferred (not seen)))
+                          (error (condition)
+                            (setf failure condition)))
+                     (sb-thread:signal-semaphore ready)))
+                 :name "Interrupted conversation append test")))
+          (unwind-protect
+               (progn
+                 (sb-thread:wait-on-semaphore ready)
+                 (when entered
+                   (sb-thread:interrupt-thread worker (lambda () (setf seen t)))))
+            (sb-thread:signal-semaphore gate)
+            (sb-thread:join-thread worker)))
+        (test-assert (and entered (null failure) deferred seen (equal result pathname))
+                     "the append completes before the interrupt handler runs")
+        (test-assert (equal (sexp-store:log-read pathname) '((:start) (:probe)))
+                     "the log contains the original and one appended record"))))
+  nil)
+
 (-> test-conversation-turn-aborted-boundary () null)
 (defun test-conversation-turn-aborted-boundary ()
   "Test durable aborted-turn boundaries are bounded, idempotent, and replayed."

@@ -14,6 +14,31 @@
         (concatenate 'string "file:///" (subseq name 0 2)
                      (platform--encode-uri-path (subseq name 2))))))
 
+(defmethod platform-append-conversation-form ((platform win32-platform) pathname form)
+  "Retry an interrupted delimiter read before appending FORM to PATHNAME."
+  ;; In sexp-store 8745812, the octet delimiter read happens before any output.
+  ;; Its unwind closes the still-unwritten output stream. Write errors are wrapped
+  ;; in STORE-ERROR. SBCL 2.6.10 signals its raw read error after setting errno,
+  ;; but the condition does not retain the code, so inspect it before unwinding.
+  (sb-alien:set-errno 0)
+  (if (block retry-before-write
+        (handler-bind
+            ((sb-int:simple-stream-error
+               (lambda (condition)
+                 (let ((code   (sb-alien:get-errno))
+                       (stream (stream-error-stream condition)))
+                   (when (and (= code sb-unix:eintr)
+                              (typep stream 'file-stream)
+                              (input-stream-p stream)
+                              (not (output-stream-p stream))
+                              (equal (stream-element-type stream) '(unsigned-byte 8))
+                              (equal (pathname stream) pathname))
+                     (return-from retry-before-write t))))))
+          (call-next-method)
+          nil))
+      (call-next-method)
+      pathname))
+
 
 ;;;; -- Alien Bindings --
 

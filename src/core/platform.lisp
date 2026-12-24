@@ -356,6 +356,13 @@ be applied."))
     (declare (ignore code))
     nil))
 
+(defgeneric platform-append-conversation-form (platform pathname form)
+  (:documentation
+   "Append FORM to a serialized conversation log at PATHNAME and return PATHNAME.
+The caller must have verified the existing log tail.")
+  (:method ((platform platform) pathname form)
+    (log-append pathname form :repair-tail-p nil)))
+
 (defgeneric platform-open-new-file (platform pathname)
   (:documentation
    "Exclusively create PATHNAME for octet output, preserving native failure codes.

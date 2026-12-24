@@ -1005,6 +1005,7 @@
   test-conversation-ephemeral-append-interruption
   test-conversation-malformed-tool-projections
   test-conversation-concurrent-appends
+  test-conversation-interrupted-append
   test-conversation-process-lease
   test-conversation-lease-owner-diagnostic
   test-conversation-interrupted-tool-call
