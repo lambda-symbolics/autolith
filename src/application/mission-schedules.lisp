@@ -402,8 +402,8 @@ neither is awaited."
     (multiple-value-prog1
         (unwind-protect
              (handler-case
-                 (let* ((value   (funcall (mission-schedule-run service) application (getf (getf wakeup :payload) :content)))
-                        (outcome (mission-schedule--runner-outcome value)))
+                 (let ((outcome (funcall (mission-schedule-run service) application
+                                         (getf (getf wakeup :payload) :content))))
                    (with-recursive-lock-held ((mission-schedule-lock service))
                      (case (mission-schedule-outcome-state outcome)
                        (:completed
@@ -484,22 +484,6 @@ neither is awaited."
     (application &optional ticket &rest extra)
   (apply #'application-mission-wakeup-command application ticket extra)
   ':continue)
-
-(-> mission-schedule--runner-outcome (t) mission-schedule-outcome)
-(defun mission-schedule--runner-outcome (value)
-  "Accept typed outcomes; retain only legacy custom runners' NIL/list returns.
-Explicit failure/unknown keywords are never treated as successful execution."
-  (cond ((typep value 'mission-schedule-outcome)
-         value)
-        ((eq value ':failed)
-         (make-mission-schedule-outcome :state ':failed :reason ':runner-failed))
-        ((eq value ':unknown)
-         (make-mission-schedule-outcome))
-        ;; Older injected runners return their accumulated execution list or NIL.
-        ((listp value)
-         (make-mission-schedule-outcome :state ':completed :reason ':executed))
-        (t
-         (make-mission-schedule-outcome))))
 
 (-> mission-schedule--provider-failure-p (serious-condition) boolean)
 (defun mission-schedule--provider-failure-p (condition)
