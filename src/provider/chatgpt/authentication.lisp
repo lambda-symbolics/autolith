@@ -28,30 +28,26 @@
                     (format nil "~A.onboarding_entrypoint=life_sciences" expected)))))
 
 (-> chatgpt-oauth--rfc8252-client
-    (&key (:request-function function) (:issuer string) (:client-id string)
-           (:token-endpoint string) (:originator string) (:display-function function))
+    (&key (:request-function function) (:display-function function))
     browser-authentication-client)
 (defun chatgpt-oauth--rfc8252-client
-    (&key (request-function #'chatgpt-oauth--request)
-       (issuer *openai-oauth-issuer*) (client-id *openai-oauth-client-id*)
-       (token-endpoint *openai-oauth-token-endpoint*)
-       (originator *openai-oauth-originator*) (display-function #'chatgpt-oauth--display-login))
+    (&key (request-function #'chatgpt-oauth--request) (display-function #'chatgpt-oauth--display-login))
   "Create a browser OAuth client with ChatGPT's provider policy."
   (make-instance 'cl-rfc8252:browser-authentication-client
                  :authorization-endpoint
                  (format nil "~A/oauth/authorize"
-                         (string-right-trim '(#\/) issuer))
-                 :token-endpoint token-endpoint :client-id client-id
+                         (string-right-trim '(#\/) *openai-oauth-issuer*))
+                 :token-endpoint *openai-oauth-token-endpoint* :client-id *openai-oauth-client-id*
                  :scope                   (format nil "~{~A~^ ~}" *openai-oauth-scopes*)
                  :authorization-parameters
                  (list (cons "id_token_add_organizations" "true")
                        (cons "codex_cli_simplified_flow" "true")
-                       (cons "originator" originator))
+                       (cons "originator" *openai-oauth-originator*))
                  :ports                   *chatgpt-oauth-callback-ports*
                  :redirect-host "localhost" :callback-path "/auth/callback"
                  :verifier-octets 64 :state-test #'chatgpt-oauth--state-matches-p
                  :timeout                 *chatgpt-oauth-callback-timeout*
-                 :headers                 (list (cons "originator" originator))
+                 :headers                 (list (cons "originator" *openai-oauth-originator*))
                  :request-function        request-function
                  :credential-function     #'chatgpt-oauth--credentials-from-document
                  :error-function          #'chatgpt-oauth--fail
@@ -62,19 +58,6 @@
                  :success-response        "ChatGPT authorization was received. Return to Autolith."
                  :failure-response        "ChatGPT authorization failed. Return to Autolith."
                  :mismatch-response       "ChatGPT authorization did not match this login."))
-
-(-> chatgpt-oauth-authorization-url
-    (&key (:redirect-uri string) (:state string) (:code-challenge string)
-          (:issuer string) (:client-id string) (:originator string))
-    string)
-(defun chatgpt-oauth-authorization-url
-    (&key redirect-uri state code-challenge (issuer *openai-oauth-issuer*)
-       (client-id *openai-oauth-client-id*) (originator *openai-oauth-originator*))
-  "Build the ChatGPT authorization URL through cl-rfc8252."
-  (cl-rfc8252:browser-authentication-authorization-url
-   (chatgpt-oauth--rfc8252-client :issuer issuer :client-id client-id
-                                  :originator originator)
-   :redirect-uri redirect-uri :state state :code-challenge code-challenge))
 
 (-> chatgpt-oauth-await-loopback (t string &key (:timeout real)) string)
 (defun chatgpt-oauth-await-loopback
@@ -99,15 +82,6 @@
    :headers         (list (cons "User-Agent" (provider-user-agent))
                           (cons "originator" *openai-oauth-originator*))
    :request-wrapper #'chatgpt-oauth--request-wrapper))
-
-(-> chatgpt-oauth--token-document
-    (function string &key (:parameters list) (:stage keyword))
-    json-object)
-(defun chatgpt-oauth--token-document (request-function endpoint &key parameters stage)
-  "Request a token document through the shared redaction and validation policy."
-  (cl-rfc8252:browser-authentication-token-document
-   (chatgpt-oauth--rfc8252-client :request-function request-function :token-endpoint endpoint)
-   :parameters parameters :stage stage))
 
 (-> chatgpt-oauth--display-login
     (string &key (:redirect-uri string) (:timeout real) (:stream (or stream boolean)))
@@ -134,23 +108,6 @@
                    :expires-at  (or (jwt-expiration access-token) (jwt-expiration id-token))
                    :source-path (credential-source-pathname
                                  (credential-manager-primary-source manager)))))
-
-(-> chatgpt-oauth-exchange-code
-    (credential-manager
-     &key (:code string) (:verifier string) (:redirect-uri string)
-          (:request-function function) (:client-id string) (:token-endpoint string))
-    oauth-credentials)
-(defun chatgpt-oauth-exchange-code
-    (manager &key code verifier redirect-uri (request-function #'chatgpt-oauth--request)
-       (client-id *openai-oauth-client-id*) (token-endpoint *openai-oauth-token-endpoint*))
-  "Exchange a ChatGPT authorization code and validate its credentials."
-  (let ((client (chatgpt-oauth--rfc8252-client :request-function request-function
-                                                :client-id       client-id
-                                                :token-endpoint  token-endpoint)))
-    (chatgpt-oauth--credentials-from-document
-     manager
-     (cl-rfc8252:browser-authentication-exchange-code
-      client :code code :verifier verifier :redirect-uri redirect-uri))))
 
 (-> chatgpt-oauth-login
     (credential-manager

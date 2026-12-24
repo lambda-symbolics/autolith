@@ -80,71 +80,89 @@
 
 ;;;; -- ChatGPT OAuth Tests --
 
+(-> chatgpt-test--login (function) (values string string))
+(defun chatgpt-test--login (request-function)
+  "Log in to ChatGPT with a simulated browser and REQUEST-FUNCTION as the token endpoint.
+
+Return the authorization URL and the text shown to the user."
+  (let ((output      (make-string-output-stream))
+        (browser-url nil))
+    (chatgpt-oauth-login
+     (chatgpt-test--manager)
+     :stream           output
+     :browser-function (lambda (url) (setf browser-url url) nil)
+     :callback-function
+     (lambda (listener expected-state &key timeout)
+       (let* ((uri    (quri:uri (chatgpt-test--parameter browser-url "redirect_uri")))
+              (port   (quri:uri-port uri))
+              (socket (usocket:socket-connect "127.0.0.1" port :element-type '(unsigned-byte 8)))
+              (stream (usocket:socket-stream socket)))
+         (unwind-protect
+              (progn
+                (write-sequence
+                 (babel:string-to-octets
+                  (format nil "GET ~A?code=code-test&state=~A.onboarding_entrypoint%3Dlife_sciences HTTP/1.1~C~C"
+                          (quri:uri-path uri) expected-state #\Return #\Newline)
+                  :encoding ':utf-8)
+                 stream)
+                (finish-output stream))
+           (usocket:socket-close socket)))
+       (chatgpt-oauth-await-loopback listener expected-state :timeout (min timeout 5)))
+     :request-function request-function)
+    (values browser-url (get-output-stream-string output))))
+
 (-> run-chatgpt-authentication-tests () null)
 (defun run-chatgpt-authentication-tests ()
   "Test PKCE, authorization, callback validation, exchange, and command routing."
   (chatgpt-test--refresh-response-deadline)
-  (let* ((redirect-uri "http://localhost:1455/auth/callback")
-         (url
-           (chatgpt-oauth-authorization-url
-            :redirect-uri   redirect-uri
-            :state          "state-test"
-            :code-challenge "challenge-test"
-            :issuer         "https://issuer.test/"
-            :client-id      "client-test"
-            :originator     "autolith-test")))
-    (test-assert (string= (subseq url 0 (position #\? url))
-                          "https://issuer.test/oauth/authorize")
-                 "ChatGPT authorization uses the configured issuer")
-    (dolist (case
-             `(("response_type" . "code")
-               ("client_id" . "client-test")
-               ("redirect_uri" . ,redirect-uri)
-               ("scope" . "openid profile email offline_access api.connectors.read api.connectors.invoke")
-               ("code_challenge" . "challenge-test")
-               ("code_challenge_method" . "S256")
-               ("id_token_add_organizations" . "true")
-               ("codex_cli_simplified_flow" . "true")
-               ("state" . "state-test")
-               ("originator" . "autolith-test")))
-      (test-assert
-       (string= (chatgpt-test--parameter url (first case)) (rest case))
-       (format nil "ChatGPT authorization includes ~A" (first case)))))
-  (let* ((manager     (chatgpt-test--manager))
-         (id-token    (test-account-jwt "account-test"))
-         (request-url nil)
-         (credentials
-           (chatgpt-oauth-exchange-code
-            manager
-            :code           "code-secret"
-            :verifier       "verifier-secret"
-            :redirect-uri   "http://localhost:1455/auth/callback"
-            :client-id      "client-test"
-            :token-endpoint "https://issuer.test/oauth/token"
-            :request-function
-            (lambda (&key url content)
-              (declare (ignore content))
-              (setf request-url url)
-              (values
-               (json-encode
-                (json-object "id_token" id-token
-                             "access_token" "access-test"
-                             "refresh_token" "refresh-test"))
-               200
-               nil)))))
-    (test-assert (string= request-url "https://issuer.test/oauth/token")
-                 "ChatGPT exchange uses the configured token endpoint")
-    (test-assert
-     (and (string= (oauth-credentials-access-token credentials) "access-test")
-          (string= (oauth-credentials-refresh-token credentials) "refresh-test")
-          (string= (oauth-credentials-account-id credentials) "account-test"))
-     "ChatGPT exchange returns renewable account credentials"))
-  (let ((condition nil)
-        (secret    "verifier-do-not-leak"))
-    (handler-case
-        (chatgpt-oauth--token-document
+  (let ((*chatgpt-test-saved-credentials* nil)
+        (request-url                      nil))
+    (multiple-value-bind (browser-url text)
+        (chatgpt-test--login
          (lambda (&key url content)
-           (declare (ignore url content))
+           (declare (ignore content))
+           (setf request-url url)
+           (values
+            (json-encode
+             (json-object "id_token" (test-account-jwt "account-login")
+                          "access_token" "access-login"
+                          "refresh_token" "refresh-login"))
+            200
+            nil)))
+      (dolist (case
+               `(("response_type" . "code")
+                 ("client_id" . ,*openai-oauth-client-id*)
+                 ("scope" . "openid profile email offline_access api.connectors.read api.connectors.invoke")
+                 ("code_challenge_method" . "S256")
+                 ("id_token_add_organizations" . "true")
+                 ("codex_cli_simplified_flow" . "true")
+                 ("originator" . ,*openai-oauth-originator*)))
+        (test-assert
+         (equal (chatgpt-test--parameter browser-url (first case)) (rest case))
+         (format nil "ChatGPT authorization includes ~A" (first case))))
+      (test-assert
+       (let ((redirect (quri:uri (chatgpt-test--parameter browser-url "redirect_uri"))))
+         (and (string= (quri:uri-host redirect) "localhost")
+              (member (quri:uri-port redirect) '(1455 1457))
+              (string= (quri:uri-path redirect) "/auth/callback")
+              (search browser-url text)))
+       "ChatGPT login uses the fixed localhost redirect"))
+    (test-assert (equal request-url *openai-oauth-token-endpoint*)
+                 "ChatGPT login exchanges the code at the token endpoint")
+    (test-assert
+     (let ((credentials *chatgpt-test-saved-credentials*))
+       (and credentials
+            (string= (oauth-credentials-access-token credentials) "access-login")
+            (string= (oauth-credentials-refresh-token credentials) "refresh-login")
+            (string= (oauth-credentials-account-id credentials) "account-login")))
+     "ChatGPT login publishes renewable account credentials through the credential manager"))
+  (let ((condition nil)
+        (secret    nil))
+    (handler-case
+        (chatgpt-test--login
+         (lambda (&key url content)
+           (declare (ignore url))
+           (setf secret (rest (assoc "code_verifier" (quri:url-decode-params content) :test #'string=)))
            (values
             (json-encode
              (json-object
@@ -152,71 +170,17 @@
               (json-object "code" "invalid_grant"
                            "message" (format nil "bad ~A" secret))))
             400
-            nil))
-         "https://issuer.test/oauth/token"
-         :parameters (list (cons "code_verifier" secret))
-         :stage      ':exchange)
+            nil)))
       (chatgpt-oauth-error (caught)
         (setf condition caught)))
     (test-assert
-     (and (typep condition 'authentication-error)
-          (eq (browser-authentication-error-stage condition) ':exchange)
+     (and condition
+          (eq (browser-authentication-error-stage condition) ':token)
           (= (browser-authentication-error-status condition) 400)
           (string= (browser-authentication-error-code condition) "invalid_grant")
+          (non-empty-string-p secret)
           (not (test-object-contains-string-p condition secret)))
      "ChatGPT token failures use typed redacted diagnostics"))
-  (let* ((manager                          (chatgpt-test--manager))
-         (id-token                         (test-account-jwt "account-login"))
-         (*chatgpt-test-saved-credentials* nil)
-         (output                           (make-string-output-stream))
-         (browser-url                      nil))
-    (chatgpt-oauth-login
-     manager
-     :stream           output
-     :browser-function (lambda (url) (setf browser-url url) nil)
-     :callback-function
-      (lambda (listener expected-state &key timeout)
-        (let* ((uri    (quri:uri (chatgpt-test--parameter browser-url "redirect_uri")))
-               (port   (quri:uri-port uri))
-               (socket (usocket:socket-connect "127.0.0.1" port :element-type '(unsigned-byte 8)))
-               (stream (usocket:socket-stream socket)))
-          (unwind-protect
-               (progn
-                 (write-sequence
-                  (babel:string-to-octets
-                   (format nil "GET ~A?code=code-test&state=~A.onboarding_entrypoint%3Dlife_sciences HTTP/1.1~C~C"
-                           (quri:uri-path uri) expected-state #\Return #\Newline)
-                   :encoding ':utf-8)
-                  stream)
-                 (finish-output stream))
-            (usocket:socket-close socket)))
-        (chatgpt-oauth-await-loopback listener expected-state :timeout (min timeout 5)))
-     :request-function
-     (lambda (&key url content)
-       (declare (ignore url content))
-       (values
-        (json-encode
-         (json-object "id_token" id-token
-                      "access_token" "access-login"
-                      "refresh_token" "refresh-login"))
-        200
-        nil)))
-    (let ((text (get-output-stream-string output)))
-      (test-assert
-       (and browser-url
-            (let ((redirect (quri:uri (chatgpt-test--parameter browser-url "redirect_uri"))))
-              (and (string= (quri:uri-host redirect) "localhost")
-                   (member (quri:uri-port redirect) '(1455 1457))
-                   (string= (quri:uri-path redirect) "/auth/callback")))
-            (search "code_challenge_method=S256" browser-url)
-            (search browser-url text))
-       "ChatGPT login uses the fixed localhost redirect and PKCE"))
-    (test-assert
-     (and *chatgpt-test-saved-credentials*
-          (string= (oauth-credentials-access-token
-                    *chatgpt-test-saved-credentials*)
-                   "access-login"))
-     "ChatGPT login publishes credentials through the credential manager"))
   (let* ((provider
            (provider-authentication-provider (test-configuration) "chatgpt"))
          (output              (make-string-output-stream))
