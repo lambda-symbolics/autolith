@@ -48,7 +48,6 @@
    #:make-world-mux-ticket
    #:world-frame--fail
    #:world-frame--finite-float-p
-   #:world-frame-maximum-payload-size
    #:world-frame-decode
    #:world-frame-encode
    #:world-frame-error
@@ -64,8 +63,6 @@
    #:world-host-subscribe
    #:world-host-version
    #:world-mux--method-policy
-   #:world-mux--output-item
-   #:world-mux--public-error
    #:world-mux--queue-add
    #:world-mux--queue-pop
    #:world-mux--record-p
@@ -104,9 +101,7 @@
    #:world-mux-interrupted-operation-id
    #:world-mux-interrupted-possibly-executed-p
    #:world-mux-item
-   #:world-mux-item-after
    #:world-mux-item-payload
-   #:world-mux-item-prepare
    #:world-mux-queue-frames
    #:world-mux-queue-head
    #:world-mux-queue-octets
@@ -126,7 +121,6 @@
    #:world-mux-route-evaluates-p
    #:world-mux-route-fields
    #:world-mux-route-identifier
-   #:world-mux-route-output-item
    #:world-mux-route-outstanding-frames
    #:world-mux-route-outstanding-octets
    #:world-mux-route-principal
@@ -134,7 +128,6 @@
    #:world-mux-route-ready-p
    #:world-mux-route-received-close-reason
    #:world-mux-route-request-id
-   #:world-mux-route-resize-output-item
    #:world-mux-route-retire
    #:world-mux-route-topics
    #:world-mux-route-unexpected-loss-p

@@ -114,12 +114,10 @@
                             (world-mux-reject ':invalid-arguments "The interaction has no request text.")))
                        (t
                         (application-interaction--detail-text descriptor))))
-         (length (length text))
-         (limit  (min (or limit (application-transcript-source-window-limit))
-                      (application-transcript-source-window-limit))))
+         (length (length text)))
     (when (> offset length)
       (world-mux-reject ':invalid-arguments "The detail offset is past the end of the report."))
-    (let ((end (min length (+ offset limit))))
+    (let ((end (if limit (min length (+ offset limit)) length)))
       (list :interaction-id interaction-id :revision revision :length length
             :name-end (when field (length (getf field :name)))
             :start offset :end end :text (subseq text offset end) :next (when (< end length) end)))))
