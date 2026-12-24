@@ -41,6 +41,16 @@ new runtime and Autolith images from the selected tag.
 The installer and initial bootstrap remain shell because they must run before a
 Lisp image is available or replace the current Unix process.
 
+* Nix package cache
+
+Before tagging a commit, wait for all Circus checks and packages for that exact
+commit on =x86_64-linux=, =aarch64-linux= and =aarch64-darwin=. The Nix tag
+workflow verifies and copies the signed Circus outputs before publishing the
+packages to Cachix. If the cache is temporarily missing an output, wait for the
+checks and rerun the workflow. If the Circus cache is unavailable, dispatch the
+Nix workflow on the existing =v= tag to rebuild and pin on the three native
+runners.
+
 * Backfill release metadata
 
 Use this command when a tagged release note needs a GitHub release. Install SBCL

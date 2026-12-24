@@ -11,11 +11,12 @@ permissions:
   contents: read
 
 concurrency:
-  group: nix-${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  group: ${{ startsWith(github.ref, 'refs/tags/v') && 'nix-tag-publication' || format('nix-{0}-{1}', github.workflow, github.ref) }}
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/v') }}
 
 jobs:
   package:
+    if: github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch'
     name: ${{ matrix.name }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 45
@@ -33,35 +34,86 @@ jobs:
             runner: macos-15
             architecture: arm64
     steps:
-      - uses: actions/checkout@v5
-
+      - &checkout
+        uses: actions/checkout@v5
       - name: Verify runner architecture
         run: test "$(uname -m)" = "${{ matrix.architecture }}"
-
-      - name: Install Nix
+      - &nix
         uses: cachix/install-nix-action@v31
         with:
           github_access_token: ${{ secrets.GITHUB_TOKEN }}
-
-      - name: Cache Nix builds
-        timeout-minutes: 10
+          set_as_trusted_user: true
+      - &cachix
         uses: cachix/cachix-action@38b082610b782e7e93e209c35fd730d399dee866 # v17
         with:
           name: symbolics
-          authToken: ${{ secrets.CACHIX_AUTH_TOKEN }}
-
+          skipPush: true
       - name: Check flake
         run: nix flake check --no-update-lock-file --print-build-logs
-
       - name: Build package
         run: nix build .#autolith --no-update-lock-file --print-build-logs
-
-      - name: Pin the package in the Cachix cache
-        if: startsWith(github.ref, 'refs/tags/v')
+      - name: Pin the package for tag recovery
+        if: github.event_name == 'workflow_dispatch' && startsWith(github.ref, 'refs/tags/v')
         shell: bash
+        env:
+          CACHIX_AUTH_TOKEN: ${{ secrets.CACHIX_AUTH_TOKEN }}
         run: |
           set -euo pipefail
           package_path=$(nix path-info .#autolith)
           cachix push symbolics "$package_path"
           cachix pin symbolics "autolith-${{ runner.os }}-${{ matrix.architecture }}" \
             "$package_path" --keep-revisions 2
+
+  publish-tag:
+    if: github.event_name == 'push' && github.event.deleted == false && startsWith(github.ref, 'refs/tags/v')
+    name: Publish Nix tag cache
+    runs-on: ubuntu-24.04
+    steps:
+      - *checkout
+      - *nix
+      - *cachix
+      - name: Verify and copy Circus outputs
+        shell: bash
+        run: |
+          set -euo pipefail
+          nix store info --json | jq -e '.trusted == true' >/dev/null
+          nix flake check --no-build --all-systems --no-update-lock-file
+          checks=$(nix eval --json --no-update-lock-file .#checks \
+            --apply 'builtins.mapAttrs (_: checks: builtins.mapAttrs (_: check: check.outPath) checks)')
+          jq -er --argjson systems '["aarch64-darwin","aarch64-linux","x86_64-linux"]' '
+            if (keys == $systems and all(.[]; type == "object" and
+                has("startup") and has("acp-startup") and has("aui") and
+                all(to_entries[]; (.key | length > 0) and
+                    (.value | type == "string" and test("^/nix/store/[0-9a-z]{32}-[^/]+$")))))
+            then .[][] else error("Invalid checks") end
+          ' <<< "$checks" > "$RUNNER_TEMP/nix-roots.txt"
+          : > "$RUNNER_TEMP/nix-pins.txt"
+          for system in x86_64-linux aarch64-linux aarch64-darwin; do
+            path=$(nix eval --raw --no-update-lock-file ".#packages.$system.autolith.outPath")
+            [[ "$path" =~ ^/nix/store/[0-9a-z]{32}-[^/]+$ ]]
+            printf '%s\n' "$path" >> "$RUNNER_TEMP/nix-pins.txt"
+          done
+          cat "$RUNNER_TEMP/nix-pins.txt" >> "$RUNNER_TEMP/nix-roots.txt"
+          mapfile -t roots < "$RUNNER_TEMP/nix-roots.txt"
+          trust=$(nix eval --json --impure --expr '(import ./flake.nix).nixConfig.extra-trusted-public-keys' |
+            jq -er '[.[] | select(startswith("ci.chakany.systems-1:"))] | if length == 1 then .[0] else error("Expected one Circus key") end')
+          cache=https://ci.chakany.systems/projects/autolith/nix-cache
+          nix store verify --no-contents --sigs-needed 1 --option trusted-public-keys "$trust" \
+            --store "$cache" --recursive "${roots[@]}"
+          nix copy --from "$cache" --option trusted-public-keys "$trust" "${roots[@]}"
+          nix store verify --sigs-needed 1 --option trusted-public-keys "$trust" \
+            --substituter "$cache" --recursive "${roots[@]}"
+      - name: Publish and pin tag outputs
+        shell: bash
+        env:
+          CACHIX_AUTH_TOKEN: ${{ secrets.CACHIX_AUTH_TOKEN }}
+        run: |
+          set -euo pipefail
+          mapfile -t roots < "$RUNNER_TEMP/nix-roots.txt"
+          mapfile -t pins < "$RUNNER_TEMP/nix-pins.txt"
+          test "${#roots[@]}" -ge 12
+          test "${#pins[@]}" -eq 3
+          cachix push symbolics "${roots[@]}"
+          cachix pin symbolics autolith-Linux-x86_64 "${pins[0]}" --keep-revisions 2
+          cachix pin symbolics autolith-Linux-aarch64 "${pins[1]}" --keep-revisions 2
+          cachix pin symbolics autolith-macOS-arm64 "${pins[2]}" --keep-revisions 2
