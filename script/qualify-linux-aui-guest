@@ -1,0 +1,106 @@
+#!/bin/sh
+# Build and qualify one Linux release inside the selected container.
+set -eu
+
+if [ "$#" -ne 5 ]; then
+  echo 'Usage: qualify-linux-aui-guest glibc|musl ARCHITECTURE COMMIT CHECKOUT PICTURES' >&2
+  exit 64
+fi
+libc=$1
+architecture=$2
+expected_commit=$3
+checkout=$4
+pictures=$5
+case "$libc:$architecture" in
+  glibc:x86_64) interpreter=/lib64/ld-linux-x86-64.so.2 ;;
+  glibc:aarch64) interpreter=/lib/ld-linux-aarch64.so.1 ;;
+  musl:x86_64|musl:aarch64) interpreter=static ;;
+  *) echo 'Unsupported Linux qualification target.' >&2; exit 64 ;;
+esac
+[ "$(uname -s)" = Linux ] && [ "$(uname -m)" = "$architecture" ] || {
+  echo 'The qualification container must match the native target.' >&2
+  exit 1
+}
+case "$expected_commit" in
+  *[!0-9a-f]*|'') echo 'Invalid expected commit.' >&2; exit 64 ;;
+esac
+[ "${#expected_commit}" -eq 40 ] || { echo 'Invalid expected commit.' >&2; exit 64; }
+[ -d "$checkout" ] && [ ! -L "$checkout" ] && [ -d "$pictures" ] && [ ! -L "$pictures" ] || {
+  echo 'The checkout and pictures must be directories, not links.' >&2
+  exit 1
+}
+for file in "$pictures"/* "$pictures"/.[!.]* "$pictures"/..?*; do
+  [ ! -e "$file" ] && [ ! -L "$file" ] || {
+    echo 'The pictures directory must be empty.' >&2
+    exit 1
+  }
+done
+
+case "$libc" in
+  glibc)
+    apt-get update
+    DEBIAN_FRONTEND=noninteractive apt-get install --yes \
+      binutils bubblewrap build-essential ca-certificates cmake curl file git \
+      libicu-dev libssl-dev libzstd-dev pkg-config sbcl patchelf \
+      libfontconfig1-dev libpango1.0-dev libx11-dev libxext-dev libxft-dev \
+      libxinerama-dev libxcursor-dev libxfixes-dev libxrender-dev \
+      libpng-dev libjpeg-dev zlib1g-dev xvfb xauth
+    ;;
+  musl)
+    apk add --no-cache bash binutils build-base bubblewrap ca-certificates cmake \
+      coreutils curl file git grep icu-dev linux-headers openssl-dev \
+      openssl-libs-static pkgconfig sbcl tar zlib-dev zlib-static zstd-dev zstd-static \
+      cairo-dev fontconfig-dev pango-dev libpng-dev libjpeg-turbo-dev spdx-licenses-text \
+      libx11-dev libxcursor-dev libxext-dev libxfixes-dev libxft-dev libxinerama-dev libxrender-dev \
+      font-dejavu xvfb-run xauth
+    export RUSTFLAGS='-C target-feature=-crt-static'
+    ;;
+esac
+
+work=$(mktemp -d)
+trap 'rm -rf -- "$work"' EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+cp -R "$checkout" "$work/source"
+cd "$work/source"
+[ "$(git rev-parse --verify 'HEAD^{commit}')" = "$expected_commit" ] || {
+  echo 'The container checkout does not match the expected commit.' >&2
+  exit 1
+}
+curl --fail --location --show-error --retry 3 --proto '=https' --tlsv1.2 \
+  --output "$work/rustup-init.sh" https://sh.rustup.rs
+sh "$work/rustup-init.sh" -y --default-toolchain 1.97.1 --profile minimal
+export PATH="$HOME/.cargo/bin:$PATH" RUSTUP_TOOLCHAIN=1.97.1
+
+AUTOLITH_HOST_BOOTSTRAP=1 AUTOLITH_PACKAGE_AUI=1 \
+  AUTOLITH_AUI_QUALIFICATION_DIRECTORY="$work/qualification" \
+  ./script/ci-package-release "$work/archives"
+platform=$architecture-linux
+if [ "$libc" = musl ]; then platform=$platform-musl; fi
+archive=autolith-v$(cat VERSION)-$platform.tar.gz
+(cd "$work/archives" && sha256sum --check "$archive.sha256")
+./script/validate-linux-release-artifact "$work/archives/$archive" "$platform" "$architecture" "$interpreter"
+release="$work/relocated AUI release"
+mkdir "$release"
+tar -xzf "$work/archives/$archive" -C "$release" --strip-components=1
+sources=$work/qualification/sources
+[ -f "$sources" ] && [ ! -L "$sources" ] && [ -s "$sources" ] || {
+  echo 'The qualification sources must be a nonempty regular file.' >&2
+  exit 1
+}
+cp "$sources" "$pictures/sources"
+bash ./script/check-aui-release "$release" "$work/qualification" "$pictures" "$PWD"
+for name in sources help.txt version.txt demo.png welcome.png client.png; do
+  [ -f "$pictures/$name" ] && [ ! -L "$pictures/$name" ] && [ -s "$pictures/$name" ] || {
+    echo "Invalid qualification output: $pictures/$name" >&2
+    exit 1
+  }
+done
+grep -Fx "autolith=$expected_commit" "$pictures/sources"
+for file in "$pictures"/* "$pictures"/.[!.]* "$pictures"/..?*; do
+  [ -e "$file" ] || [ -L "$file" ] || continue
+  case ${file##*/} in
+    sources|help.txt|version.txt|demo.png|welcome.png|client.png) ;;
+    *) echo "Unexpected qualification output: $file" >&2; exit 1 ;;
+  esac
+done

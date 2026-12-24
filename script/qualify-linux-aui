@@ -1,0 +1,79 @@
+#!/usr/bin/env bash
+# Run one native Linux AUI qualification in its pinned container.
+set -euo pipefail
+
+if [[ $# -ne 4 ]]; then
+  echo 'Usage: qualify-linux-aui glibc|musl ARCHITECTURE COMMIT PICTURES' >&2
+  exit 64
+fi
+
+libc=$1
+architecture=$2
+expected_commit=$3
+pictures_argument=$4
+case "$libc:$architecture" in
+  glibc:x86_64) image=ubuntu:20.04@sha256:c664f8f86ed5a386b0a340d981b8f81714e21a8b9c73f658c4bea56aa179d54a ;;
+  glibc:aarch64) image=ubuntu:20.04@sha256:722ea796ac2d57eeb3627c58a582fc1acc58be51faf815e1bce1682ae5c092f7 ;;
+  musl:x86_64) image=alpine:3.22.5@sha256:7c8cb692ae09657cbc4a3f3cbd0e8d5a2690ba38386aaaf252dbb060bf5eb2e6 ;;
+  musl:aarch64) image=alpine:3.22.5@sha256:2c9d26f410d032d5b1525aa8a873e238b05b90c4ae8618743d4311f0cc827e37 ;;
+  *) echo 'Unsupported Linux qualification target.' >&2; exit 64 ;;
+esac
+[[ $(uname -s) == Linux && $(uname -m) == "$architecture" ]] || {
+  echo 'The qualification host must match the native target.' >&2
+  exit 1
+}
+[[ $expected_commit =~ ^[0-9a-f]{40}$ ]] || {
+  echo 'The expected commit must be a full lowercase Git SHA.' >&2
+  exit 64
+}
+
+source_root=$(CDPATH='' cd -P -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
+export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 GIT_TERMINAL_PROMPT=0 GIT_OPTIONAL_LOCKS=0
+unset GIT_CONFIG_COUNT GIT_CONFIG_PARAMETERS GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE
+actual_commit=$(git -c "safe.directory=$source_root" -C "$source_root" rev-parse --verify 'HEAD^{commit}')
+[[ $actual_commit == "$expected_commit" ]] || {
+  echo 'The checkout does not match the expected commit.' >&2
+  exit 1
+}
+
+pictures_parent=$(CDPATH='' cd -P -- "$(dirname -- "$pictures_argument")" && pwd)
+pictures=$pictures_parent/$(basename -- "$pictures_argument")
+case "$pictures/" in
+  "$source_root/"*) echo 'The pictures directory must be outside the source checkout.' >&2; exit 64 ;;
+esac
+[[ ! -e $pictures && ! -L $pictures ]] || {
+  echo 'The pictures directory must not already exist.' >&2
+  exit 1
+}
+case "$pictures" in
+  *:*) echo 'The pictures path cannot contain a colon.' >&2; exit 64 ;;
+esac
+mkdir -- "$pictures"
+
+case ${TMPDIR:-/tmp} in
+  /*) ;;
+  *) echo 'TMPDIR must be absolute.' >&2; exit 64 ;;
+esac
+temporary_parent=$(CDPATH='' cd -P -- "${TMPDIR:-/tmp}" && pwd)
+case "$temporary_parent/" in
+  "$source_root/"*) echo 'TMPDIR must be outside the source checkout.' >&2; exit 64 ;;
+esac
+work=$(mktemp -d "$temporary_parent/autolith-aui-linux.XXXXXXXX")
+trap 'rm -rf -- "$work"' EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+mkdir -- "$work/template"
+# Fetch only the requested commit into a private repository with no copied Git configuration.
+git init --quiet --template="$work/template" "$work/source"
+git -C "$work/source" -c protocol.file.allow=always fetch --quiet --depth=1 --no-tags "$source_root" "$expected_commit"
+git -C "$work/source" checkout --quiet --detach "$expected_commit"
+[[ $(git -C "$work/source" rev-parse --verify 'HEAD^{commit}') == "$expected_commit" ]]
+case "$work" in
+  *:*) echo 'The temporary path cannot contain a colon.' >&2; exit 64 ;;
+esac
+
+docker run --rm \
+  -v "$work/source:/checkout:ro" \
+  -v "$pictures:/pictures" \
+  --entrypoint /bin/sh "$image" \
+  /checkout/script/qualify-linux-aui-guest "$libc" "$architecture" "$expected_commit" /checkout /pictures

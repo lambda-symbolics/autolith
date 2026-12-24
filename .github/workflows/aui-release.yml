@@ -11,6 +11,7 @@ on:
       - script/stage-aui-*
       - script/check-aui-release
       - script/ci-package-release
+      - script/qualify-linux-aui*
       - script/prepare-openbsd-release
       - script/release-smoke.lisp
       - script/validate-linux-release-artifact
@@ -27,6 +28,7 @@ on:
       - script/stage-aui-*
       - script/check-aui-release
       - script/ci-package-release
+      - script/qualify-linux-aui*
       - script/prepare-openbsd-release
       - script/release-smoke.lisp
       - script/validate-linux-release-artifact
@@ -47,70 +49,25 @@ jobs:
   linux:
     name: Linux ${{ matrix.architecture }} glibc
     runs-on: ${{ matrix.runner }}
-    container:
-      image: ${{ matrix.image }}
     strategy:
       fail-fast: false
       matrix:
         include:
           - architecture: x86_64
             runner: ubuntu-22.04
-            image: ubuntu:20.04@sha256:c664f8f86ed5a386b0a340d981b8f81714e21a8b9c73f658c4bea56aa179d54a
-            interpreter: /lib64/ld-linux-x86-64.so.2
           - architecture: aarch64
             runner: ubuntu-24.04-arm
-            image: ubuntu:20.04@sha256:722ea796ac2d57eeb3627c58a582fc1acc58be51faf815e1bce1682ae5c092f7
-            interpreter: /lib/ld-linux-aarch64.so.1
     steps:
-      - name: Install build and display dependencies
-        run: |
-          apt-get update
-          DEBIAN_FRONTEND=noninteractive apt-get install --yes \
-            binutils bubblewrap build-essential ca-certificates cmake curl file git \
-            libicu-dev libssl-dev libzstd-dev pkg-config sbcl patchelf \
-            libfontconfig1-dev libpango1.0-dev libx11-dev libxext-dev libxft-dev \
-            libxinerama-dev libxcursor-dev libxfixes-dev libxrender-dev \
-            libpng-dev libjpeg-dev zlib1g-dev xvfb xauth
-          git config --system --add safe.directory '*'
-
       - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
 
-      - name: Install the release Rust toolchain
-        shell: bash
-        run: |
-          set -euo pipefail
-          curl --fail --location --show-error --retry 3 --proto '=https' --tlsv1.2 \
-            https://sh.rustup.rs | sh -s -- -y --default-toolchain 1.97.1 --profile minimal
-          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
-
-      - name: Build the release and its separate GUI
+      - name: Build and qualify the relocated glibc release
         shell: bash
         env:
-          AUTOLITH_HOST_BOOTSTRAP: "1"
-          AUTOLITH_PACKAGE_AUI: "1"
-          AUTOLITH_AUI_QUALIFICATION_DIRECTORY: ${{ runner.temp }}/aui-qualification
-        run: |
-          set -euo pipefail
-          test "$(uname -m)" = '${{ matrix.architecture }}'
-          ./script/ci-package-release "$RUNNER_TEMP/aui-archives"
-
-      - name: Qualify the relocated release without build sources
-        shell: bash
-        run: |
-          set -euo pipefail
-          archive="$RUNNER_TEMP/aui-archives/autolith-v$(cat VERSION)-${{ matrix.architecture }}-linux.tar.gz"
-          ./script/validate-linux-release-artifact "$archive" \
-            '${{ matrix.architecture }}-linux' '${{ matrix.architecture }}' '${{ matrix.interpreter }}'
-          (cd "$(dirname "$archive")" && sha256sum --check "$(basename "$archive").sha256")
-          release="$RUNNER_TEMP/relocated AUI release"
-          mkdir -p "$release"
-          tar -xzf "$archive" -C "$release" --strip-components=1
-          test -s "$RUNNER_TEMP/aui-qualification/sources"
-          mkdir -p "$RUNNER_TEMP/aui-pictures"
-          cp "$RUNNER_TEMP/aui-qualification/sources" "$RUNNER_TEMP/aui-pictures/sources"
-          bash ./script/check-aui-release "$release" "$RUNNER_TEMP/aui-qualification" \
-            "$RUNNER_TEMP/aui-pictures" "$GITHUB_WORKSPACE"
-
+          ARCHITECTURE: ${{ matrix.architecture }}
+          EXPECTED_COMMIT: ${{ github.sha }}
+        run: ./script/qualify-linux-aui glibc "$ARCHITECTURE" "$EXPECTED_COMMIT" "$RUNNER_TEMP/aui-pictures"
       # Reject links before upload can dereference them. Allow partial diagnostics on failure.
       - &inspect-pictures
         name: Inspect the qualification output
@@ -147,10 +104,8 @@ jobs:
         include:
           - architecture: x86_64
             runner: ubuntu-22.04
-            image: alpine:3.22.5@sha256:7c8cb692ae09657cbc4a3f3cbd0e8d5a2690ba38386aaaf252dbb060bf5eb2e6
           - architecture: aarch64
             runner: ubuntu-24.04-arm
-            image: alpine:3.22.5@sha256:2c9d26f410d032d5b1525aa8a873e238b05b90c4ae8618743d4311f0cc827e37
     steps:
       - uses: actions/checkout@v5
         with:
@@ -160,42 +115,8 @@ jobs:
         shell: bash
         env:
           ARCHITECTURE: ${{ matrix.architecture }}
-          IMAGE: ${{ matrix.image }}
-        run: |
-          set -euo pipefail
-          mkdir "$RUNNER_TEMP/aui-pictures"
-          docker run --rm -i --env ARCHITECTURE -v "$PWD":/checkout:ro \
-            -v "$RUNNER_TEMP/aui-pictures":/pictures "$IMAGE" sh -se <<'ALPINE'
-          set -eu
-          test "$(uname -m)" = "$ARCHITECTURE"
-          apk add --no-cache bash binutils build-base bubblewrap ca-certificates cmake \
-            coreutils curl file git grep icu-dev linux-headers openssl-dev \
-            openssl-libs-static pkgconfig sbcl tar zlib-dev zlib-static zstd-dev zstd-static \
-            cairo-dev fontconfig-dev pango-dev libpng-dev libjpeg-turbo-dev spdx-licenses-text \
-            libx11-dev libxcursor-dev libxext-dev libxfixes-dev libxft-dev libxinerama-dev libxrender-dev \
-            font-dejavu xvfb-run xauth
-          curl --fail --location --show-error --retry 3 --proto '=https' --tlsv1.2 \
-            https://sh.rustup.rs | sh -s -- -y --default-toolchain 1.97.1 --profile minimal
-          export PATH="/root/.cargo/bin:$PATH" RUSTUP_TOOLCHAIN=1.97.1
-          export RUSTFLAGS='-C target-feature=-crt-static'
-          # Hide the real build tree during qualification, not the bind mount.
-          work=$(mktemp -d)
-          cp -R /checkout "$work/source"
-          cd "$work/source"
-          AUTOLITH_HOST_BOOTSTRAP=1 AUTOLITH_PACKAGE_AUI=1 \
-            AUTOLITH_AUI_QUALIFICATION_DIRECTORY="$work/qualification" \
-            ./script/ci-package-release "$work/archives"
-          platform="$ARCHITECTURE-linux-musl"
-          archive="autolith-v$(cat VERSION)-$platform.tar.gz"
-          (cd "$work/archives" && sha256sum --check "$archive.sha256")
-          ./script/validate-linux-release-artifact "$work/archives/$archive" "$platform" "$ARCHITECTURE" static
-          release="$work/relocated AUI release"
-          mkdir "$release"
-          tar -xzf "$work/archives/$archive" -C "$release" --strip-components=1
-          test -s "$work/qualification/sources"
-          cp "$work/qualification/sources" /pictures/sources
-          bash ./script/check-aui-release "$release" "$work/qualification" /pictures "$PWD"
-          ALPINE
+          EXPECTED_COMMIT: ${{ github.sha }}
+        run: ./script/qualify-linux-aui musl "$ARCHITECTURE" "$EXPECTED_COMMIT" "$RUNNER_TEMP/aui-pictures"
 
       - *inspect-pictures
       - name: Retain the qualification evidence
