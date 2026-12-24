@@ -517,7 +517,7 @@ alone if STATUS-ONLY-P is true. Add channel details if DETAILS-P is true."
   (let* ((inbox        (world-inbox-channel world))
          (channels     (world-catalogue--channels catalogue world))
          (memo         (world-catalogue--repository-memo catalogue channels))
-         (groups       (world-repository-groups channels nil :memo memo))
+         (groups       (world-repository-groups channels :memo memo))
          (names        (make-hash-table :test #'equal))
          (paths        (world-channel-paths world))
          (participants (world-participants world)))
@@ -609,7 +609,7 @@ differ from the kept observations. The build lock of CATALOGUE must be held."
                    (changed-p nil))
                (unwind-protect
                     (progn
-                      (world-repository-groups channels nil :memo memo)
+                      (world-repository-groups channels :memo memo)
                       (with-lock-held ((world-catalogue-build-lock catalogue))
                         (setf changed-p (not (world-repository-memo-unchanged-p
                                               memo (third (world-catalogue-repository-memo catalogue))))

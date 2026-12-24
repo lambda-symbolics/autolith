@@ -79,8 +79,8 @@ No presentation discovery is written back to the world store."
                                :updated-at now)))))
     catalogue))
 
-(-> world-channel-served-identifiers (configuration &key (:server (option world-server))) list)
-(defun world-channel-served-identifiers (configuration &key server)
+(-> world-channel-served-identifiers (configuration) list)
+(defun world-channel-served-identifiers (configuration)
   "Return the identifiers of channels hosted by the running server for CONFIGURATION."
   (mapcar (lambda (status) (getf status :session-id))
-          (world-channel-statuses configuration :server server)))
+          (world-channel-statuses configuration)))

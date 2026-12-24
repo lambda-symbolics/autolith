@@ -375,10 +375,8 @@ For each interaction, call SELECT with the offered choices and answer by label."
                         t))
                     "session sandbox mode explicitly rejects after helper loss")
                   (test-assert
-                   (equal (mapcar (lambda (item) (getf item ':name))
-                                  (application--permission-mode-items application))
-                          '("ask" "auto" "full"))
-                   "the permission mode picker omits an unavailable sandbox")
+                   (equal (mapcar #'second (application--permission-mode-catalogue)) '(:ask :auto :full))
+                   "The permission mode choices omit an unavailable sandbox.")
                   (test-assert
                    (handler-case
                        (progn
@@ -4265,7 +4263,7 @@ For each interaction, call SELECT with the offered choices and answer by label."
             "(cwd pathname) passes the complete path to workspace switching")
            (let* ((identifier (conversation-identifier conversation))
                   (channel    (world-channel-find (world-load configuration) identifier))
-                  (group      (first (world-repository-groups (list channel) identifier))))
+                  (group      (first (world-repository-groups (list channel)))))
              (test-assert
               (and (string= (world-workspace-name workspace) (channel-workspace channel))
                    (channel-repository-key channel)
@@ -4292,7 +4290,7 @@ For each interaction, call SELECT with the offered choices and answer by label."
               "a canonical CWD pathname switches workspaces"))
            (let* ((identifier (conversation-identifier conversation))
                   (channel    (world-channel-find (world-load configuration) identifier))
-                  (group      (first (world-repository-groups (list channel) identifier))))
+                  (group      (first (world-repository-groups (list channel)))))
              (test-assert
               (and (string= (world-workspace-name lisp-workspace) (channel-workspace channel))
                    (null (channel-repository-key channel))

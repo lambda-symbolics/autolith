@@ -16,7 +16,7 @@
   "Project a presentation fixture into the catalogue records the panel consumes."
   (let* ((channels (getf observation :channels))
          (names    (make-hash-table :test #'equal))
-         (groups   (or (getf observation :groups) (world-repository-groups channels nil)))
+         (groups   (or (getf observation :groups) (world-repository-groups channels)))
          (statuses (mapcar (lambda (status)
                              (list* :channel-id (getf status :session-id) (copy-list status)))
                            (getf observation :statuses))))
@@ -261,7 +261,7 @@
                      (list (list 'world-repository--git-output
                                  (lambda (directory arguments)
                                    (declare (ignore directory arguments)) nil)))
-                     (lambda () (world-repository-groups (list root child) "repo-child"))))))
+                     (lambda () (world-repository-groups (list root child)))))))
         (setf (world-sidebar-current sidebar) "repo-child")
         (test-call-with-function-replacements
          (list (list 'world-repository-groups
