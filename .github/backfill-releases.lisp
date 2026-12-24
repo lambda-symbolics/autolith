@@ -37,9 +37,9 @@
          (output (funcall command
                           (list "api" "--hostname" "github.com" "--paginate"
                                 endpoint "--jq" filter)))
-         (names (remove "" (mapcar (lambda (line) (string-right-trim '(#\Return) line))
+         (names  (remove "" (mapcar (lambda (line) (string-right-trim '(#\Return) line))
                                     (uiop:split-string output :separator '(#\Newline)))
-                        :test #'string=)))
+                         :test #'string=)))
     (unless names
       (backfill--fail "The GitHub inventory was empty: ~A" endpoint))
     names))
@@ -61,9 +61,12 @@
 ARGUMENTS may be empty or contain only --apply. COMMAND accepts one list of gh
 arguments and returns its output, or signals an error. When NOTES is supplied,
 it replaces the discovered release notes. Return the candidate tag names."
-  (let ((apply-p (cond ((null arguments) nil)
-                       ((equal arguments '("--apply")) t)
-                       (t (backfill--fail "Usage: sbcl --script .github/backfill-releases.lisp [--apply]")))))
+  (let ((apply-p (cond ((null arguments)
+                        nil)
+                       ((equal arguments '("--apply"))
+                        t)
+                       (t
+                        (backfill--fail "Usage: sbcl --script .github/backfill-releases.lisp [--apply]")))))
     (let ((notes-directory (merge-pathnames "docs/releases/" root)))
       (unless (probe-file notes-directory)
         (backfill--fail "Release notes directory is missing: ~A" notes-directory))

@@ -2,7 +2,9 @@
 
 (require :asdf)
 
-(defvar *backfill-library-mode* t)
+(defvar *backfill-library-mode* t
+  "Load the backfill functions without running the command.")
+
 (load (merge-pathnames "backfill-releases.lisp" *load-truename*))
 
 (defun backfill-test--run (arguments &optional failure)
@@ -10,11 +12,11 @@
 
 FAILURE selects a query failure, an empty response, or a creation failure.
 Return the calls, candidate tags, and whether an error was signaled."
-  (let ((calls nil)
+  (let ((calls    nil)
         (failed-p nil)
-        (notes (mapcar #'pathname
-                       '("/isolated notes/v1.0.md" "/isolated notes/v2.0.md"
-                         "/isolated notes/v3.0.md" "/isolated notes/v4.0.md"))))
+        (notes    (mapcar #'pathname
+                          '("/isolated notes/v1.0.md" "/isolated notes/v2.0.md"
+                            "/isolated notes/v3.0.md" "/isolated notes/v4.0.md"))))
     (labels ((fake-command (command)
                (push command calls)
                (cond
@@ -46,7 +48,7 @@ Return the calls, candidate tags, and whether an error was signaled."
                               #\Return #\Newline #\Return #\Newline)))
                  (t
                   (backfill--fail "Unexpected fake gh call: ~S" command)))))
-      (let ((result nil)
+      (let ((result            nil)
             (*standard-output* (make-broadcast-stream)))
         (handler-case
             (setf result (backfill-run arguments :command #'fake-command :notes notes))
