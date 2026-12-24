@@ -1042,8 +1042,8 @@ If the input starts with =(=, you return to the shell after the Lisp form
 runs in the target channel. Supply all arguments. Read the output and the
 result or error in the channel transcript.
 
-When you send a deletion request through =autolith tell=, you also confirm
-it. Use =(delete)= for the target channel or =(delete "ID")= for another
+When you send a deletion request through =autolith tell=, type =Delete= to
+confirm it. Use =(delete)= for the target channel or =(delete "ID")= for another
 channel. In both cases, you also delete all channels nested in that channel.
 
 For local backups or diagnostics, these are the default roots. An absolute

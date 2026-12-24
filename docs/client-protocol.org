@@ -432,14 +432,14 @@ another channel or agent. Omit it to select the source channel. The server
 returns the exact =:source= and =:target= IDs, the target followed by its nested
 channels in =:channels=, and optionally the target =:title=.
 
-Apply your local confirmation policy to that scope. To confirm deletion, send
-=:delete-channel= on the same subscription with the exact source, target and
-ordered channel list. Include the usual mutation operation ID. The server
-requires an authenticated, writable subscription. An independent client can use
-this method without negotiating tool approval or subscribing to interaction
-messages. The server refuses to delete the inbox, a changed scope or a channel
-with running or queued work. Raw =:invoke= and Lisp evaluation do not delete
-channels.
+The server does not ask for confirmation. Ask the user in your client before you
+delete the channels. To delete them, send =:delete-channel= on the same
+subscription with the exact source, target and ordered channel list. Include the
+usual mutation operation ID. The server requires an authenticated, writable
+subscription. An independent client can use this method without negotiating tool
+approval or subscribing to interaction messages. The server refuses to delete
+the inbox, a changed scope or a channel with running or queued work. Raw
+=:invoke= and Lisp evaluation do not delete channels.
 
 If the scope includes the source, the server may first close its subscription
 with =:reason :deletion-pending= and =:data (:operation-id OP)=. This close
