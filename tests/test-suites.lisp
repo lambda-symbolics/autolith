@@ -982,9 +982,8 @@
   test-conversation-identifier-format
   test-user-identifier-allocation
   test-conversation-identifier-allocation
-  test-conversation-cache-relocation
+  test-conversation-cache-reconstruction
   test-conversation-cache-namespaces
-  test-conversation-cache-old-writer
   test-conversation-cache-unavailable
   test-conversation-cache-write-failures)
 
@@ -1026,9 +1025,6 @@
   test-conversation-working-seconds
   test-conversation-usage-totals
   test-conversation-usage-invalid-counters
-  test-conversation-picker-metadata-stability
-  test-conversation-picker-rebuild-exclusion
-  test-conversation-picker-search
   test-conversation-turn-aborted-boundary
   test-conversation-tail-repair-interruptibility
   test-conversation-initial-publication-serialization

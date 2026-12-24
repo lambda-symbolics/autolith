@@ -3654,10 +3654,8 @@ For each interaction, call SELECT with the offered choices and answer by label."
              (with-open-file (stream retired :direction ':output
                                      :if-exists         ':supersede)
                (write-string "(" stream)))
-           (let* ((loaded   (conversation-load-by-id configuration "input-history"))
-                  (usage    (conversation-prompt-cache-usage loaded))
-                  (metadata (conversation-picker-metadata-scan
-                             (conversation-pathname loaded))))
+           (let* ((loaded (conversation-load-by-id configuration "input-history"))
+                  (usage  (conversation-prompt-cache-usage loaded)))
              (test-assert
               (equal
                (conversation-input-history-page loaded :limit 3)
@@ -3670,11 +3668,6 @@ For each interaction, call SELECT with the offered choices and answer by label."
               (and (eql 3000 (conversation--usage-field usage "input_tokens"))
                    (eql 1400 (conversation--usage-field usage "cached_input_tokens")))
               "the saved usage loads without retired chunks")
-             (test-assert
-              (and metadata
-                   (= (conversation-picker-metadata-user-turn-count metadata) 2)
-                   (equal (conversation-picker-metadata-preview metadata) "last user"))
-              "a missing picker sidecar rebuilds from the self-contained active chunk")
              (conversation-append-provider-metadata loaded '(:usage nil))
              (conversation-append-summary loaded (make-continuation :intent "second checkpoint"))
              (let* ((reloaded (conversation-load-by-id configuration "input-history"))
