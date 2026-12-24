@@ -52,7 +52,7 @@
    (plan :initform nil :accessor acp-session-plan :type list
          :documentation "The last plan sent to the editor.")
    (streams :initform (make-hash-table :test #'equal) :reader acp-session-streams
-            :documentation "The active transcript streams and their presented offsets.")
+            :documentation "The active and partially settled streams and their presented offsets.")
    (record-cursor :initform nil :accessor acp-session-record-cursor
                   :documentation "The last durable transcript record presented to the editor.")
    (record-sequence :initform 0 :accessor acp-session-record-sequence :type (integer 0)

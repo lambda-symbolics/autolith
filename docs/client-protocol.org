@@ -883,7 +883,13 @@ Apply each =:transcript= event according to =:op= in the event data:
   =:cursor= to obtain a fresh snapshot.
 - =:replace=: remove the records in =:remove-ids= and merge =:records= in
   one update. Each entry in =:streams= associates an earlier stream =:id=
-  with the identifiers of the replacement records in =:records=.
+  with the identifiers of the replacement records in =:records=. If an
+  association has =:more-p t=, later replacements can continue the same
+  association. Its =:offset= is the number of characters already covered by
+  earlier replacement packets, or zero if omitted. The final association has
+  =:more-p nil= or omits that field. It can have an empty =:records= list.
+  A subscriber that did not receive the original stream presents the later
+  records in full.
 
 For example, display one assistant message for these three events. Append
 “ passing.” at character 13. Replace the streamed message with the saved

@@ -152,3 +152,187 @@
                     "the route cannot present a reset with an unknown overlap")
        (test-assert (= 2 (length updates)) "the editor sees a recovery notice after the original prefix"))))
   nil)
+
+(-> acp-observer-test--drain-transcript (world-mux-connection list) list)
+(defun acp-observer-test--drain-transcript (connection sessions)
+  "Deliver queued transcript packets to SESSIONS and return their data in order."
+  (let ((events nil))
+    (loop for item = (with-lock-held ((world-mux-connection-lock connection))
+                       (first (world-mux-queue-head (world-mux-connection-output connection))))
+          while item
+          for prepared = (if (autolith-protocol:world-mux-item-prepare item)
+                             (funcall (autolith-protocol:world-mux-item-prepare item))
+                             item)
+          do (when prepared
+               (let ((packet (world-frame-decode (world-mux-item-payload prepared))))
+                 (when (eq (getf (rest packet) :topic) ':transcript)
+                   (push (getf (rest packet) :data) events)
+                   (dolist (session sessions)
+                     (channel-subscription-event session packet)))))
+             (with-lock-held ((world-mux-connection-lock connection))
+               (world-mux--queue-pop (world-mux-connection-output connection)))
+             (when (autolith-protocol:world-mux-item-after item)
+               (funcall (autolith-protocol:world-mux-item-after item))))
+    (nreverse events)))
+
+(-> acp-observer-test--split-settlement
+    (&key (:target integer) (:first-size integer) (:second-size integer) (:mode keyword)) null)
+(defun acp-observer-test--split-settlement (&key target first-size second-size mode)
+  "Test split settlement and a fresh subscriber with TARGET, text sizes and MODE."
+  (with-test-configuration (configuration)
+    (let* ((*application-client-page-byte-target* target)
+           (conversation                          (conversation-create configuration))
+           (application                           (make-instance 'application :configuration configuration :conversation conversation))
+           (connection                            (make-world-mux-connection :server (world-mux-server-create nil :identity nil)))
+           (route                                 (make-world-mux-route :connection connection :identifier "1" :request-id 1
+                                                                        :channel-id (conversation-identifier conversation)
+                                                                        :topics '(:transcript) :fields nil))
+           (service                               (make-instance 'acp-service))
+           (early                                 (make-instance 'acp-session :service service :identifier "channel"))
+           (late                                  (make-instance 'acp-session :service service :identifier "channel"))
+           (sessions                              (list early))
+           (updates                               (make-hash-table :test #'eq))
+           (events                                nil)
+           (first-text                            (make-string first-size :initial-element #\a))
+           (stream-tail                           (make-string second-size :initial-element #\b))
+           (extra                                 " unseen")
+           (second-text                           (if (eq mode ':mismatch)
+                                                      (make-string second-size :initial-element #\c)
+                                                      (concatenate 'string stream-tail extra)))
+           (appended-p                            nil))
+      (unwind-protect
+           (test-call-with-function-replacements
+            (list (list 'acp-session--send
+                        (lambda (recipient update)
+                          (let* ((content (gethash "content" update))
+                                 (text    (and (hash-table-p content) (gethash "text" content))))
+                            (when (stringp text)
+                              (push text (gethash recipient updates))))
+                          nil)))
+            (lambda ()
+              (labels ((drain ()
+                         "Deliver the current native packets."
+                         (setf events (nconc events (acp-observer-test--drain-transcript connection sessions))))
+
+                       (append-message (text)
+                         "Append TEXT as one durable assistant record."
+                         (conversation-append-record conversation (list :message :role ':assistant :content text))
+                         (drain))
+
+                       (output (session)
+                         "Return the text presented to SESSION."
+                         (apply #'concatenate 'string (reverse (gethash session updates)))))
+                (setf (gethash "1" (world-mux-connection-routes connection)) route)
+                (autolith-protocol::world-mux--check-channel-subscription route (world-mux-route-fields route))
+                (test-assert (application-client-subscribe application :route route) "The native route subscribes.")
+                (drain)
+                (dolist (text (list first-text stream-tail))
+                  (loop for start from 0 below (length text) by 65536
+                        do (application-transcript-delta application ':message
+                                                         (subseq text start (min (length text) (+ start 65536))))
+                           (drain)))
+                (append-message first-text)
+                (unless (or (member mode '(:finish :mixed)) (find ':replace events :key (lambda (event) (getf event :op))))
+                  (append-message second-text)
+                  (setf appended-p t))
+                (let* ((replacement (find ':replace events :key (lambda (event) (getf event :op))))
+                       (association (first (getf replacement :streams))))
+                  (test-assert (and association (getf association :more-p) (zerop (getf association :offset -1)))
+                               "The first bounded replacement explicitly leaves a continuation."))
+                (multiple-value-bind (snapshot cut) (application-client-history-snapshot application)
+                  (test-assert (null (getf snapshot :streams)) "A fresh snapshot has no already-settled stream.")
+                  (channel-subscription-prepare-attachment
+                   late (list :status ':fresh :record-sequence cut :snapshot snapshot)))
+                (setf (gethash late updates) nil)
+                (push late sessions)
+                (unless (or appended-p (member mode '(:finish :mixed)))
+                  (append-message second-text))
+                (when (eq mode ':mixed)
+                  (application-transcript-delta application ':thought "explanation")
+                  (drain))
+                (let ((previous (length events)))
+                  (if (eq mode ':mixed)
+                      (test-call-with-function-replacements
+                       (list (list 'application-client-history--frame-size (lambda (frame) (declare (ignore frame)) nil)))
+                       (lambda () (application-transcript-finish application)))
+                      (application-transcript-finish application))
+                  (drain)
+                  (when (eq mode ':mixed)
+                    (let ((packets (nthcdr previous events)))
+                      (test-assert (and (= (length packets) 2)
+                                        (null (getf (first packets) :records))
+                                        (getf (first packets) :streams)
+                                        (eq (getf (first (getf (second packets) :records)) :kind) ':thought))
+                                   "A physical split publishes both the close-only link and unmatched thought."))))
+                (test-assert (and (null (application-transcript-streams application))
+                                  (null (getf (application-client-history-snapshot application) :streams))
+                                  (zerop (hash-table-count (acp-session-streams early))))
+                             "Finishing closes the producer continuation and the presented stream.")
+                (when (member mode '(:mismatch :finish))
+                  (append-message stream-tail))
+                (let* ((extra-output (case mode
+                                       (:partial
+                                        extra)
+                                       (:mismatch
+                                        (concatenate 'string second-text stream-tail))
+                                       (:finish
+                                        stream-tail)
+                                       (:mixed
+                                        "explanation")))
+                       (late-output  (case mode
+                                       (:partial
+                                        second-text)
+                                       (:mismatch
+                                        (concatenate 'string second-text stream-tail))
+                                       (:finish
+                                        stream-tail)
+                                       (:mixed
+                                        "explanation")))
+                       (expected     (concatenate 'string first-text stream-tail extra-output)))
+                  (test-assert (string= (output early) expected)
+                               "The original subscriber sees each streamed character once and every unseen suffix.")
+                  (test-assert (string= (output late) late-output)
+                               "The later subscriber receives subsequent durable text in full.")))))
+        (application-client-hub-close application ':closed))))
+  nil)
+
+(-> test-acp-observer-split-settlement () null)
+(defun test-acp-observer-split-settlement ()
+  "Test bounded stream continuations, partial overlap, snapshots, mismatch and finish."
+  (dolist (case (list (list :target 8192 :first-size 10000 :second-size 10001 :mode ':partial)
+                      (list :target (* 8 1024 1024) :first-size 4300000 :second-size 4300001 :mode ':partial)
+                      (list :target 8192 :first-size 10000 :second-size 10001 :mode ':mismatch)
+                      (list :target 8192 :first-size 10000 :second-size 10001 :mode ':mixed)
+                      (list :target 8192 :first-size 10000 :second-size 10001 :mode ':finish)))
+    (apply #'acp-observer-test--split-settlement case))
+  nil)
+
+(-> test-client-transcript-singleton-preflight () null)
+(defun test-client-transcript-singleton-preflight ()
+  "Test that a complete singleton uses only its actual association at the frame boundary."
+  (with-test-configuration (configuration)
+    (let* ((conversation (conversation-create configuration))
+           (application  (make-instance 'application :configuration configuration :conversation conversation))
+           (text         (make-string 20000 :initial-element #\x)))
+      (application-transcript-delta application ':message text)
+      (let* ((stream  (getf (application-transcript-streams application) :message))
+             (id      (getf (application-transcript-stream-record stream) :id))
+             (record  (application-transcript--record
+                       (application-client-history--scope conversation) :order '(1 0) :kind ':message :time 1
+                       :data (application-transcript--text ':markdown text :role ':assistant)))
+             (link    (list :id id :records (list (getf record :id))))
+             (packet  (list :op ':replace :remove-ids (list id) :records (list record) :streams (list link)))
+             (limit   (world-frame-size (application-transcript--event application packet)))
+             (prepare (symbol-function 'application-transcript--prepare)))
+        (test-call-with-function-replacements
+         (list (list 'application-transcript--prepare
+                     (lambda (app data &key attribution)
+                       (when (> (world-frame-size (application-transcript--event app data :attribution attribution)) limit)
+                         (world-frame--fail ':size))
+                       (funcall prepare app data :attribution attribution))))
+         (lambda ()
+           (test-assert (not (handler-case
+                                 (progn (application-transcript--preflight-singleton application record :kind ':message) nil)
+                               (world-frame-error () t)))
+                        "A singleton that exactly fits its real frame passes the preflight.")))))
+    nil))

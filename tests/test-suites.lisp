@@ -1737,6 +1737,8 @@
   test-acp-observer-tool-title-previews
   test-acp-observer-submission-provenance
   test-acp-observer-recovery-gap
+  test-acp-observer-split-settlement
+  test-client-transcript-singleton-preflight
   test-acp-attachment-history-boundary
   test-acp-session-wire-new-prompt-replay-close
   test-acp-session-submission-sources

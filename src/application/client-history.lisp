@@ -10,10 +10,11 @@
 
 (defstruct (application-transcript-stream
             (:constructor application-transcript--make-stream (record buffer)))
-  "An active transcript seed with immutable record metadata and a private growable buffer."
+  "A transcript seed with immutable record metadata, a private buffer and a settlement offset."
   (record nil :type list :read-only t)
   (buffer (text-buffer-create) :type string :read-only t)
-  (end 0 :type (integer 0)))
+  (end 0 :type (integer 0))
+  (consumed 0 :type (integer 0)))
 
 (-> application-client-history--scope (conversation) string)
 (defun application-client-history--scope (conversation)
@@ -879,6 +880,22 @@ and omit the records. Forward pages omit all volatile records."
     (setf (getf record :data) data)
     record))
 
+(-> application-transcript--close-continuation (application keyword) null)
+(defun application-transcript--close-continuation (application kind)
+  "Close a partially settled stream of KIND before publishing a new delta."
+  (when-let ((stream (getf (application-transcript-streams application) kind)))
+    (when (plusp (application-transcript-stream-consumed stream))
+      (application-transcript--settle application :finish-p nil)
+      (when-let ((current (getf (application-transcript-streams application) kind)))
+        (when (plusp (application-transcript-stream-consumed current))
+          (let* ((id     (getf (application-transcript-stream-record current) :id))
+                 (link   (list :id id :records nil :offset (application-transcript-stream-consumed current) :more-p nil))
+                 (packet (application-transcript--prepare
+                          application (list :op ':replace :remove-ids (list id) :records nil :streams (list link)))))
+            (application-transcript--publish application packet :prepared-p t)
+            (remf (application-transcript-streams application) kind))))))
+  nil)
+
 (-> application-transcript-delta (application keyword string) null)
 (defun application-transcript-delta (application kind delta)
   "Publish incremental assistant or reasoning text and retain the complete active seed."
@@ -886,6 +903,7 @@ and omit the records. Forward pages omit all volatile records."
              (application-conversation application))
     (with-recursive-lock-held ((conversation-append-lock (application-conversation application)))
       (with-recursive-lock-held ((application-transcript-lock application))
+        (application-transcript--close-continuation application kind)
         (let* ((stream     (getf (application-transcript-streams application) kind))
                (record     (if stream
                                (application-transcript-stream-record stream)
@@ -932,27 +950,99 @@ and omit the records. Forward pages omit all volatile records."
      (when (eq (getf (getf record :data) :role) ':assistant)
        ':message))))
 
+(-> application-transcript--matching-records
+    (application-transcript-stream list &optional (integer 0)) (values list (integer 0) boolean))
+(defun application-transcript--matching-records (stream records &optional (offset (application-transcript-stream-consumed stream)))
+  "Return matching record IDs, the consumed stream offset and a mismatch flag."
+  (let ((end        (application-transcript-stream-end stream))
+        (buffer     (application-transcript-stream-buffer stream))
+        (matched    nil)
+        (mismatch-p nil))
+    (dolist (record records)
+      (when (= offset end)
+        (return))
+      (let ((text (application-client-data-text (getf record :data))))
+        (cond
+          ((not (stringp text))
+           (setf mismatch-p t)
+           (return))
+          ((plusp (length text))
+           (let ((count (min (length text) (- end offset))))
+             (if (mismatch buffer text :start1 offset :end1 (+ offset count) :end2 count)
+                 (progn
+                   (setf mismatch-p t)
+                   (return))
+                 (progn
+                   (push (getf record :id) matched)
+                   (incf offset count))))))))
+    (values (nreverse matched) offset mismatch-p)))
+
+(-> application-transcript--preflight-singleton
+    (application list &key (:kind (option keyword)) (:attribution list) (:flush-p boolean)) null)
+(defun application-transcript--preflight-singleton (application record &key kind attribution flush-p)
+  "Validate RECORD with the stream association that follows any staged flush."
+  (let* ((stream (and kind (getf (application-transcript-streams application) kind)))
+         (offset (if stream (application-transcript-stream-consumed stream) 0)))
+    (when (and stream flush-p)
+      (let ((records (remove-if-not (lambda (item) (eq kind (application-transcript--stream-kind item)))
+                                    (reverse (application-transcript-staged-records application)))))
+        (multiple-value-bind (matched end mismatch-p) (application-transcript--matching-records stream records offset)
+          (when matched
+            (setf offset end))
+          (when (or mismatch-p (= offset (application-transcript-stream-end stream)))
+            (setf stream nil)))))
+    (let ((link nil))
+      (when stream
+        (let ((id (getf (application-transcript-stream-record stream) :id)))
+          (multiple-value-bind (matched end mismatch-p)
+              (application-transcript--matching-records stream (list record) offset)
+            (cond
+              (matched
+               (let ((more-p (and (not mismatch-p) (< end (application-transcript-stream-end stream)))))
+                 (setf link (append (list :id id :records matched)
+                                    (when (or more-p (plusp offset)) (list :offset offset :more-p more-p))))))
+              ((and mismatch-p (plusp offset))
+               (setf link (list :id id :records nil :offset offset :more-p nil)))))))
+      (application-transcript--prepare
+       application
+       (if stream
+           (list :op ':replace :remove-ids (when link (list (getf link :id))) :records (list record)
+                 :streams (when link (list link)))
+           (list :op ':insert :records (list record)))
+       :attribution attribution)))
+  nil)
+
 (-> application-transcript--settle (application &key (:finish-p boolean)) null)
 (defun application-transcript--settle (application &key (finish-p t))
   "Publish staged records and settle unmatched seeds if FINISH-P is true."
   (let ((records (reverse (application-transcript-staged-records application)))
         (streams nil)
         (active  nil)
+        (offsets nil)
         (settled nil)
         (packets nil))
     (loop for (kind stream) on (application-transcript-streams application) by #'cddr
           for id = (getf (application-transcript-stream-record stream) :id)
-          for canonical = (loop for record in records
-                                when (eq kind (application-transcript--stream-kind record))
-                                  collect (getf record :id))
-          do (cond
-               (canonical
-                (push (list :id id :records canonical) streams))
-               (finish-p
-                (push (application-transcript--stream-record stream) settled)
-                (push (list :id id :records (list id)) streams))
-               (t
-                (setf (getf active kind) stream))))
+          for start = (application-transcript-stream-consumed stream)
+          for candidates = (remove-if-not (lambda (record) (eq kind (application-transcript--stream-kind record))) records)
+          do (multiple-value-bind (canonical end mismatch-p)
+                 (application-transcript--matching-records stream candidates)
+               (cond
+                 (canonical
+                  (let ((more-p (and (not finish-p) (not mismatch-p) (< end (application-transcript-stream-end stream)))))
+                    (push (append (list :id id :records canonical)
+                                  (when (or more-p (plusp start)) (list :offset start :more-p more-p)))
+                          streams)
+                    (when more-p
+                      (setf (getf active kind) stream)
+                      (push (cons stream end) offsets))))
+                 ((and (plusp start) (or mismatch-p finish-p))
+                  (push (list :id id :records nil :offset start :more-p nil) streams))
+                 ((or mismatch-p finish-p)
+                  (push (application-transcript--stream-record stream) settled)
+                  (push (list :id id :records (list id)) streams))
+                 (t
+                  (setf (getf active kind) stream)))))
     (when (or streams records)
       (flet ((packet (rows links)
                (list :op ':replace :remove-ids (mapcar (lambda (link) (getf link :id)) links)
@@ -966,11 +1056,11 @@ and omit the records. Forward pages omit all volatile records."
               (setf packets (list data))
               (progn
                 ;; Keep all canonical mappings in one packet. Unmatched seeds can settle separately.
-                (when records
-                  (let ((links (remove-if (lambda (link)
-                                            (find (getf link :id) settled :test #'equal
-                                                                        :key    (lambda (row) (getf row :id))))
-                                          streams)))
+                (let ((links (remove-if (lambda (link)
+                                          (find (getf link :id) settled :test #'equal
+                                                                      :key    (lambda (row) (getf row :id))))
+                                        streams)))
+                  (when (or records links)
                     (push (application-transcript--prepare application (packet records links)) packets)))
                 (dolist (record (remove-if-not (lambda (row) (member row settled :test #'eq)) ordered))
                   (let ((link (find (getf record :id) streams :test #'equal :key (lambda (item) (getf item :id)))))
@@ -982,6 +1072,8 @@ and omit the records. Forward pages omit all volatile records."
         (application-transcript--publish application data :sequence cut :prepared-p t)))
     (dolist (record settled)
       (application-transcript--retain application record))
+    (dolist (entry offsets)
+      (setf (application-transcript-stream-consumed (first entry)) (rest entry)))
     (setf (application-transcript-streams application) active
           (application-transcript-staged-records application) nil
           (application-transcript-staged-bytes application) 0))
@@ -997,7 +1089,8 @@ and omit the records. Forward pages omit all volatile records."
 (defun application-transcript--stage-limit (application)
   "Return the staging allowance after the complete replacement envelope."
   (let* ((links (loop for (nil stream) on (application-transcript-streams application) by #'cddr
-                      collect (list :id (getf (application-transcript-stream-record stream) :id) :records nil)))
+                      collect (list :id (getf (application-transcript-stream-record stream) :id)
+                                    :records nil :offset #xffffffffffffffff :more-p t)))
          (data  (list :op ':replace :remove-ids (mapcar (lambda (link) (getf link :id)) links)
                       :records nil :streams links)))
     (- *application-client-page-byte-target*
@@ -1020,20 +1113,14 @@ and omit the records. Forward pages omit all volatile records."
              (attribution (when receipt (application-client-transcript-attribution application receipt)))
              (charge      (+ 2 (application-transcript--frame-charge record)
                               (application-transcript--frame-charge (getf record :id))))
-             (stage-limit (application-transcript--stage-limit application)))
-        (when (or (> charge stage-limit)
-                  (and (application-transcript-staged-records application)
-                       (or attribution (> (+ (application-transcript-staged-bytes application) charge) stage-limit))))
+             (stage-limit (application-transcript--stage-limit application))
+             (flush-p     (and (application-transcript-staged-records application)
+                               (not (null (or attribution
+                                              (> (+ (application-transcript-staged-bytes application) charge) stage-limit)))))))
+        (when (or (> charge stage-limit) flush-p)
           ;; Validate the new singleton before flushing any earlier canonical records.
-          (let* ((stream (and kind (getf (application-transcript-streams application) kind)))
-                 (id     (when stream (getf (application-transcript-stream-record stream) :id)))
-                 (data   (if id
-                             (list :op ':replace :remove-ids (list id) :records (list record)
-                                   :streams (list (list :id id :records (list (getf record :id)))))
-                             (list :op ':insert :records (list record)))))
-            (application-transcript--prepare application data :attribution attribution)))
-        (when (and (application-transcript-staged-records application)
-                   (or attribution (> (+ (application-transcript-staged-bytes application) charge) stage-limit)))
+          (application-transcript--preflight-singleton application record :kind kind :attribution attribution :flush-p flush-p))
+        (when flush-p
           (application-transcript--settle application :finish-p nil))
         (cond
           (attribution
@@ -1058,7 +1145,8 @@ and omit the records. Forward pages omit all volatile records."
          (tail         (conversation-transcript-tail conversation))
          (through      (application-transcript--through application))
          (seeds        (sort (loop for (nil stream) on (application-transcript-streams application) by #'cddr
-                                   collect (application-transcript--stream-record stream :active-p t))
+                                   unless (plusp (application-transcript-stream-consumed stream))
+                                     collect (application-transcript--stream-record stream :active-p t))
                              #'application-client-history--order< :key (lambda (record) (getf record :order))))
          (streams      (getf (application-transcript--annotate
                               (list :records seeds) :world world :channel (conversation-identifier conversation))
