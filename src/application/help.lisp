@@ -172,8 +172,9 @@ All commands: `(help :commands)` · Full reference: `(help :all)`")))
         (format nil "~A tools" name)
         (remove-if-not
          (lambda (operation)
-           (string-equal name (tool-namespace (application-operation-backend operation))))
-         (application-help--operations-of-kind operations ':tool))))
+           (when-let ((namespace (application-operation-namespace operation)))
+             (string-equal name namespace)))
+         operations)))
       (t
        nil))))
 
@@ -197,9 +198,8 @@ All commands: `(help :commands)` · Full reference: `(help :all)`")))
   (stable-sort
    (remove-if-not
     (lambda (operation)
-      (and (typep operation 'application-command-operation)
-           (eq topic (application-command-help-topic
-                      (application-operation-backend operation)))))
+      (when-let ((command (application-operation-command operation)))
+        (eq topic (application-command-help-topic command))))
     operations)
    (lambda (first second)
      (let ((first-order  (application-command-help-order
@@ -250,18 +250,22 @@ All commands: `(help :commands)` · Full reference: `(help :all)`")))
             (and (find #\[ usage) "Arguments in brackets are optional.")
             (and (plusp (length notes)) notes))))
 
-(-> application-help--usage (application-operation) string)
-(defun application-help--usage (operation)
-  "Return a usage form, placing tool keyword arguments on separate lines."
-  (if (typep operation 'application-tool-operation)
-      (multiple-value-bind (required optional)
-          (application-operation--tool-property-names (application-operation-backend operation))
-        (format nil "(~A~{~%  ~A~})"
-                (application-operation-name operation)
-                (loop for name in (append required optional)
-                      collect (application-operation--tool-argument-fragment
-                               name (not (null (member name required :test #'string=)))))))
-      (terminal-completion-label (application-operation-completion-entry operation))))
+(defgeneric application-help--usage (operation)
+  (:documentation "Return a usage form of OPERATION."))
+
+(defmethod application-help--usage ((operation application-operation))
+  "Return the completion label of OPERATION."
+  (terminal-completion-label (application-operation-completion-entry operation)))
+
+(defmethod application-help--usage ((operation application-tool-operation))
+  "Place the keyword arguments of the tool on separate lines."
+  (multiple-value-bind (required optional)
+      (application-operation--tool-property-names (application-operation-backend operation))
+    (format nil "(~A~{~%  ~A~})"
+            (application-operation-name operation)
+            (loop for name in (append required optional)
+                  collect (application-operation--tool-argument-fragment
+                           name (not (null (member name required :test #'string=))))))))
 
 (-> application-help--tool-index (list) string)
 (defun application-help--tool-index (operations)
@@ -277,23 +281,15 @@ Choose a namespace or a tool name, for example `(help :lisp)` or `(help \"lisp.e
           (dolist (namespace namespaces)
             (format stream "- ~A · ~D tool~:P · ~A~%"
                     (application-help--inline-code namespace)
-                    (count-if (lambda (entry)
-                                (and (typep entry 'application-tool-operation)
-                                     (string= namespace
-                                              (tool-namespace
-                                               (application-operation-backend entry)))))
-                              operations)
+                    (count namespace operations :key #'application-operation-namespace :test #'equal)
                     (application-help--inline-code (format nil "(help ~S)" namespace))))
           (format stream "No callable tools are registered.")))))
 
 (-> application-help--tool-namespaces (list) list)
 (defun application-help--tool-namespaces (operations)
   "Return sorted namespaces of the callable tools among OPERATIONS."
-  (sort (remove-duplicates
-         (loop for operation in operations
-               when (typep operation 'application-tool-operation)
-                 collect (tool-namespace (application-operation-backend operation)))
-         :test #'string=)
+  (sort (remove-duplicates (remove nil (mapcar #'application-operation-namespace operations))
+                           :test #'string=)
         #'string<))
 
 
@@ -312,10 +308,8 @@ Choose a namespace or a tool name, for example `(help :lisp)` or `(help \"lisp.e
   "Find a canonical operation or a command alias in one registry snapshot."
   (or (find name operations :test #'string-equal :key #'application-operation-name)
       (find-if (lambda (entry)
-                 (and (typep entry 'application-command-operation)
-                      (member name
-                              (application-command-aliases (application-operation-backend entry))
-                              :test #'string-equal)))
+                 (when-let ((command (application-operation-command entry)))
+                   (member name (application-command-aliases command) :test #'string-equal)))
                operations)))
 
 (-> application-help--summary (application-operation) string)
