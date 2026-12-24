@@ -505,11 +505,6 @@ compaction checkpoint cites records by these."
     :reader        conversation-picker-metadata-source-write-date
     :type          (integer 0)
     :documentation "The indexed active conversation segment's write date.")
-   (source-revision
-    :initarg       :source-revision
-    :reader        conversation-picker-metadata-source-revision
-    :type          (integer 0)
-    :documentation "The durable picker-cache revision captured with the log.")
    (user-turn-count
     :initarg       :user-turn-count
     :reader        conversation-picker-metadata-user-turn-count
@@ -882,39 +877,6 @@ person's inbox says it is one."
 
 ;;;; -- Conversation Picker Metadata --
 
-(-> conversation-picker-revision-read (pathname) (integer 0))
-(defun conversation-picker-revision-read (conversation-pathname)
-  "Return the durable DATA revision shared by source writers and cache readers."
-  (sexp-store:revision-read
-   (conversation-picker-revision-pathname conversation-pathname)
-   :tag ':conversation-picker-revision))
-
-(-> conversation-picker-revision-write (pathname (integer 0)) (integer 0))
-(defun conversation-picker-revision-write (conversation-pathname revision)
-  "Publish DATA invalidation before source mutation under the shared source lock.
-
-Revisions coordinate source writes and are not regenerable payload caches. A
-failed invalidation prevents the source mutation; cache publication is optional."
-  (sexp-store:revision-write
-   (conversation-picker-revision-pathname conversation-pathname)
-   revision :tag ':conversation-picker-revision))
-
-(-> conversation-picker-metadata-invalidate (conversation) (integer 0))
-(defun conversation-picker-metadata-invalidate (conversation)
-  "Advance CONVERSATION's picker revision before its durable log changes."
-  (let ((pathname (conversation-pathname conversation)))
-    (handler-case
-        (conversation-picker-revision-write
-         pathname
-         (1+ (conversation-picker-revision-read pathname)))
-      (error (condition)
-        (error 'conversation-invariant-error
-               :message  (format nil
-                                 "Could not invalidate conversation picker metadata: ~A"
-                                 condition)
-               :pathname pathname
-               :sequence (conversation-next-sequence conversation))))))
-
 (-> conversation--file-identity (pathname)
     (values non-empty-string (integer 0) (integer 0)))
 (defun conversation--file-identity (pathname)
@@ -932,7 +894,6 @@ failed invalidation prevents the source mutation; cache publication is optional.
         :source-size     (conversation-picker-metadata-source-size metadata)
         :source-write-date
         (conversation-picker-metadata-source-write-date metadata)
-        :source-revision (conversation-picker-metadata-source-revision metadata)
         :user-turn-count (conversation-picker-metadata-user-turn-count metadata)
         :preview         (conversation-picker-metadata-preview metadata)))
 
@@ -947,20 +908,17 @@ failed invalidation prevents the source mutation; cache publication is optional.
         (let ((source-segment    (getf (rest record) :source-segment))
               (source-size       (getf (rest record) :source-size))
               (source-write-date (getf (rest record) :source-write-date))
-              (source-revision   (getf (rest record) :source-revision))
               (user-turn-count   (getf (rest record) :user-turn-count))
               (preview           (getf (rest record) :preview)))
           (when (and (non-empty-string-p source-segment)
                      (typep source-size '(integer 0))
                      (typep source-write-date '(integer 0))
-                     (typep source-revision '(integer 0))
                      (typep user-turn-count '(integer 0))
                      (or (null preview) (stringp preview)))
             (make-instance 'conversation-picker-metadata
                            :source-segment    source-segment
                            :source-size       source-size
                            :source-write-date source-write-date
-                           :source-revision   source-revision
                            :user-turn-count   user-turn-count
                            :preview           preview))))
     (error ()
@@ -978,17 +936,15 @@ failed invalidation prevents the source mutation; cache publication is optional.
 
 (-> conversation-picker-metadata-source-token (pathname) list)
 (defun conversation-picker-metadata-source-token (pathname)
-  "Return the active segment identity together with its durable picker revision."
-  (multiple-value-bind (segment size write-date) (conversation--file-identity pathname)
-    (list segment size write-date (conversation-picker-revision-read pathname))))
+  "Return the pathname, size and write date of the active segment."
+  (multiple-value-list (conversation--file-identity pathname)))
 
 (-> conversation-picker-metadata-token (conversation-picker-metadata) list)
 (defun conversation-picker-metadata-token (metadata)
   "Return the source stamp represented by conversation picker METADATA."
   (list (conversation-picker-metadata-source-segment metadata)
         (conversation-picker-metadata-source-size metadata)
-        (conversation-picker-metadata-source-write-date metadata)
-        (conversation-picker-metadata-source-revision metadata)))
+        (conversation-picker-metadata-source-write-date metadata)))
 
 (-> conversation-picker-metadata-write
     (pathname conversation-picker-metadata)
@@ -1015,9 +971,6 @@ failed invalidation prevents the source mutation; cache publication is optional.
                        :source-segment    segment
                        :source-size       size
                        :source-write-date write-date
-                       :source-revision
-                       (conversation-picker-revision-read
-                        (conversation-pathname conversation))
                        :user-turn-count
                        (conversation-user-turn-count conversation)
                        :preview           (conversation-picker-preview conversation)))))
@@ -1198,7 +1151,6 @@ Run before post-publication adapters; callbacks must perform only local bookkeep
         ;; Retired source segments remain authoritative if the cache is unavailable.
         ; mallet:suppress no-ignore-errors -- pre-warming input history must not prevent durable compaction
         (ignore-errors (conversation-input-history--ensure-current conversation)))
-      (conversation-picker-metadata-invalidate conversation)
       (sb-sys:without-interrupts
         (handler-case
             (if (conversation-persisted-p conversation)
