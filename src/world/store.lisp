@@ -747,25 +747,21 @@ The inbox is :/inbox. Its children start directly at :/."
   "Return CHANNEL's exact current human address; PATHS may reuse a catalogue's computed paths."
   (gethash (channel-identifier channel) paths))
 
-(-> world--channel-path-kind (string &key (:bare-p boolean)) (member nil :canonical :legacy :bare))
+(-> world--channel-path-kind (string &key (:bare-p boolean)) (member nil :canonical :bare))
 (defun world--channel-path-kind (designator &key bare-p)
-  "Classify a :/ or legacy / path, or with BARE-P a hierarchy such as parent/child."
+  "Classify a :/ path, or with BARE-P a hierarchy such as parent/child."
   (cond
     ((uiop:string-prefix-p ":/" designator)
      ':canonical)
-    ((uiop:string-prefix-p "/" designator)
-     ':legacy)
     ((and bare-p (position #\/ designator))
      ':bare)))
 
 (-> world-channel-at-path (world string &key (:error-p boolean)) (option channel))
 (defun world-channel-at-path (world path &key (error-p t))
-  "Resolve PATH by exact ancestry in its :/, legacy / or bare hierarchy spelling."
+  "Resolve PATH by exact ancestry in its :/ or bare hierarchy spelling."
   (let* ((canonical (case (world--channel-path-kind path :bare-p t)
                       (:canonical
                        path)
-                      (:legacy
-                       (concatenate 'string ":" path))
                       (:bare
                        (concatenate 'string ":/" path))))
          (matches   (when canonical
@@ -1040,11 +1036,10 @@ Only the matches get sorted, not every channel."
 
 (-> world-channel-top-level-p (world channel) boolean)
 (defun world-channel-top-level-p (world channel)
-  "Recognize a non-inbox CHANNEL directly under home, or a legacy unparented one."
-  (and (not (channel-inbox-p channel))
-       (let* ((identifier (channel-parent channel))
-              (parent     (and identifier (world-channel-find world identifier))))
-         (or (null identifier) (and parent (channel-inbox-p parent) t)))))
+  "Return true if CHANNEL is directly under the inbox."
+  (let ((parent (and (channel-parent channel)
+                     (world-channel-find world (channel-parent channel)))))
+    (and parent (channel-inbox-p parent) t)))
 
 (-> world-channel-latest-top-level (configuration string) (option string))
 (defun world-channel-latest-top-level (configuration workspace)
