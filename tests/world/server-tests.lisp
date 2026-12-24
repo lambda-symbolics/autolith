@@ -22,7 +22,6 @@
            (declare (ignore arguments))
            nil))
     (list (list 'image-state-load #'none)
-          (list 'durable-mutations-load #'none)
           (list 'mcp-configuration-load #'none)
           (list 'user-init-load #'none))))
 
