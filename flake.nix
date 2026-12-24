@@ -127,6 +127,39 @@
               ];
             } ''
               umask 022
+              (
+                first_run="$TMPDIR/first-run"
+                export HOME="$first_run/home"
+                export XDG_CONFIG_HOME="$first_run/config"
+                export XDG_DATA_HOME="$first_run/data"
+                export XDG_STATE_HOME="$first_run/state"
+                export XDG_CACHE_HOME="$first_run/cache"
+                mkdir -p "$XDG_STATE_HOME/autolith"
+                printf '%s\n' preserved > "$XDG_STATE_HOME/autolith/private-state"
+                printf '%s\n' '(status)' > "$first_run/input"
+                status=0
+                "${bundle}/bin/autolith" < "$first_run/input" \
+                  > "$first_run/stdout" 2> "$first_run/stderr" || status=$?
+                cat "$first_run/stderr" >&2
+                cat "$first_run/stdout"
+                if [ "$status" -ne 0 ]; then
+                  echo "Autolith first run exited with status $status" >&2
+                  exit "$status"
+                fi
+                if [ -e "$XDG_DATA_HOME/autolith/nix" ]; then
+                  echo "Autolith built a local Nix image on first run" >&2
+                  exit 1
+                fi
+                if [ "$(cat "$XDG_STATE_HOME/autolith/private-state")" != preserved ]; then
+                  echo "Autolith changed private state on first run" >&2
+                  exit 1
+                fi
+                if ! grep -Fq 'conversation' "$first_run/stdout"; then
+                  echo "Autolith first run omitted its status response" >&2
+                  exit 1
+                fi
+              )
+
               export HOME="$TMPDIR/home"
               export XDG_CONFIG_HOME="$TMPDIR/config"
               export XDG_DATA_HOME="$TMPDIR/data"
