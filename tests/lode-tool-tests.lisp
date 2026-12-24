@@ -28,6 +28,7 @@
 (defun lode-tool-tests--declare-fixture (name)
   "Declare the lode fixture NAME with its directory as a :file source."
   (declare-lode :system name
+                :trust  ':host
                 :source (list ':file
                               (namestring (lode-activation-tests--fixture-directory name))))
   nil)
@@ -47,6 +48,7 @@
             (let ((registry   (make-instance 'tool-registry))
                   (configured 0))
               (declare-lode :system "lode-basic"
+                            :trust  ':host
                             :source (list ':file (namestring (lode-activation-tests--fixture-directory "lode-basic")))
                             :config (lambda ()
                                       (when (= (incf configured) 1)
@@ -351,7 +353,7 @@
              (when loaded-p
                (lode--ensure-load-hook)
                (asdf:load-system system)))
-           (declare-lode :system system :source (list ':file (namestring second)))
+           (declare-lode :system system :trust ':host :source (list ':file (namestring second)))
            (setf (lode-state configuration system) :disabled)
            (if registered-p
                (progn
@@ -382,7 +384,7 @@
                                   (platform-truename *platform* second)))))
                   "forced activation reports both origins in a typed conflict")
                  (lode--registry-restore nil)
-                 (declare-lode :system system :source (list ':file (namestring first))))
+                 (declare-lode :system system :trust ':host :source (list ':file (namestring first))))
                (test-assert (null (asdf:find-system system nil))
                             "ASDF cannot discover an unregistered declared source"))
            (let ((result (lode-tool-tests--call configuration registry
@@ -415,7 +417,7 @@
                 (unwind-protect
                      (progn
                        (lode--registry-restore nil)
-                       (declare-lode :system system :source (list ':file (namestring alias)))
+                       (declare-lode :system system :trust ':host :source (list ':file (namestring alias)))
                        (test-assert (eq (asdf:registered-system system)
                                         (lode-register-declared-system
                                          system :configuration configuration))
@@ -490,6 +492,7 @@
                   (lode-status-tests--call-with-context
                    (lambda ()
                      (declare-lode :system "lode-transitive"
+                                   :trust  ':host
                                    :source (list ':file (namestring (if explicit-p manifest directory))))
                      (let ((result (lode-tool-tests--call configuration registry
                                                          :name "install" :system "lode-transitive")))

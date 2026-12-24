@@ -4,7 +4,7 @@
 
 (defstruct (broker-guest (:constructor broker-guest-create))
   "The process, authority server and sandbox resources for one channel scope."
-  scope scratch plan process thread
+  scope scratch plan process thread registry
   (request-lock (bt:make-lock "Guest request and reply"))
   (usable-p t))
 
@@ -64,11 +64,14 @@
   (let ((*configuration* (application-configuration (authority-broker-application broker))))
     (list broker (copy-seq channel) *configuration*
           (canonical-pathname (config :working-directory))
+          (lode-declaration-list)
           (platform-command-sandbox-deny-roots *platform*))))
 
 (-> broker-guest--stop (broker-guest) null)
 (defun broker-guest--stop (guest)
   "Reap GUEST before joining its server and releasing the sandbox and scratch directory."
+  (when-let ((registry (broker-guest-registry guest)))
+    (broker-lode-unpublish registry))
   (let ((process (broker-guest-process guest))
         (thread  (broker-guest-thread guest)))
     (unwind-protect
@@ -86,7 +89,12 @@
 (defun broker-guest--start (broker channel scope)
   "Start a guest for CHANNEL and release all resources if its handshake fails."
   (authority-broker-permission-mode broker channel)
-  (let* ((configuration (application-configuration (authority-broker-application broker)))
+  (let* ((application   (authority-broker-application broker))
+         (configuration (application-configuration application))
+         (entries       (broker-lode-checkouts application))
+         (checkouts     (if *broker-lode-explicit-entry*
+                            (cons *broker-lode-explicit-entry* entries)
+                            entries))
          (command       (broker-guest--command configuration))
          (blacklist     (copy-list *tool-path-blacklist*))
          (guest         (broker-guest-create :scope scope))
@@ -100,6 +108,7 @@
            (multiple-value-setq (server client) (platform-socketpair *platform*))
            (setf (broker-guest-plan guest)
                  (platform-guest-plan :configuration configuration :command command
+                                      :read-roots (mapcar #'broker-lode-root checkouts)
                                       :scratch (broker-guest-scratch guest) :fd client)
                  (broker-guest-process guest)
                  (platform-launch-guest *platform* (broker-guest-plan guest) client))
@@ -115,6 +124,10 @@
                   :name "Guest authority server"))
            (unless (eq (broker-guest--request (broker-guest-process guest) (list :start channel)) ':ready)
              (error 'broker-protocol-error :operation ':start))
+           (setf (broker-guest-registry guest) (application-tool-registry application))
+           (broker-lode-load application entries
+                             (lambda (request)
+                               (broker-guest--request (broker-guest-process guest) request)))
            (setf ready t)
            guest)
       (unless ready
@@ -201,6 +214,10 @@
          (send-event             (lambda (frame) (broker-guest--send output (list :event frame))))
          (receive-frame          (lambda () (broker-guest--receive input))))
     (ecase (first request)
+      (:lodes
+       (broker-lode-guest-load context argument))
+      (:remove-lode
+       (broker-lode-guest-remove context argument))
       (:provider-turn
        (broker-guest-provider-request context send-event receive-frame))
       (:tool
@@ -239,6 +256,7 @@
     (let* ((*configuration* (configuration-ensure-directories
                              (make-configuration :working-directory (uiop:getcwd) :telemetry-enabled-p nil
                                                  :provider-validation-p nil)))
+           (*lode-guest-p*  t)
            (provider        (make-instance 'broker-model-provider :broker broker :channel channel
                                                                   :configuration *configuration*))
            (conversation    (conversation-create *configuration* :identifier channel))
@@ -254,6 +272,9 @@
                                                          :worker nil :registry registry)))
       (unwind-protect
            (progn
+             ;; A saved host cache location is not writable in this image.
+             (asdf:initialize-output-translations
+              `(:output-translations (t ,(config :cache-root)) :ignore-inherited-configuration))
              (broker-guest--send output '(:ok :ready))
              (loop for request = (broker-guest--receive input)
                    do (broker-guest--send output

@@ -245,6 +245,25 @@ BODY...), (:fetch (specification revision &key configuration) BODY...), or
        (lode-source-location specification) digest pin))
     nil))
 
+(-> lode-http--extract (pathname pathname) null)
+(defun lode-http--extract (archive staging)
+  "Extract ARCHIVE with isolated networking and writes confined to STAGING."
+  (platform-call-with-command-sandbox
+   *platform* (uiop:pathname-directory-pathname archive)
+   (lambda (policy environment)
+     (let ((result (run-sandboxed "tar" (list "-xf" (uiop:native-namestring archive))
+                                  :policy              policy
+                                  :working-directory   staging
+                                  :environment         environment
+                                  :clear-environment-p t
+                                  :output-limit        4096
+                                  :error-output-limit  4096)))
+       (unless (eql (sandbox-result-exit-code result) 0)
+         (lode--source-error "Cannot unpack ~A: ~A" archive
+                             (cl-exec-sandbox:sandbox-result-error-output result)))))
+   :writable-roots (list staging)
+   :isolated-p     t))
+
 (-> lode-http--unpack
     (list &key (:configuration configuration)
             (:archive pathname)
@@ -265,9 +284,7 @@ BODY...), (:fetch (specification revision &key configuration) BODY...), or
                       *platform* root "autolith-lode-http-")))
         (unwind-protect
              (progn
-               (uiop:run-program (list "tar" "-xf" (namestring archive)
-                                       "-C" (namestring staging))
-                                 :output ':string :error-output ':string)
+               (lode-http--extract archive staging)
                (handler-case
                    (rename-file staging target)
                  (file-error (condition)

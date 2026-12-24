@@ -53,6 +53,18 @@
     :reader        lode-declaration-source
     :type          list
     :documentation "The detached generic source specification.")
+   (trust
+    :initarg       :trust
+    :initform      ':guest
+    :reader        lode-declaration-trust
+    :type          (member :guest :host)
+    :documentation "The image in which the lode may run.")
+   (permissions
+    :initarg       :permissions
+    :initform      nil
+    :reader        lode-declaration--permissions
+    :type          list
+    :documentation "The sandbox capabilities requested by this declaration.")
    (config
     :initarg       :config
     :initform      nil
@@ -86,14 +98,49 @@ duplicate declarations, resolve a source, load a system, or grant permission."))
   "Return true when VALUE is a lode declaration."
   (typep value 'lode-declaration))
 
+(-> lode-declaration-permissions (lode-declaration) list)
+(defun lode-declaration-permissions (declaration)
+  "Return a detached copy of the permissions requested by DECLARATION."
+  (lode--source-spec-copy (lode-declaration--permissions declaration)))
+
+(-> lode-permissions-grant (string list) list)
+(defun lode-permissions-grant (system permissions)
+  "Return a session grant request for SYSTEM, or NIL for empty PERMISSIONS."
+  (when permissions
+    (list :read-roots           (getf permissions ':read-roots)
+          :write-roots          (getf permissions ':write-roots)
+          :network              (getf permissions ':network)
+          :network-domains      (getf permissions ':network-domains)
+          :allow-metadata-write (getf permissions ':allow-metadata-write)
+          :unrestricted-p       nil
+          :scope                ':session
+          :reason               (format nil "Lode ~S: ~A" system
+                                        (getf permissions ':reason "Declared permissions")))))
+
+(-> lode--permissions-valid-p (string t) boolean)
+(defun lode--permissions-valid-p (system permissions)
+  "Return true if PERMISSIONS requests only supported sandbox capabilities for SYSTEM."
+  (or (null permissions)
+      (and (proper-list-p permissions)
+           (evenp (length permissions))
+           (let ((keys (loop for key in permissions by #'cddr collect key)))
+             (and (subsetp keys '(:read-roots :write-roots :network :network-domains
+                                  :allow-metadata-write :reason))
+                  (= (length keys) (length (remove-duplicates keys)))
+                  (or (not (member ':reason keys))
+                      (non-empty-string-p (getf permissions ':reason)))))
+           (sandbox-grant-p (lode-permissions-grant system permissions)))))
+
 (-> declare-lode
-    (&key (:system t) (:source t) (:config t))
+    (&key (:system t) (:source t) (:config t) (:trust t) (:permissions t))
     lode-declaration)
-(defun declare-lode (&key system source config)
+(defun declare-lode (&key system source config (trust ':guest) permissions)
   "Record one lode declaration while executable initialization loads.
 
 SYSTEM is an ASDF system name. SOURCE is a generic source specification.
 CONFIG is an optional function or fbound symbol retained without being called.
+TRUST selects the sandboxed :guest image by default. Use :host for trusted code.
+PERMISSIONS is a plist of requested sandbox capabilities and an optional :reason.
 The declaration pathname and registration source come from the active
 initialization context. The declaration is appended in load order. The call
 does not eliminate duplicates, resolve the source, or load the system."
@@ -129,11 +176,25 @@ does not eliminate duplicates, resolve the source, or load the system."
                :field    ':config
                :system   (copy-seq system)
                :pathname pathname))
+      (unless (member trust '(:guest :host))
+        (error 'lode-declaration-error
+               :message  "The trust tier must be :guest or :host."
+               :field    ':trust
+               :system   (copy-seq system)
+               :pathname pathname))
+      (unless (lode--permissions-valid-p system permissions)
+        (error 'lode-declaration-error
+               :message  "Specify a valid sandbox request with unique capability keys and an optional reason."
+               :field    ':permissions
+               :system   (copy-seq system)
+               :pathname pathname))
       (let ((declaration
               (make-instance 'lode-declaration
                              :system               (copy-seq system)
                              :source               (lode--source-spec-copy checked)
                              :config               config
+                             :trust                trust
+                             :permissions          (lode--source-spec-copy permissions)
                              :declaration-pathname pathname
                              :registration-source  (current-registration-source))))
         (with-extension-registry-transaction

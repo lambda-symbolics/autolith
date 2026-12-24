@@ -72,6 +72,11 @@
     :reader        lode-operation-context-configuration
     :type          (option configuration)
     :documentation "The configuration the operation may read or change.")
+   (application
+    :initarg       :application
+    :initform      nil
+    :reader        lode-operation-context-application
+    :documentation "The channel application that owns the guest, if available.")
    (registry
     :initarg       :registry
     :initform      nil

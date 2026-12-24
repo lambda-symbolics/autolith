@@ -16,6 +16,16 @@
     :reader        lode-status-entry-source
     :type          list
     :documentation "The detached generic source specification.")
+   (trust
+    :initarg       :trust
+    :reader        lode-status-entry-trust
+    :type          (member :guest :host)
+    :documentation "The declared trust tier.")
+   (permissions
+    :initarg       :permissions
+    :reader        lode-status-entry-permissions
+    :type          list
+    :documentation "The declared sandbox capabilities.")
    (declaration-pathname
     :initarg       :declaration-pathname
     :reader        lode-status-entry-declaration-pathname
@@ -71,6 +81,9 @@ Duplicate declarations remain separate entries in declaration order."
             (make-instance 'lode-status-entry
                            :system     name
                            :source     (copy-tree (lode-declaration-source declaration))
+                           :trust      (lode-declaration-trust declaration)
+                           :permissions
+                           (lode-declaration-permissions declaration)
                            :declaration-pathname
                            (lode-declaration-pathname declaration)
                            :configuration-p
@@ -78,6 +91,13 @@ Duplicate declarations remain separate entries in declaration order."
                            :load-state (lode--registered-load-state name)
                            :version    (and registered
                                             (asdf:component-version registered))))))
+
+(-> lode--policy-text ((member :guest :host) list) string)
+(defun lode--policy-text (trust permissions)
+  "Render the declared TRUST tier and PERMISSIONS on one line."
+  (let ((*print-case*   ':downcase)
+        (*print-pretty* nil))
+    (format nil "Trust: ~A  Permissions: ~S" trust permissions)))
 
 (-> lode-status-text (list) string)
 (defun lode-status-text (entries)
@@ -87,11 +107,13 @@ Duplicate declarations remain separate entries in declaration order."
       (bounded-string
        (with-output-to-string (stream)
          (dolist (entry entries)
-           (format stream "~A  ~A  ~A  ~A  ~A~:[~;  config~]~%"
+         (format stream "~A  ~A  ~A  ~A  ~A  ~A~:[~;  config~]~%"
                    (lode-status-entry-system entry)
                    (or (lode-status-entry-version entry) "-")
                    (string-downcase
                     (symbol-name (lode-status-entry-load-state entry)))
+                 (lode--policy-text (lode-status-entry-trust entry)
+                                    (lode-status-entry-permissions entry))
                    (let ((*print-case*   ':downcase)
                          (*print-pretty* nil))
                      (write-to-string (lode-status-entry-source entry)

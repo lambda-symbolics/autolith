@@ -229,6 +229,7 @@
 
 The form must be one defun, defvar, or defparameter. A defun that replaces a
 recorded tool handler also replaces the handler in the definition record."
+  (lode--check-residency (lode-change--name system))
   (let* ((name    (lode-change--name system))
          (package (lode-change--package package-name))
          (form    (and package
@@ -277,7 +278,7 @@ recorded tool handler also replaces the handler in the definition record."
 (defun lode-change-reinstall (system registry)
   "Reinstall the definitions of SYSTEM into REGISTRY."
   (let* ((name (lode-change--name system))
-         (lode (asdf:find-system name nil)))
+         (lode (asdf:registered-system name)))
     (when lode
       (lode-install-definitions (lode-registration-source name)
                                 (autolith-asdf:lode-definitions lode)
@@ -414,8 +415,9 @@ recorded tool handler also replaces the handler in the definition record."
          (source   (lode-registration-source name))
          (previous (autolith-asdf:lode-definitions lode)))
     (handler-case
-        (let ((autolith-asdf::*current-lode*   lode)
-              (*extension-registration-source* source))
+        (let ((autolith-asdf::*current-lode*            lode)
+              (*extension-registration-source*          source)
+              (asdf:*system-definition-search-functions* (lode--search-functions nil)))
           (lode--ensure-load-hook)
           (asdf:load-system name :force t)
           (when configuration
@@ -432,6 +434,7 @@ recorded tool handler also replaces the handler in the definition record."
     autolith-manager:activation-run)
 (defun lode-reload (system &key registry (context nil context-p) configuration)
   "Reload active SYSTEM. Drain native runtimes before activating them again."
+  (lode--check-residency (lode-change--name system))
   (let* ((name    (lode-change--name system))
          (old-run (lode-run-for name)))
     (unless (and old-run (eq (autolith-manager:run-status old-run) ':active))

@@ -849,16 +849,18 @@ Return a UIOP process with input and output streams. The caller retains FD and P
   (platform--fd-unavailable))
 
 (-> platform-guest-plan
-    (&key (:configuration configuration) (:command list) (:scratch pathname) (:fd integer))
+    (&key (:configuration configuration) (:command list) (:scratch pathname) (:fd integer)
+          (:read-roots list))
     cl-exec-sandbox:sandbox-plan)
-(defun platform-guest-plan (&key configuration command scratch fd)
+(defun platform-guest-plan (&key configuration command scratch fd read-roots)
   "Build a network-isolated plan for COMMAND with only private SCRATCH writable."
   (unless (platform-supports-p *platform* ':fd-passing)
     (platform--fd-unavailable))
   (let* ((*configuration* configuration)
          (workspace       (config :working-directory configuration))
          (private         (platform-truename *platform* scratch))
-         (policy          (platform--command-policy :workspace private :temporary private :isolated-p t))
+         (policy          (platform--command-policy :workspace private :temporary private
+                                                    :read-roots read-roots :isolated-p t))
          (environment     (list "LANG=en_US.UTF-8" "PATH=/usr/bin:/bin"
                                 (format nil "HOME=~A" (uiop:native-namestring private))
                                 (format nil "TMPDIR=~A" (uiop:native-namestring private))

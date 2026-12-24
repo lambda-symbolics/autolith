@@ -132,6 +132,52 @@
                        "the stored source is not the caller's list"))))))
   nil)
 
+(-> test-lode-declaration-trust-and-permissions () null)
+(defun test-lode-declaration-trust-and-permissions ()
+  "Test that lodes default to guest trust and accept only valid sandbox requests."
+  (lode-declaration-tests--call-with-empty-registry
+   (lambda ()
+     (lode-declaration-tests--call-with-context
+      #P"/tmp/opencode/init.lisp"
+      (lambda ()
+        (flet ((record (&rest options)
+                 (apply #'declare-lode :system "example" :source '(:file "/example") options)))
+          (let* ((domain      (copy-seq "*.example.org"))
+                 (permissions (list :network-domains (list domain)
+                                    :read-roots      '("inputs")
+                                    :write-roots     '("outputs")
+                                    :allow-metadata-write '(".git")
+                                    :reason          "Fetch project data."))
+                 (guest       (record :permissions permissions))
+                 (host        (record :trust ':host))
+                 (status      (first (lode-status-entries))))
+            (test-assert (and (eq (lode-declaration-trust guest) ':guest)
+                              (eq (lode-status-entry-trust status) ':guest)
+                              (equal (lode-status-entry-permissions status) permissions))
+                         "The default guest declaration exposes its requested capabilities.")
+            (test-assert (and (eq (lode-declaration-trust host) ':host)
+                              (null (lode-declaration-permissions host)))
+                         "Host execution requires explicit trust.")
+            (setf (char domain 0) #\x)
+            (test-assert (equal (getf (lode-declaration-permissions guest) ':network-domains)
+                                '("*.example.org"))
+                         "The retained permissions are detached from the input strings."))
+          (test-assert (lode-declaration-tests--signals-p
+                        (lambda () (record :trust ':other)) ':trust "example")
+                       "An unknown trust tier is invalid.")
+          (dolist (permissions '(:invalid (:read-roots) (:write-roots . "dir")
+                                 (:read-roots ("")) (:write-roots "dir")
+                                 (:unknown t) (:unrestricted-p nil :network :enabled)
+                                 (:network :enabled :network :isolated)
+                                 (:network :enabled :network-domains ("example.org"))
+                                 (:network :enabled :reason "") (:network t)
+                                 (:allow-metadata-write (".env"))
+                                 (:network-domains ("example.*"))))
+            (test-assert (lode-declaration-tests--signals-p
+                          (lambda () (record :permissions permissions)) ':permissions "example")
+                         (format nil "Invalid permissions were accepted: ~S" permissions))))))))
+  nil)
+
 (-> test-lode-declaration-validation () null)
 (defun test-lode-declaration-validation ()
   "Test declaration field validation and structured failures."

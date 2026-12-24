@@ -84,6 +84,9 @@
 (defvar *lode-skill-registry* (make-hash-table :test #'equal)
   "The installed lode skills, keyed by exact skill name.")
 
+(defvar *lode-guest-installations* (make-hash-table :test #'eq :weakness ':key)
+  "Guest installations by channel registry. Only the owning channel may invoke its proxies.")
+
 
 ;;;; -- Tool Bridging --
 
@@ -100,10 +103,15 @@
 
 (-> lode--tool-parameters (autolith-asdf:tool-definition) json-object)
 (defun lode--tool-parameters (definition)
-  "Return the JSON schema of DEFINITION's declared parameters."
+  "Return the schema for the parameters of DEFINITION."
+  (lode--parameter-schema (autolith-asdf:tool-definition-parameters definition)))
+
+(-> lode--parameter-schema (list) json-object)
+(defun lode--parameter-schema (parameters)
+  "Return the JSON schema for the declared PARAMETERS."
   (let ((properties (json-object))
         (required   nil))
-    (dolist (parameter (autolith-asdf:tool-definition-parameters definition))
+    (dolist (parameter parameters)
       (destructuring-bind (name type description required-p) parameter
         (setf (gethash name properties)
               (lode--tool-parameter-property type description))
@@ -140,9 +148,22 @@
 (-> lode--remove-installed-skills (lode-installation) null)
 (defun lode--remove-installed-skills (installation)
   "Remove the skill rows INSTALLATION contributed."
-  (dolist (definition (lode-installation-skills installation))
-    (remhash (autolith-asdf:definition-name definition) *lode-skill-registry*))
+  (dolist (skill (lode-installation-skills installation))
+    (remhash (lode-installed-skill-name skill) *lode-skill-registry*))
   nil)
+
+(-> lode--skill-from-definition (autolith-asdf:skill-definition registration-source string)
+    lode-installed-skill)
+(defun lode--skill-from-definition (definition source system)
+  "Return the skill that SYSTEM contributed under SOURCE."
+  (make-instance 'lode-installed-skill
+                 :name         (autolith-asdf:definition-name definition)
+                 :description  (autolith-asdf:definition-description definition)
+                 :instructions (autolith-asdf:skill-instructions definition)
+                 :form         (autolith-asdf:skill-definition-form definition)
+                 :pathname     (autolith-asdf:skill-definition-source-pathname definition)
+                 :source       source
+                 :system       system))
 
 (-> lode-install-definitions
     (registration-source list &key (:registry (option tool-registry)) (:system non-empty-string))
@@ -151,14 +172,12 @@
   "Install DEFINITIONS under SOURCE in live tool registries and the skill registry.
 
 Use LODE-APPLY-INSTALLATIONS to install the recorded tools in a future registry."
-  (let ((tools      (remove-if-not
-                     (lambda (definition)
-                       (typep definition 'autolith-asdf:tool-definition))
-                     definitions))
-        (skills     (remove-if-not
-                     (lambda (definition)
-                       (typep definition 'autolith-asdf:skill-definition))
-                     definitions))
+  (let ((tools      (loop for definition in definitions
+                          when (typep definition 'autolith-asdf:tool-definition)
+                            collect (lode--tool-from-definition definition system)))
+        (skills     (loop for definition in definitions
+                          when (typep definition 'autolith-asdf:skill-definition)
+                            collect (lode--skill-from-definition definition source system)))
         (previous   (gethash source *lode-installations*))
         (registries (adjoin registry (tool-registry--live-list) :test #'eq)))
     (when previous
@@ -171,20 +190,10 @@ Use LODE-APPLY-INSTALLATIONS to install the recorded tools in a future registry.
            (lambda (tool)
              (and (typep tool 'lode-tool) (eq source (tool-registry-source target tool))))))
         (let ((*tool-registry-installing-source* source))
-          (dolist (definition tools)
-            (tool-registry-register target
-                                    (lode--tool-from-definition definition system)
-                                    :source source)))))
-    (dolist (definition skills)
-      (setf (gethash (autolith-asdf:definition-name definition) *lode-skill-registry*)
-            (make-instance 'lode-installed-skill
-                           :name         (autolith-asdf:definition-name definition)
-                           :description  (autolith-asdf:definition-description definition)
-                           :instructions (autolith-asdf:skill-instructions definition)
-                           :form         (autolith-asdf:skill-definition-form definition)
-                           :pathname     (autolith-asdf:skill-definition-source-pathname definition)
-                           :source       source
-                           :system       system)))
+          (dolist (tool tools)
+            (tool-registry-register target tool :source source)))))
+    (dolist (skill skills)
+      (setf (gethash (lode-installed-skill-name skill) *lode-skill-registry*) skill))
     (let ((installation (make-instance 'lode-installation
                                        :source source
                                        :system system
@@ -200,11 +209,8 @@ Use LODE-APPLY-INSTALLATIONS to install the recorded tools in a future registry.
    registry configuration
    (lambda ()
      (maphash (lambda (source installation)
-                (dolist (definition (lode-installation-tools installation))
-                  (tool-registry-register
-                   registry
-                   (lode--tool-from-definition definition (lode-installation-system installation))
-                   :source source)))
+                (dolist (tool (lode-installation-tools installation))
+                  (tool-registry-register registry tool :source source)))
               *lode-installations*))))
 
 (-> lode-uninstall-definitions
@@ -222,10 +228,12 @@ Use LODE-APPLY-INSTALLATIONS to install the recorded tools in a future registry.
     (nconc (tool-registry--detach-source source registry)
            (world-ready--detach-source source))))
 
-(-> lode-installation-for (registration-source) (option lode-installation))
-(defun lode-installation-for (source)
-  "Return the installation that SOURCE owns, or NIL."
-  (values (gethash (registration-source-coerce source) *lode-installations*)))
+(-> lode-installation-for (registration-source &optional (option tool-registry)) (option lode-installation))
+(defun lode-installation-for (source &optional registry)
+  "Return the installation that SOURCE owns in REGISTRY or the host."
+  (with-extension-registry-transaction
+    (or (find source (gethash registry *lode-guest-installations*) :key #'lode-installation-source)
+        (values (gethash source *lode-installations*)))))
 
 
 ;;;; -- Queries --
@@ -235,13 +243,19 @@ Use LODE-APPLY-INSTALLATIONS to install the recorded tools in a future registry.
   "Return the skill named NAME that an active lode installed, or NIL."
   (values (gethash name *lode-skill-registry*)))
 
-(-> lode-installed-skills () list)
-(defun lode-installed-skills ()
-  "Return the installed lode skills in lexical name order."
-  (sort (loop for skill being the hash-values of *lode-skill-registry*
-              collect skill)
-        #'string<
-        :key #'lode-installed-skill-name))
+(-> lode-installed-skills (&optional (option configuration)) list)
+(defun lode-installed-skills (&optional configuration)
+  "Return host skills and the guest skills of CONFIGURATION in lexical name order."
+  (with-extension-registry-transaction
+    (let ((skills (alexandria:hash-table-values *lode-skill-registry*)))
+      (when configuration
+        (maphash (lambda (registry installations)
+                   (when (eq configuration (gethash registry *live-tool-registries*))
+                     (dolist (installation installations)
+                       (dolist (skill (lode-installation-skills installation))
+                         (pushnew skill skills :key #'lode-installed-skill-name :test #'equal)))))
+                 *lode-guest-installations*))
+      (sort skills #'string< :key #'lode-installed-skill-name))))
 
 
 ;;;; -- Skill Publication --
@@ -292,7 +306,7 @@ Use LODE-APPLY-INSTALLATIONS to install the recorded tools in a future registry.
                    :cache-root         nil
                    :skill              skill)))
 
-(defmethod skill--lode-catalog ((catalog skill-catalog))
+(defmethod skill--lode-catalog ((catalog skill-catalog) &optional configuration)
   "Return CATALOG extended with the skills that active lodes installed."
   (let* ((discovered (skill-catalog-skills catalog))
          (names      (mapcar #'skill-metadata-name discovered))
@@ -301,7 +315,7 @@ Use LODE-APPLY-INSTALLATIONS to install the recorded tools in a future registry.
                         (member (lode-installed-skill-name skill)
                                 names
                                 :test #'string=))
-                      (lode-installed-skills))))
+                      (lode-installed-skills configuration))))
     (if (null installed)
         catalog
         (make-instance 'cl-skills:skill-catalog
@@ -327,28 +341,40 @@ Use LODE-APPLY-INSTALLATIONS to install the recorded tools in a future registry.
 
 (-> lode-info-document (lode-installation) string)
 (defun lode-info-document (installation)
-  "Return the commands and skills that INSTALLATION provides."
+  "Return the declared policy, commands and skills of INSTALLATION."
   (let ((system (lode-installation-system installation))
         (tools  (lode-installation-tools installation))
         (skills (lode-installation-skills installation)))
     (with-output-to-string (stream)
       (format stream "# ~A~%~%" system)
+      (when-let ((declaration (lode-declaration-find system)))
+        (format stream "~A~%~%"
+                (lode--policy-text (lode-declaration-trust declaration)
+                                   (lode-declaration-permissions declaration))))
       (format stream "Commands:~%")
       (if tools
           (dolist (definition tools)
             (format stream "- `~A.~A` · ~A~%"
                     system
-                    (autolith-asdf:definition-name definition)
+                    (if (typep definition 'tool)
+                        (tool-name definition)
+                        (autolith-asdf:definition-name definition))
                     (lode-help--summary
-                     (autolith-asdf:definition-description definition))))
+                     (if (typep definition 'tool)
+                         (tool-description definition)
+                         (autolith-asdf:definition-description definition)))))
           (format stream "- None.~%"))
       (format stream "~%Skills:~%")
       (if skills
           (dolist (definition skills)
             (format stream "- `~A` · ~A~%"
-                    (autolith-asdf:definition-name definition)
+                    (if (typep definition 'lode-installed-skill)
+                        (lode-installed-skill-name definition)
+                        (autolith-asdf:definition-name definition))
                     (lode-help--summary
-                     (autolith-asdf:definition-description definition))))
+                     (if (typep definition 'lode-installed-skill)
+                         (lode-installed-skill-description definition)
+                         (autolith-asdf:definition-description definition)))))
           (format stream "- None.~%")))))
 
 (-> application-help-lodes-document () string)
@@ -359,7 +385,7 @@ Use LODE-APPLY-INSTALLATIONS to install the recorded tools in a future registry.
                        #'string<)))
     (format nil "# Lodes
 
-A lode is a package of commands and skills that loads into the running image.
+Lodes provide tools and skills. They run in the sandboxed Guest unless you declare `:trust ':host`.
 
 - `(lodes)` lists the declared lodes and their load state.
 - `(lode.status :system \"name\")` shows one lode's declaration and load state.

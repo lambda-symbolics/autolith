@@ -210,21 +210,33 @@ Each entry pairs a system name with its persisted state, or NIL for a new lode."
                  (unless (or (gethash system visited) (lode--active-run-p (lode-run-for system)))
                    (setf (gethash system visited) t)
                    (handler-case
-                       (multiple-value-bind (lode lookup)
-                           (with-extension-registry-transaction
-                             (lode-register-declared-system system :configuration configuration))
-                         (when (typep lode 'autolith-asdf:system)
-                           (dolist (dependency (autolith-asdf:activation-depends-on lode))
-                             (when-let ((dependency-entry (assoc dependency entries :test #'equal)))
-                               (visit dependency-entry))))
-                         (let ((run (lode--start configuration system
-                                                 :registry        registry
-                                                 :mode            (if state ':boot ':install)
-                                                 :resolved-system lode
-                                                 :manifest-lookup lookup)))
-                           (if (lode--active-run-p run)
-                               (push run runs)
-                               (push (list system run) failures))))
+                       (progn
+                         ;; Persisted names alone do not authorize host execution.
+                         (unless (lode-declaration-find system)
+                           (lode--missing-system system nil))
+                         (when (and (not *lode-guest-p*) (lode-guest-declaration system))
+                           (when (or (eq (config :sandbox-guest-mode configuration) ':off)
+                                     (not (platform-supports-p *platform* ':fd-passing))
+                                     (not (application--command-sandbox-available-p))
+                                     (not (active-image-current-core configuration)))
+                             (lode-guest-unavailable system))
+                           ;; Delay discovery until the channel broker can authorize it.
+                           (return-from visit nil))
+                         (multiple-value-bind (lode lookup)
+                             (with-extension-registry-transaction
+                               (lode-register-declared-system system :configuration configuration))
+                           (when (typep lode 'autolith-asdf:system)
+                             (dolist (dependency (autolith-asdf:activation-depends-on lode))
+                               (when-let ((dependency-entry (assoc dependency entries :test #'equal)))
+                                 (visit dependency-entry))))
+                           (let ((run (lode--start configuration system
+                                                   :registry        registry
+                                                   :mode            (if state ':boot ':install)
+                                                   :resolved-system lode
+                                                   :manifest-lookup lookup)))
+                             (if (lode--active-run-p run)
+                                 (push run runs)
+                                 (push (list system run) failures)))))
                      (serious-condition (condition)
                        (push (list system condition) failures)))))))
       (map nil #'visit entries))

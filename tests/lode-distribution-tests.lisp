@@ -242,3 +242,45 @@
                      "preflight skips a missing live location")
         (test-assert (and warning (search "skipped" (string-downcase warning)))
                      "preflight reports the skipped live location")))))
+
+(-> test-lode-http-unpack-sandbox () null)
+(defun test-lode-http-unpack-sandbox ()
+  "Test that the archive sandbox permits extraction only in the staging directory."
+  (unless (sandbox-supported-p ':network-isolated)
+    (return-from test-lode-http-unpack-sandbox
+      (test-withheld ':command-sandbox "HTTP lode extraction")))
+  (with-test-configuration (configuration root)
+    (let* ((download (merge-pathnames "download/" root))
+           (archive  (merge-pathnames "archive.tar" download))
+           (sandbox  (fdefinition 'platform-call-with-command-sandbox))
+           (probed-p nil))
+      (ensure-directories-exist download)
+      (lode-distribution-tests--write-file (merge-pathnames "sample.asd" root) "sample")
+      (uiop:run-program (list "tar" "-cf" (uiop:native-namestring archive) "sample.asd")
+                        :directory root)
+      (flet ((probe (platform workspace function &rest options)
+               (apply sandbox platform workspace
+                      (lambda (policy environment)
+                        (test-assert (eq (cl-exec-sandbox:sandbox-policy-network policy) ':isolated)
+                                     "The extraction sandbox isolates the network.")
+                        (let ((result (run-sandboxed "tar" '("-xf" "archive.tar")
+                                                     :policy              policy
+                                                     :working-directory   download
+                                                     :environment         environment
+                                                     :clear-environment-p t)))
+                          (test-assert (and (not (eql (sandbox-result-exit-code result) 0))
+                                            (not (probe-file (merge-pathnames "sample.asd" download))))
+                                       "The extractor cannot write beside the downloaded archive."))
+                        (setf probed-p t)
+                        (funcall function policy environment))
+                      options)))
+        (test-call-with-function-replacements
+         (list (list 'platform-call-with-command-sandbox #'probe))
+         (lambda ()
+           (let ((checkout (lode-http--unpack '(:http "https://example.org/sample.tar")
+                                              :configuration configuration
+                                              :archive       archive
+                                              :digest        (lode-file-digest archive))))
+             (test-assert (and probed-p
+                               (string= "sample" (uiop:read-file-string (merge-pathnames "sample.asd" checkout))))
+                          "The confined extractor published the archive contents."))))))))

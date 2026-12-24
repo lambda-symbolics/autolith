@@ -65,8 +65,10 @@
                  (declare-lode :system unregistered-name
                                :source '(:file "/absolute/unregistered"))
                  (declare-lode :system registered-name
+                               :trust  ':host
                                :source '(:git "github.com/example/registered"))
                  (declare-lode :system "autolith"
+                               :trust  ':host
                                :source '(:git "github.com/example/autolith")
                                :config (lambda (lode) (declare (ignore lode))))
                  (let* ((entries          (lode-status-entries))
@@ -136,6 +138,7 @@
         (declare-lode :system "lode-status-tests-absent"
                       :source '(:file "/absolute/absent"))
         (declare-lode :system "autolith"
+                      :trust  ':host
                       :source '(:git "github.com/example/autolith"))
         (test-call-with-function-replacements
          (list (list 'asdf:find-system
@@ -187,6 +190,7 @@
        (lode-status-tests--call-with-context
         (lambda ()
           (declare-lode :system "autolith"
+                        :trust  ':host
                         :source '(:git "github.com/example/autolith"))
           (let* ((registry  (make-instance 'tool-registry))
                  (command   (application-command-find "lodes"))
@@ -229,6 +233,7 @@
        (lode-status-tests--call-with-context
         (lambda ()
           (declare-lode :system "autolith"
+                        :trust  ':host
                         :source '(:git "github.com/example/autolith"))
           (let* ((registry (make-instance 'tool-registry))
                  (command  (application-command-find "lodes")))

@@ -1276,6 +1276,7 @@ Declare the =autolith-lsp= lode in your user initialization:
 
 #+BEGIN_SRC lisp
 (declare-lode :system "autolith-lsp"
+              :trust  ':host
               :source '(:file "/path/to/autolith/"))
 #+END_SRC
 
@@ -2097,13 +2098,28 @@ On Unix, these roots follow =XDG_CONFIG_HOME=, =XDG_DATA_HOME= and
 =XDG_CACHE_HOME=. Unset, empty or relative values use the standard home-directory
 defaults. Explicit Autolith root settings take precedence.
 
-Lodes run as trusted Lisp in the Autolith process. At startup and during
-=lode.install=, Autolith uses ASDF to load the lode and its dependencies in that
-process, then activates it and calls its configuration hook. A new lode is
-recorded as enabled after those steps succeed. ASDF uses its existing systems
-and search paths, and can find dependencies in the lode source. ASDF compilation
-follows the configured output translations. Use the existing configuration,
-data, state and cache roots for files that your lode writes.
+By default, lodes run in the sandboxed Guest. Enable =:sandbox-guest-mode=
+with =:auto= or =:required=. When the channel Guest starts, ASDF loads enabled
+and newly declared lodes there. The Broker receives tool schemas and skill text.
+Guest handlers run with a read-only checkout and private scratch space.
+
+#+BEGIN_SRC lisp
+(declare-lode :system "example"
+              :source '(:file "/path/to/example/")
+              :permissions '(:network-domains ("packages.example.org")
+                             :reason "Read the package index."))
+#+END_SRC
+
+Use =:permissions= to request channel grants for brokered operations. You can
+request =:read-roots=, =:write-roots=, =:network-domains=, =:network= or
+=:allow-metadata-write=. Supply a =:reason= to explain the request. Review
+the lode name and capabilities in the sandbox permission prompt. Grants apply
+to the channel rather than to a single lode.
+
+For trusted integrations that require native registration or a configuration
+hook, specify =:trust ':host= in =init.lisp=. ASDF then loads the lode and its
+dependencies in the host. At startup and during =lode.install=, Autolith calls
+the host configuration hook after activation.
 
 ** Executable Skills
 
@@ -2199,6 +2215,7 @@ with the absolute path to the checkout:
 
 #+BEGIN_SRC lisp
 (declare-lode :system "autolith-structural"
+              :trust  ':host
               :source '(:file "/path/to/autolith/"))
 #+END_SRC
 
@@ -2222,6 +2239,7 @@ Declare the =autolith-debug= lode in user initialization:
 
 #+BEGIN_SRC lisp
 (declare-lode :system "autolith-debug"
+              :trust  ':host
               :source '(:file "/path/to/autolith/"))
 #+END_SRC
 

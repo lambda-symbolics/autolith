@@ -197,11 +197,12 @@ bundled, then the configured extra skill roots in their given order."
    :test     #'equal
    :from-end t))
 
-(defgeneric skill--lode-catalog (catalog)
+(defgeneric skill--lode-catalog (catalog &optional configuration)
   (:documentation "Return CATALOG extended with the skills that active lodes installed."))
 
-(defmethod skill--lode-catalog ((catalog t))
+(defmethod skill--lode-catalog ((catalog t) &optional configuration)
   "Return CATALOG unchanged when no lode contributes skills."
+  (declare (ignore configuration))
   catalog)
 
 (defgeneric skill--metadata-instructions (metadata)
@@ -217,7 +218,8 @@ bundled, then the configured extra skill roots in their given order."
   (skill--lode-catalog
    (skill-catalog-discover
     (skill-roots configuration)
-    :cache-root (config :cache-root configuration))))
+    :cache-root (config :cache-root configuration))
+   configuration))
 
 (-> skill-global-root (configuration) pathname)
 (defun skill-global-root (configuration)

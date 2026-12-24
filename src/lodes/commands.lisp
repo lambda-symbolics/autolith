@@ -127,7 +127,7 @@ OPERATION is stored downcased, so declarations and lookups agree on one name."
  :definition-name   'application--builtin-lodes-command
  :argument          nil
  :description       "show declared lode systems and their load state"
- :tip               "shows each lode declaration joined with its registered ASDF load state."
+ :tip               "Use `(lodes)` to inspect the trust tier, declared permissions and ASDF load state of each lode."
  :help-order        5
  :busy-behavior     ':inspect
  :terminal-behavior ':shared
@@ -139,7 +139,7 @@ OPERATION is stored downcased, so declarations and lookups agree on one name."
  :definition-name   'application--builtin-lode-info-command
  :argument          "[:SYSTEM NAME]"
  :description       "show the commands and skills of one active lode"
- :tip               "Use `(lode.info :system \"name\")` to list one active lode."
+ :tip               "Use `(lode.info :system \"name\")` to inspect the trust tier, permissions, commands and skills of one active lode."
  :help-order        6
  :busy-behavior     ':inspect
  :terminal-behavior ':shared
@@ -230,6 +230,7 @@ OPERATION is stored downcased, so declarations and lookups agree on one name."
   "Return the operation context of APPLICATION, or an empty one for NIL."
   (make-instance
    'lode-operation-context
+   :application application
    :configuration
    (and application
         (slot-boundp application 'configuration)

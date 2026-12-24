@@ -57,3 +57,39 @@
              (funcall send (broker-tool-result-encode result)))))
     (funcall request-function expected)
     (or result (error 'broker-protocol-error :operation ':tool))))
+
+
+;;;; -- Guest Lode Tools --
+
+(defclass broker-lode-tool (tool)
+  ((application
+    :initarg       :application
+    :reader        broker-lode-tool-application
+    :type          application
+    :documentation "The channel application that owns this proxy."))
+  (:documentation "A guest tool schema with no host implementation of the lode handler."))
+
+(-> broker-lode-application (tool-context) (option application))
+(defun broker-lode-application (context)
+  "Return the application that owns the broker of CONTEXT, if any."
+  (let ((broker (agent-observer-authority-broker (tool-context-observer context))))
+    (when (typep broker 'in-process-authority-broker)
+      (authority-broker-application broker))))
+
+(defmethod tool-execute ((tool broker-lode-tool) (context tool-context) (arguments hash-table))
+  "Run TOOL in the owning guest and accept only a portable tool result."
+  (let* ((application (broker-lode-tool-application tool))
+         (registry    (tool-context-registry context))
+         (namespace   (tool-namespace tool))
+         (name        (tool-name tool))
+         (call        (json-object "namespace" namespace "name" name "arguments" (json-encode arguments))))
+    (unless (and (eq registry (application-tool-registry application))
+                 (eq tool (tool-registry-find registry namespace name))
+                 (eq (tool-context-conversation context) (application-conversation application))
+                 (application--guest-active-p application))
+      (lode-guest-unavailable namespace))
+    (application-guest-call
+     application
+     (lambda (request)
+       (let ((*broker-guest-event-function* nil))
+         (broker-tool-result-decode (funcall request (list :tool (json-encode call)))))))))

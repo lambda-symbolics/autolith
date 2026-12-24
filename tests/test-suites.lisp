@@ -378,6 +378,7 @@
   test-lode-lock-conflicts
   test-lode-environment-resolution
   test-lode-file-fetcher-digest
+  test-lode-http-unpack-sandbox
   test-lode-boot-activates-enabled-set
   test-lode-startup-installs-and-activates-declared
   test-lode-startup-pristine-skips
@@ -389,6 +390,8 @@
   test-lode-source-specifications
   test-lode-declarations
   test-lode-declaration-validation
+  test-lode-declaration-trust-and-permissions
+  test-lode-guest-disabled
   test-lode-declaration-outside-initialization
   test-lode-declaration-duplicates
   test-lode-declaration-reload-removal
@@ -1546,6 +1549,8 @@
   test-remote-authority-broker
   test-broker-process-handoff
   test-broker-guest
+  test-broker-lode-permissions
+  test-broker-guest-lode
   test-application-guest-selection
   test-application-guest-turn
   test-end-of-input-open-instruction

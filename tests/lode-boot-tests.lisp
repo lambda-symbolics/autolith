@@ -20,6 +20,7 @@
             (dolist (name '("lode-basic" "lode-dependent"))
               (declare-lode
                :system name
+               :trust  ':host
                :source (list :file
                              (namestring
                               (lode-activation-tests--fixture-directory name)))))
@@ -52,7 +53,7 @@
        (lambda ()
          (test-write-text
           (configuration-user-init-path configuration)
-          (format nil "~{(declare-lode :system ~S :source '(:file ~S))~%~}"
+          (format nil "~{(declare-lode :system ~S :trust ':host :source '(:file ~S))~%~}"
                   (loop for system in '("lode-dependent" "lode-basic")
                         append (list system (namestring (lode-activation-tests--fixture-directory system))))))
          (unwind-protect
@@ -85,6 +86,7 @@
           (lambda ()
             (declare-lode
              :system "lode-basic"
+             :trust  ':host
              :source (list :file
                            (namestring
                             (lode-activation-tests--fixture-directory "lode-basic"))))
@@ -112,6 +114,7 @@
           (lambda ()
             (declare-lode
              :system "lode-basic"
+             :trust  ':host
              :source (list :file
                            (namestring
                             (lode-activation-tests--fixture-directory "lode-basic"))))
@@ -145,8 +148,8 @@
                 (condition (make-condition 'serious-condition)))
            (test-write-text
             (configuration-user-init-path configuration)
-            (format nil "(declare-lode :system \"missing-lode\" :source '(:file ~S))~%~
-                         (declare-lode :system \"lode-basic\" :source '(:file ~S))"
+            (format nil "(declare-lode :system \"missing-lode\" :trust ':host :source '(:file ~S))~%~
+                         (declare-lode :system \"lode-basic\" :trust ':host :source '(:file ~S))"
                     missing
                     (namestring (lode-activation-tests--fixture-directory "lode-basic"))))
            (unwind-protect
