@@ -3,17 +3,17 @@
 ;;;; -- Update State and Provenance Tests --
 
 (-> update-tests--write-release-record
-    (pathname string &key (:platform (option string)))
+    (pathname string &key (:platform string))
     pathname)
 (defun update-tests--write-release-record (pathname tag &key platform)
-  "Write a strict release record carrying TAG, and PLATFORM when given, to PATHNAME."
+  "Write a strict release record carrying TAG and PLATFORM to PATHNAME."
   (ensure-directories-exist pathname)
   (with-open-file (stream pathname
                           :direction         ':output
                           :if-exists         ':supersede
                           :if-does-not-exist ':create
                           :external-format   ':utf-8)
-    (format stream "version=~A~%tag=~A~%commit=~A~%~@[platform=~A~%~]"
+    (format stream "version=~A~%tag=~A~%commit=~A~%platform=~A~%"
             (subseq tag 1)
             tag
             "0123456789abcdef0123456789abcdef01234567"
@@ -31,7 +31,7 @@
 
 (-> update-tests--qualified-release-provenance
     (configuration pathname
-     &key (:release-tag string) (:directory-name string) (:record-platform (option string)))
+     &key (:release-tag string) (:directory-name string) (:record-platform string))
     installation-provenance)
 (defun update-tests--qualified-release-provenance
     (configuration install-root &key release-tag directory-name record-platform)
@@ -97,7 +97,8 @@
            (ensure-directories-exist (merge-pathnames ".keep" packaged-source))
            (update-tests--write-release-record
             (merge-pathnames "RELEASE" release-root)
-            release-tag)
+            release-tag
+            :platform "x86_64-linux")
            (ensure-directories-exist (merge-pathnames ".keep" install-root))
            (with-test-fixture (':symbolic-links "packaged release provenance")
              (test-fixture-make-symbolic-link
@@ -137,15 +138,6 @@
                       :record-platform "x86_64-linux"))
                     ':source)
                 "a release directory qualified by another platform remains source")
-               (test-assert
-                (eq (installation-provenance-method
-                     (update-tests--qualified-release-provenance
-                      configuration install-root
-                      :release-tag     release-tag
-                      :directory-name  (format nil "~A-x86_64-linux" release-tag)
-                      :record-platform nil))
-                    ':release)
-                "a legacy record accepts its platform-qualified directory")
                (let ((current (uiop:native-namestring
                                (merge-pathnames "current" install-root))))
                  (test-fixture-remove-link *platform* current)

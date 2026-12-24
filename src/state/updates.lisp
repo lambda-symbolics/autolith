@@ -128,25 +128,19 @@ equal even where TRUENAME leaves directory links unresolved, as on Windows."
        t))
 
 (-> installation--release-directory-name-p
-    (string string (option string))
+    (string string string)
     boolean)
 (defun installation--release-directory-name-p (name tag platform)
   "Return true when release directory NAME is TAG, or TAG qualified by PLATFORM.
 
 The installer names a release directory after its tag and platform, as in
-v0.50.2-x86_64-netbsd, while older installations used the bare tag. A record
-that carries a platform accepts only that platform's qualified name."
+v0.50.2-x86_64-netbsd, while older installations used the bare tag."
   (or (string= name tag)
-      (let ((prefix (concatenate 'string tag "-")))
-        (and (uiop:string-prefix-p prefix name)
-             (let ((suffix (subseq name (length prefix))))
-               (if platform
-                   (string= suffix platform)
-                   (installation--release-platform-p suffix)))))))
+      (string= name (format nil "~A-~A" tag platform))))
 
 (-> installation--release-fields (pathname) list)
 (defun installation--release-fields (pathname)
-  "Return the strict legacy key-value release record at PATHNAME."
+  "Return the fields of the release record at PATHNAME, or NIL for an invalid record."
   (handler-case
       (let ((fields nil))
         (dolist (line (uiop:read-file-lines pathname))
@@ -164,9 +158,8 @@ that carries a platform accepts only that platform's qualified name."
               (tag      (rest (assoc "tag" fields :test #'string=)))
               (commit   (rest (assoc "commit" fields :test #'string=)))
               (platform (rest (assoc "platform" fields :test #'string=))))
-          (and (or (and (= (length fields) 3) (null platform))
-                   (and (= (length fields) 4)
-                        (installation--release-platform-p platform)))
+          (and (= (length fields) 4)
+               (installation--release-platform-p platform)
                version
                tag
                (release-tag-valid-p tag)
