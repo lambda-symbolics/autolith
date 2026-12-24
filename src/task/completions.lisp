@@ -135,11 +135,6 @@
   "Test durable receipt history, including receipts retained through compaction."
   (conversation-pending-input-identifier-p conversation (task-completion--receipt identifier)))
 
-(-> task-completion--can-resume-p (list) boolean)
-(defun task-completion--can-resume-p (record)
-  "Accept new completion records and legacy continuation records, not legacy notify records."
-  (eq (getf record :completion-policy ':continue) ':continue))
-
 (-> task-completion--metadata (list &key (:directory pathname) (:result list)
                                   (:state keyword)) list)
 (defun task-completion--metadata (record &key directory result state)
@@ -380,7 +375,6 @@ Only identity and routing fields are retained for pending notifications."
                    (push identifier settled))
                  (when (and (getf record :detached-p)
                             (equal owner (getf record :completion-owner-conversation))
-                            (task-completion--can-resume-p record)
                             (not (task-completion--delivered-p conversation identifier)))
                    (push (task-completion--entry-summary entry) outstanding)))))
            (when complete-p (list :execution-ids indexed)))
@@ -519,7 +513,6 @@ appended notices after it returns. Publication and wake callbacks run outside it
                                            (remf model-notice :shell-log-references)
                                            (remf model-notice :shell-log-omitted-count)))
                                        (remf model-notice :transcript-shell)
-                                       (remf model-notice :completion-policy)
                                        model-notice)
                                     :pretty-p t))
                           :automatic-p              t
