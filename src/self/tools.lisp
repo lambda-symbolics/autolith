@@ -786,32 +786,6 @@ authoritative; entries without the record are judged by source revision."
             nil)
           (self--install-definition definition source :package package)))))
 
-(-> self-restore-definition
-    (string serious-condition
-     &key (:installer function) (:package (option package)))
-    t)
-(defun self-restore-definition
-    (previous-source original-condition
-     &key (installer #'self--install-definition) package)
-  "Restore PREVIOUS-SOURCE or signal compound active-image corruption."
-  (handler-case
-      (if package
-          (funcall installer
-                   (self-read-form previous-source
-                                   :read-eval nil
-                                   :package   package)
-                   previous-source
-                   :package package)
-          (funcall installer
-                   (self-read-form previous-source :read-eval nil)
-                   previous-source))
-    (error (restoration-condition)
-      (error 'active-image-corruption
-             :message
-             "A failed definition mutation could not restore the active image."
-             :original-condition    original-condition
-             :restoration-condition restoration-condition))))
-
 (-> self-install-definition
     (configuration string &key (:package package))
     t)
@@ -992,11 +966,6 @@ authoritative; entries without the record are judged by source revision."
     :type          surgeon:source-definition
     :documentation "The indexed definition and its exact source provenance."))
   (:documentation "One tracked top-level definition exposed for safe self inspection."))
-
-(-> tracked-definition-source-form (tracked-definition) source-form)
-(defun tracked-definition-source-form (tracked)
-  "Return TRACKED's parsed source form and span."
-  (surgeon:source-definition-form (tracked-definition--definition tracked)))
 
 (-> tracked-definition-source (tracked-definition) string)
 (defun tracked-definition-source (tracked)

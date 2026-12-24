@@ -521,29 +521,7 @@
             "durable definitions reject Common Lisp constants")
            (test-assert
             (not (definition-form-p '(define-constant constant-trial 42)))
-            "durable definitions reject compatibility constant macros")
-           (let ((original
-                   (make-condition 'simple-error
-                                   :format-control   "original failure"
-                                   :format-arguments nil)))
-             (test-assert
-              (handler-case
-                  (progn
-                    (self-restore-definition
-                     "(defun test-self-target () 0)"
-                     original
-                     :installer
-                     (lambda (definition source)
-                       (declare (ignore definition source))
-                       (error "restoration failure")))
-                    nil)
-                (active-image-corruption (condition)
-                  (and (eq (active-image-corruption-original-condition condition)
-                           original)
-                       (typep
-                        (active-image-corruption-restoration-condition condition)
-                        'serious-condition))))
-              "a restoration failure preserves both conditions and escapes tool handling")))
+            "durable definitions reject compatibility constant macros"))
        (setf (symbol-function 'test-self-target) previous-function)
        (remhash (definition-key '(defun test-self-target () 0))
                 *exploratory-definitions*)
@@ -806,12 +784,7 @@
                       'test-self-command-replay)))
                (test-assert
                 (and (= (length definitions) 1)
-                     (equal
-                      (definition-signature
-                       (source-form-form
-                        (tracked-definition-source-form
-                         (first definitions))))
-                      (definition-signature replay-definition)))
+                     (string= (tracked-definition-source (first definitions)) replay-source))
                 "tracked source inspection finds application command definitions")))
            (eval existing-baseline-definition)
            (let ((baseline-binding
