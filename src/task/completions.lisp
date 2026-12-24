@@ -154,7 +154,6 @@
      (list :job-id             (getf record :job-id)
            :execution-id       (getf record :execution-id)
            :owner-conversation (getf record :completion-owner-conversation)
-           :owner-participant  (getf record :completion-owner-participant)
            :mission-id         (getf record :completion-mission-id)
            :state              state
            :summary            (task--compact-native-value preview *task-completion-summary-limit*)
@@ -349,7 +348,7 @@ an incomplete one, which the next restore completes with one full scan."
   "Return the identity and completion routing of ENTRY."
   (list :path   (getf entry :path)
         :record (loop for key in '(:kind :tool :job-id :execution-id :root-conversation
-                                   :completion-owner-conversation :completion-owner-participant
+                                   :completion-owner-conversation
                                    :completion-mission-id :detached-p :created-at)
                       append (list key (getf (getf entry :record) key)))))
 
@@ -687,7 +686,6 @@ bound. The supported cancellation accessors do not change native job policy."
                                 :job-id                 (session-job-identifier job)
                                 :execution-id           (session-job-execution-identifier job)
                                 :owner-conversation     (session-job-completion-owner-conversation job)
-                                :owner-participant      (session-job-completion-owner-participant job)
                                 :mission-id             (session-job-completion-mission-id job)
                                 :ready-at               (get-universal-time)
                                 :outcome ':cancellation-pending :state (job-state job)

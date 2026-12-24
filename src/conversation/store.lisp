@@ -219,12 +219,6 @@
             (clinker-transcript:make-projection) :reader conversation-projection :type
             clinker-transcript:projection :documentation
             "The ordered provider projection and its item metadata.")
-           (adopted-participant :initform nil :accessor conversation-adopted-participant
-            :type (option string) :documentation
-            "The agent whose context the latest context adoption installed, or NIL while the channel's first agent speaks.")
-           (adopted-transition :initform nil :accessor conversation-adopted-transition
-            :type (option string) :documentation
-            "The move whose context the latest context adoption installed, so a retried adoption happens once.")
            (record-preparer :initform nil :accessor conversation-record-preparer :type
             (option function) :documentation
             "The optional projection callback for a record before append serialization.")
@@ -2040,13 +2034,12 @@ copied."
     (conversation (or string user-message-input)
      &key (:pending-input-identifier (option non-empty-string))
           (:automatic-p boolean)
-          (:adoption-transition (option string))
           (:job-completion (option list))
           (:operation-request (option list)))
     (values json-object list))
 (defun conversation-append-user-message
     (conversation input
-     &key pending-input-identifier automatic-p adoption-transition job-completion operation-request)
+     &key pending-input-identifier automatic-p job-completion operation-request)
   "Persist user INPUT and return its provider item and sequenced record.
 
 JOB-COMPLETION and OPERATION-REQUEST are portable metadata that let the
@@ -2054,19 +2047,18 @@ transcript show automatic INPUT as a short notice."
   (conversation--append-user-message-if
    conversation input nil
    :pending-input-identifier pending-input-identifier :automatic-p automatic-p
-   :adoption-transition adoption-transition :job-completion job-completion :operation-request operation-request))
+   :job-completion job-completion :operation-request operation-request))
 
 (-> conversation--append-user-message-if
     (conversation (or string user-message-input) (option function)
      &key (:pending-input-identifier (option non-empty-string))
           (:automatic-p boolean)
-          (:adoption-transition (option string))
           (:job-completion (option list))
           (:operation-request (option list)))
     (values (option json-object) (option list)))
 (defun conversation--append-user-message-if
     (conversation input admit-function
-     &key pending-input-identifier automatic-p adoption-transition job-completion operation-request)
+     &key pending-input-identifier automatic-p job-completion operation-request)
   "Prepare INPUT outside the append lock, then check ADMIT-FUNCTION and append atomically.
 
 A false admission result returns NIL without appending. NIL admits unconditionally."
@@ -2082,7 +2074,6 @@ A false admission result returns NIL without appending. NIL admits unconditional
                        (when (user-message-input-submission input)
                          (list :submission (copy-tree (user-message-input-submission input))))
                        (when automatic-p (list :automatic-p t))
-                       (when adoption-transition (list :adoption-transition adoption-transition))
                        (when pending-input-identifier
                          (list :pending-input-identifier (copy-seq pending-input-identifier)))
                        (when job-completion (list :job-completion (copy-tree job-completion)))
@@ -3162,28 +3153,24 @@ test one."
   "Restore an explicitly repaired archival image manifest."
   (conversation--restore-image-manifest conversation properties))
 
-(-> conversation--invalidate-context-usage (conversation keyword &optional list) null)
-(defun conversation--invalidate-context-usage (conversation kind &optional properties)
+(-> conversation--invalidate-context-usage (conversation keyword) null)
+(defun conversation--invalidate-context-usage (conversation kind)
   "Discard measured context evidence when KIND replaces its coverage.
 
-PROPERTIES is the durable record property list when available. Keep evidence
-across configuration changes; consumers check which policy and history it covers.
-Compaction and context adoption replace the measured history."
-  (let ((metadata (getf properties :metadata)))
-    (when (or (member kind '(:summary :native-compaction :context-adoption
-                             :precompaction))
-              (and (eq kind :provider)
-                   (getf metadata :context-adoption)))
-      (setf (conversation-context-usage-sample conversation) nil)))
+Keep evidence across configuration changes; consumers check which policy and
+history it covers. Compaction replaces the measured history."
+  (when (member kind '(:summary :native-compaction :precompaction))
+    (setf (conversation-context-usage-sample conversation) nil))
   nil)
 
 (defmethod conversation-append-record :after ((conversation conversation) (record list))
   "Invalidate measured coverage consistently for live appends and durable replay."
-  (conversation--invalidate-context-usage conversation (first record) (rest record)))
+  (conversation--invalidate-context-usage conversation (first record)))
 
 (defmethod conversation--project-record :before (kind conversation properties)
   "Invalidate earlier measured coverage before projecting a durable change."
-  (conversation--invalidate-context-usage conversation kind properties)
+  (declare (ignore properties))
+  (conversation--invalidate-context-usage conversation kind)
   nil)
 
 (-> conversation--context-fingerprint-p (t) boolean)

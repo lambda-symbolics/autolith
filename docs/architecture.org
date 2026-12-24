@@ -308,7 +308,7 @@ same locks and revision counters.
   =:through-seq= covers every record before checkpoint publication. Each user
   message and tool result item names its durable record in projection
   metadata. Carried rows keep that name, so a later checkpoint cites the record
-  where it was written, also after another conversation adopted the context.
+  where it was written.
   Anthropic and Gemini requests read a tool result's status there and mark a
   failed result, with =is_error= or an =error= response. Stored items and the
   other wire formats have no such field.

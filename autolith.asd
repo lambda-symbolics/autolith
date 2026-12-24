@@ -159,7 +159,6 @@
                                           (:file "conversation/compaction")
                                           (:file "conversation/compaction-tail")
                                           (:file "conversation/compaction-recovery")
-                                          (:file "conversation/context-adoption")
                                           (:file "conversation/precompaction")
                                           (:file "conversation/async-lisp")
                                           (:file "knowledge/fact")
