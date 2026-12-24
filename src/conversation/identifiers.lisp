@@ -255,7 +255,7 @@ only changes replaceable output; its source lock and anchors never move."
 
 (-> conversation-sidecar-data-pathname (pathname) pathname)
 (defun conversation-sidecar-data-pathname (conversation-pathname)
-  "Return the DATA sidecar base for durable anchors, revisions and source locks."
+  "Return the DATA sidecar base for durable anchors and source locks."
   (let* ((identity
            (conversation-storage-identity-pathname conversation-pathname))
          (conversation-root
@@ -302,14 +302,8 @@ only changes replaceable output; its source lock and anchors never move."
 
 (-> conversation-picker-source-lock-pathname (pathname) pathname)
 (defun conversation-picker-source-lock-pathname (conversation-pathname)
-  "Return the persistent lock shared by source appends and picker reconstruction."
+  "Return the persistent lock shared by the writers and readers of the active segment."
   (make-pathname :type     "lock"
-                 :defaults (conversation-sidecar-data-pathname conversation-pathname)))
-
-(-> conversation-picker-revision-pathname (pathname) pathname)
-(defun conversation-picker-revision-pathname (conversation-pathname)
-  "Return the durable DATA source revision, independent of generated cache placement."
-  (make-pathname :type     "revision"
                  :defaults (conversation-sidecar-data-pathname conversation-pathname)))
 
 (-> conversation-picker-sidecar-pathnames (pathname) list)
@@ -324,8 +318,7 @@ only changes replaceable output; its source lock and anchors never move."
 (defun conversation-sidecar-pathnames (conversation-pathname)
   "Return every sidecar CONVERSATION-PATHNAME may own, including its context anchors."
   (append (conversation-picker-sidecar-pathnames conversation-pathname)
-          (list (conversation-context-anchors-pathname conversation-pathname)
-                (conversation-picker-revision-pathname conversation-pathname))))
+          (list (conversation-context-anchors-pathname conversation-pathname))))
 
 (-> conversation-sidecars-delete (pathname) null)
 (defun conversation-sidecars-delete (conversation-pathname)

@@ -266,16 +266,16 @@ Autolith stores portable, readable S-expressions (for now, it is possible we mig
 to sqlite or similar in the future).
 
 Use =sexp-store= transactions for locked read/modify/publish operations. Caller
-state is published after durable records. Conversation sidecar reconstruction
-holds the same file lock as source invalidation and writes.
+state is published after durable records. The writers and the readers of the
+active conversation segment hold the same file lock.
 
 Regenerable provider metadata uses =CACHE/provider-models.sexp=. Picker metadata
 and input-history payloads use
 =CACHE/conversation-picker/<SHA256 of absolute source directory>/=. Pathname-only
 readers share a narrow source-root/cache-root registration; separate source roots
-receive separate namespaces even when identifiers coincide. Source locks and
-source-invalidation revisions use DATA paths so old and new writers share the
-same locks and revision counters.
+receive separate namespaces even when identifiers coincide. Source locks use
+DATA paths so old and new writers share the same locks. Picker metadata is
+current if it contains the pathname, size and write date of the active segment.
 
 | State         | Components                                               |
 |---------------+----------------------------------------------------------|
