@@ -113,9 +113,6 @@
          (command (application-operation-command backend))
          (decoded (cond
                     (command
-                     (when (eq (application-command-definition-name command)
-                               'application--builtin-delete-command)
-                       (world-mux-reject ':invalid-arguments *application-delete-confirmation-message*))
                      (application-operation--command-invocation
                       command (if form
                                   (mapcar #'application-client--source-argument (rest form))

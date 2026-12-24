@@ -2,9 +2,6 @@
 
 ;;;; -- Channel Deletion --
 
-(defparameter *application-delete-confirmation-message* "Confirm and submit Delete in your client."
-  "The refusal presented when Delete has no local confirmation path.")
-
 (-> application-client--deletion-route-live-p (world-mux-route) boolean)
 (defun application-client--deletion-route-live-p (route)
   "Return true if ROUTE can receive its result. Hold the connection lock."
@@ -71,7 +68,7 @@
 
 (-> application-client-delete-channel (application world-mux-route list) list)
 (defun application-client-delete-channel (application route fields)
-  "Delete exactly the confirmed scope in FIELDS and return the physical receipt."
+  "Delete exactly the channels listed in FIELDS and return the physical receipt."
   (application-client--authorize-deletion application route)
   (let* ((configuration (application-configuration application))
          (source        (world-mux-route-channel-id route))
@@ -120,10 +117,10 @@
 (define-application-command application--builtin-delete-command
     (:name              "delete"
      :argument          "[TARGET]"
-     :description       "delete an idle channel and its nested channels after confirmation"
-     :tip               "A channel name, path or ID selects another channel. Confirm Delete in your client."
+     :description       "delete an idle channel and its nested channels"
+     :tip               "A channel name, path or ID selects another channel."
      :busy-behavior     :execute
      :terminal-behavior :shared)
     (application &optional target)
-  (declare (ignore target))
-  (application-present-document application (document-line *application-delete-confirmation-message* :level ':error)))
+  (declare (ignore application target))
+  (error 'configuration-error :message "Delete channels in the client."))

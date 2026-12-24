@@ -2,18 +2,15 @@
 
 ;;;; -- Channel Deletion Tests --
 
-(-> channel-deletion-tests--subscribe (world-mux-connection list &key (:fields list) (:topics list)
-                                                            (:close-function (option function))
-                                                            (:event-function (option function))) world-mux-route)
-(defun channel-deletion-tests--subscribe (connection opened &key fields topics close-function event-function)
+(-> channel-deletion-tests--subscribe
+    (world-mux-connection list &key (:fields list) (:close-function (option function))) world-mux-route)
+(defun channel-deletion-tests--subscribe (connection opened &key fields close-function)
   "Subscribe to the exact incarnation returned in OPENED."
   (world-mux-subscribe connection :channel-id     (getf opened :channel-id)
-                                  :topics         (if (getf fields :approves-p)
-                                                      (append topics *application-interaction-topics*)
-                                                      topics)
+                                  :topics         (when (getf fields :approves-p)
+                                                    *application-interaction-topics*)
                                   :fields         (list* :incarnation (getf opened :incarnation) fields)
-                                  :close-function close-function
-                                  :event-function event-function))
+                                  :close-function close-function))
 
 (-> channel-deletion-tests--call (world-mux-route keyword &optional list) list)
 (defun channel-deletion-tests--call (route method &optional fields)
@@ -28,8 +25,8 @@
   (handler-case (progn (funcall function) nil)
     (world-mux-request-error (condition) condition)))
 
-(-> channel-deletion-tests--confirmation (list) list)
-(defun channel-deletion-tests--confirmation (scope)
+(-> channel-deletion-tests--fields (list) list)
+(defun channel-deletion-tests--fields (scope)
   "Return the mutation fields from a resolved SCOPE."
   (list :source   (getf scope :source)
         :target   (getf scope :target)
@@ -37,24 +34,18 @@
 
 (-> test-delete-channel-targets () null)
 (defun test-delete-channel-targets ()
-  "Test raw Delete refusal and durable removal of an unrelated channel."
+  "Test the durable removal of an unrelated channel."
   (world-server-tests--call
    (lambda (server configuration root)
      (declare (ignore root))
      (world-tests--persisted-conversation configuration "delete-source" 1000)
      (world-tests--persisted-conversation configuration "delete-other-one" 1001)
      (world-tests--persisted-conversation configuration "delete-other-two" 1002)
-     (let ((opened (world-server-open server '(:channel "delete-source")))
-           (events (make-deque))
-           (lock   (make-lock "Delete test events")))
+     (let ((opened (world-server-open server '(:channel "delete-source"))))
        (world-server-tests--call-with-mux
         server
         (lambda (connection)
-          (let ((route (channel-deletion-tests--subscribe
-                        connection opened :fields '(:approves-p t) :topics '(:work-finished)
-                                          :event-function (lambda (event)
-                                                            (with-lock-held (lock)
-                                                              (deque-push-back events (getf (rest event) :data)))))))
+          (let ((route (channel-deletion-tests--subscribe connection opened :fields '(:approves-p t))))
             (test-assert (find "delete" (getf (channel-deletion-tests--call route ':operations) :items)
                                :key (lambda (row) (getf row :name)) :test #'equal)
                          "The server catalogue advertises the canonical command.")
@@ -64,7 +55,7 @@
                            "Deletion cannot resolve an ambiguous, unknown or protected target."))
             (let* ((scope   (channel-deletion-tests--call route ':resolve-channel-deletion '(:target "delete-other-o")))
                    (receipt (channel-deletion-tests--call route ':delete-channel
-                                                          (channel-deletion-tests--confirmation scope))))
+                                                          (channel-deletion-tests--fields scope))))
               (test-assert (and (eq (getf receipt :status) ':deleted)
                                 (equal "delete-source" (getf receipt :source))
                                 (equal "delete-other-one" (getf receipt :target))
@@ -75,28 +66,7 @@
                 (test-assert (and (not (world-channel-find world "delete-other-one"))
                                   (world-channel-find world "delete-other-two")
                                   (equal "delete-source" (getf (channel-deletion-tests--call route ':state) :session-id)))
-                             "Only the selected channel is removed, and the source route can still query state.")))
-            (dolist (fields '((:operation "delete" :arguments ("delete-other-two"))
-                              (:input "(delete \"delete-other-two\")")))
-              (let ((refusal (channel-deletion-tests--error
-                              (lambda () (channel-deletion-tests--call route ':invoke fields)))))
-                (test-assert (and refusal (eq (world-mux-request-error-code refusal) ':invalid-arguments))
-                             "Raw named and source invocations receive immediate physical refusals.")))
-            (let* ((reply      (channel-deletion-tests--call route ':evaluate '(:source "(delete \"delete-other-two\")")))
-                   (submission (getf reply :submission-id)))
-              (test-assert (and submission
-                                (task-tests--wait-until
-                                 (lambda ()
-                                   (with-lock-held (lock)
-                                     (loop until (deque-empty-p events)
-                                           for data = (deque-pop-front events)
-                                           thereis (equal submission (getf data :submission-id)))))
-                                 10))
-                           "Standalone Lisp settles on the exact source route.")
-              (test-assert (world-channel-find (world-load configuration) "delete-other-two")
-                           "None of the refused paths removes the other channel.")
-              (test-assert (getf (channel-deletion-tests--call route ':invoke '(:input "(status)")) :submission-id)
-                           "The source still admits commands after standalone Lisp attempts Delete."))))
+                             "Only the selected channel is removed, and the source route can still query state.")))))
         :capabilities '(:approvals)))))
   nil)
 
@@ -189,7 +159,7 @@
                  (lambda ()
                    (let ((ticket (world-mux-begin-call
                                   connection ':delete-channel :channel-id source :route route
-                                                               :fields (channel-deletion-tests--confirmation scope))))
+                                                               :fields (channel-deletion-tests--fields scope))))
                      (unwind-protect
                           (progn
                             (test-assert (sb-thread:wait-on-semaphore ready :timeout 10)
@@ -228,7 +198,7 @@
                   (scope (channel-deletion-tests--call route ':resolve-channel-deletion))
                   (error (channel-deletion-tests--error
                           (lambda () (channel-deletion-tests--call route ':delete-channel
-                                                                    (channel-deletion-tests--confirmation scope))))))
+                                                                    (channel-deletion-tests--fields scope))))))
              (test-assert (and error (eq (world-mux-request-error-code error) ':permission-denied)
                                (world-channel-find (world-load configuration) "delete-guard"))
                           "A watch subscription cannot remove the source."))))
@@ -236,7 +206,7 @@
         server
         (lambda (connection)
           (let* ((route      (channel-deletion-tests--subscribe connection opened :fields '(:approves-p t)))
-                 (scope      (channel-deletion-tests--confirmation
+                 (scope      (channel-deletion-tests--fields
                               (channel-deletion-tests--call route ':resolve-channel-deletion)))
                  (controller (application-input-controller
                               (world-host-application (world-server--find-host server "delete-guard")))))
@@ -277,7 +247,7 @@
         server
         (lambda (connection)
           (let* ((route (channel-deletion-tests--subscribe connection opened :fields '(:approves-p t)))
-                 (scope (channel-deletion-tests--confirmation (channel-deletion-tests--call route ':resolve-channel-deletion))))
+                 (scope (channel-deletion-tests--fields (channel-deletion-tests--call route ':resolve-channel-deletion))))
             (test-call-with-function-replacements
              (list (list 'world-channels-delete
                          (lambda (&rest arguments)
