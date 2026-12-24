@@ -169,13 +169,6 @@
   (mission-schedule--announce (application-mission-schedules application))
   nil)
 
-(-> application-mission-schedules-notify (application) null)
-(defun application-mission-schedules-notify (application)
-  "Nudge a hosted scheduler after reconstruction, outside enclosing application/render locks."
-  (when-let ((service (with-lock-held (*mission-schedule-services-lock*)
-                        (gethash application *mission-schedule-services*)))) (mission-schedule--notify service))
-  nil)
-
 (-> mission-schedule--notify (mission-schedule-service) null)
 (defun mission-schedule--notify (service)
   "Notify the existing host event loop without running a separate scheduler thread."

@@ -928,22 +928,6 @@ folding. A missing log has no records. NIL reads all complete records."
                :revision (knowledge-base-revision base)))
         entry))))
 
-(-> knowledge-base-archived-p (knowledge-base string) boolean)
-(defun knowledge-base-archived-p (base identifier)
-  "Return true when claim or support IDENTIFIER is logged but no longer resident in BASE."
-  (and (null (knowledge-base-claim base identifier))
-       (null (knowledge-base-support base identifier))
-       (block found
-         (knowledge--map-log-records
-          (knowledge-base-pathname base)
-          (lambda (record)
-            (when (and (eq (first record) ':claim-asserted)
-                       (or (equal (getf (rest record) :claim) identifier)
-                           (equal (getf (rest record) :support) identifier)))
-              (return-from found t)))
-          :revision (knowledge-base-revision base))
-         nil)))
-
 
 ;;;; -- Reading and Transactions --
 
