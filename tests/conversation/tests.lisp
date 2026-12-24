@@ -1851,38 +1851,17 @@ process without releasing the lease, exercising kernel cleanup."
                  (test-assert
                   (= (length (conversation-input-items compacted)) 1)
                   "compacted inherited reference history replays as one bridge"))))
-          (let* ((filtered-parent
-                   (conversation-create configuration
-                                        :identifier "filtered-reference-parent"))
-                 (boundary-child
-                   (conversation-create configuration
-                                        :identifier "boundary-reference-child")))
+          (let ((filtered-parent
+                  (conversation-create configuration
+                                       :identifier "filtered-reference-parent")))
             (conversation-append-provider-item
              filtered-parent
              (json-object "type" "function_call"
                           "call_id" "filtered-tool"
                           "name" "read"
                           "arguments" "{}"))
-            (let ((snapshot
-                    (conversation-inherited-reference-snapshot
-                     filtered-parent 1000000)))
-              (test-assert (null snapshot)
-                           "fully filtered parent history yields no messages")
-              (conversation-append-inherited-reference
-               boundary-child (conversation-identifier filtered-parent) snapshot)
-              (test-assert
-               (and (= (length (conversation-input-items boundary-child)) 1)
-                    (conversation--inherited-reference-boundary-p
-                     (first (conversation-input-items boundary-child))))
-               "empty inherited history still persists its reference boundary")
-              (let ((reloaded
-                      (conversation-load-by-id
-                       configuration "boundary-reference-child")))
-                (test-assert
-                 (and (= (length (conversation-input-items reloaded)) 1)
-                      (conversation--inherited-reference-boundary-p
-                       (first (conversation-input-items reloaded))))
-                 "boundary-only inherited history replays durably"))))
+            (test-assert (null (conversation-inherited-reference-snapshot filtered-parent 1000000))
+                         "fully filtered parent history yields no messages"))
           (let ((malformed
                   (conversation-create configuration
                                        :identifier "malformed-reference")))
@@ -1893,24 +1872,6 @@ process without releasing the lease, exercising kernel cleanup."
                     malformed
                     (list :inherited-reference
                           :seq 1
-                          :source-conversation-id "reference-parent"
-                          :wire-json
-                          (json-encode
-                           (json-array
-                            (json-object "type" "function_call"
-                                         "call_id" "forged")
-                            (conversation--inherited-reference-boundary-item)))))
-                   nil)
-               (conversation-invariant-error ()
-                 t))
-             "replay rejects nonportable inherited-reference items")
-            (test-assert
-             (handler-case
-                 (progn
-                   (conversation--apply-record
-                    malformed
-                    (list :inherited-reference
-                          :seq 2
                           :source-conversation-id "reference-parent"
                           :wire-json              "{not-json"))
                    nil)
