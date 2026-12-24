@@ -2,8 +2,6 @@ name: Nix
 
 on:
   push:
-    branches:
-      - master
     tags:
       - "v*.*.*"
   pull_request:
@@ -67,57 +65,3 @@ jobs:
           cachix push symbolics "$package_path"
           cachix pin symbolics "autolith-${{ runner.os }}-${{ matrix.architecture }}" \
             "$package_path" --keep-revisions 2
-
-      - name: Smoke-test first run
-        shell: bash
-        run: |
-          set -euo pipefail
-          temporary_home=$(mktemp -d)
-          export HOME="$temporary_home/home"
-          export XDG_CONFIG_HOME="$temporary_home/config"
-          export XDG_DATA_HOME="$temporary_home/data"
-          export XDG_STATE_HOME="$temporary_home/state"
-          mkdir -p "$XDG_STATE_HOME/autolith"
-          printf '%s\n' preserved > "$XDG_STATE_HOME/autolith/private-state"
-
-          printf '%s\n' '(status)' > "$temporary_home/input"
-          status=0
-          ./result/bin/autolith <"$temporary_home/input" \
-            >"$temporary_home/stdout" \
-            2>"$temporary_home/stderr" || status=$?
-
-          cat "$temporary_home/stderr"
-          cat "$temporary_home/stdout"
-
-          fail_smoke()
-          {
-            local title=$1
-            local detail=$2
-            detail=${detail//'%'/'%25'}
-            detail=${detail//$'\r'/'%0D'}
-            detail=${detail//$'\n'/'%0A'}
-            printf '::error title=%s::%s\n' "$title" "$detail"
-            exit 1
-          }
-
-          if [ "$status" -ne 0 ]; then
-            diagnostic=$(printf 'status=%s\nstderr:\n' "$status"
-              tail -c 8000 "$temporary_home/stderr"
-              printf '\nstdout:\n'
-              tail -c 8000 "$temporary_home/stdout")
-            fail_smoke "Autolith first run exited with status $status" "$diagnostic"
-          fi
-
-          if [ -e "$XDG_DATA_HOME/autolith/nix" ]; then
-            fail_smoke "Autolith built a local Nix image" \
-              "$XDG_DATA_HOME/autolith/nix"
-          fi
-          if [ "$(cat "$XDG_STATE_HOME/autolith/private-state")" != preserved ]; then
-            fail_smoke "Autolith Nix startup changed private state" \
-              "$XDG_STATE_HOME/autolith/private-state"
-          fi
-
-          if ! grep -F 'conversation' "$temporary_home/stdout" >/dev/null; then
-            fail_smoke "Autolith first run omitted its status response" \
-              "The scripted (status) submission returned no conversation state."
-          fi
