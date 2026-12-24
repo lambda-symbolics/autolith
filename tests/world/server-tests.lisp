@@ -3186,7 +3186,7 @@ the version the client says it is, when it says one."
        (let* ((opened   (world-server-open server (list :directory (world-tests--workspace root "project"))))
               (channel  (getf opened :channel-id))
               (locator  (world-server-locator server))
-              (output   (symbol-function 'world-mux--output-item))
+              (output   (symbol-function 'autolith-protocol::world-mux--output-item))
               (dispatch (symbol-function 'autolith-protocol::world-mux--run-server-request))
               (writing  (sb-thread:make-semaphore))
               (release  (sb-thread:make-semaphore))
@@ -3196,7 +3196,7 @@ the version the client says it is, when it says one."
                       "The channel holds a lease before stopping.")
          (unwind-protect
               (test-call-with-function-replacements
-               (list (list 'world-mux--output-item
+               (list (list 'autolith-protocol::world-mux--output-item
                            (lambda (packet &optional after)
                              (case (getf (rest packet) :id)
                                (2

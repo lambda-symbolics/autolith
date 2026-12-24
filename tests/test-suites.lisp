@@ -1738,9 +1738,6 @@
   test-acp-observer-submission-provenance
   test-acp-observer-recovery-gap
   test-acp-attachment-history-boundary
-  test-acp-transcript-source-windows
-  test-acp-live-transcript-settlement
-  test-acp-durable-source-settlement
   test-acp-session-wire-new-prompt-replay-close
   test-acp-session-submission-sources
   test-acp-session-nonprose-prompts

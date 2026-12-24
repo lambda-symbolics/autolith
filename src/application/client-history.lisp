@@ -15,19 +15,14 @@
   (buffer (text-buffer-create) :type string :read-only t)
   (end 0 :type (integer 0)))
 
-(-> application-client-history--pathname-scope (pathname) string)
-(defun application-client-history--pathname-scope (pathname)
-  "Identify the canonical storage root without revealing PATHNAME."
+(-> application-client-history--scope (conversation) string)
+(defun application-client-history--scope (conversation)
+  "Identify the canonical storage root of CONVERSATION without revealing the pathname."
   (ironclad:byte-array-to-hex-string
    (ironclad:digest-sequence
     ':sha256
     (utf8-string-to-octets
-     (namestring (conversation-storage-identity-pathname pathname))))))
-
-(-> application-client-history--scope (conversation) string)
-(defun application-client-history--scope (conversation)
-  "Return the storage scope of CONVERSATION."
-  (application-client-history--pathname-scope (conversation-pathname conversation)))
+     (namestring (conversation-storage-identity-pathname (conversation-pathname conversation)))))))
 
 (-> application-transcript--call-id (string string) list)
 (defun application-transcript--call-id (scope identifier)
@@ -579,55 +574,28 @@ Tool namespaces have the display names of APPLICATION if given."
     (function &key (:limit (integer 1)) (:world (option world)) (:channel string)
                    (:forward-p boolean) (:older-cursor list) (:empty-cursor list)
                    (:request-id (option (unsigned-byte 64))) (:frame-function (option function))
-                   (:page-function (option function)) (:allow-empty-p boolean) (:sources-p boolean)
-                   (:deferred-sources-p boolean) (:conversation (option conversation))
-                   (:application (option application))) list)
+                   (:page-function (option function)) (:allow-empty-p boolean)) list)
 (defun application-client-history--collect
     (visit &key limit world channel forward-p older-cursor empty-cursor request-id
-                 frame-function page-function allow-empty-p sources-p deferred-sources-p conversation application)
+                 frame-function page-function allow-empty-p)
   "Select adjacent whole records from VISIT and validate the complete reply envelope."
   (let ((selected nil)
         (count    0)
         (charged  0)
-        (source-p nil)
         (more-p   (not (null older-cursor))))
     (block collect-page
       (funcall visit
                (lambda (record &optional retained-charge)
-                 (when (or (>= count limit) source-p)
+                 (when (>= count limit)
                    (setf more-p t)
                    (return-from collect-page nil))
                  (handler-case
                      (progn
-                        (when deferred-sources-p
-                          (setf record (application-transcript-source-live-record
-                                        record :conversation conversation :application application
-                                               :lock (when application (application-transcript-lock application)))
-                                retained-charge nil))
-                        (when (getf (getf record :data) :source-reference)
-                          (setf retained-charge nil)
-                          (unless (or sources-p deferred-sources-p)
-                            (setf record (application-transcript-source-inline-record record))))
                        (when world
                          (setf record (first (getf (application-transcript--annotate
                                                     (list :records (list record)) :world world :channel channel)
                                                   :records))
                                retained-charge nil))
-                       (when sources-p
-                          (when (handler-case
-                                    (let* ((page (application-client-history--page (list record) nil forward-p))
-                                           (page (if page-function (funcall page-function page) page)))
-                                      (> (world-frame-size
-                                          (if frame-function (funcall frame-function page)
-                                              (list :reply :id (or request-id #xffffffffffffffff) :result page)))
-                                         (+ 4 *application-client-page-byte-target*)))
-                                  (world-frame-error (condition)
-                                    (unless (eq (world-frame-error-reason condition) ':size)
-                                      (error condition))
-                                    t))
-                            (let ((compact (application-transcript-source-record record :conversation conversation)))
-                              (unless (eq compact record)
-                                (setf record compact retained-charge nil source-p t)))))
                        (let ((charge (or retained-charge (application-client-history--record-charge record))))
                          (when (and selected (> (+ charged charge 1) *application-client-page-byte-target*))
                            (setf more-p t)
@@ -688,11 +656,10 @@ Tool namespaces have the display names of APPLICATION if given."
                                                       (:before t) (:after t)
                                                       (:through-record-sequence (option (integer 0)))
                                                       (:limit (integer 1))
-                                                      (:request-id (option (unsigned-byte 64)))
-                                                      (:sources-p boolean)) list)
+                                                      (:request-id (option (unsigned-byte 64)))) list)
 (defun application-client-history-load
     (conversation &key application (world (when application (application-transcript--mention-world application)))
-                     (before nil before-p) (after nil forward-p) through-record-sequence (limit 64) request-id sources-p)
+                     (before nil before-p) (after nil forward-p) through-record-sequence (limit 64) request-id)
   "Return chronological semantic records from authorized CONVERSATION.
 BEFORE selects earlier records. Supplying AFTER selects forward durable paging,
 including if its value is NIL. THROUGH-RECORD-SEQUENCE is inclusive. A terminal
@@ -732,7 +699,7 @@ forward page reports the highest sequence that was verified within the cut."
                     :high      (when bounds (reduce #'min bounds))))
              (application-transcript--emit-locals locals emit 0))
            :limit (min 128 limit) :world world :channel (conversation-identifier conversation)
-            :forward-p forward-p :request-id request-id :sources-p sources-p :conversation conversation
+           :forward-p forward-p :request-id request-id
            :page-function (lambda (page)
                             (when loss-p
                               (setf (getf page :volatile-loss-p) t))
@@ -753,23 +720,12 @@ forward page reports the highest sequence that was verified within the cut."
           (when attribution (list :operation-id (rest attribution)))
           (list :data data)))
 
-(-> application-transcript--prepare
-    (application list &key (:attribution list) (:sources-prepared-p boolean)) list)
-(defun application-transcript--prepare (application data &key attribution sources-prepared-p)
+(-> application-transcript--prepare (application list &key (:attribution list)) list)
+(defun application-transcript--prepare (application data &key attribution)
   "Annotate DATA and validate the complete live event before publication."
-  (let* ((data    (copy-list data))
-         (records (if sources-prepared-p
-                      (getf data :records)
-                      (mapcar (lambda (record)
-                                (application-transcript-source-live-record
-                                 record :conversation (application-conversation application)
-                                        :lock (application-transcript-lock application) :application application))
-                              (getf data :records)))))
-    (when records
-      (setf (getf data :records) records))
-    (setf data (application-transcript--annotate
-                data :world   (application-transcript--mention-world application)
-                     :channel (conversation-identifier (application-conversation application))))
+  (let ((data (application-transcript--annotate
+               data :world   (application-transcript--mention-world application)
+                    :channel (conversation-identifier (application-conversation application)))))
     (world-frame-size (application-transcript--event application data :attribution attribution))
     data))
 
@@ -818,8 +774,7 @@ forward page reports the highest sequence that was verified within the cut."
 (-> application-transcript--retain (application list &key (:charge (option (integer 0)))) list)
 (defun application-transcript--retain (application record &key charge)
   "Retain whole records in cursor order. Keep the newest record above the byte target."
-  (let* ((charge  (or charge (+ (application-client-history--record-charge record)
-                               (application-transcript-source-owned-weight (getf record :cursor)))))
+  (let* ((charge  (or charge (application-client-history--record-charge record)))
          (records (or (application-transcript-local-records application)
                       (setf (application-transcript-local-records application)
                             (make-deque :weight-function #'rest))))
@@ -830,8 +785,7 @@ forward page reports the highest sequence that was verified within the cut."
           for evicted = (first (deque-pop-front records))
           for order = (getf evicted :order)
           for prior = (application-transcript-loss-order application)
-          do (application-transcript-source-forget (getf evicted :cursor))
-             (when (or (null prior) (application-client-history--order< prior order))
+          do (when (or (null prior) (application-client-history--order< prior order))
                (setf (application-transcript-loss-order application) order))))
   record)
 
@@ -884,10 +838,6 @@ and omit the records. Forward pages omit all volatile records."
 (defun application-transcript-reset (application)
   "Start an empty volatile transcript when the application changes conversation."
   (with-recursive-lock-held ((application-transcript-lock application))
-    (when (slot-boundp application 'conversation)
-      (application-transcript-source-forget-generation
-       (application-client-history--scope (application-conversation application))
-       (application-transcript-generation application)))
     (setf (application-transcript-generation application) (make-identifier)
           (application-transcript-ordinal application) 0
           (application-transcript-local-records application) nil
@@ -905,7 +855,7 @@ and omit the records. Forward pages omit all volatile records."
       (with-recursive-lock-held ((application-transcript-lock application))
         (let* ((record (application-transcript--volatile application kind data))
                (packet (application-transcript--prepare application (list :op ':insert :records (list record)))))
-          (application-transcript--retain application (first (getf packet :records)))
+          (application-transcript--retain application record)
           (application-transcript--publish application packet :prepared-p t)))))
   nil)
 
@@ -916,13 +866,11 @@ and omit the records. Forward pages omit all volatile records."
   (incf (application-transcript-stream-end stream) (length chunk))
   nil)
 
-(-> application-transcript--stream-record
-    (application-transcript-stream &key (:active-p boolean) (:owned-p boolean)) list)
-(defun application-transcript--stream-record (stream &key active-p owned-p)
-  "Return the complete stream record with detached text or transferred buffer ownership."
+(-> application-transcript--stream-record (application-transcript-stream &key (:active-p boolean)) list)
+(defun application-transcript--stream-record (stream &key active-p)
+  "Return a record with a detached copy of the complete text in STREAM."
   (let* ((record (copy-list (application-transcript-stream-record stream)))
-         (text   (if owned-p (application-transcript-stream-buffer stream)
-                     (text-buffer-string (application-transcript-stream-buffer stream))))
+         (text   (text-buffer-string (application-transcript-stream-buffer stream)))
          (data   (list :format :markdown :text text :start 0 :end (application-transcript-stream-end stream))))
     (when active-p
       (setf data (nconc data (list :active-p t))))
@@ -984,29 +932,6 @@ and omit the records. Forward pages omit all volatile records."
      (when (eq (getf (getf record :data) :role) ':assistant)
        ':message))))
 
-(-> application-transcript--settled-stream-record (application application-transcript-stream) list)
-(defun application-transcript--settled-stream-record (application stream)
-  "Return a settled record inline within the page target, or refer to an owned source."
-  (let* ((record     (application-transcript--stream-record stream :owned-p t))
-         (text       (getf (getf record :data) :text))
-         (identifier (getf record :id)))
-    (if (<= (length text) (application-transcript-source-window-limit))
-        (application-transcript--stream-record stream)
-        (let ((data (when (<= (length text) *application-client-page-byte-target*)
-                      (application-transcript--annotate
-                       (list :op ':replace :remove-ids (list identifier) :records (list record)
-                             :streams (list (list :id identifier :records (list identifier))))
-                       :world   (application-transcript--mention-world application)
-                       :channel (conversation-identifier (application-conversation application))))))
-          (if (and data
-                   (let ((size (application-client-history--frame-size (application-transcript--event application data))))
-                     (and size (<= size (+ 4 *application-client-page-byte-target*)))))
-              (let ((inline (first (getf data :records))))
-                (setf (getf (getf inline :data) :text) (copy-seq text))
-                inline)
-              (application-transcript-source-live-record
-               record :lock (application-transcript-lock application) :application application))))))
-
 (-> application-transcript--settle (application &key (:finish-p boolean)) null)
 (defun application-transcript--settle (application &key (finish-p t))
   "Publish staged records and settle unmatched seeds if FINISH-P is true."
@@ -1024,7 +949,7 @@ and omit the records. Forward pages omit all volatile records."
                (canonical
                 (push (list :id id :records canonical) streams))
                (finish-p
-                (push (application-transcript--settled-stream-record application stream) settled)
+                (push (application-transcript--stream-record stream) settled)
                 (push (list :id id :records (list id)) streams))
                (t
                 (setf (getf active kind) stream))))
@@ -1046,10 +971,10 @@ and omit the records. Forward pages omit all volatile records."
                                             (find (getf link :id) settled :test #'equal
                                                                         :key    (lambda (row) (getf row :id))))
                                           streams)))
-                    (push (application-transcript--prepare application (packet records links) :sources-prepared-p t) packets)))
+                    (push (application-transcript--prepare application (packet records links)) packets)))
                 (dolist (record (remove-if-not (lambda (row) (member row settled :test #'eq)) ordered))
                   (let ((link (find (getf record :id) streams :test #'equal :key (lambda (item) (getf item :id)))))
-                    (push (application-transcript--prepare application (packet (list record) (list link)) :sources-prepared-p t) packets)))
+                    (push (application-transcript--prepare application (packet (list record) (list link))) packets)))
                 (setf packets (nreverse packets)))))))
     ;; Complete all physical preflights before eviction or clearing any staged state.
     (let ((cut (when records (first (getf (first (last records)) :order)))))
@@ -1078,100 +1003,62 @@ and omit the records. Forward pages omit all volatile records."
     (- *application-client-page-byte-target*
        (application-transcript--frame-charge (application-transcript--event application data)))))
 
-(-> application-transcript--appended-record (application list) (values (option list) list))
-(defun application-transcript--appended-record (application raw)
-  "Return the durable projection and preparation associated with the exact append of RAW."
-  (let* ((conversation (application-conversation application))
-         (scope        (application-client-history--scope conversation))
-         (binding      *conversation-append-preparation*)
-         (preparation  (when (and (eq conversation (first binding))
-                                  (eq (first raw) (first (second binding)))
-                                  (eq (nthcdr 5 raw) (rest (second binding))))
-                         (third binding)))
-         (prototype    (getf preparation :record)))
-    (values (if prototype
-                (application-transcript--record scope :order (list (application--record-sequence raw) 0)
-                                                     :kind (getf prototype :kind) :time (getf (rest raw) :time)
-                                                     :data   (getf prototype :data))
-                (application-transcript--durable scope raw application))
-            preparation)))
-
 (-> application-transcript-record (application list) null)
 (defun application-transcript-record (application raw)
   "Project a durable append and stage complete streamed records until settlement."
   (with-recursive-lock-held ((application-transcript-lock application))
-    (multiple-value-bind (record preparation) (application-transcript--appended-record application raw)
-      (when record
-        (setf record (application-transcript-source-live-record
-                      record :conversation (application-conversation application) :preparation preparation))
-       (let* ((record      (first (getf (application-transcript--annotate
-                                         (list :records (list record))
-                                         :world   (application-transcript--mention-world application)
-                                         :channel (conversation-identifier (application-conversation application))) :records)))
-              (kind        (application-transcript--stream-kind record))
-              (sequence    (first (getf record :order)))
-              (receipt     (when (and (eq (first raw) ':message) (eq (getf (rest raw) :role) ':user))
-                             (getf (rest raw) :pending-input-identifier)))
-              (attribution (when receipt (application-client-transcript-attribution application receipt)))
-              (charge      (+ 2 (application-transcript--frame-charge record)
-                               (application-transcript--frame-charge (getf record :id))))
-              (stage-limit (application-transcript--stage-limit application)))
-         (when (or (> charge stage-limit)
-                   (and (application-transcript-staged-records application)
-                        (or attribution (> (+ (application-transcript-staged-bytes application) charge) stage-limit))))
-           ;; Validate the new singleton before flushing any earlier canonical records.
-           (let* ((stream (and kind (getf (application-transcript-streams application) kind)))
-                  (id     (when stream (getf (application-transcript-stream-record stream) :id)))
-                  (data   (if id
-                              (list :op ':replace :remove-ids (list id) :records (list record)
-                                    :streams (list (list :id id :records (list (getf record :id)))))
-                              (list :op ':insert :records (list record)))))
-             (application-transcript--prepare application data :attribution attribution)))
-         (when (and (application-transcript-staged-records application)
-                    (or attribution (> (+ (application-transcript-staged-bytes application) charge) stage-limit)))
-           (application-transcript--settle application :finish-p nil))
-         (cond
-           (attribution
-            (application-transcript--publish application (list :op ':insert :records (list record))
-                                             :sequence sequence :attribution attribution))
-           ((or (application-transcript-staged-records application)
-                (and kind (getf (application-transcript-streams application) kind)))
-            (push record (application-transcript-staged-records application))
-            (incf (application-transcript-staged-bytes application) charge)
-            (when (> charge (application-transcript--stage-limit application))
-              (application-transcript--settle application :finish-p nil)))
-           (t
-            (application-transcript--publish application (list :op ':insert :records (list record)) :sequence sequence)))))))
+    (when-let ((record (application-transcript--durable
+                        (application-client-history--scope (application-conversation application)) raw application)))
+      (let* ((record      (first (getf (application-transcript--annotate
+                                        (list :records (list record))
+                                        :world   (application-transcript--mention-world application)
+                                        :channel (conversation-identifier (application-conversation application))) :records)))
+             (kind        (application-transcript--stream-kind record))
+             (sequence    (first (getf record :order)))
+             (receipt     (when (and (eq (first raw) ':message) (eq (getf (rest raw) :role) ':user))
+                            (getf (rest raw) :pending-input-identifier)))
+             (attribution (when receipt (application-client-transcript-attribution application receipt)))
+             (charge      (+ 2 (application-transcript--frame-charge record)
+                              (application-transcript--frame-charge (getf record :id))))
+             (stage-limit (application-transcript--stage-limit application)))
+        (when (or (> charge stage-limit)
+                  (and (application-transcript-staged-records application)
+                       (or attribution (> (+ (application-transcript-staged-bytes application) charge) stage-limit))))
+          ;; Validate the new singleton before flushing any earlier canonical records.
+          (let* ((stream (and kind (getf (application-transcript-streams application) kind)))
+                 (id     (when stream (getf (application-transcript-stream-record stream) :id)))
+                 (data   (if id
+                             (list :op ':replace :remove-ids (list id) :records (list record)
+                                   :streams (list (list :id id :records (list (getf record :id)))))
+                             (list :op ':insert :records (list record)))))
+            (application-transcript--prepare application data :attribution attribution)))
+        (when (and (application-transcript-staged-records application)
+                   (or attribution (> (+ (application-transcript-staged-bytes application) charge) stage-limit)))
+          (application-transcript--settle application :finish-p nil))
+        (cond
+          (attribution
+           (application-transcript--publish application (list :op ':insert :records (list record))
+                                            :sequence sequence :attribution attribution))
+          ((or (application-transcript-staged-records application)
+               (and kind (getf (application-transcript-streams application) kind)))
+           (push record (application-transcript-staged-records application))
+           (incf (application-transcript-staged-bytes application) charge)
+           (when (> charge (application-transcript--stage-limit application))
+             (application-transcript--settle application :finish-p nil)))
+          (t
+           (application-transcript--publish application (list :op ':insert :records (list record)) :sequence sequence))))))
   nil)
 
-(-> application-transcript--stream-seed (application application-transcript-stream (option world-mux-route)) list)
-(defun application-transcript--stream-seed (application stream route)
-  "Return an active record with either detached text or a fixed prefix of the append-only buffer."
-  (if (and route (> (application-transcript-stream-end stream) (application-transcript-source-window-limit)))
-      (let* ((record (application-transcript--stream-record stream :active-p t :owned-p t))
-             (data   (getf record :data))
-             (scope  (second (getf record :cursor)))
-             (cursor (list :volatile scope (make-identifier))))
-        (setf (getf data :source-reference)
-              (application-transcript-source-own scope cursor (getf data :text)
-                                                 :lock (application-transcript-lock application) :route route)
-              (getf data :text) ""
-              (getf record :data) data)
-        record)
-      (application-transcript--stream-record stream :active-p t)))
-
 (-> application-client-history-snapshot
-    (application &key (:world (option world)) (:frame-function (option function))
-                 (:stream-route (option world-mux-route)) (:sources-p boolean))
-    (values list (integer 0)))
-(defun application-client-history-snapshot (application &key world frame-function stream-route sources-p)
+    (application &key (:world (option world)) (:frame-function (option function))) (values list (integer 0)))
+(defun application-client-history-snapshot (application &key world frame-function)
   "Return a whole-record snapshot within the complete envelope from FRAME-FUNCTION."
   (let* ((conversation (application-conversation application))
          (scope        (application-client-history--scope conversation))
          (tail         (conversation-transcript-tail conversation))
          (through      (application-transcript--through application))
          (seeds        (sort (loop for (nil stream) on (application-transcript-streams application) by #'cddr
-                                   collect (application-transcript--stream-seed application stream stream-route))
+                                   collect (application-transcript--stream-record stream :active-p t))
                              #'application-client-history--order< :key (lambda (record) (getf record :order))))
          (streams      (getf (application-transcript--annotate
                               (list :records seeds) :world world :channel (conversation-identifier conversation))
@@ -1187,14 +1074,12 @@ and omit the records. Forward pages omit all volatile records."
                                   for sequence = (application--record-sequence raw)
                                   do (setf locals (application-transcript--emit-locals locals emit sequence))
                                      (when (<= sequence through)
-                                       (when-let ((record (or (application-transcript-source-projection scope raw)
-                                                             (application-transcript--durable scope raw application))))
+                                       (when-let ((record (application-transcript--durable scope raw application)))
                                          (funcall emit record))))
                             (application-transcript--emit-locals locals emit (1- tail-floor)))
                           :limit          64
                           :world          world
                           :channel        (conversation-identifier conversation)
-                          :sources-p sources-p :deferred-sources-p t :conversation conversation :application application
                           :allow-empty-p  t
                           :empty-cursor   (application-client-history--cursor scope (list (1+ through) 0))
                           :older-cursor   (when (and (plusp through) (> tail-floor 1))

@@ -86,14 +86,13 @@ The =:result= of the handshake contains:
 - =:operation-scope=, =:operation-counter= and =:limits= for recovery and limits.
 
 Verify that =:server-id= matches the identifier from the launcher.
-Check the returned capabilities before you subscribe. The four capabilities are:
+Check the returned capabilities before you subscribe. The three capabilities are:
 
 | Capability | Use |
 |------------+-----|
 | =:approvals= | Answer approval prompts with =:approves-p t=. |
 | =:debugger= | Answer debugger restart prompts. |
 | =:evaluation= | Evaluate Lisp in the client process and receive cancellation events. |
-| =:transcript-sources= | Read saved transcript text in windows. |
 
 The interaction types are =:approval= and =:restart=.
 
@@ -152,7 +151,7 @@ route-private data and for mutations.
 | Method | Required fields | Optional fields | Mutation |
 |--------+-----------------+-----------------+----------|
 | =:hello= | =:versions=, =:capabilities= | =:operation-scope=, =:client-pid= | no |
-| =:subscribe= | =:subscription-id=, =:topics= | =:channel-id=, =:epoch=, =:cursor=, =:incarnation=, =:evaluates-p=, =:watches-p=, =:approves-p=, =:sources-p= | no |
+| =:subscribe= | =:subscription-id=, =:topics= | =:channel-id=, =:epoch=, =:cursor=, =:incarnation=, =:evaluates-p=, =:watches-p=, =:approves-p= | no |
 | =:unsubscribe= | =:subscription-id= | none | no |
 | =:operation-status= | =:operation-id= | none | no |
 | =:open= | none | =:directory=, =:channel=, =:permission-mode=, =:launch=, =:new-p=, =:mcp-servers=, =:inbox-p=, =:latest-p=, =:switch-p= | yes |
@@ -166,8 +165,7 @@ route-private data and for mutations.
 | =:resolve= | none | =:participant-id=, =:designator=, =:channel-id= | no |
 | =:quiesce= | none | =:channels= | yes |
 | =:changed= | =:domains= | =:channel-id= | no |
-| =:history= | =:channel-id= | =:before=, =:after=, =:through-record-sequence=, =:limit=, =:sources-p= | no |
-| =:source-read= | =:channel-id=, =:source-id=, =:record-cursor= | =:before=, =:after=, =:limit= | no |
+| =:history= | =:channel-id= | =:before=, =:after=, =:through-record-sequence=, =:limit= | no |
 | =:wake-channel= | =:channel-id= | none | no |
 | =:person-unread= | none | none | no |
 | =:stop= | none | none | yes |
@@ -621,10 +619,10 @@ For =:open=, =:evaluate=, =:upload=, =:cancel-input=, =:answer-interaction=,
 =:auth-set-key=, =:auth-start= and =:auth-cancel=, request the status instead
 of repeating the mutation. If you reuse an identifier while the operation
 is pending or the server has the receipt, expect =:conflict=. The receipt contains
-the outcome without the original arguments. The =:auth-status= and
-=:source-read= queries also contain private data. Keep their results out of logs.
-After a successful =:open=, read =:channel-id=, =:incarnation= and
-=:started-p= from =:result= in =:outcome=.
+the outcome without the original arguments. The results of =:auth-status=
+queries also contain private data. Keep them out of logs. After a successful
+=:open=, read =:channel-id=, =:incarnation= and =:started-p= from =:result= in
+=:outcome=.
 
 * Subscriptions and recovery
 
@@ -925,28 +923,6 @@ in this direction. The upper limit is inclusive. Read =:through-record-sequence=
 in the final reply for the last sequence the server verified.
 Request up to 128 records per page. Check =:more-p= even on short pages.
 If =:volatile-loss-p= is true, some earlier volatile records are unavailable.
-
-** Read a saved message or thought in parts
-
-Negotiate =:transcript-sources= in =:hello= and send =:sources-p t= in
-=:history=. If the record data contains =:source-reference=, read the text
-with =:source-read=. Send the same =:channel-id=, the =:source-id= from
-the reference and the record cursor as =:record-cursor=.
-
-- To read forward, start with =:after 0=. Use =:next= as the next =:after=.
-- To read backward, omit both offsets on the first request. Use =:previous=
-  as the next =:before=.
-
-Stop if the offset for the next request is =nil=. You can request fewer
-characters with a positive =:limit=. Each reply contains =:text= from
-=:start= up to but excluding =:end=. Both offsets count characters.
-For example, after a reply with =:start 0 :end 4096=, continue forward
-with =:after 4096=.
-
-Check the source ID, cursor, revision and length against the reference
-before joining adjacent parts. If you receive =:stale-source=, request
-the record again through =:history=. If the revision changed, discard the
-partial text and start over.
 
 * Approval and restart prompts
 
