@@ -9,10 +9,6 @@
    (directory
     :initarg :directory :reader world-repository-group-directory
     :documentation "Validated originating folder displayed above this group's channels.")
-   (origin-observed-p
-    :initarg :origin-observed-p :initform nil :reader world-repository-group-origin-observed-p
-    :type          boolean
-    :documentation "Whether fresh verified Git metadata established this group's originating folder.")
    (channels
     :initarg :channels :accessor world-repository-group-channels
     :documentation "Channels in their supplied presentation order."))
@@ -63,16 +59,6 @@ process-global environment change participates in presentation discovery."
                                  :canonicalize #'world-repository--canonical-directory
                                  :describe     describe))
 
-(-> world-repository-current-groups (list (option string)) list)
-(defun world-repository-current-groups (groups current)
-  "Put CURRENT's group first without performing discovery or changing GROUPS."
-  (if-let ((home (find-if (lambda (group)
-                            (find current (world-repository-group-channels group)
-                                  :key #'channel-identifier :test #'equal))
-                          groups)))
-      (cons home (remove home groups))
-      groups))
-
 (-> world-repository-make-memo () list)
 (defun world-repository-make-memo ()
   "Return an empty memo of Git metadata by workspace and of origins by repository."
@@ -97,8 +83,8 @@ their channels by the stored repository identities."
                      always (multiple-value-bind (earlier present-p) (gethash key kept)
                               (and present-p (equal value earlier))))))
 
-(-> world-repository-groups (list (option string) &key (:memo list)) list)
-(defun world-repository-groups (channels current &key (memo (world-repository-make-memo)))
+(-> world-repository-groups (list &key (:memo list)) list)
+(defun world-repository-groups (channels &key (memo (world-repository-make-memo)))
   "Gather local repository presentation groups without changing channel workspaces.
 
 Resolve each workspace and common identity once per MEMO, which a caller that
@@ -153,20 +139,18 @@ function never writes the world store or changes the supplied channel objects."
                              directory)))
                (group     (gethash key by-key)))
           (unless group
-            (let* ((observed-origin (and (uiop:string-prefix-p "git:" key)
-                                        (gethash (subseq key 4) origins)))
-                   (origin          (or observed-origin (channel-repository-directory channel) directory)))
+            (let ((origin (or (and (uiop:string-prefix-p "git:" key)
+                                   (gethash (subseq key 4) origins))
+                              (channel-repository-directory channel)
+                              directory)))
               (setf group (make-instance 'world-repository-group
-                                         :key               key
-                                         :directory         origin
-                                         :origin-observed-p (not (null observed-origin))
-                                         :channels          nil)
+                                         :key key :directory origin :channels nil)
                     (gethash key by-key) group)
               (push group groups)))
           (push channel (world-repository-group-channels group))))
       (dolist (group groups)
         (setf (world-repository-group-channels group) (nreverse (world-repository-group-channels group))))
-      (world-repository-current-groups (nreverse groups) current))))
+      (nreverse groups))))
 
 
 ;;;; -- Durable Repository Observations --
@@ -181,45 +165,3 @@ function never writes the world store or changes the supplied channel objects."
         (when origin
           (list :key (concatenate 'string "git:" (getf metadata :common)) :directory origin)))
     (error () nil)))
-
-(-> world-repository--commit-observations (configuration list) (option hash-table))
-(defun world-repository--commit-observations (configuration observations)
-  "Save observed identities if the channel, workspace and previous identity still match.
-
-Return the replacements by channel identifier, or NIL if there are no observations."
-  (when observations
-    (world--transact
-     configuration
-     (lambda (world)
-       (let ((records      nil)
-             (replacements (make-hash-table :test #'equal)))
-         (dolist (observation observations)
-           (destructuring-bind (observed identity) observation
-             (let ((current (world-channel-find world (channel-identifier observed))))
-               (when (and current
-                          (equal (channel-workspace current) (channel-workspace observed))
-                          (equal (channel-repository-key current) (channel-repository-key observed))
-                          (equal (channel-repository-directory current) (channel-repository-directory observed)))
-                 (let ((updated (world--copy-channel
-                                 current :repository-key (getf identity :key)
-                                 :repository-directory   (getf identity :directory))))
-                   (push (world--channel-record updated) records)
-                   (setf (gethash (channel-identifier current) replacements) updated))))))
-         (values (nreverse records) replacements))))))
-
-(-> world-repository-remember (configuration list list) list)
-(defun world-repository-remember (configuration channels groups)
-  "Save verified Git identities from GROUPS and return channel replacements."
-  (let ((observations nil))
-    (dolist (group groups)
-      (let ((key       (world-repository-group-key group))
-            (directory (world-repository-group-directory group)))
-        (when (and (uiop:string-prefix-p "git:" key) (world-repository-group-origin-observed-p group))
-          (dolist (channel (world-repository-group-channels group))
-            (unless (and (equal key (channel-repository-key channel))
-                         (equal directory (channel-repository-directory channel)))
-              (push (list channel (list :key key :directory directory)) observations))))))
-    (if-let ((replacements (world-repository--commit-observations configuration observations)))
-      (mapcar (lambda (channel)
-                (gethash (channel-identifier channel) replacements channel)) channels)
-      channels)))

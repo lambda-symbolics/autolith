@@ -461,20 +461,6 @@ if notices are disabled."
       (application--calendar-parts universal-time)
     (format nil "~A ~A" date time)))
 
-(-> application--effort-items (application) list)
-(defun application--effort-items (application)
-  "Return picker items for the active model's supported reasoning efforts."
-  (let* ((configuration (application-configuration application))
-         (current       (config :reasoning-effort configuration)))
-    (loop for effort in
-          (configuration--reasoning-efforts-for
-           (config :model configuration) (config :model-provider configuration))
-          collect (list :name        effort
-                        :argument    nil
-                        :description (if (string= effort current)
-                                         "current"
-                                         "")))))
-
 (-> application--persist-model-selection (application configuration) null)
 (defun application--persist-model-selection (application configuration)
   "Record the selected provider, model and effort on the active conversation and its resident agent."
@@ -1014,113 +1000,6 @@ NIL and :STATUS show the goal. :UPDATE takes one string objective; :PAUSE,
        (application-mission-command application ':run))))
   nil)
 
-(-> application--channel-items (application) list)
-(defun application--channel-items (application)
-  "Return picker items grouped by originating local repository, children under parents.
-
-An item names the channel's agent, or else its title or identifier, and says
-what the channel is about and whether a terminal session serves it. Resolve
-presentation groups once before building items, using the sidebar's policy."
-  (let* ((world   (handler-case (application-world application) (autolith-error nil nil)))
-         (paths   (and world (world-channel-paths world)))
-         (current (conversation-identifier (application-conversation application)))
-         (served  (world-channel-served-identifiers (application-configuration application)
-                                                   :server (application-world-server application))))
-    (when world
-      (let* ((inbox  (world-inbox-channel world))
-             (channels
-               (application--channels-newest-first application world
-                (remove-if #'channel-inbox-p (world-channels world))))
-             (groups (world-repository-groups channels current))
-             (remembered
-               (handler-case
-                   (world-repository-remember (application-configuration application) channels groups)
-                 (autolith-error () channels))))
-        (unless (eq remembered channels)
-          (setf channels remembered
-                groups (world-repository-groups channels current)))
-        (labels ((item (channel depth group)
-                   "Return the picker item of CHANNEL nested DEPTH deep in GROUP."
-                   (let* ((identifier (channel-identifier channel))
-                          (agent
-                           (find ':agent (world-channel-residents world identifier) :key
-                                 #'participant-kind))
-                          (name
-                           (or (and agent (participant-name agent)) (channel-title channel)
-                               (conversation-identifier-display identifier))))
-                     (list :name
-                           (format nil "~A~A" (make-string (* 2 depth) :initial-element #\ ) name)
-                           :value identifier :argument nil :group group :description
-                           (format nil "~@[~A · ~]~A~:[~; · open~]"
-                                   (and agent (channel-title channel))
-                                   (world-channel-path world channel :paths paths)
-                                   (member identifier served :test #'equal)))))
-
-                 (items (node depth group)
-                   "Return the items of NODE and the channels nested in it."
-                   (cons (item (first node) depth group)
-                         (loop for child in (rest node)
-                               append (items child (1+ depth) group)))))
-          (append
-           (when (and inbox (not (string= (channel-identifier inbox) current)))
-             (list
-              (list :name *world-inbox-designator* :value (channel-identifier inbox) :argument nil
-                    :description "messages for you")))
-           (loop for repository in groups
-                 for workspace = (world-repository-group-directory repository)
-                 for members = (world-repository-group-channels repository)
-                 for group = (format nil "~A · ~A" (world-workspace-leaf workspace)
-                                     (application--abbreviated-directory workspace))
-                 append (loop for node in (world-channel-forest members)
-                              append (items node 0 group)))))))))
-
-(-> application--channels-newest-first (application world list) list)
-(defun application--channels-newest-first (application world channels)
-  "Return CHANNELS with top-level histories newest first and nested channels by creation.
-
-A top-level channel without durable history sorts by its creation time.
-Only top-level conversation files are consulted; locating a child's history
-searches every task directory."
-  (let ((configuration (application-configuration application)))
-    (mapcar #'rest
-            (stable-sort
-             (mapcar (lambda (channel)
-                       (cons (if (world-channel-top-level-p world channel)
-                                 (let ((date (conversation-storage-write-date
-                                              (conversation-pathname-for-id
-                                               configuration (channel-identifier channel)))))
-                                   (if (plusp date) date (channel-created-at channel)))
-                                 (channel-created-at channel))
-                             channel))
-                     channels)
-             #'> :key #'first))))
-
-(-> application--agent-items (application) list)
-(defun application--agent-items (application)
-  "Return picker items for active agents by name and channel."
-  (let ((world (application-world application)))
-    (loop for participant in (world-participants world)
-          for residence = (participant-residence participant)
-          when (and residence (eq (participant-kind participant) ':agent))
-            collect (let ((channel (world-channel-find world residence)))
-                      (list :name        (participant-name participant)
-                            :value       (cond
-                                           ((handler-case
-                                                (eq participant (world-participant-designated
-                                                                 world (participant-name participant)))
-                                              (world-error () nil))
-                                            (participant-name participant))
-                                           ((and channel (= 1 (count ':agent
-                                                                    (world-channel-residents world residence)
-                                                                    :key #'participant-kind)))
-                                            (world-channel-path world channel))
-                                           (t
-                                            (conversation-identifier-display (participant-identifier participant))))
-                            :argument    nil
-                            :description (format nil "in ~@[~A · ~]~A"
-                                                 (channel-title channel)
-                                                 (world-channel-path world channel)))))))
-
 (-> application--project-adaptation-offer-items () list)
 (defun application--project-adaptation-offer-items ()
   "Return the AUTOLITH.org creation choices for an eligible resumed project."
@@ -1283,17 +1162,6 @@ searches every task directory."
                (:auto :auto "classify commands automatically without prompting")
                (:sandboxed :sandbox "allow commands inside the workspace sandbox")
                (:full-access :full "run commands with full user privileges"))))
-
-(-> application--permission-mode-items (application) list)
-(defun application--permission-mode-items (application)
-  "Return available session command permission choices for APPLICATION."
-  (let ((current (application-permission-mode application)))
-    (loop for (mode choice description) in (application--permission-mode-catalogue)
-          collect (list :name        (string-downcase (symbol-name choice))
-                        :argument    nil
-                        :description (if (eq mode current)
-                                         (concatenate 'string "current; " description)
-                                         description)))))
 
 (-> application-saved-permissions-document (application) list)
 (defun application-saved-permissions-document (application)
@@ -1510,25 +1378,6 @@ order within a group, so every group heading appears once."
           append (remove-if-not (lambda (setting)
                                   (eq (setting-group setting) group))
                                 visible))))
-
-(-> application--setting-items (application) list)
-(defun application--setting-items (application)
-  "Return picker items for every visible setting under its group heading.
-
-The current value and its source sit in aligned columns of their own."
-  (let ((configuration (application-configuration application)))
-    (loop for setting in (application--grouped-settings configuration)
-          collect (multiple-value-bind (value source options adjustable-p)
-                      (application--setting-state application setting)
-                    (declare (ignore options))
-                    (list :name        (setting-label setting)
-                          :value       (string-downcase (symbol-name (setting-name setting)))
-                          :argument    nil
-                          :group       (string-downcase (symbol-name (setting-group setting)))
-                          :detail      (setting-render-value setting value)
-                          :description (format nil "~A~:[ · read-only~;~]"
-                                               (application--setting-source-text source setting)
-                                               adjustable-p))))))
 
 (-> application-settings-document (application) list)
 (defun application-settings-document (application)
