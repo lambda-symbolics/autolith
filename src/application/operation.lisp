@@ -60,6 +60,62 @@ A present NIL entry records ambiguous provenance.")
   (declare (ignore operation))
   ':tool)
 
+(defgeneric application-operation-command (operation)
+  (:documentation "Return the command invoked by OPERATION, or NIL if OPERATION does not invoke a command."))
+
+(defmethod application-operation-command ((operation application-operation))
+  "Return NIL for the operations that do not invoke a command."
+  nil)
+
+(defmethod application-operation-command ((operation application-command-operation))
+  "Return the registered command of OPERATION."
+  (application-operation-backend operation))
+
+(defgeneric application-operation-namespace (operation)
+  (:documentation "Return the tool namespace of OPERATION, or NIL if OPERATION does not call a tool."))
+
+(defmethod application-operation-namespace ((operation application-operation))
+  "Return NIL for the operations that do not call a tool."
+  nil)
+
+(defmethod application-operation-namespace ((operation application-tool-operation))
+  "Return the namespace of the registered tool of OPERATION."
+  (tool-namespace (application-operation-backend operation)))
+
+(defgeneric application-operation-admitted-p (operation &optional invocation)
+  (:documentation "Return true if clients can invoke OPERATION without terminal ownership.
+
+INVOCATION contains the decoded arguments of a command. If it is omitted, the
+result is true if at least one invocation of OPERATION can be admitted."))
+
+(defmethod application-operation-admitted-p ((operation application-operation) &optional invocation)
+  "Refuse local Lisp operations."
+  (declare (ignore invocation))
+  nil)
+
+(defmethod application-operation-admitted-p ((operation application-tool-operation) &optional invocation)
+  "Admit all tool operations."
+  (declare (ignore invocation))
+  t)
+
+(defmethod application-operation-admitted-p ((operation application-command-operation) &optional invocation)
+  "Resolve the terminal policy of the command."
+  (let ((command (application-operation-backend operation)))
+    (not (if invocation
+             (application-command-terminal-owner-p command invocation)
+             (eq (application-command-terminal-behavior command) ':exclusive)))))
+
+(defgeneric application-operation-queueable-p (operation)
+  (:documentation "Return true if an admitted invocation of OPERATION can wait while the channel is busy."))
+
+(defmethod application-operation-queueable-p ((operation application-operation))
+  "Refuse the operations that have no busy policy."
+  nil)
+
+(defmethod application-operation-queueable-p ((operation application-command-operation))
+  "Accept all commands, because each command declares a busy policy."
+  t)
+
 (defgeneric application-operation-completion-argument (operation)
   (:documentation "Return OPERATION's completion argument suffix, when present."))
 
@@ -391,8 +447,8 @@ local-user override."
                                          (format nil "(~A)" name))
                          :argument    argument
                          :description (copy-seq (application-operation-description operation)))))
-    (when (typep operation 'application-command-operation)
-      (let ((canonical (application-operation--command-name (application-operation-backend operation))))
+    (when-let ((command (application-operation-command operation)))
+      (let ((canonical (application-operation--command-name command)))
         (unless (equal name canonical)
           (setf (getf entry :primary) (if argument
                                          (format nil "(~A" canonical)

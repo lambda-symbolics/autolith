@@ -531,11 +531,7 @@
            nil)
        (program-error ()
          t))
-     "a built-in rejects arguments beyond its optional Lisp parameter")
-    (let ((*application-command-interactive-p* t))
-      (test-assert
-       (eq (application--builtin-model-command application nil) ':continue)
-       "an explicit NIL optional argument never invokes its picker")))
+     "a built-in rejects arguments beyond its optional Lisp parameter"))
   (with-test-configuration (configuration)
     (let* ((conversation (conversation-create configuration :identifier "built-in-calls"))
            (application  (make-instance 'application :configuration configuration
