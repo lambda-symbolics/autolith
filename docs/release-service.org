@@ -41,6 +41,37 @@ new runtime and Autolith images from the selected tag.
 The installer and initial bootstrap remain shell because they must run before a
 Lisp image is available or replace the current Unix process.
 
+* Backfill release metadata
+
+Use this command when a tagged release note needs a GitHub release. Install SBCL
+and the GitHub CLI, and authenticate =gh= on =github.com= with write access to
+=lambda-symbolics/autolith=. Write access is required to see draft releases.
+From the source checkout, preview the changes:
+
+#+BEGIN_SRC sh
+sbcl --script .github/backfill-releases.lisp
+#+END_SRC
+
+The command reads all pages of the remote releases and tags. It skips existing
+releases, including drafts, and notes without a matching remote tag. It stops if
+a query fails or an inventory is empty. After reviewing the preview, rerun it
+with =--apply= to create the missing metadata releases:
+
+#+BEGIN_SRC sh
+sbcl --script .github/backfill-releases.lisp --apply
+#+END_SRC
+
+The apply run fetches fresh inventories. Each creation verifies the remote tag,
+uses the matching notes file and explicitly excludes the release from latest.
+The command stops on the first creation failure. If some releases were already
+created, run the preview again before retrying. It does not create archives.
+
+To run the isolated preview and fake-creation tests, use:
+
+#+BEGIN_SRC sh
+sbcl --script .github/backfill-releases-tests.lisp
+#+END_SRC
+
 * Release server
 
 The release server publishes the installers and the release archives at
