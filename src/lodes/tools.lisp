@@ -33,6 +33,12 @@
            (make-instance 'lode-operation-context
                           :configuration (tool-context-configuration context)
                           :registry      (tool-context-registry context))))
+    (unless (or (lode-operation-read-only-p operation)
+                (eq (tool-context-authorize-tool context tool arguments) ':allow))
+      (error 'tool-authority-denied
+             :tool-name (lode-operation-tool-name operation)
+             :message   (format nil "Authorization denied for ~A."
+                                (lode-operation-tool-name operation))))
     (handler-case
         (tool-success
          (funcall (lode-operation-handler operation)

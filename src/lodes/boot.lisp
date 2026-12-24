@@ -15,13 +15,14 @@
   "Return the first form in FILE or signal LODE-DECLARATION-ERROR."
   (handler-case
       (with-standard-io-syntax
-        (with-open-file (stream file :direction :input)
-          (read stream nil nil)))
+        (let ((*read-eval* nil))
+          (with-open-file (stream file :direction ':input)
+            (read stream nil nil))))
     (error (condition)
       (error 'lode-declaration-error
              :message (format nil "The ~A ~A could not be read: ~A"
                               description (file-namestring file) condition)
-             :field   :systems))))
+             :field   ':systems))))
 
 (-> lode-state--read-entries (pathname) list)
 (defun lode-state--read-entries (file)

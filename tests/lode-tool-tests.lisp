@@ -2,15 +2,16 @@
 
 ;;;; -- Lode Tool Tests --
 
-(-> lode-tool-tests--context (configuration tool-registry) tool-context)
-(defun lode-tool-tests--context (configuration registry)
+(-> lode-tool-tests--context (configuration tool-registry &key (:authorize-p boolean)) tool-context)
+(defun lode-tool-tests--context (configuration registry &key (authorize-p t))
   "Return a tool context for the mutating lode tools."
   (make-instance 'tool-context
-                 :configuration configuration
-                 :worker        nil
-                 :conversation  (conversation-create configuration
-                                                     :identifier "lode-tool-tests")
-                 :registry      registry))
+                 :configuration               configuration
+                 :worker                      nil
+                 :conversation                (conversation-create configuration
+                                                                   :identifier "lode-tool-tests")
+                 :registry                    registry
+                 :tool-authorization-function (when authorize-p (constantly ':allow))))
 
 (-> lode-tool-tests--call
     (configuration tool-registry &key (:name string) (:system string))
