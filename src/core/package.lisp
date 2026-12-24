@@ -975,8 +975,6 @@
                 #:restart-choice-available
                 #:restart-choice-available-choices
                 #:restart-choice-available-condition
-                #:source-form
-                #:source-form-form
                 #:surgeon-error-message
                 #:symbol-defined-p
                 #:symbol-definition-pathname
