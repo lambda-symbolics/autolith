@@ -59,8 +59,6 @@ Tool closures are not serialized and cannot be replayed."
                :parent-call-id         (session-job-parent-call-id job)
                 :completion-owner-conversation
                 (session-job-completion-owner-conversation job)
-                :completion-owner-participant
-                (session-job-completion-owner-participant job)
                 :completion-mission-id (session-job-completion-mission-id job)
                 :detached-p            (session-job-detached-p job)
                :created-at             (get-universal-time)

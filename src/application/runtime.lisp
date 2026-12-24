@@ -1737,7 +1737,6 @@ input of that command as :COMMAND."
     (let ((goal (copy-tree (rest record))))
       (loop while (remf goal :seq))
       (loop while (remf goal :time))
-      (loop while (remf goal :adoption-transition))
       goal)))
 
 (-> application--load-goal (application) null)

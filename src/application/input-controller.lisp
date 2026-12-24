@@ -1779,9 +1779,7 @@ user messages."
                          (and start (< sequence start)))
                  (return-from application--current-user-instructions (values nil ':unavailable)))
                (cond
-                 ((or (member kind '(:turn-aborted :context-adoption :inherited-reference))
-                      (getf properties :adoption-transition)
-                      (and (eq kind ':provider) (getf (getf properties :metadata) :context-adoption)))
+                 ((member kind '(:turn-aborted :inherited-reference))
                   (when start
                     (return-from application--current-user-instructions (values nil ':unavailable)))
                   (return-from collect))

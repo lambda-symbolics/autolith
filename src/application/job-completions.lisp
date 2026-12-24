@@ -6,9 +6,8 @@
     (application list &key (:ignore-reservations-p boolean)) boolean)
 (defun application-job-completions--notice-admissible-p
     (application notice &key ignore-reservations-p)
-  "Require the notice's exact conversation and agent, and unspent authority, optionally ignoring temporary reservations.
+  "Require the notice's exact conversation and unspent authority, optionally ignoring temporary reservations.
 
-Match legacy owner attribution when a historical adoption record exists.
 A completion for a different owner is recorded without starting a turn."
   (let* ((goal         (application-goal application))
          (mission-id   (getf notice :mission-id))
@@ -17,8 +16,6 @@ A completion for a different owner is recorded without starting a turn."
      (null
       (and (equal (getf notice :owner-conversation)
                   (conversation-identifier conversation))
-           (equal (getf notice :owner-participant)
-                  (conversation-adopted-participant conversation))
            (task-completion--can-resume-p notice)
            (application-world-agent-present-p application)
            (cond
@@ -49,7 +46,6 @@ Without a connected wakeup, no completion turn is expected."
                (some (lambda (job)
                        (admissible-p
                         (list :owner-conversation (session-job-completion-owner-conversation job)
-                              :owner-participant  (session-job-completion-owner-participant job)
                               :mission-id         (session-job-completion-mission-id job))))
                      (task-completion-awaited-jobs agent :include-terminal-p include-terminal-p)))
            t))))
@@ -100,7 +96,6 @@ completion dispatch. Both tool executions and child tasks use this job registry.
            (application-job-completions--notice-admissible-p
             application
             (list :owner-conversation (session-job-completion-owner-conversation job)
-                  :owner-participant  (session-job-completion-owner-participant job)
                   :mission-id         (session-job-completion-mission-id job))))
          (task-completion-awaited-jobs agent))
         0)))
