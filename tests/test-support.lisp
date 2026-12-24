@@ -517,6 +517,14 @@ The terminal's original mode is restored on every exit."))
 (defgeneric test-fixture-terminal-echo-p (platform descriptor)
   (:documentation "Return true when DESCRIPTOR's terminal echoes its input."))
 
+(-> test-context-registration (string) (option list))
+(defun test-context-registration (identifier)
+  "Return the context contributor registration named IDENTIFIER, or NIL."
+  (find identifier (context-contributor-registrations)
+        :test #'string=
+        :key  (lambda (registration)
+                (getf registration :identifier))))
+
 
 ;;;; -- Resource Fixtures --
 

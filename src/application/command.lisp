@@ -716,22 +716,6 @@ without changing the registry."
     (with-lock-held (*application-command-lock*)
       (gethash (string-downcase identifier) *application-command-index*))))
 
-(-> application-command--registrations () list)
-(defun application-command--registrations ()
-  "Return detached descriptions of every ordered command registration layer."
-  (with-extension-registry-transaction
-    (with-lock-held (*application-command-lock*)
-      (loop for registration in *application-command-registrations*
-            for position from 0
-            for command =
-              (application-command-registration-command registration)
-            collect (list :position position
-                          :source
-                          (application-command-registration-source registration)
-                          :definition-name
-                          (application-command-definition-name command)
-                          :command  command)))))
-
 (-> application-command--registry-snapshot () list)
 (defun application-command--registry-snapshot ()
   "Return an exact ordered snapshot of command registration layers."

@@ -1355,10 +1355,10 @@
                              new-registry-closed-p
                               candidate-cleanup-p
                              (eq
-                              (task-orchestrator-lifecycle-state
-                               (task-orchestrator-tool-orchestrator
-                                (tool-registry-find
-                                 new-registry "child" "spawn")))
+                              (job-pool-lifecycle-state
+                               (task-orchestrator-execution-pool
+                                (task-orchestrator-tool-orchestrator
+                                 (tool-registry-find new-registry "child" "spawn"))))
                               ':closed))
                             "pre-commit failure closes the replacement runtime")
                            (test-assert

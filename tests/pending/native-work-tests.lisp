@@ -126,7 +126,6 @@
                  "The promoted prefix precedes interrupted and ordinary work after recovery."))
               (multiple-value-bind (saved complete-p) (snapshot-read path)
                 (test-assert complete-p "A complete checksummed snapshot is published after recovery.")
-                (test-assert (input-state-form-shape-p saved) "The recovered snapshot has a supported vault shape.")
                 (test-assert (equal (mapcar #'first (getf (rest saved) :work)) (mapcar #'first expected))
                              "Every recovered work item is written inline in queue order.")
                 (test-assert (= (getf (rest saved) :steering-promotion-prefix-count) 1)

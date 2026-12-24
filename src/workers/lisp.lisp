@@ -529,16 +529,6 @@ that worker, while cancellation after a completed request leaves the REPL intact
    (lambda ()
      (sbcl-worker-source name kind))))
 
-(-> worker-handle-request (list) list)
-(defun worker-handle-request (request)
-  "Execute one portable worker REQUEST through sbcl-workers."
-  (sbcl-worker-runtime-configure
-   :evaluation-package               "AUTOLITH"
-   :protocol-tag                     ':autolith-worker
-   :protocol-version                 *lisp-worker-protocol-version*
-   :source-root-environment-variable "AUTOLITH_SBCL_SOURCE_ROOT")
-  (sbcl-worker-handle-request request))
-
 (-> worker-main () null)
 (defun worker-main ()
   "Run Autolith's isolated worker protocol until standard-input reaches EOF."

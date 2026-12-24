@@ -81,13 +81,13 @@
              (self--install-definition definition source)
              (test-assert
               (and (fboundp name)
-                   (context--registration-find identifier))
+                   (test-context-registration identifier))
               "installing a contributor definition registers its function"))
         (funcall undo)
         (remhash (definition-key definition) *exploratory-definitions*)))
     (test-assert
      (and (not (fboundp name))
-          (null (context--registration-find identifier)))
+          (null (test-context-registration identifier)))
      "discard restores both contributor function and registration state"))
   nil)
 

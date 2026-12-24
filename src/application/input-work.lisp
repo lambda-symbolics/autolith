@@ -463,27 +463,3 @@
                 :steering-in-flight-items in-flight :steering-items steering :work-items work
                 :vault-capture-identifiers       (mapcar #'copy-seq vault-capture-identifiers)
                 :steering-promotion-prefix-count prefix-count))))))
-
-(-> input-state-form-shape-p (t) boolean)
-(defun input-state-form-shape-p (form)
-  "Return true when FORM has one supported pending-input record shape."
-  (values
-    (record-check
-     form :tag ':pending-inputs :versions '(1 2) :allow-other-keys nil
-     :keyword-keys-p t :maximum-length 20
-     :fields
-     (case (record-version form)
-       (1
-        '((:indicator :conversation-id :required t)
-          (:indicator :steering :required t)
-          (:indicator :work :required t)))
-       (2
-        '((:indicator :snapshot-identifier :required t)
-          (:indicator :conversation-id :required t)
-          (:indicator :active-work :required t)
-          (:indicator :steering-in-flight :required t)
-          (:indicator :steering :required t)
-          (:indicator :work :required t)
-          (:indicator :vault-capture-identifiers)
-          (:indicator :steering-promotion-prefix-count)
-          (:indicator :native-work)))))))

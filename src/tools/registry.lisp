@@ -1361,11 +1361,6 @@ group. An existing name keeps its presentation position."
           (push resolver (third *tool-registry-initializer-registrations*)))
         (extension-registry--advance-generation)))))
 
-(-> tool-registry-resolver-source (tool-registry string) (option registration-source))
-(defun tool-registry-resolver-source (registry scheme)
-  "Return the source of the resolver for SCHEME, or NIL."
-  (values (gethash scheme (tool-registry--resolver-sources registry))))
-
 (-> tool-registry--remove-resolver-source (tool-registry registration-source) null)
 (defun tool-registry--remove-resolver-source (registry source)
   "Remove the resolvers registered under SOURCE."

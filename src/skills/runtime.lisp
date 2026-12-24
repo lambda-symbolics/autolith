@@ -30,11 +30,6 @@
 (defvar *skill-logical-turn-state* nil
   "The dynamically scoped shared Skill selection state for the active logical turn.")
 
-(-> skill-logical-turn-active-p () boolean)
-(defun skill-logical-turn-active-p ()
-  "Return true while a logical user turn accepts explicit Skill selections."
-  (not (null *skill-logical-turn-state*)))
-
 (-> skill-logical-turn-selection-names () list)
 (defun skill-logical-turn-selection-names ()
   "Return a stable copy of the active logical turn's selected Skill names."

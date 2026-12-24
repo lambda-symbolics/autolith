@@ -208,11 +208,6 @@ Exclusive marker creation arbitrates concurrent allocators across processes."
   "Return the number of live tool jobs."
   (job-pool-live-count (task-orchestrator-execution-pool orchestrator)))
 
-(-> task-orchestrator-lifecycle-state (task-orchestrator) keyword)
-(defun task-orchestrator-lifecycle-state (orchestrator)
-  "Return the worker pool lifecycle state."
-  (job-pool-lifecycle-state (task-orchestrator-execution-pool orchestrator)))
-
 (-> task-orchestrator-close (task-orchestrator) boolean)
 (defun task-orchestrator-close (orchestrator)
   "Stop the tool pool, close completion services, and report whether workers stopped."

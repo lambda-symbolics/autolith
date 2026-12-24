@@ -64,14 +64,6 @@
                        (platform-truename *platform* site-root))
                       :provider-validation-p nil))
 
-(-> client-site-init-tests--registration (string) (option list))
-(defun client-site-init-tests--registration (identifier)
-  "Return the contributor registration named IDENTIFIER, when present."
-  (find identifier (context-contributor-registrations)
-        :test #'string=
-        :key  (lambda (registration)
-                (getf registration :identifier))))
-
 (-> client-site-init-tests--call-with-preserved-state (function) t)
 (defun client-site-init-tests--call-with-preserved-state (function)
   "Call FUNCTION with the theme and extension registries restored afterward."
@@ -136,7 +128,7 @@
               :identifier  "client-site-init-tests-user"
               :instruction "user contributor")))
          (setf user-function
-               (getf (client-site-init-tests--registration
+               (getf (test-context-registration
                       "client-site-init-tests--user-contributor")
                      :function))
          (test-assert user-function
@@ -152,7 +144,7 @@
                                   :key  (lambda (registration)
                                           (getf registration :identifier))))
                       "a site reload replaces its registrations")
-         (test-assert (eq (getf (client-site-init-tests--registration
+         (test-assert (eq (getf (test-context-registration
                                  "client-site-init-tests--user-contributor")
                                 :function)
                           user-function)
@@ -213,7 +205,7 @@
                         "the report names the failing site file"))
          (test-assert (eq (terminal-theme-name *terminal-theme*) :autolith)
                       "a failing site layer keeps the configured theme")
-         (test-assert (null (client-site-init-tests--registration
+         (test-assert (null (test-context-registration
                              "client-site-init-tests-failure"))
                       "a failing site layer rolls its registrations back")
          (test-assert (null *client-site-init-tests-log*)
