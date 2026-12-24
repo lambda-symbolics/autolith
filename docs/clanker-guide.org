@@ -1009,8 +1009,7 @@ has to wait for the editor, Escape behind that input is read after the switch.
 | =·= / =?= | No running session or unknown status |
 
 A yellow number counts messages received since this terminal last viewed the
-channel. =@= counts mentions, and =N pending= counts deliveries waiting for a
-channel that is not loaded.
+channel. =@= counts mentions.
 
 *** Manage channels from the shell
 

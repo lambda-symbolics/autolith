@@ -130,13 +130,11 @@ FILTER-P shows what a filter matched: a channel's identifier and workspace."))
          (world-sidebar--badges
           (world-sidebar--count-span ':legend-accent "@~D" (sidebar-fold-hidden-mentions entry))
           (world-sidebar--count-span ':notice "~D unread" (+ (sidebar-entry-unread entry)
-                                                             (sidebar-fold-hidden-unread entry)))
-          (when (and (sidebar-fold-children-p entry) (not (sidebar-fold-open-p entry)))
-            (terminal-span ':hint (format nil "~D nested" (sidebar-fold-nested entry)))))
+                                                             (sidebar-fold-hidden-unread entry))))
          width)))
 
 (defmethod sidebar-entry-rows ((entry sidebar-workspace) width &key filter-p)
-  "A workspace row names the directory and counts its channels and what a closed one hides."
+  "A workspace row shows the directory and counts the unread messages that a closed workspace hides."
   (declare (ignore filter-p))
   (list (world-sidebar--justify
          (append (world-sidebar--lead entry (sidebar-entry-level entry))
@@ -145,8 +143,7 @@ FILTER-P shows what a filter matched: a channel's identifier and workspace."))
                    (list (terminal-span ':dim (format nil "  ~A" (sidebar-workspace-path entry))))))
          (world-sidebar--badges
           (world-sidebar--count-span ':legend-accent "@~D" (sidebar-fold-hidden-mentions entry))
-          (world-sidebar--count-span ':notice "~D" (sidebar-fold-hidden-unread entry))
-          (terminal-span ':dim (format nil "~D" (sidebar-fold-nested entry))))
+          (world-sidebar--count-span ':notice "~D" (sidebar-fold-hidden-unread entry)))
          width)))
 
 (defmethod sidebar-entry-rows ((entry sidebar-channel) width &key filter-p)
@@ -187,10 +184,7 @@ the title beside the name and the identifier and workspace on the second row."
        (world-sidebar--count-span ':legend-accent "@~D" (+ (sidebar-channel-mentions entry)
                                                           (sidebar-fold-hidden-mentions entry)))
        (world-sidebar--count-span ':notice "~D" (+ (sidebar-entry-unread entry)
-                                                  (sidebar-fold-hidden-unread entry)))
-       (world-sidebar--count-span ':dim "~D pending" (sidebar-channel-pending entry))
-       (when (and (sidebar-fold-children-p entry) (not (sidebar-fold-open-p entry)))
-         (terminal-span ':hint (format nil "~D nested" (sidebar-fold-nested entry)))))
+                                                  (sidebar-fold-hidden-unread entry))))
       width)
      (cond
        (filter-p

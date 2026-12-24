@@ -210,12 +210,7 @@
     :initform      0
     :accessor      sidebar-fold-hidden-mentions
     :type          (integer 0)
-    :documentation "The unread mentions of the entries a closed node hides.")
-   (nested
-    :initform      0
-    :accessor      sidebar-fold-nested
-    :type          (integer 0)
-    :documentation "How many entries nest below this one, shown or not."))
+    :documentation "The unread mentions of the entries a closed node hides."))
   (:documentation "The folding state of a tree node."))
 
 (defclass sidebar-home (sidebar-entry sidebar-fold)
@@ -320,12 +315,7 @@
     :initarg       :mentions
     :reader        sidebar-channel-mentions
     :type          (integer 0)
-    :documentation "The mentions that arrived since this client last looked.")
-   (pending
-    :initarg       :pending
-    :reader        sidebar-channel-pending
-    :type          (integer 0)
-    :documentation "The deliveries waiting in the channel's inbox."))
+    :documentation "The mentions that arrived since this client last looked."))
   (:documentation "One channel, named by the agent that resides in it."))
 
 (defgeneric sidebar-entry-key (entry)
@@ -347,7 +337,6 @@
   (fields nil :type list)
   (depth 0 :type (integer 0))
   (children nil :type list)
-  (nested 0 :type (integer 0))
   (hidden-unread 0 :type (integer 0))
   (hidden-mentions 0 :type (integer 0))
   (contains-current-p nil :type boolean))
@@ -400,7 +389,6 @@
          (or (sidebar-item-filtered-p left)
              (and (= (sidebar-node-depth a) (sidebar-node-depth b))
                   (eql (not (sidebar-node-children a)) (not (sidebar-node-children b)))
-                  (= (sidebar-node-nested a) (sidebar-node-nested b))
                   (eql (sidebar-item-open-p left) (sidebar-item-open-p right))
                   (or (sidebar-item-open-p left)
                       (and (= (sidebar-node-hidden-unread a) (sidebar-node-hidden-unread b))
@@ -416,8 +404,7 @@
         (setf (slot-value entry 'depth) (sidebar-node-depth node)))
       (when (sidebar-node-children node)
         (setf (sidebar-fold-children-p entry) t
-              (sidebar-fold-open-p entry) (sidebar-item-open-p item)
-              (sidebar-fold-nested entry) (sidebar-node-nested node))
+              (sidebar-fold-open-p entry) (sidebar-item-open-p item))
         (unless (sidebar-item-open-p item)
           (setf (sidebar-fold-hidden-unread entry) (sidebar-node-hidden-unread node)
                 (sidebar-fold-hidden-mentions entry) (sidebar-node-hidden-mentions node)))))
@@ -747,11 +734,9 @@
     (when home
       (setf (sidebar-node-children home) (reverse workspaces)))
     (labels ((finish (node)
-               "Restore preorder and count the descendant channels of NODE."
-               (setf (sidebar-node-children node) (nreverse (sidebar-node-children node))
-                     (sidebar-node-nested node)
-                     (loop for child in (sidebar-node-children node)
-                           sum (+ (finish child) (if (eq (sidebar-node-type child) 'sidebar-channel) 1 0))))))
+               "Restore the preorder of the nodes below NODE."
+               (setf (sidebar-node-children node) (nreverse (sidebar-node-children node)))
+               (mapc #'finish (sidebar-node-children node))))
       (if home
           (finish home)
           (mapc #'finish workspaces)))
@@ -761,15 +746,12 @@
 (-> world-sidebar--index (sidebar-projection sidebar-topology list) sidebar-index)
 (defun world-sidebar--index (view topology inputs)
   "Project runtime state onto fresh nodes and sum unread counts for all descendants."
-  (let ((current       (sidebar-projection-current view))
-        (unknown-p     (getf inputs :runtime-unknown-p))
-        (status-by-id  (make-hash-table :test #'equal))
-        (pending-by-id (make-hash-table :test #'equal))
-        (projected     (make-hash-table :test #'eq)))
-    (loop for status in (getf inputs :statuses)
-          for identifier = (getf status :channel-id)
-          do (setf (gethash identifier pending-by-id) (getf status :pending 0)
-                   (gethash identifier status-by-id) status))
+  (let ((current      (sidebar-projection-current view))
+        (unknown-p    (getf inputs :runtime-unknown-p))
+        (status-by-id (make-hash-table :test #'equal))
+        (projected    (make-hash-table :test #'eq)))
+    (dolist (status (getf inputs :statuses))
+      (setf (gethash (getf status :channel-id) status-by-id) status))
     (labels ((channel-node (source)
                "Project SOURCE and update unread baselines, including those of folded channels."
                (let* ((node       (copy-sidebar-node source))
@@ -795,8 +777,7 @@
                                                                                  :caught-up-p current-p)
                                       :mentions            (world-sidebar--unread (sidebar-projection-mentions-seen view) identifier
                                                                                  :count       (getf status :mention-count)
-                                                                                 :caught-up-p current-p)
-                                     :pending              (gethash identifier pending-by-id 0))))
+                                                                                 :caught-up-p current-p))))
                  (setf (gethash source projected) node)))
 
              (nest (node children)
@@ -824,7 +805,7 @@
                  (identifier (second (sidebar-node-key source))))
             (setf (sidebar-node-arguments node)
                   (list :identifier identifier :current-p (equal identifier current)
-                        :unread (gethash identifier pending-by-id 0))
+                        :unread (getf (gethash identifier status-by-id) :pending 0))
                   roots (list (nest node roots)))))
         (make-sidebar-index :topology topology :current current :channels ranked :roots roots)))))
 
