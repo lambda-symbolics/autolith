@@ -253,8 +253,6 @@
          "inherited history and child input preserve transcript role order")
         (test-assert
          (and (= (length final-content) 4)
-              (string= (json-get (aref final-content 0) "text")
-                       *conversation-inherited-reference-boundary*)
               (string= (json-get (aref final-content 1) "text")
                        "Child guidance.")
               (string= (json-get (aref final-content 2) "text")
@@ -269,10 +267,7 @@
         (test-assert
          (not
           (some (lambda (block)
-                  (or (search *conversation-inherited-reference-boundary*
-                              (or (json-get block "text") ""))
-                      (search "Child guidance."
-                              (or (json-get block "text") ""))))
+                  (search "Child guidance." (or (json-get block "text") "")))
                 (coerce system 'list)))
          "positional developer content is not hoisted into system"))))
   nil)

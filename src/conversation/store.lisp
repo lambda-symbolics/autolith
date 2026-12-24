@@ -1796,21 +1796,6 @@ already owns its metadata and is installed without an additional remap."
    (json-array
     (clinker-transcript:input-text-item *conversation-inherited-reference-boundary*))))
 
-(-> conversation--inherited-reference-boundary-p (t) boolean)
-(defun conversation--inherited-reference-boundary-p (item)
-  "Return true when ITEM is the exact inherited-reference developer boundary."
-  (and (message-item-p item)
-       (eq (item-role item) ':developer)
-       (let ((content (json-get item "content")))
-         (and (vectorp content)
-              (= (length content) 1)
-              (let ((part (aref content 0)))
-                (and (json-object-p part)
-                     (string= (or (json-get part "type") "") "input_text")
-                     (string= (or (json-get part "text") "")
-                              *conversation-inherited-reference-boundary*)))))
-       t))
-
 (-> conversation--inherited-reference-wire-byte-length (list) (integer 0))
 (defun conversation--inherited-reference-wire-byte-length (messages)
   "Return the UTF-8 wire bytes for MESSAGES and their developer boundary."
@@ -3350,7 +3335,7 @@ malformed current evidence returns NIL. Legacy format-one samples are unchanged.
 
 (defmethod conversation--project-record
     ((kind (eql :inherited-reference)) conversation properties)
-  "Validate and project inherited reference messages followed by their boundary item."
+  "Project the inherited user and assistant messages followed by the current boundary item."
   (let ((wire-json (getf properties :wire-json)))
     (unless (and (non-empty-string-p
                   (getf properties :source-conversation-id))
@@ -3365,28 +3350,13 @@ malformed current evidence returns NIL. Legacy format-one samples are unchanged.
                 (conversation--record-error
                  conversation properties
                  "A persisted inherited reference contains invalid JSON.")))))
-      (unless (and (vectorp items)
-                   (plusp (length items))
-                   (conversation--inherited-reference-boundary-p
-                    (aref items (1- (length items)))))
-        (conversation--record-error
-         conversation properties
-         "A persisted inherited reference has an invalid boundary."))
-      (let ((messages
-              (loop for index below (1- (length items))
-                    for message =
-                      (conversation--inherited-reference-message
-                       (aref items index))
-                    when message collect message)))
-        (unless (= (length messages) (1- (length items)))
-          (conversation--record-error
-           conversation properties
-           "A persisted inherited reference contains a nonportable item."))
-        (dolist (item messages)
-          (conversation--append-input-item conversation item))
-        (conversation--append-input-item
-         conversation
-         (conversation--inherited-reference-boundary-item))))))
+      (loop for item across items
+            for message = (conversation--inherited-reference-message item)
+            when message
+              do (conversation--append-input-item conversation message))
+      (conversation--append-input-item
+       conversation
+       (conversation--inherited-reference-boundary-item)))))
 
 (defmethod conversation--project-record
     ((kind (eql :provider)) conversation properties)
