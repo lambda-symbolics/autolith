@@ -268,8 +268,8 @@ you remove it. Reuse comes first. Before spawning, read =channel:current=,
 which lists your children and whether each is busy. Send work to a child with
 =channel.send= and the address =@child-name= or =child-name=. To specify a
 channel by ancestry, use an exact path such as =:/parent/child=. You can also
-use =parent/child= or the older =/parent/child= spelling. Send a reply to
-=@parent= to reach your parent agent or the nearest active ancestor or person.
+use =parent/child=. Send a reply to =@parent= to reach your parent agent or the
+nearest active ancestor or person.
 You may have at most 32 children. Name each for its job with the spawn =name=
 field. Use =child.update= to compact an idle child or change its model, effort
 or permissions. Remove children you no longer need.

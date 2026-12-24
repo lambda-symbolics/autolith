@@ -445,7 +445,7 @@ cannot be read counts as present: the world never blocks a session."
 
 (-> application-world-channel-identifier (application string) string)
 (defun application-world-channel-identifier (application designator)
-  "Return the identifier of the channel DESIGNATOR names in full, by legacy alias or in part."
+  "Return the identifier of the channel designated by DESIGNATOR."
   (let ((configuration (application-configuration application)))
     (channel-identifier
      (world-channel-designated (world-load configuration)
