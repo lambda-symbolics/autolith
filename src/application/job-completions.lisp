@@ -16,7 +16,6 @@ A completion for a different owner is recorded without starting a turn."
      (null
       (and (equal (getf notice :owner-conversation)
                   (conversation-identifier conversation))
-           (task-completion--can-resume-p notice)
            (application-world-agent-present-p application)
            (cond
              (mission-id
@@ -146,7 +145,6 @@ completion dispatch. Both tool executions and child tasks use this job registry.
    (null
     (and (equal (getf notice :owner-conversation)
                 (conversation-identifier (application-conversation application)))
-         (task-completion--can-resume-p notice)
          (member (getf notice :state) '(:completed :failed :aborted))
          (or (not ready-p) (<= (getf notice :ready-at) (get-universal-time)))
          (not (task-completion--delivered-p (application-conversation application) (getf notice :id)))

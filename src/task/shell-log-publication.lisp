@@ -160,9 +160,7 @@ Corrupt required identities refuse deletion; absent obligations grant no pin."
                                (equal execution (getf record :execution-id))
                                (equal (getf metadata :job-id) (getf record :job-id))
                                (equal owner admitted-owner)
-                               (eq (getf record :detached-p) t)
-                               ;; Old indexed delivery obligations can still pin logs.
-                               (member (getf record :completion-policy ':continue) '(:notify :continue)))
+                               (eq (getf record :detached-p) t))
                     (shell-log--fail "Pending shell log delivery identities or admission flags disagree." continuity))
                   (return-from shell-log--publication-pending-p t))
                 nil)))
