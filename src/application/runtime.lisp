@@ -935,15 +935,12 @@ newly acquired lease."
     (configuration &key pristine-p (image-replay-failures nil image-state-loaded-p))
   "Prepare this process for the applications it will build on CONFIGURATION.
 
-Reset request context, migrate conversation identifiers, load the durable
-mutation journal and, unless IMAGE-REPLAY-FAILURES says startup already did,
-the private image state. Return the private image replay failures. Call this
-once per process; APPLICATION--BUILD then constructs each application."
+Reset request context, migrate conversation identifiers and, unless
+IMAGE-REPLAY-FAILURES says startup already did, load the private image state.
+Return the private image replay failures. Call this once per process;
+APPLICATION--BUILD then constructs each application."
   (context-runtime-reset)
   (configuration-ensure-directories configuration)
-  (if pristine-p
-      (clrhash *durable-mutations*)
-      (durable-mutations-load configuration))
   (if image-state-loaded-p
       image-replay-failures
       (if pristine-p

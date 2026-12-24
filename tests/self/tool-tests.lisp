@@ -1225,7 +1225,7 @@
 (defun test-standard-mutation-checker ()
   "Test the default commit gate reads proposed definitions without the suite."
   (flet ((record (identifier proposed)
-           (list :mutation :id identifier :kind :durable-definition
+           (list :mutation :id identifier :kind :definition
                  :target identifier :proposed proposed)))
     (test-assert
      (search "2 proposed forms"
@@ -1343,26 +1343,6 @@
                            "startup initializes an empty private mutation lineage")
               (test-assert (null (image-commit-current configuration))
                            "empty startup begins without a private image commit")
-              (test-assert
-               (eq (durable-mutation-record-p
-                    configuration
-                    (list :mutation
-                          :kind :durable-definition
-                          :id "retired-overlay-record"
-                          :target      (definition-key
-                                        '(defun test-self-target () 0))
-                          :pathname
-                          (namestring
-                           (merge-pathnames
-                            "retired/overlays/test-self-target.lisp"
-                            (uiop:temporary-directory)))
-                          :previous    ""
-                          :proposed
-                          "(defun test-self-target () 0)"
-                          :base-commit nil
-                          :result      ':failed))
-                   t)
-               "v0.31.1 overlay journal paths remain valid after the upgrade")
               (let* ((current-source
                        "(defun test-self-target () \"Return the v0.31.1 committed value.\" 10)")
                      (identifier        (make-identifier))

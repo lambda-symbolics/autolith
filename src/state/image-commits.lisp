@@ -1056,19 +1056,6 @@ excerpt in the error report."
                :pathname  directory
                :stage     ':publish)))))
 
-(-> image-commit-contains-mutation-p (configuration string) boolean)
-(defun image-commit-contains-mutation-p (configuration identifier)
-  "Return true when the selected private commit contains mutation IDENTIFIER."
-  (multiple-value-bind (selected history-commit)
-      (image-commit--pointer-state configuration)
-    (and selected
-         (member identifier
-                 (image-commit-consumed-mutation-identifiers
-                  (image-commit-load
-                   configuration selected :history-commit history-commit))
-                 :test #'string=)
-         t)))
-
 (-> image-commit-replay (configuration image-commit) null)
 (defun image-commit-replay (configuration commit)
   "Load COMMIT's reconstruction script over the tracked system.

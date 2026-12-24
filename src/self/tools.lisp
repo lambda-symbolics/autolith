@@ -209,7 +209,7 @@ symbol itself."
     (unless (getf metadata :repair-kind)
       (setf (getf metadata :repair-kind)
             (case kind
-              ((:definition :durable-definition)
+              (:definition
                ':redefine-function)
               (:set
                ':change-setting)
@@ -554,8 +554,8 @@ still applies; any other failure becomes a TOOL-ERROR keeping its failure code."
 (defun definition-foreign-home-p
     (definition package &key (home-package (package-name package)))
   "Return true when DEFINITION's recorded owner is missing or has changed.
-Legacy records assume the reader PACKAGE was the owner. Methods extend their
-generic function and are not skipped merely because its ownership changed."
+HOME-PACKAGE defaults to the reader PACKAGE. Methods extend their generic
+function and are not skipped merely because its ownership changed."
   (and (not (eq (first definition) 'defmethod))
        (or (null home-package)
            (not (equal (definition-home-package-name definition) home-package)))))
@@ -568,11 +568,7 @@ generic function and are not skipped merely because its ownership changed."
         (and (fboundp 'image-commit-definition-source)
              (funcall (symbol-function 'image-commit-definition-source)
                       configuration
-                      target))
-        (and (fboundp 'durable-mutation--fallback-source)
-             (funcall (symbol-function 'durable-mutation--fallback-source)
-                      configuration
-                      definition)))))
+                      target)))))
 
 (defmethod definition-undo-capture ((operator (eql 'define-context-contributor))
                                     definition package &key previous-source)
@@ -740,9 +736,9 @@ source cannot be read, nothing can be checked and the definition replays."
 (defun self-replay-definition
     (package-name source &key (home-package package-name) (tracked nil tracked-p))
   "Read and install persisted SOURCE in PACKAGE-NAME during reconstruction.
-HOME-PACKAGE records the target's owner when the mutation was made. Intentional
-foreign definitions replay; stale definitions whose ownership moved are skipped.
-Legacy two-argument records assume their reader package owned the target.
+HOME-PACKAGE records the target's owner when the mutation was made and defaults
+to PACKAGE-NAME. Intentional foreign definitions replay; stale definitions whose
+ownership moved are skipped.
 TRACKED records the tracked source the definition shadowed when its commit was
 published, or NIL when it introduced a new name. A definition whose tracked
 base moved since then is skipped and reported, so the tracked system stays
