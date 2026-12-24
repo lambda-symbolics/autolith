@@ -67,8 +67,14 @@
 
 (-> application-client--command-value (t) t)
 (defun application-client--command-value (value)
-  "Return native command values with the scalar null marker decoded."
-  (if (eq value ':null) nil value))
+  "Return the native command value of VALUE. Decode the null marker as NIL and an array as a list."
+  (cond
+    ((eq value ':null)
+     nil)
+    ((typep value '(and vector (not string)))
+     (coerce value 'list))
+    (t
+     value)))
 
 
 ;;;; -- Application Dispatch --

@@ -120,26 +120,18 @@
                              collect (application-client--model-item application registration model
                                                                     :stored-p stored-p))))))
 
-(-> application-client--setting-value ((or string symbol) t) t)
-(defun application-client--setting-value (name value)
-  "Restore the list of extra skill roots from a structured array."
-  (if (and (string-equal name "extra-skill-roots") (vectorp value) (not (stringp value)))
-      (coerce value 'list)
-      value))
-
 (-> application-client--setting-input (application setting t) t)
 (defun application-client--setting-input (application setting wire-value)
   "Decode WIRE-VALUE using the admitted values of SETTING."
-  (let* ((name    (setting-name setting))
-         (options (nth-value 2 (application--setting-state application setting)))
-         (value   (application-client--command-value wire-value)))
+  (let ((options (nth-value 2 (application--setting-state application setting)))
+        (value   (application-client--command-value wire-value)))
     (cond
       ((and (stringp value) (typep setting 'pathname-setting))
        (setting-parse setting value (application-configuration application)))
       ((and (stringp value) options)
        (or (find value options :test #'equal :key #'application-client--setting-wire-value) value))
       (t
-       (application-client--setting-value name value)))))
+       value))))
 
 (-> application-client-set-setting
     (application &key (:name string) (:value t) (:revision (option string))) list)

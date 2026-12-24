@@ -1824,17 +1824,13 @@ The item of a setting contains the name, the value, the source and the documenta
      :tip               "Select a provider/model ID, or use (model \"ID\" :provider \"NAME\"). The choice is saved for future sessions."
      :busy-behavior     :apply-interactive
      :terminal-behavior :exclusive-without-arguments)
-    (application &rest arguments)
-  (let* ((model-supplied-p (oddp (length arguments)))
-         (model            (and model-supplied-p (first arguments))))
-    (destructuring-bind (&key provider) (if model-supplied-p (rest arguments) arguments)
-      (when model
-        (application-set-model application model :provider provider)
-        (application-present-document
-         application
-         (application--selection-document
-          (config :reasoning-effort (application-configuration application))
-          :model (configuration-model-selection-id (application-configuration application)))))))
+    (application model &key provider)
+  (application-set-model application model :provider provider)
+  (application-present-document
+   application
+   (application--selection-document
+    (config :reasoning-effort (application-configuration application))
+    :model (configuration-model-selection-id (application-configuration application))))
   ':continue)
 
 (define-application-command application--builtin-models-command

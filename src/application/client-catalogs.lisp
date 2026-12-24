@@ -2,26 +2,29 @@
 
 ;;;; -- Native Operation Catalog and Invocation --
 
-(-> application-client-catalog--operation-schema (application-operation) t)
-(defun application-client-catalog--operation-schema (operation)
-  "Return the native argument schema for OPERATION."
-  (if (typep operation 'application-tool-operation)
-      (if-let ((schema (tool-parameters (application-operation-backend operation))))
-        (application-client--json-data schema)
-        (json-object "type" "object"))
-      (list :type  :list
-            :items (list :type :any))))
+(defgeneric application-client-catalog--operation-schema (operation)
+  (:documentation "Return the native argument schema for OPERATION."))
+
+(defmethod application-client-catalog--operation-schema ((operation application-operation))
+  "Describe a list of native arguments."
+  (list :type  :list
+        :items (list :type :any)))
+
+(defmethod application-client-catalog--operation-schema ((operation application-tool-operation))
+  "Return the parameter schema of the tool."
+  (if-let ((schema (tool-parameters (application-operation-backend operation))))
+    (application-client--json-data schema)
+    (json-object "type" "object")))
 
 (-> application-client-catalog--operation-row (application-operation boolean) list)
 (defun application-client-catalog--operation-row (operation busy-p)
   "Return the native metadata for OPERATION and whether the operation can be admitted."
-  (let ((command (and (typep operation 'application-command-operation)
-                      (application-operation-backend operation))))
+  (let ((command (application-operation-command operation)))
     (list :name            (application-operation-name operation)
           :kind            (application-operation-kind operation)
           :description     (application-operation-description operation)
           :argument-schema (application-client-catalog--operation-schema operation)
-          :admitted-p      (or (not busy-p) (application-client-operation-queueable-p operation))
+          :admitted-p      (or (not busy-p) (application-operation-queueable-p operation))
           :accepts-empty-p (and command
                                 (not (eq (application-command-terminal-behavior command)
                                          ':exclusive-without-arguments)))
@@ -42,7 +45,7 @@
     (let* ((controller (application-input-controller application))
            (busy-p     (and controller (application-input-controller-busy-p controller))))
       (list :items         (loop for operation in (application-operation-list application)
-                                 when (application-client-operation-admitted-p operation)
+                                 when (application-operation-admitted-p operation)
                                    collect (application-client-catalog--operation-row operation busy-p))
             :completions   (application-operation-completion-entries application)
             :command-names (loop for command in (application-command-list)
@@ -107,30 +110,24 @@
                       (application-client-operation-find application name)
                       (error 'application-client-invalid-argument
                              :message "Input must contain one registered command.")))
+         (command (application-operation-command backend))
          (decoded (cond
-                    ((typep backend 'application-command-operation)
-                     (let ((command (application-operation-backend backend)))
-                       (when (eq (application-command-definition-name command)
-                                 'application--builtin-delete-command)
-                         (world-mux-reject ':invalid-arguments *application-delete-confirmation-message*))
-                       (let ((arguments (if form
-                                            (mapcar #'application-client--source-argument (rest form))
-                                            (mapcar #'application-client--command-value arguments))))
-                         (when (and (eq (application-command-definition-name command)
-                                        'application--builtin-settings-command)
-                                    (rest arguments)
-                                    (typep (first arguments) '(or string symbol)))
-                           (setf (second arguments)
-                                 (application-client--setting-value (first arguments) (second arguments))))
-                         (application-operation--command-invocation command arguments))))
+                    (command
+                     (when (eq (application-command-definition-name command)
+                               'application--builtin-delete-command)
+                       (world-mux-reject ':invalid-arguments *application-delete-confirmation-message*))
+                     (application-operation--command-invocation
+                      command (if form
+                                  (mapcar #'application-client--source-argument (rest form))
+                                  (mapcar #'application-client--command-value arguments))))
                     (input
                      (error 'application-client-invalid-argument
                             :message "Call a tool by name with structured arguments."))
                     (t
                      (application-client--tool-arguments arguments)))))
-    (unless (application-client-operation-admitted-p backend decoded)
+    (unless (application-operation-admitted-p backend decoded)
       (error 'application-client-operation-unavailable))
-    (funcall admit-function backend decoded :queue-p (application-client-operation-queueable-p backend decoded))))
+    (funcall admit-function backend decoded :queue-p (application-operation-queueable-p backend))))
 
 (-> application-client-complete (application &key (:kind keyword) (:query string) (:limit (option integer))) list)
 (defun application-client-complete (application &key kind query limit)
