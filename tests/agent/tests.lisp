@@ -88,8 +88,7 @@
           (scripted-provider-input-snapshots provider))
     (push (length input-items)
         (scripted-provider-input-counts provider))
-    (push (and (skill-logical-turn-active-p)
-               (skill-logical-turn-selection-names))
+    (push (skill-logical-turn-selection-names)
           (scripted-provider-skill-selection-snapshots provider))
     (push
      (and (scripted-provider-configuration provider)

@@ -1001,7 +1001,6 @@
                 #:sbcl-worker-error-operation
                 #:sbcl-worker-error-pathname
                 #:sbcl-worker-error-stage
-                #:sbcl-worker-handle-request
                 #:sbcl-worker-image
                 #:sbcl-worker-image-compatible-p
                 #:sbcl-worker-image-core-pathname

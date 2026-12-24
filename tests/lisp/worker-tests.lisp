@@ -130,29 +130,6 @@
     (test-assert
      (= cancel-count 1)
      "only cancellation inside the worker protocol request detaches the REPL"))
-  (let ((success
-          (worker-handle-request
-           '(:request :id 1 :operation :eval :arguments (:forms ("(+ 20 22)")))))
-        (failure
-          (worker-handle-request
-           '(:request :id 2 :operation :eval :arguments (:forms ("(/ 1 0)"))))))
-    (test-assert (eq (getf (rest success) :status) :ok)
-                 "the worker evaluates a valid request")
-    (test-assert (equal (getf (rest success) :values) '("42"))
-                 "the worker returns rendered values")
-    (test-assert (eq (getf (rest failure) :status) :error)
-                 "the worker turns evaluation conditions into protocol errors")
-    (test-assert (non-empty-string-p (getf (rest failure) :message))
-                 "worker protocol errors carry a readable condition report"))
-  (let ((source
-          (worker-handle-request
-           '(:request :id 3 :operation :source
-             :arguments (:name "CL:MAPCAR" :kind "function")))))
-    (test-assert (eq (getf (rest source) :status) :ok)
-                 "the worker resolves implementation definition source")
-    (test-assert (search "src/code/list.lisp"
-                         (getf (rest source) :output))
-                 "implementation source comes from the exact managed tree"))
   (let ((previous-command (uiop:getenv "AUTOLITH_SBCL")))
     (unwind-protect
          (progn

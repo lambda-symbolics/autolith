@@ -308,19 +308,10 @@
                       :source)
                 ':user)
             "contributors registered by user init retain their source")
-           (let ((command (application-command-find "user-init-test")))
-             (test-assert
-              (and command
-                   (eq
-                    (getf
-                     (find
-                      'user-init-tests--command
-                      (application-command--registrations)
-                      :key (lambda (registration)
-                             (getf registration :definition-name)))
-                     :source)
-                    ':user))
-              "commands registered by user init retain their source"))
+           (test-assert
+            (and (application-command-find "user-init-test")
+                 (application-command--registration-snapshot 'user-init-tests--command ':user))
+            "commands registered by user init retain their source")
            (with-open-file (stream pathname
                                    :direction       ':output
                                    :if-exists       ':supersede
@@ -380,10 +371,8 @@
             "removing init.lisp removes its stale contributor registrations")
            (test-assert
             (null
-             (find ':user
-                   (application-command--registrations)
-                   :key (lambda (registration)
-                          (getf registration :source))))
+             (find ':user (application-command--registry-snapshot)
+                   :key #'application-command-registration-source))
             "removing init.lisp removes its stale command registrations"))
       (setf *user-init-test-value* nil)
       (context--registry-restore context-registrations)

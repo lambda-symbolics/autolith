@@ -142,7 +142,7 @@
                  (dolist (registry registries)
                    (let ((tool (tool-registry-find registry scheme "test")))
                      (fiveam:is (eq owner (and tool (tool-registry-source registry tool))))
-                     (fiveam:is (eq owner (tool-registry-resolver-source registry scheme))))))
+                     (fiveam:is (eq owner (gethash scheme (tool-registry--resolver-sources registry)))))))
 
                (configurations ()
                  (symbol-value '*lode-native-fixture-configurations*)))

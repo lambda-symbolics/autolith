@@ -890,14 +890,10 @@
              (load script)
              (load script))
            (test-assert
-            (= (loop for registration
-                       in (application-command--registrations)
-                     for command = (getf registration :command)
-                     count
-                     (and
-                      (eq (getf registration :source) ':runtime)
-                      (eq (application-command-definition-name command)
-                          'test-self-command-replay)))
+            (= (loop for registration in (application-command--registry-snapshot)
+                     for command = (application-command-registration-command registration)
+                     count (and (eq (application-command-registration-source registration) ':runtime)
+                                (eq (application-command-definition-name command) 'test-self-command-replay)))
                1)
             "private replay replaces rather than duplicates command registration")
            (test-assert

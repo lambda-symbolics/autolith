@@ -396,14 +396,6 @@ stays cached across midnight; this separate block carries the change instead."
       (setf *context-contributors* (copy-tree snapshot))))
   nil)
 
-(-> context--registration-find (string) (option list))
-(defun context--registration-find (identifier)
-  "Return a detached registration for IDENTIFIER, when one exists."
-  (find identifier (context-contributor-registrations)
-        :test #'string=
-        :key  (lambda (registration)
-                (getf registration :identifier))))
-
 (-> context--registration-snapshot (string) (option list))
 (defun context--registration-snapshot (identifier)
   "Return IDENTIFIER's detached registration and exact position, when present."

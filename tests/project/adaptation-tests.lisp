@@ -383,7 +383,7 @@
                     (contribution
                       (project-adaptation--context-contributor request))
                     (registration
-                      (context--registration-find "project-adaptations")))
+                      (test-context-registration "project-adaptations")))
                 (test-assert
                  (and contribution
                       (search (format nil "workspace:~A"

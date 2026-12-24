@@ -429,7 +429,7 @@
                   :compaction-p  t)))
                "compaction requests omit the skill catalog and selected instructions")))
            (test-assert
-             (not (skill-logical-turn-active-p))
+            (null (skill-logical-turn-selection-names))
             "logical-turn selection is dynamically scoped")
            (context-runtime-reset)
            (let* ((*system-prompt-session-date*
@@ -564,8 +564,7 @@
                         '("skill-catalog" "skill-selected-beta")))
             "the concurrent child turn receives only its own Skill selection")
            (test-assert
-             (and (not (skill-logical-turn-active-p))
-                  (null (skill-logical-turn-selection-names)))
+            (null (skill-logical-turn-selection-names))
             "concurrent selection bindings do not escape either logical turn"))
       (when (and child-thread (thread-alive-p child-thread))
         (with-lock-held (barrier-lock)
