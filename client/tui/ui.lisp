@@ -1931,9 +1931,9 @@ exponent shapes the fade."
 (defun terminal-ui--status-row-at (ui now row-width)
   "Return modeline spans for UI across ROW-WIDTH cells.
 
-Activity or the current modeline notice is left-aligned. The transcript
-position, worked time, context meter or compaction label and annealing progress
-are right-aligned if they fit beside the notice."
+Activity is left-aligned. The transcript position, worked time, context meter
+or compaction label and annealing progress are right-aligned. Append the
+modeline notice on the left if there is room between the two sides."
   (let* ((annealing      (terminal-ui--annealing-spans ui now (min 30 (floor row-width 2))))
          (progress-width (if annealing (+ (termdown:spans-width annealing) 2) 0))
          (remaining      (- row-width progress-width))
@@ -1941,26 +1941,30 @@ are right-aligned if they fit beside the notice."
          (reserved       (if position (+ (termdown:spans-width position) 2) 0)))
     (multiple-value-bind (left right)
         (terminal-ui--status-sides-at ui now (- remaining reserved))
-      (let* ((right  (append position
-                            (when (and position right)
-                              (list (terminal-span ':status-plain "  ")))
-                            right
-                            (when (and (or position right) annealing)
-                              (list (terminal-span ':status-plain "  ")))
-                            annealing))
-             (notice (when (terminal-ui-notice-on-status-row-p ui)
-                       (terminal-ui-notice ui))))
-        (when notice
-          (setf left (termdown:fit-spans (list (terminal-span ':status-accent notice)) row-width))
-          (when (> (+ (termdown:spans-width left) 2 (termdown:spans-width right)) row-width)
-            (setf right nil)))
-        (let ((padding (- row-width (termdown:spans-width left) (termdown:spans-width right))))
-          (append left
-                  (when (and (plusp padding)
-                             (or right (terminal-styled-p (terminal-ui-terminal ui))))
-                    (list (terminal-span ':status-plain
-                                         (make-string padding :initial-element #\Space))))
-                  right))))))
+      (let* ((right        (append position
+                                   (when (and position right)
+                                     (list (terminal-span ':status-plain "  ")))
+                                   right
+                                   (when (and (or position right) annealing)
+                                     (list (terminal-span ':status-plain "  ")))
+                                   annealing))
+             (notice       (when (terminal-ui-notice-on-status-row-p ui)
+                             (terminal-ui-notice ui)))
+             (padding      (- row-width (termdown:spans-width left) (termdown:spans-width right)))
+             (notice-width (- padding (if left 1 0) (if right 2 0))))
+        ;; Require room for more than the notice's leading dot and space.
+        (when (and notice (> notice-width 2))
+          (let ((suffix (append (when left (list (terminal-span ':status-plain " ")))
+                                (termdown:fit-spans (list (terminal-span ':status-accent notice))
+                                                    notice-width))))
+            (setf left (append left suffix))
+            (decf padding (termdown:spans-width suffix))))
+        (append left
+                (when (and (plusp padding)
+                           (or right (terminal-styled-p (terminal-ui-terminal ui))))
+                  (list (terminal-span ':status-plain
+                                       (make-string padding :initial-element #\Space))))
+                right)))))
 
 (-> terminal-ui--word-wrap-spans (terminal list integer) list)
 (defun terminal-ui--word-wrap-spans (terminal spans row-width)
@@ -2465,7 +2469,7 @@ Return true when the entry was appended and NIL when IDENTIFIER was already show
 (defgeneric terminal-ui-set-notice (ui notice &key duration-seconds status-row-p)
   (:documentation
    "Show NOTICE transiently on UI for DURATION-SECONDS, or clear it with NIL.
-If STATUS-ROW-P is true, replace the modeline activity instead of adding a prompt row."))
+If STATUS-ROW-P is true, append NOTICE on the left of the modeline instead of adding a prompt row."))
 
 (defmethod terminal-ui-set-notice ((ui terminal-ui) notice &key duration-seconds status-row-p)
   "Show NOTICE transiently for DURATION-SECONDS when UI is immediately available.

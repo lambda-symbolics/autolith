@@ -566,19 +566,20 @@
 
 (-> test-channel-view-copy-notice () null)
 (defun test-channel-view-copy-notice ()
-  "Test that clicking a copy widget changes the modeline without moving the viewport."
-  (dolist (width '(20 80))
+  "Test that copy feedback fits after the modeline details without moving the viewport."
+  (dolist (width '(18 25 80))
     (let* ((terminal (make-instance 'recording-terminal :rows 12 :columns width :styled-p t))
            (screen   (world-terminal-screen-create :terminal terminal))
            (view     (channel-view-create nil "channel" screen))
            (ui       (channel-view-ui view))
            (viewport (fullscreen-terminal-ui-viewport ui))
-           (model    "test-model")
-           (text     "copy payload"))
+           (model    "model")
+           (effort   "high")
+           (text     (format nil "copy~%payload")))
       (unwind-protect
            (with-terminal-ui (ui ui)
              (channel-subscription-present-event
-              view (list :event ':topic ':state :data (list :turn-state ':idle :model model)))
+              view (list :event ':topic ':state :data (list :turn-state ':idle :model model :effort effort)))
              (terminal-ui-set-input ui "draft")
              (loop for index below 20
                    do (terminal-ui-append-finalized ui index (format nil "output ~D" index)))
@@ -586,10 +587,14 @@
               ui ':copy (list (termdown:make-widget ':code-copy "Copy" (list :copy text))))
              (multiple-value-bind (rows cursor-row cursor-column visible)
                  (terminal-ui-fullscreen--frame ui nil)
-               (let* ((modeline (position-if (lambda (row) (search model row)) rows))
-                      (widget   (position-if (lambda (row) (search "Copy" row)) rows :end visible))
-                      (top      (clinedi:transcript-viewport-top viewport)))
-                 (test-assert modeline "The pane shows the model before copying.")
+               (let* ((left   (format nil "~A · ~A" model effort))
+                      (right  "LIVE")
+                      (before (cl-colorist:strip-ansi (nth visible rows)))
+                      (widget (position-if (lambda (row) (search "Copy" row)) rows :end visible))
+                      (top    (clinedi:transcript-viewport-top viewport)))
+                 (test-assert (and (uiop:string-prefix-p left before)
+                                   (uiop:string-suffix-p before right))
+                              "The modeline shows model and effort on the left and position on the right.")
                  (test-assert widget "The copy widget is visible in the transcript.")
                  (when widget
                    (let ((sophisticated-clipboard:*clipboard-backend*
@@ -600,11 +605,19 @@
                               "The widget sends the copy request through the pane.")
                  (multiple-value-bind (after new-cursor-row new-cursor-column new-visible)
                      (terminal-ui-fullscreen--frame ui nil)
-                   (let ((notice (terminal-ui-notice ui)))
-                     (test-assert (and notice
-                                       (search (text-cell-prefix notice (min width 40))
-                                               (cl-colorist:strip-ansi (nth new-visible after))))
-                                  "The copy notice appears on the first pinned row above the composer.")
+                   (let ((modeline (cl-colorist:strip-ansi (nth new-visible after))))
+                     (test-assert (and (uiop:string-prefix-p left modeline)
+                                       (uiop:string-suffix-p modeline right)
+                                       (eql (search right before) (search right modeline)))
+                                  "Copy feedback preserves both sides and the alignment of the right side.")
+                     (test-assert (case width
+                                    (18
+                                     (string= before modeline))
+                                    (25
+                                     (uiop:string-prefix-p (concatenate 'string left " · Cop") modeline))
+                                    (80
+                                     (uiop:string-prefix-p (concatenate 'string left " · Copied 2 lines") modeline)))
+                                  "Copy feedback is the final left item when there are cells for it.")
                      (test-assert (and (eql top (clinedi:transcript-viewport-top viewport))
                                        (= visible new-visible)
                                        (equal (subseq rows 0 visible) (subseq after 0 new-visible)))

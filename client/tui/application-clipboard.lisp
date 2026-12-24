@@ -27,7 +27,7 @@ Only report a host clipboard failure if neither request succeeded."
        ui
        (cond
          (host-p
-          (format nil "copied ~D line~:P to the clipboard" lines))
+          (format nil "Copied ~D line~:P" lines))
          (terminal-p
           (format nil "sent ~D line~:P to the terminal clipboard" lines))
          (t

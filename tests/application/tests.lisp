@@ -5082,8 +5082,8 @@ For each interaction, call SELECT with the offered choices and answer by label."
                            (search (sophisticated-clipboard:terminal-clipboard-sequence text) chunk))
                          (recording-terminal-chunks terminal))
                    "copying also sends the OSC 52 request to the terminal")
-      (test-assert (equal "· copied 2 lines to the clipboard" (terminal-ui-notice active))
-                   "a successful copy is announced")
+      (test-assert (equal "· Copied 2 lines" (terminal-ui-notice active))
+                   "A successful copy is announced.")
       (let ((sophisticated-clipboard:*clipboard-backend*
               (make-instance 'sophisticated-clipboard:terminal-backend :writer (constantly nil))))
         (terminal-ui-transcript-action ui (list ':copy "solo")))
