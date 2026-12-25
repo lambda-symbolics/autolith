@@ -164,7 +164,8 @@
   (edit-proposal-identifier entry))
 
 (-> lsp-semantic--find
-    (lsp-semantic-state tool-context &key (:identifier string) (:kind symbol)) lsp-semantic-entry)
+    (lsp-semantic-state tool-context &key (:identifier string) (:kind symbol))
+    (values lsp-semantic-entry &rest t))
 (defun lsp-semantic--find (state context &key identifier kind)
   "Find an unexpired semantic choice of KIND in the current conversation."
   (let ((entry (edit-proposal-find state context identifier)))
@@ -226,7 +227,8 @@
                                  (lsp-semantic--observation context (gethash donor-uri snapshots)))))))))
 
 (-> lsp-semantic--capture-plan
-    (tool-context lsp-client &key (:snapshots hash-table) (:plan json-object)) lsp-semantic-entry)
+    (tool-context lsp-client &key (:snapshots hash-table) (:plan json-object))
+    (values lsp-semantic-entry &rest t))
 (defun lsp-semantic--capture-plan (context client &key snapshots plan)
   "Authorize all operation paths, retain snapshots and reject unsupported effects before presenting."
   (let ((snapshot (lsp-semantic--snapshot-function context client snapshots)))

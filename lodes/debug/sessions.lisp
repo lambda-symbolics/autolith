@@ -89,7 +89,8 @@ same boundary, independently of adapter startup approval."
     (debug--bounded-json value)
     value))
 
-(-> debug--reserve (debug-session-manager tool-context) debug-session-entry)
+(-> debug--reserve (debug-session-manager tool-context)
+    (values debug-session-entry &rest t))
 (defun debug--reserve (manager context)
   "Reserve process capacity before executing an adapter; never evict active sessions."
   (with-lock-held ((debug-session-manager-lock manager))
@@ -108,7 +109,8 @@ same boundary, independently of adapter startup approval."
         (setf (gethash (debug-session-entry-identifier entry) entries) entry)
         entry))))
 
-(-> debug--find (debug-session-manager tool-context t &key (:reserve-p boolean)) debug-session-entry)
+(-> debug--find (debug-session-manager tool-context t &key (:reserve-p boolean))
+    (values debug-session-entry &rest t))
 (defun debug--find (manager context identifier &key reserve-p)
   "Resolve only a session owned by CONTEXT; optionally reserve exclusive operation access."
   (unless (non-empty-string-p identifier)
