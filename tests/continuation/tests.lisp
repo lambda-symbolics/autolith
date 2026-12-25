@@ -18,6 +18,20 @@
           do (setf (getf checkpoint key) value))
     checkpoint))
 
+(-> continuation-tests--submission-json (&key (:title t) (:include-title-p boolean)) string)
+(defun continuation-tests--submission-json (&key title (include-title-p nil))
+  "Return valid compaction.submit JSON, optionally including TITLE."
+  (let ((object (json-object
+                 "intent"    "Ship the parser."
+                 "notes"     (vector (json-object "kind" "completed"
+                                                   "text" "Tests pass."
+                                                   "refs" #()))
+                 "next"      "Tag it."
+                 "next_refs" #())))
+    (when include-title-p
+      (setf (gethash "title" object) title))
+    (json-encode object)))
+
 (-> test-continuation-validity () null)
 (defun test-continuation-validity ()
   "Accept only well-formed checkpoints that keep what they cite and stay within their bounds."
@@ -43,6 +57,55 @@
                   "Ship the parser."))
     (test-assert (not (continuation-p invalid))
                  "a malformed, unbounded or dangling checkpoint is rejected"))
+
+  (let* ((declaration (aref (continuation-tool-namespaces) 0))
+         (parameters  (json-get (aref (json-get declaration "tools") 0) "parameters"))
+         (properties  (json-get parameters "properties"))
+         (title       (json-get properties "title"))
+         (alternatives (json-get title "anyOf")))
+    (test-assert (and (find "title" (json-get parameters "required") :test #'equal)
+                      (find "string" alternatives :key (lambda (schema) (json-get schema "type"))
+                            :test #'equal)
+                      (find "null" alternatives :key (lambda (schema) (json-get schema "type"))
+                            :test #'equal))
+                 "compaction.submit advertises a required nullable title"))
+  (dolist (case
+             (list (list "valid" (continuation-tests--submission-json
+                                    :title "  # title: a useful title. " :include-title-p t)
+                         t "A useful title")
+                   (list "omitted" (continuation-tests--submission-json)
+                         t nil)
+                   (list "null" (continuation-tests--submission-json
+                                  :title ':null :include-title-p t)
+                         t nil)
+                   (list "invalid" (continuation-tests--submission-json
+                                     :title 7 :include-title-p t)
+                         nil nil)))
+    (destructuring-bind (label json valid-p expected-title) case
+      (multiple-value-bind (checkpoint problem diagnostics)
+          (continuation-submission json nil)
+        (declare (ignore diagnostics))
+        (test-assert (if valid-p
+                         (and (continuation-p checkpoint)
+                              (equal expected-title (getf checkpoint :title)))
+                         (and (null checkpoint) (search "string or null" problem)))
+                     (format nil "a ~A submitted title is handled correctly" label)))))
+  (let ((*conversation-title-maximum-characters* 20)
+        (submitted "  # title: this title is much too long to keep. "))
+    (multiple-value-bind (checkpoint problem diagnostics)
+        (continuation-submission
+         (continuation-tests--submission-json :title submitted :include-title-p t)
+         nil)
+      (declare (ignore problem diagnostics))
+      (test-assert (and checkpoint
+                        (equal (conversation-title-normalize submitted)
+                               (getf checkpoint :title))
+                        (<= (length (getf checkpoint :title))
+                            *conversation-title-maximum-characters*))
+                   "a submitted title is normalized and bounded")))
+  (let ((legacy (continuation-tests--checkpoint)))
+    (test-assert (and (continuation-p legacy) (null (getf legacy :title)))
+                 "a legacy checkpoint without a title remains valid"))
   nil)
 
 (-> test-continuation-rendering () null)

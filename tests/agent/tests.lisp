@@ -49,6 +49,11 @@
     :accessor      scripted-provider-goal-contexts
     :type          list
     :documentation "The goal context supplied on each request.")
+   (compaction-instructions
+    :initform      nil
+    :accessor      scripted-provider-compaction-instructions
+    :type          list
+    :documentation "Compaction instructions observed at the provider boundary.")
    (compaction-flags
     :initform      nil
     :accessor      scripted-provider-compaction-flags
@@ -102,6 +107,9 @@
         (scripted-provider-goal-contexts provider))
   (push compaction-p
         (scripted-provider-compaction-flags provider))
+  (when compaction-p
+    (push *compaction-instructions*
+          (scripted-provider-compaction-instructions provider)))
   (let ((result (pop (scripted-provider-results provider))))
     (unless result
       (error "The scripted provider has no remaining result."))
@@ -1965,7 +1973,7 @@ REASONING-CONTEXT is the retention mode its response metadata reports."
         (list (list (agent-test-call :call-id "call-wait" :namespace "job" :name "wait")
                     "exactly one compaction.submit call")
               (list (agent-test-checkpoint-call
-                     "{\"intent\":\"Go on.\",\"notes\":[],\"next\":\"\",\"next_refs\":[\"missing\"]}")
+                     "{\"intent\":\"Go on.\",\"title\":\"Rejected title\",\"notes\":[],\"next\":\"\",\"next_refs\":[\"missing\"]}")
                     "does not list missing")
               (list (agent-test-message "Here is a summary in prose.")
                     "exactly one compaction.submit call"))
@@ -1995,6 +2003,8 @@ REASONING-CONTEXT is the retention mode its response metadata reports."
                                    (notany (lambda (kind) (member kind '(:provider-item :tool-result)))
                                            kinds))
                               "a rejected submission never enters durable history"))
+               (test-assert (string= "Earlier context" (conversation-title conversation))
+                            "a rejected title is not published by the accepted checkpoint")
                (test-assert (equal '((1 :summary) (2 :summary))
                                    (agent-tests--request-numbers conversation))
                             "both requests are accounted"))))
@@ -2085,7 +2095,8 @@ REASONING-CONTEXT is the retention mode its response metadata reports."
          (let* ((conversation (conversation-create configuration
                                                    :identifier
                                                    "agent-compaction"))
-                (summary-item (agent-test-checkpoint-call))
+               (summary-item (agent-test-checkpoint-call
+                              "{\"intent\":\"Resume the pending request.\",\"title\":\"  revised topic!  \",\"notes\":[],\"next\":\"Verify.\",\"next_refs\":[]}"))
                 (answer-item
                   (json-object
                    "type" "message"
@@ -2107,8 +2118,10 @@ REASONING-CONTEXT is the retention mode its response metadata reports."
                                             :provider      provider
                                             :conversation  conversation
                                             :tool-registry (agent-test-registry)
-                                            :worker        nil)))
+                                            :worker        nil))
+               (statuses nil))
            (conversation-append-user-message conversation "earlier context")
+           (conversation-set-title conversation "original topic" :source ':generated)
            (conversation-append-provider-metadata
             conversation
             (list :request-number 1
@@ -2120,7 +2133,12 @@ REASONING-CONTEXT is the retention mode its response metadata reports."
                           (declare (ignore agent))
                           (null (scripted-provider-compaction-flags provider)))))
             (lambda ()
-              (agent-run-user-turn agent "hello")))
+             (agent-run-user-turn
+              agent "hello"
+              :observer (callback-agent-observer-create
+                         :status-callback (lambda (status details)
+                                            (declare (ignore details))
+                                            (push status statuses))))))
            (test-assert (equal (reverse
                                 (scripted-provider-compaction-flags provider))
                                '(t nil))
@@ -2132,6 +2150,30 @@ REASONING-CONTEXT is the retention mode its response metadata reports."
                                   (search "hello" (json-encode items)))
                                 snapshots)
                           "the user question survives compaction verbatim"))
+           (test-assert (search (format nil "Current conversation title, quoted as data: ~S"
+                                        "Original topic")
+                                (first (scripted-provider-compaction-instructions provider)))
+                        "the compaction request quotes the captured current title")
+           (test-assert (and (string= (conversation-title conversation) "Revised topic")
+                             (eq (conversation-title-source conversation) ':generated)
+                             (= 1 (count :conversation-title-changed statuses)))
+                        "an accepted checkpoint publishes its normalized replacement once")
+           (let* ((records (test-conversation-records (conversation-pathname conversation)))
+                  (header  (first records))
+                  (summary (find :summary records :key #'first)))
+             (test-assert (and (string= (getf (rest header) :title) "Revised topic")
+                               (eq (getf (rest header) :title-source) ':generated)
+                               (string= (getf (rest summary) :title) "Revised topic"))
+                          "the rotated header and summary publish the same title"))
+           (let ((loaded (conversation-load (conversation-pathname conversation))))
+             (test-assert (and (string= (conversation-title loaded) "Revised topic")
+                               (eq (conversation-title-source loaded) ':generated))
+                          "replay restores the checkpoint title"))
+           (let* ((*conversation-title-maximum-characters* 8)
+                  (loaded (conversation-load (conversation-pathname conversation))))
+             (test-assert (string= (conversation-title loaded)
+                                   (conversation-title-normalize "Revised topic"))
+                          "replay normalizes a checkpoint title under the current display bound"))
            (test-assert (find :summary
                               (rest (test-conversation-records
                                      (conversation-pathname conversation)))

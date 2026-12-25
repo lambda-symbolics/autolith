@@ -152,8 +152,16 @@
             (summary       nil)
             (events        nil)
             (observer      (make-instance 'callback-agent-observer
-                                          :status-callback (lambda (status details)
-                                                             (push (list status details) events)))))
+                                           :status-callback (lambda (status details)
+                                                              (push (list status details) events)
+                                                              (when (eq status ':conversation-title-changed)
+                                                                (error "Fixture title observer failure."))))))
+      (setf (compaction-owner-results provider)
+            (list (agent-test-result
+                   "summary"
+                   (list (agent-test-checkpoint-call
+                          "{\"intent\":\"Continue.\",\"title\":\"Committed title\",\"notes\":[],\"next\":\"Verify.\",\"next_refs\":[]}"))
+                   :usage (json-object "input_tokens" 100 "output_tokens" 50))))
        (unwind-protect
             (progn
               (setf (conversation-record-listener conversation)
@@ -173,6 +181,11 @@
        (test-assert summary "The listener fails specifically on the committed summary.")
        (test-assert (equal '(t) (compaction-owner-compaction-flags provider))
                     "The summary is obtained through production streaming.")
+      (test-assert (= 1 (count :conversation-title-changed events :key #'first))
+                   "The committed title emits one notification even when the listener fails.")
+      (dolist (current (list conversation (conversation-load (conversation-pathname conversation))))
+        (test-assert (string= (conversation-title current) "Committed title")
+                     "The committed title survives the listener and notification failures."))
        (let* ((reloaded (conversation-load (conversation-pathname conversation)))
               (record   (find :summary (conversation-records-newest reloaded 30) :key #'first)))
          (test-assert (and record summary

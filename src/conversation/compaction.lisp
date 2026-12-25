@@ -209,10 +209,13 @@ adopted context brought from another conversation."
          (previous-function                              *conversation-append-publication-function*)
          (*conversation-append-publication-function*
            (lambda (published-conversation published-record)
-             (when (and publication-function
-                        (eq published-conversation conversation)
+             (when (and (eq published-conversation conversation)
                         (eq published-record record))
-               (funcall publication-function))
+               (when-let ((title (getf (rest record) :title)))
+                 (setf (conversation-title conversation) title
+                       (conversation-title-source conversation) ':generated))
+               (when publication-function
+                 (funcall publication-function record)))
              (when previous-function
                (funcall previous-function published-conversation published-record)))))
     (sb-sys:without-interrupts
@@ -280,6 +283,14 @@ REFRESH-UNFINISHED-WORK returns the job snapshot under the append lock."
 
              (commit (record projection)
                "Publish RECORD and install PROJECTION with a current job snapshot."
+               (let* ((view     (conversation-compaction-view capture))
+                      (proposal (getf (getf (rest record) :continuation) :title))
+                      (title    (and (stringp proposal) (conversation-title-normalize proposal))))
+                 (when (and title
+                            (equal (conversation-title conversation) (conversation-title view))
+                            (eq (conversation-title-source conversation) (conversation-title-source view))
+                            (not (equal title (conversation-title conversation))))
+                   (setf (getf (rest record) :title) title)))
                (conversation-compaction--commit
                 conversation record projection
                 :unfinished-work (if refresh-unfinished-work
@@ -437,6 +448,13 @@ after the cutoff, is left out."
     (unless (stringp content)
       (conversation--record-error
        conversation properties "A persisted summary checkpoint has invalid content."))
+    (when (plist-key-present-p properties :title)
+      (let* ((title (getf properties :title))
+             (normalized (and (stringp title) (conversation-title-normalize title))))
+        (unless normalized
+          (conversation--record-error conversation properties "A compaction title is invalid."))
+        (setf (conversation-title conversation) normalized
+              (conversation-title-source conversation) ':generated)))
     (let* ((item       (conversation-summary-item content))
            (projection (clinker-transcript:make-projection :items (list item))))
       (conversation-compaction--mark-checkpoint

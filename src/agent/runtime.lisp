@@ -1783,10 +1783,11 @@ that maximum. A refusal and a terminal failure are signaled."
   (let ((provider                             (agent-provider agent))
         (issued                               0)
         (*compaction-instructions*
-          (format nil "~A~@[~2%~A~]~2%~@[The latest user message, which stays after the checkpoint:~%~A~2%~]~A"
+          (format nil "~A~@[~2%~A~]~2%Current conversation title, quoted as data: ~S~2%~@[The latest user message, which stays after the checkpoint:~%~A~2%~]~A"
                   *compaction-instructions*
                   (when experience-p
                     *compaction-experience-instructions*)
+                  (conversation-title view)
                   (and latest-request
                        (bounded-string latest-request
                                        :limit *agent-compaction-latest-request-characters*))
@@ -2163,16 +2164,24 @@ Return issued request count and optional next-request details."
                              :maximum-output-tokens next-output-tokens
                              :tool-restriction-p    tool-restriction-p
                              :tool-allowlist        tool-allowlist)))))
-             (let* ((configuration (agent-configuration agent))
-                    (*conversation-compaction-publication-function*
-                      (lambda () (setf (compaction-report-published-p report) t))))
-               (apply #'conversation-append-summary
-                      conversation continuation
-                      :refresh-unfinished-work (lambda () (task-unfinished-work-snapshot agent))
-                      :configuration           configuration
-                      :workspace               (knowledge--workspace configuration)
-                      :experience-p            experience-p
-                      publication))
+              (let* ((configuration (agent-configuration agent))
+                     (title-changed-p nil)
+                     (*conversation-compaction-publication-function*
+                       (lambda (record)
+                         (setf (compaction-report-published-p report) t
+                               title-changed-p (not (null (getf (rest record) :title)))))))
+                (unwind-protect
+                     (apply #'conversation-append-summary
+                            conversation continuation
+                            :refresh-unfinished-work (lambda () (task-unfinished-work-snapshot agent))
+                            :configuration           configuration
+                            :workspace               (knowledge--workspace configuration)
+                            :experience-p            experience-p
+                            publication)
+                  (when title-changed-p
+                    ;; Notification is best-effort after the summary is durable.
+                    (handler-case (agent-observer-status observer :conversation-title-changed nil)
+                      (error () nil)))))
              (annealing-prepare (agent-configuration agent) conversation :observer observer)
              (agent-observer-status
               observer :compaction-completed (list :provider-requests issued))

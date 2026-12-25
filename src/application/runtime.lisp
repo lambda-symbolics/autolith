@@ -2144,6 +2144,10 @@ The sequence is NIL before the first message and :CLOSED after the turn.")
               (:compaction-failed
                (application-set-compacting application nil)
                (application-present-compaction-report application details))
+              (:conversation-title-changed
+               (application-world-sync application)
+               (when (application-clients-attached-p application)
+                 (application-clients-publish-state application)))
               (:compaction-completed
                (application-set-compacting application nil)
                (application-refresh-context-meter application)

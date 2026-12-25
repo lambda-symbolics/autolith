@@ -68,6 +68,9 @@
              (cutoff   (conversation-compaction-cutoff-sequence capture))
              (view     (conversation-compaction-view capture))
              (snapshot (mapcar #'json-encode (conversation-input-items view))))
+        (conversation-set-title conversation "newer generated title" :source ':generated)
+        (test-assert (string= (conversation-title view) "Captured question")
+                     "the request view keeps the title captured before a concurrent update")
         (conversation-append-tool-result conversation "late-call" :tool-name "test.effect"
                                          :output "actual late result" :success-p t)
         (conversation-append-user-message conversation "late steering instruction")
@@ -76,12 +79,20 @@
         (test-assert (equal snapshot (mapcar #'json-encode (conversation-input-items view)))
                      "arrivals do not mutate the provider snapshot")
         (let ((commit-sequence (conversation-next-sequence conversation)))
-          (conversation-append-summary conversation (make-continuation :intent "Portable handoff.") :compaction capture)
+          (conversation-append-summary conversation
+                                       (make-continuation :intent "Portable handoff."
+                                                          :title  "Obsolete title")
+                                       :compaction capture)
           (let ((record (compaction-tests--checkpoint conversation)))
             (test-assert (= cutoff (getf (rest record) :cutoff-seq)) "checkpoint records the request cutoff")
+            (test-assert (not (getf (rest record) :title))
+                         "a stale proposal is not committed over a newer title")
             (test-assert (= (1- commit-sequence) (getf (rest record) :through-seq))
                          "checkpoint covers arrivals through the publication boundary")))
         (dolist (projection (list conversation (conversation-load (conversation-pathname conversation))))
+          (test-assert (and (string= (conversation-title projection) "Newer generated title")
+                            (eq (conversation-title-source projection) ':generated))
+                       "the newer title survives publication and replay")
           (let ((outputs (compaction-tests--outputs projection "late-call")))
             (test-assert (= 1 (length outputs)) "live and restarted history contain one correlated output")
             (test-assert (equal "actual late result" (json-get (first outputs) "output"))
@@ -187,12 +198,20 @@
                        (error "injected checkpoint publication failure"))))
          (lambda ()
            (test-assert (handler-case
-                            (progn (conversation-append-summary conversation (make-continuation :intent "unpublished summary")) nil)
+                             (progn
+                               (conversation-append-summary
+                                conversation (make-continuation :intent "unpublished summary"
+                                                                :title "Unpublished title"))
+                               nil)
                           (simple-error () t))
                         "checkpoint failure is propagated")))
         (test-assert (equal items (conversation-input-items conversation)) "publication failure preserves the projection")
         (test-assert (= sequence (conversation-next-sequence conversation)) "publication failure consumes no sequence")
         (test-assert (null (compaction-tests--checkpoint conversation)) "failed publication leaves no durable checkpoint")
+        (dolist (projection (list conversation (conversation-load (conversation-pathname conversation))))
+          (test-assert (and (string= (conversation-title projection) "Failure must retain this work")
+                            (eq (conversation-title-source projection) ':initial))
+                       "a failed checkpoint leaves the live and durable titles unchanged"))
         (test-assert (compaction-tests--contains-p
                       (conversation-input-items (conversation-load (conversation-pathname conversation)))
                       "failure must retain this work")

@@ -103,6 +103,13 @@ even when a schema asks for an object, and then submit invalid JSON.")
   "Return compaction.submit declarations, with experience fields when EXPERIENCE-P."
   (let ((parameters (cl-llm-provider-api:output-schema->json
                      *continuation-submission-schema*)))
+    ;; The native contract subset has no string-or-null union. Advertise the
+    ;; provider-supported union on the wire and validate it separately below.
+    (setf (gethash "title" (json-get parameters "properties"))
+          (json-object "anyOf" (json-array (json-object "type" "string")
+                                          (json-object "type" "null")))
+          (gethash "required" parameters)
+          (concatenate 'vector (json-get parameters "required") (vector "title")))
     (unless experience-p
       (remhash "experiences" (json-get parameters "properties"))
       (setf (gethash "required" parameters)
@@ -121,10 +128,10 @@ even when a schema asks for an object, and then submit invalid JSON.")
                   "parameters" parameters)))))))
 
 (-> make-continuation
-    (&key (:intent (option string)) (:notes list) (:next list)
+    (&key (:intent (option string)) (:title (option string)) (:notes list) (:next list)
           (:references list) (:unsummarized list) (:experiences list))
     list)
-(defun make-continuation (&key intent notes next references unsummarized experiences)
+(defun make-continuation (&key intent title notes next references unsummarized experiences)
   "Return a checkpoint of INTENT, NOTES and the NEXT step with the REFERENCES they cite.
 
 A note lists its :KIND, :TEXT and the handles of its :REFS; NEXT lists :TEXT
@@ -140,6 +147,7 @@ conversation identifier with its first and last sequence."
                                           (member (getf reference :handle) cited :test #'string=))
                                         references)
            :unsummarized unsummarized)
+     (when title (list :title title))
      (when experiences (list :experiences experiences)))))
 
 (-> continuation-without-summary ((option list) list) list)
@@ -178,15 +186,24 @@ experiences are omitted without rejecting an otherwise valid checkpoint."
        (values nil "the arguments are not valid JSON" nil))
       ((null core)
        (values nil "the arguments do not match the schema of compaction.submit" nil))
+      ((let ((title (gethash "title" object ':null)))
+         (not (or (stringp title) (eq title ':null))))
+       (values nil "the title must be a string or null" nil))
       ((> (utf8-string-length (json-encode core)) *continuation-submission-maximum-octets*)
        (values nil (format nil "the checkpoint arguments are larger than ~:D bytes"
                            *continuation-submission-maximum-octets*) nil))
-      ((not (cl-llm-provider-api:output-schema-valid-p core *continuation-submission-schema*))
+      ((not (cl-llm-provider-api:output-schema-valid-p
+             (let ((copy (alexandria:copy-hash-table core)))
+               (remhash "title" copy)
+               copy)
+             *continuation-submission-schema*))
        (values nil "the arguments do not match the schema of compaction.submit" nil))
       (t
        (let* ((continuation
                 (make-continuation
                  :intent       (json-get object "intent")
+                 :title        (let ((title (gethash "title" object)))
+                                 (and (stringp title) (conversation-title-normalize title)))
                  :notes        (map 'list #'continuation--note (json-get object "notes"))
                  :next         (list :text (json-get object "next")
                                      :refs (coerce (json-get object "next_refs") 'list))
@@ -268,8 +285,10 @@ experiences are omitted without rejecting an otherwise valid checkpoint."
                                                       (list :indicator key :required t))
                                                     keys))))
     (handler-case
-        (and (properties-p (alexandria:remove-from-plist value :experiences)
+        (and (properties-p (alexandria:remove-from-plist value :experiences :title)
                            :format :intent :notes :next :references :unsummarized)
+             (or (not (plist-key-present-p value :title))
+                 (non-empty-string-p (getf value :title)))
              (or (not (member :experiences value))
                  (and (getf value :experiences)
                       (every #'continuation-experience-p (getf value :experiences))))

@@ -829,6 +829,16 @@ person's inbox says it is one."
                      (conversation-agent-name conversation)))
           (and (conversation-inbox-p conversation) (list :inbox-p t)))))
 
+(-> conversation--publication-header
+    (conversation list &key (:chunk-start-sequence (integer 1))) list)
+(defun conversation--publication-header (conversation record &key (chunk-start-sequence 1))
+  "Return the header for RECORD, including a title committed with a summary."
+  (let ((header (conversation--header-record conversation :chunk-start-sequence chunk-start-sequence)))
+    (when-let ((title (and (eq (first record) ':summary) (getf (rest record) :title))))
+      (setf (getf (rest header) :title) title
+            (getf (rest header) :title-source) ':generated))
+    header))
+
 (-> conversation--initial-publication-lock-pathname (conversation) pathname)
 (defun conversation--initial-publication-lock-pathname (conversation)
   "Return the shared lock serializing first publication in one storage root."
@@ -841,7 +851,7 @@ person's inbox says it is one."
   "Publish the first chunk before adopting its durable state."
   (sexp-store:segment-publish
    (conversation-log-pathname conversation)
-   (conversation--header-record conversation :chunk-start-sequence 1)
+   (conversation--publication-header conversation record :chunk-start-sequence 1)
    record
    :lock-pathname (conversation--initial-publication-lock-pathname conversation)
    :occupied-p    (lambda ()
@@ -864,7 +874,7 @@ person's inbox says it is one."
                     (conversation-pathname conversation) sequence)))
     (sexp-store:segment-publish
      pathname
-     (conversation--header-record conversation :chunk-start-sequence sequence)
+     (conversation--publication-header conversation record :chunk-start-sequence sequence)
      record)
     (setf (conversation-log-pathname conversation) pathname
           (conversation-incomplete-tail-p conversation) nil)
@@ -1476,6 +1486,8 @@ already owns its metadata and is installed without an additional remap."
            :persisted-p      nil
            :created-at       (conversation-created-at conversation)
            :origin-directory (conversation-origin-directory conversation)
+           :title            (conversation-title conversation)
+           :title-source     (conversation-title-source conversation)
            :model            (conversation-model conversation)
            :model-provider   (conversation-model-provider conversation)
            :reasoning-effort (conversation-reasoning-effort conversation)
