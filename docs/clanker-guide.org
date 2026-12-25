@@ -2258,8 +2258,9 @@ Run the optional checks with =(asdf:test-system "autolith-debug/tests")=.
 Use =child.spawn= to create a channel and send a self-contained first message
 with an optional name and context. The first turn uses ordinary channel delivery.
 You are automatically subscribed to the child's idle notifications. Children
-start with the parent's model and configured tools, medium reasoning effort,
-and Codex Fast mode off.
+start with the parent's model and configured tools. Codex Fast mode is off.
+Children use medium reasoning effort if the model supports it. Otherwise,
+they use the parent's effort if supported or the first supported effort.
 
 Reuse a child by sending work to its channel. An agent can have up to 32
 children. Read =channel:current= to see which are busy. Use =child.rename=

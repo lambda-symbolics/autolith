@@ -61,6 +61,13 @@
              (dolist (name '("list" "get" "cancel"))
               (test-assert (tool-registry-find registry "job" name)
                            (format nil "task augmentation registers job.~A" name))))
+           (let* ((parent (configuration-copy configuration
+                                              :model            "k3.1-pro"
+                                              :model-provider   "kimi-code"
+                                              :reasoning-effort "high"))
+                  (child  (task-child-configuration parent nil)))
+             (test-assert (string= (config :reasoning-effort child) "high")
+                          "Children inherit a supported effort if the model lacks medium."))
            (let* ((immutable
                     (configuration-copy configuration :immutable-p t :reasoning-effort
                                         "xhigh" :codex-fast-mode-p t))

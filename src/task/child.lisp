@@ -55,12 +55,17 @@
 
 (-> task-child-configuration (configuration list) configuration)
 (defun task-child-configuration (parent-configuration item)
-  "Copy PARENT-CONFIGURATION with the model and effort selected by ITEM."
-  (let ((model  (or (find-if (partial #'provider-registry-for-model *provider-registry*)
-                             (getf item :models))
-                    (config :model parent-configuration)))
-        (effort (or (getf item :reasoning-effort) *task-default-reasoning-effort*)))
-
+  "Copy PARENT-CONFIGURATION with the model and effort selected by ITEM.
+If the model lacks the child default, prefer the parent effort over the first supported effort."
+  (let* ((model   (or (find-if (partial #'provider-registry-for-model *provider-registry*)
+                               (getf item :models))
+                      (config :model parent-configuration)))
+         (efforts (configuration--reasoning-efforts-for
+                   model (config :model-provider parent-configuration)))
+         (effort  (or (getf item :reasoning-effort)
+                      (find *task-default-reasoning-effort* efforts :test #'string=)
+                      (find (config :reasoning-effort parent-configuration) efforts :test #'string=)
+                      (first efforts))))
     (configuration-copy parent-configuration
                         :model model :reasoning-effort effort :codex-fast-mode-p nil)))
 
