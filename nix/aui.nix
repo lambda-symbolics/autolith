@@ -16,8 +16,8 @@ let
     inherit repo rev hash;
     name = "${repo}-${rev}-source";
   };
-  auiSource = fetchSource "aui" auiRevision "sha256-1Fb2a4BMK3xT7E+FwhBjNS+jZTPltYq/S4nIRz+fbZI=";
-  lightfastSource = fetchSource "lightfast" lightfastRevision "sha256-SgnlHGOjlveFWwqAdFcJgeZjjvw0gBrliqqSCpzIhTU=";
+  auiSource = fetchSource "aui" auiRevision "sha256-KbO/bT4gTkYQQrUih75+jwkko18QOXU0Ci0kQz53VCg=";
+  lightfastSource = fetchSource "lightfast" lightfastRevision "sha256-JeVzmwI9N4TGDymUVUwv8tQKk97fLyHvRdRLybPeZpE=";
   bridge = pkgs.callPackage ./aui-bridge.nix {
     src = lightfastSource;
     version = "unstable-${builtins.substring 0 7 lightfastRevision}";
