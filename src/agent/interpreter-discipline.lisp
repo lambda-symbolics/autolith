@@ -2,6 +2,9 @@
 
 ;;;; -- Tool Request Discipline --
 
+;; The path policy variable is defined later in the system.
+(declaim (special *tool-path-blacklist*))
+
 (defparameter *interpreter-discipline-policy* (komissar:default-policy)
   "The Komissar policy used for tool requests in the current turn.")
 
