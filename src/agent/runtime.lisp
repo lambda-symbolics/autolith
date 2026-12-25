@@ -2164,7 +2164,7 @@ Return issued request count and optional next-request details."
                              :maximum-output-tokens next-output-tokens
                              :tool-restriction-p    tool-restriction-p
                              :tool-allowlist        tool-allowlist)))))
-              (let* ((configuration (agent-configuration agent))
+              (let* ((configuration   (agent-configuration agent))
                      (title-changed-p nil)
                      (*conversation-compaction-publication-function*
                        (lambda (record)

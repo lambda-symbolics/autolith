@@ -58,16 +58,16 @@
     (test-assert (not (continuation-p invalid))
                  "a malformed, unbounded or dangling checkpoint is rejected"))
 
-  (let* ((declaration (aref (continuation-tool-namespaces) 0))
-         (parameters  (json-get (aref (json-get declaration "tools") 0) "parameters"))
-         (properties  (json-get parameters "properties"))
-         (title       (json-get properties "title"))
+  (let* ((declaration  (aref (continuation-tool-namespaces) 0))
+         (parameters   (json-get (aref (json-get declaration "tools") 0) "parameters"))
+         (properties   (json-get parameters "properties"))
+         (title        (json-get properties "title"))
          (alternatives (json-get title "anyOf")))
     (test-assert (and (find "title" (json-get parameters "required") :test #'equal)
                       (find "string" alternatives :key (lambda (schema) (json-get schema "type"))
-                            :test #'equal)
+                            :test                      #'equal)
                       (find "null" alternatives :key (lambda (schema) (json-get schema "type"))
-                            :test #'equal))
+                            :test                    #'equal))
                  "compaction.submit advertises a required nullable title"))
   (dolist (case
              (list (list "valid" (continuation-tests--submission-json
@@ -91,7 +91,7 @@
                          (and (null checkpoint) (search "string or null" problem)))
                      (format nil "a ~A submitted title is handled correctly" label)))))
   (let ((*conversation-title-maximum-characters* 20)
-        (submitted "  # title: this title is much too long to keep. "))
+        (submitted                               "  # title: this title is much too long to keep. "))
     (multiple-value-bind (checkpoint problem diagnostics)
         (continuation-submission
          (continuation-tests--submission-json :title submitted :include-title-p t)

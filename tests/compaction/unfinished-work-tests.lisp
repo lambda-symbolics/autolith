@@ -201,7 +201,7 @@
                              (progn
                                (conversation-append-summary
                                 conversation (make-continuation :intent "unpublished summary"
-                                                                :title "Unpublished title"))
+                                                                :title  "Unpublished title"))
                                nil)
                           (simple-error () t))
                         "checkpoint failure is propagated")))

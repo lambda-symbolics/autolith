@@ -449,7 +449,7 @@ after the cutoff, is left out."
       (conversation--record-error
        conversation properties "A persisted summary checkpoint has invalid content."))
     (when (plist-key-present-p properties :title)
-      (let* ((title (getf properties :title))
+      (let* ((title      (getf properties :title))
              (normalized (and (stringp title) (conversation-title-normalize title))))
         (unless normalized
           (conversation--record-error conversation properties "A compaction title is invalid."))

@@ -162,40 +162,40 @@
                    (list (agent-test-checkpoint-call
                           "{\"intent\":\"Continue.\",\"title\":\"Committed title\",\"notes\":[],\"next\":\"Verify.\",\"next_refs\":[]}"))
                    :usage (json-object "input_tokens" 100 "output_tokens" 50))))
-       (unwind-protect
-            (progn
-              (setf (conversation-record-listener conversation)
-                    (lambda (record)
-                      (when (eq :summary (first record))
-                        (setf summary record)
-                        (error original))))
-              (test-assert
-               (eq original
-                   (compaction-report-test--escaping
-                    (lambda ()
-                      (compaction-owner-test--call-with-credentials
-                       application
-                       (lambda () (agent-compact-conversation (application-agent application) observer))))))
-               "A post-commit listener failure escapes without replacement."))
-         (setf (conversation-record-listener conversation) listener))
-       (test-assert summary "The listener fails specifically on the committed summary.")
-       (test-assert (equal '(t) (compaction-owner-compaction-flags provider))
-                    "The summary is obtained through production streaming.")
+      (unwind-protect
+           (progn
+             (setf (conversation-record-listener conversation)
+                   (lambda (record)
+                     (when (eq :summary (first record))
+                       (setf summary record)
+                       (error original))))
+             (test-assert
+              (eq original
+                  (compaction-report-test--escaping
+                   (lambda ()
+                     (compaction-owner-test--call-with-credentials
+                      application
+                      (lambda () (agent-compact-conversation (application-agent application) observer))))))
+              "A post-commit listener failure escapes without replacement."))
+        (setf (conversation-record-listener conversation) listener))
+      (test-assert summary "The listener fails specifically on the committed summary.")
+      (test-assert (equal '(t) (compaction-owner-compaction-flags provider))
+                   "The summary is obtained through production streaming.")
       (test-assert (= 1 (count :conversation-title-changed events :key #'first))
                    "The committed title emits one notification even when the listener fails.")
       (dolist (current (list conversation (conversation-load (conversation-pathname conversation))))
         (test-assert (string= (conversation-title current) "Committed title")
                      "The committed title survives the listener and notification failures."))
-       (let* ((reloaded (conversation-load (conversation-pathname conversation)))
-              (record   (find :summary (conversation-records-newest reloaded 30) :key #'first)))
-         (test-assert (and record summary
-                           (= (getf (rest record) :seq) (getf (rest summary) :seq))
-                           (conversation-continuation reloaded))
-                      "Reload recovers the exact summary committed before the listener failed."))
-       (test-assert (null (compaction-report-test--files configuration))
-                    "A committed checkpoint produces no failure report.")
-       (test-assert (not (find :compaction-failed events :key #'first))
-                    "A post-commit listener failure sends no failed-checkpoint notification."))))
+      (let* ((reloaded (conversation-load (conversation-pathname conversation)))
+             (record   (find :summary (conversation-records-newest reloaded 30) :key #'first)))
+        (test-assert (and record summary
+                          (= (getf (rest record) :seq) (getf (rest summary) :seq))
+                          (conversation-continuation reloaded))
+                     "Reload recovers the exact summary committed before the listener failed."))
+      (test-assert (null (compaction-report-test--files configuration))
+                   "A committed checkpoint produces no failure report.")
+      (test-assert (not (find :compaction-failed events :key #'first))
+                   "A post-commit listener failure sends no failed-checkpoint notification."))))
   nil)
 
 (-> test-compaction-report-lifecycle () null)

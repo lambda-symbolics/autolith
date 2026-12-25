@@ -2095,8 +2095,8 @@ REASONING-CONTEXT is the retention mode its response metadata reports."
          (let* ((conversation (conversation-create configuration
                                                    :identifier
                                                    "agent-compaction"))
-               (summary-item (agent-test-checkpoint-call
-                              "{\"intent\":\"Resume the pending request.\",\"title\":\"  revised topic!  \",\"notes\":[],\"next\":\"Verify.\",\"next_refs\":[]}"))
+                (summary-item (agent-test-checkpoint-call
+                               "{\"intent\":\"Resume the pending request.\",\"title\":\"  revised topic!  \",\"notes\":[],\"next\":\"Verify.\",\"next_refs\":[]}"))
                 (answer-item
                   (json-object
                    "type" "message"
@@ -2119,7 +2119,7 @@ REASONING-CONTEXT is the retention mode its response metadata reports."
                                             :conversation  conversation
                                             :tool-registry (agent-test-registry)
                                             :worker        nil))
-               (statuses nil))
+                (statuses     nil))
            (conversation-append-user-message conversation "earlier context")
            (conversation-set-title conversation "original topic" :source ':generated)
            (conversation-append-provider-metadata
@@ -2170,7 +2170,7 @@ REASONING-CONTEXT is the retention mode its response metadata reports."
                                (eq (conversation-title-source loaded) ':generated))
                           "replay restores the checkpoint title"))
            (let* ((*conversation-title-maximum-characters* 8)
-                  (loaded (conversation-load (conversation-pathname conversation))))
+                  (loaded                                  (conversation-load (conversation-pathname conversation))))
              (test-assert (string= (conversation-title loaded)
                                    (conversation-title-normalize "Revised topic"))
                           "replay normalizes a checkpoint title under the current display bound"))
