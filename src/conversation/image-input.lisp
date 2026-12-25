@@ -343,6 +343,30 @@ JPEG, or WebP image is copied, anything else becomes a resized PNG."
          (member (pathname-directory pathname) '(nil (:relative)) :test #'equal)
          (null (pathname-device pathname)))))
 
+(-> image-attachment-public-records (t) list)
+(defun image-attachment-public-records (records)
+  "Return safe metadata for valid image RECORDS without reading artifact files."
+  (when (proper-list-p records)
+    (loop for descriptor in records
+          for fields = (and (proper-list-p descriptor) (evenp (length descriptor)) descriptor)
+          for identifier = (getf fields :id)
+          for artifact = (getf fields :artifact)
+          for mime = (getf fields :mime)
+          for width = (getf fields :width)
+          for height = (getf fields :height)
+          when (and (non-empty-string-p identifier)
+                    (non-empty-string-p artifact)
+                    (handler-case (image-input--artifact-name-p artifact identifier)
+                      (error () nil))
+                    (member mime '("image/png" "image/jpeg" "image/webp") :test #'equal)
+                    (typep width '(integer 1))
+                    (typep height '(integer 1)))
+            collect (list :id       (copy-seq identifier)
+                          :artifact (copy-seq artifact)
+                          :mime     (copy-seq mime)
+                          :width    width
+                          :height   height))))
+
 (-> image-attachment-from-record (list pathname) image-attachment)
 (defun image-attachment-from-record (record artifact-root)
   "Validate durable attachment RECORD beneath ARTIFACT-ROOT."

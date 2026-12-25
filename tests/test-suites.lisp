@@ -791,6 +791,7 @@
 
 (define-test-suite presentation
   test-client-transcript-history
+  test-client-transcript-images
   test-client-transcript-stream)
 
 (define-test-suite client-protocol

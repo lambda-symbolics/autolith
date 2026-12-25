@@ -426,8 +426,11 @@ Tool namespaces have the display names of APPLICATION if given."
                     (values ':notice (application-transcript--text
                                       ':plain (application--continuation-label prompt)
                                       :name "continuation")))))
-               ((and (member role '(:user :assistant)) (stringp text))
-                (values ':message (application-transcript--text ':markdown text :role role))))))
+              ((and (member role '(:user :assistant)) (stringp text))
+               (let ((images (and (eq role ':user) (image-attachment-public-records (getf fields :images)))))
+                 (values ':message
+                         (append (application-transcript--text ':markdown text :role role)
+                                 (when images (list :images images)))))))))
           (:provider-item
            (application-transcript--provider scope fields application))
           (:tool-result

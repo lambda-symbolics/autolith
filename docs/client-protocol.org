@@ -755,12 +755,19 @@ part of the record is visible.
 
 | Kind | Fields in the record data |
 |------+---------------------------|
-| =:message= | =:role=, =:text= and =:format= |
+| =:message= | =:role=, =:text=, =:format= and optional =:images= for user messages |
 | =:input=, =:output= | =:text= and =:format= |
 | =:thought=, =:compaction= | =:text= |
 | =:notice= | =:format :plain=, =:text=, =:level= and optional =:ranges= and =:links= |
 | =:tool-call= | =:name=, =:arguments= and =:call-id= |
 | =:tool-result= | =:call-id= of the matching call, =:status= and =:text= |
+
+User messages can include an ordered list of image descriptors in =:images=.
+Each descriptor contains =:id=, =:artifact=, =:mime=, =:width= and =:height=.
+The artifact is a basename scoped to the conversation. The dimensions are
+positive pixel counts. Descriptors contain metadata rather than image bytes.
+The server omits malformed descriptors and does not check whether the artifact
+file exists when projecting a transcript. Image-only messages have empty text.
 
 For Lisp =:output= records, check =:name= in =:data=:
 

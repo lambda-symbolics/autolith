@@ -56,6 +56,9 @@
               :role        (getf properties :role)
               :automatic-p (getf properties :automatic-p)
               :content     (getf properties :content))
+        (when (eq (getf properties :role) ':user)
+          (when-let ((images (image-attachment-public-records (getf properties :images))))
+            (list :images images)))
         (when (getf properties :pending-input-identifier)
           (list :pending-input-identifier
                 (getf properties :pending-input-identifier)))
