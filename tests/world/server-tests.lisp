@@ -3307,6 +3307,79 @@ the version the client says it is, when it says one."
                            "The conversation retains the reported command as a user operation."))))))))
   nil)
 
+(-> test-world-native-fresh-channel-rename () null)
+(defun test-world-native-fresh-channel-rename ()
+  "Test that a fresh channel can be renamed through a native subscription."
+  (world-server-tests--call
+   (lambda (server configuration root)
+     (world-server-tests--call-with-mux
+      server
+      (lambda (connection)
+        (world-ensure-inbox configuration)
+        (multiple-value-bind (identifier started-p incarnation)
+            (world-client-open connection
+                               :directory (world-tests--workspace root "native-rename")
+                               :new-p     t)
+          (declare (ignore started-p))
+          (let* ((application  (world-host-application (world-server--find-host server identifier)))
+                 (conversation (application-conversation application))
+                 (human        (world-human-participant (world-load configuration)))
+                 (client       (make-instance 'client-subscription-test-client
+                                              :identifier identifier
+                                              :connection connection
+                                              :fields     (list :incarnation incarnation)
+                                              :topics     '(:state :transcript :work-finished
+                                                            :interaction-opened :interaction-updated :interaction-settled))))
+            (unwind-protect
+                 (progn
+                   (channel-subscription-attach client)
+                   (flet ((invoke (input)
+                            "Invoke INPUT and await its matching settlement."
+                            (channel-subscription-await-operation client ':invoke :fields (list :input input)))
+                          (check-channel-id ()
+                            "Check that the subscription can still invoke a command."
+                            (let ((result (channel-subscription-await-operation
+                                           client ':invoke :fields '(:input "(channel-id)"))))
+                              (test-assert (and (eq (getf result :outcome) ':done)
+                                                (equal (getf result :result) identifier))
+                                           "The subscription can still retrieve its channel ID."))))
+                     (test-assert (and human (not (conversation-persisted-p conversation)))
+                                  "The new channel begins without persisted conversation records.")
+                     (dolist (name (list "bad name" *world-parent-handle* (participant-name human)))
+                       (let ((result (invoke (format nil "(rename ~S)" name))))
+                         (test-assert (and (eq (getf result :outcome) ':failed)
+                                           (eq (getf (second (getf result :result)) :code) ':invalid-arguments)
+                                           (not (conversation-persisted-p conversation)))
+                                      "An invalid fresh name is rejected before persistence."))
+                       (check-channel-id))
+                     (let ((result (invoke "(rename \"probe-agent\")")))
+                       (test-assert (eq (getf result :outcome) ':done)
+                                    "A valid name is accepted on the fresh channel."))
+                     (let* ((world  (world-load configuration))
+                            (agent  (world-participant-find world identifier))
+                            (loaded (conversation-load (conversation-pathname conversation))))
+                       (test-assert (and (conversation-persisted-p conversation)
+                                         (world-channel-find world identifier)
+                                         agent
+                                         (equal (participant-name agent) "probe-agent")
+                                         (eq (participant-name-source agent) ':explicit)
+                                         (equal (conversation-identifier loaded) identifier)
+                                         (equal (conversation-model loaded) (conversation-model conversation))
+                                         (equal (conversation-model-provider loaded) (conversation-model-provider conversation))
+                                         (equal (conversation-reasoning-effort loaded)
+                                                (conversation-reasoning-effort conversation)))
+                                    "The channel and its name and configuration survive reload."))
+                     (dolist (input (list (format nil "(rename ~S)" (participant-name human))
+                                          "(rename \"missing-person\" \"name\")"))
+                       (let ((result (invoke input)))
+                         (test-assert (and (eq (getf result :outcome) ':failed)
+                                           (eq (getf (second (getf result :result)) :code) ':invalid-arguments))
+                                      "An invalid rename of an existing channel is nonfatal."))
+                       (check-channel-id))))
+              (channel-subscription-close client)))))
+      :capabilities '(:approvals))))
+  nil)
+
 (-> test-world-channel-command-admission () null)
 (defun test-world-channel-command-admission ()
   "Inspect status, navigate and send messages from a native route during an active turn."

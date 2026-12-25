@@ -571,12 +571,12 @@
               (test-assert (handler-case
                                (progn (application--builtin-rename-command application "bad name")
                                       nil)
-                             (world-error () t))
+                              (application-command-invalid-choice () t))
                            "a name that no @mention could use is refused")
               (test-assert (handler-case
                                (progn (application--builtin-rename-command application "nobody" "x")
                                       nil)
-                             (world-error () t))
+                              (application-command-invalid-choice () t))
                            "an unknown participant is refused"))))
       (tool-registry-close-runtime-state (application-tool-registry application))
       (platform-delete-directory-tree *platform* root :validate t :if-does-not-exist ':ignore)))

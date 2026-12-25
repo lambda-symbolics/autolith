@@ -347,6 +347,10 @@
     :documentation "The participant or channel identifier involved, when known."))
   (:documentation "The world of channels and participants could not be validated, read, or changed."))
 
+(define-condition world-invalid-participant-name (world-error)
+  ()
+  (:documentation "A participant name is invalid, reserved, or already in use."))
+
 (define-condition world-channel-ambiguous (world-error)
   ((channels
     :initarg       :channels

@@ -1711,28 +1711,41 @@ The item of a setting contains the name, the value, the source and the documenta
      :terminal-behavior :exclusive-without-arguments)
     (application &optional (first nil first-p) (second nil second-p))
   (unless first-p
-    (error 'configuration-error :message "Supply an agent name."))
-  (let* ((configuration (application-configuration application))
-         (name          (princ-to-string (if second-p second first)))
-         (participant   (if second-p
-                            (let ((designator (princ-to-string first)))
-                              (or (world-participant-designated
-                                   (world-load configuration)
-                                   designator)
-                                  (error 'world-error
-                                         :message    (format nil "No participant is named ~A." designator)
-                                         :pathname   nil
-                                         :operation  ':rename-participant
-                                         :identifier designator)))
-                            (or (world-register-conversation configuration
-                                                             (application-conversation application))
-                                (error 'world-error
-                                       :message   "This channel has no agent participant yet; it gets one with its first durable message."
-                                       :pathname  nil
-                                       :operation ':rename-participant))))
-         (before        (participant-name participant)))
-    (world-participant-rename configuration (participant-identifier participant) name)
-    (application-present-document application (document-line (format nil "@~A is now @~A" before name))))
+    (error 'application-command-invalid-choice :message "Supply an agent name."))
+  (handler-case
+      (let* ((configuration (application-configuration application))
+             (conversation  (application-conversation application))
+             (name          (princ-to-string (if second-p second first)))
+             (participant
+               (if second-p
+                   (let ((designator (princ-to-string first)))
+                     (or (world-participant-designated (world-load configuration) designator)
+                         (error 'application-command-invalid-choice
+                                :message (format nil "No participant is named ~A." designator))))
+                   (progn
+                     (unless (conversation-persisted-p conversation)
+                       (world-validate-participant-name (world-load configuration)
+                                                        (conversation-identifier conversation)
+                                                        name)
+                       (with-recursive-lock-held ((conversation-append-lock conversation))
+                         (unless (conversation-persisted-p conversation)
+                           (conversation-append-record
+                            conversation
+                            (list :configuration
+                                  :model            (conversation-model conversation)
+                                  :model-provider   (conversation-model-provider conversation)
+                                  :reasoning-effort (conversation-reasoning-effort conversation))))))
+                     (let ((resident (world-register-conversation configuration conversation)))
+                       (unless resident
+                         (error 'application-command-invalid-choice
+                                :message "This channel has no agent participant."))
+                       (setf (participant-state-identity (application-participant-state application)) resident)
+                       resident))))
+             (before        (participant-name participant)))
+        (world-participant-rename configuration (participant-identifier participant) name)
+        (application-present-document application (document-line (format nil "@~A is now @~A" before name))))
+    (world-invalid-participant-name (condition)
+      (error 'application-command-invalid-choice :message (autolith-error-message condition))))
   ':continue)
 
 (define-application-command application--builtin-channel-id-command

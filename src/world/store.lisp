@@ -1403,6 +1403,27 @@ return it; a no-op returns the existing participant without appending."
                                  (copy-list settings)
                                  (participant-settings participant))))))
 
+(-> world-validate-participant-name
+    (world string string &key (:source (member :explicit :generated))) boolean)
+(defun world-validate-participant-name (world identifier name &key (source ':explicit))
+  "Validate NAME in WORLD for IDENTIFIER and return whether another participant uses it."
+  (flet ((refuse (control &rest arguments)
+           (error 'world-invalid-participant-name
+                  :message    (apply #'format nil control arguments)
+                  :pathname   nil
+                  :operation  ':rename-participant
+                  :identifier identifier)))
+    (cond
+      ((not (world-handle-p name))
+       (refuse "A name is up to ~D letters, digits, hyphens and underscores, so @mentions can use it."
+               *world-handle-limit*))
+      ((world-handle-reserved-p name)
+       (refuse "@~A always names the sender's parent; choose another name." name)))
+    (let ((taken-p (world-participant-named-p world name :except identifier)))
+      (when (and taken-p (eq source ':explicit))
+        (refuse "Another participant is already named ~A." name))
+      (if taken-p t nil))))
+
 (-> world-participant-rename
     (configuration string string
      &key (:now timestamp) (:source (member :explicit :generated))
@@ -1417,36 +1438,22 @@ An explicit name must be one no other participant has. A generated name, one
 inferred from the agent's work, replaces only the name an agent started with,
 and only while the agent still resides in EXPECTED-RESIDENCE; a name another
 participant has is given a numbered suffix in the same transaction."
-  (flet ((refuse (control &rest arguments)
-           (error 'world-error
-                  :message    (apply #'format nil control arguments)
-                  :pathname   nil
-                  :operation  ':rename-participant
-                  :identifier identifier)))
-    (world--update-participant
-     configuration identifier :operation ':rename-participant :now now
-     :change (lambda (world participant)
-               (block nil
-                 (when (and (eq source ':generated)
-                            (not (and (eq (participant-kind participant) ':agent)
-                                      (eq (participant-name-source participant) ':initial)
-                                      expected-residence
-                                      (equal expected-residence
-                                             (participant-residence participant)))))
-                   (return nil))
-                 (cond
-                   ((not (world-handle-p name))
-                    (refuse "A name is up to ~D letters, digits, hyphens and underscores, so @mentions can use it."
-                            *world-handle-limit*))
-                   ((world-handle-reserved-p name)
-                    (refuse "@~A always names the sender's parent; choose another name." name)))
-                 (let ((taken-p (world-participant-named-p world name :except identifier)))
-                   (when (and taken-p (eq source ':explicit))
-                     (refuse "Another participant is already named ~A." name))
-                   (list :name        (if taken-p
-                                          (world-unique-handle world name)
-                                          name)
-                         :name-source source)))))))
+  (world--update-participant
+   configuration identifier :operation ':rename-participant :now now
+   :change (lambda (world participant)
+             (block nil
+               (when (and (eq source ':generated)
+                          (not (and (eq (participant-kind participant) ':agent)
+                                    (eq (participant-name-source participant) ':initial)
+                                    expected-residence
+                                    (equal expected-residence
+                                           (participant-residence participant)))))
+                 (return nil))
+               (let ((taken-p (world-validate-participant-name world identifier name :source source)))
+                 (list :name        (if taken-p
+                                        (world-unique-handle world name)
+                                        name)
+                       :name-source source))))))
 
 (-> world-channel-update
     (configuration string &key (:title (option string)) (:workspace (option string))
