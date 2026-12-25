@@ -216,9 +216,23 @@ KNOWLEDGE-P enables proposition proofs and structured views in fact: resources."
                :operation operation :session-pool pool)))))
   registry)
 
-(-> default-tools--register-web (tool-registry) tool-registry)
-(defun default-tools--register-web (registry)
-  "Register the web search and web page retrieval tools in REGISTRY."
+(-> default-tools--register-web-search
+    (tool-registry (option configuration)) tool-registry)
+(defun default-tools--register-web-search (registry configuration)
+  "Register SearXNG search in REGISTRY only if CONFIGURATION has an endpoint."
+  (let ((*extension-registration-source* ':builtin))
+    (if (and configuration (config :searxng-endpoint configuration))
+        (default-tools--register
+         registry
+         (list 'web-search-tool "web_extra" "search"
+               "Search the web through the configured SearXNG instance. Return JSON search results, including titles, URLs and snippets. Use web_extra.gist to retrieve a result page."
+               (web-search-parameters)))
+        (tool-registry-delete-if registry (lambda (tool) (typep tool 'web-search-tool)))))
+  registry)
+
+(-> default-tools--register-web (tool-registry (option configuration)) tool-registry)
+(defun default-tools--register-web (registry configuration)
+  "Register the configured web search and web page retrieval tools in REGISTRY."
   (tool-registry-register
    registry
    (make-instance 'web-run-tool
@@ -232,7 +246,7 @@ KNOWLEDGE-P enables proposition proofs and structured views in fact: resources."
     "web_extra" "gist"
     "Retrieve one HTML, Markdown, or plain-text page over HTTP or HTTPS, following redirects. HTML is converted to Markdown; Markdown and plain text are returned as text. Supply a known URL from the user or search results. JSON responses, such as REST API replies, are refused, so fetch those with shell.run instead."
     (web-gist-parameters)))
-  registry)
+  (default-tools--register-web-search registry configuration))
 
 (-> default-tools--register-search (tool-registry worker) tool-registry)
 (defun default-tools--register-search (registry worker)
@@ -777,7 +791,7 @@ Omit mutable self tools when IMMUTABLE-P is true."
     (default-tools--register-workspace registry
                                        :knowledge-p (knowledge-active-p configuration))
     (channel-register-tools registry)
-    (default-tools--register-web registry)
+    (default-tools--register-web registry configuration)
     (default-tools--register-search registry search-worker)
     (default-tools--register-shell registry)
     (default-tools--register

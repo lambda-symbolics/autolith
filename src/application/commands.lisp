@@ -1474,6 +1474,9 @@ use the same setters in the settings page and commands."
        (setf (config name configuration) value)
        (annealing-sync configuration)
        (unless value (annealing-stop configuration)))
+      (:searxng-endpoint
+       (setf (config name configuration) value)
+       (default-tools--register-web-search (application-tool-registry application) configuration))
       ((:knowledge-mode :diagnosis-p)
        (setf (config name configuration) value)
        ;; The model's resource operations and documentation depend on the

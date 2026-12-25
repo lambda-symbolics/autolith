@@ -1249,7 +1249,10 @@
 
 (define-test-suite web-tool
   test-web-gist-tool
-  test-web-gist-retrieval)
+  test-web-gist-retrieval
+  test-web-search-registration
+  test-web-search-tool
+  test-web-search-failures)
 
 (define-test-suite lisp-worker
   test-lisp-image-manifests

@@ -281,6 +281,7 @@
                                           (:file "self/exercise")
                                           (:file "tools/web")
                                           (:file "tools/web-gist")
+                                          (:file "tools/web-search")
                                           (:file "tools/defaults")
                                           (:file "agent/compaction-reports")
                                           (:file "agent/runtime")

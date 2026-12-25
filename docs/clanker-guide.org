@@ -1279,6 +1279,13 @@ Use a model ID from =(models)=. Use =provider/model= to select a specific
 provider. Set either value to =""= to use the main model and provider.
 If you select another provider, the request for that task goes to that provider.
 
+To use SearXNG search, set =(settings :searxng-endpoint "http://localhost:8080/search")=.
+You can also set =AUTOLITH_SEARXNG_ENDPOINT= at startup. Use the root URL or
+=/search= URL of your instance, including any reverse-proxy path prefix.
+Enable the =json= format in the SearXNG search settings. The =web_extra.search=
+tool is registered only while an endpoint is configured. Set the value to
+=nil= or =""= to remove it. Changes through =(settings)= apply immediately.
+
 In Lisp, read settings with =(config :model)= or pass an explicit configuration
 with =(config :model configuration)=. Change the current value with
 =(setf (config :reasoning-traces-p) t)=. Use =configuration-copy= to make a

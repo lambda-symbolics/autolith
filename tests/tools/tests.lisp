@@ -371,6 +371,172 @@
             "large page results include a bounded excerpt and context URI"))))))
   nil)
 
+(-> tool-tests--web-search-call (tool-registry tool-context json-object) tool-result)
+(defun tool-tests--web-search-call (registry context arguments)
+  "Dispatch one web_extra.search call with JSON ARGUMENTS."
+  (tool-registry-execute-call
+   registry
+   (json-object "namespace" "web_extra" "name" "search"
+                "arguments" (json-encode arguments))
+   context))
+
+(-> tool-tests--web-search-load-configuration (configuration) configuration)
+(defun tool-tests--web-search-load-configuration (configuration)
+  "Load preferences and environment values using the isolated roots of CONFIGURATION."
+  (configuration-create :source-root       (config :source-root configuration)
+                        :working-directory (config :working-directory configuration)
+                        :config-root       (config :config-root configuration)
+                        :data-root         (config :data-root configuration)
+                        :state-root        (config :state-root configuration)
+                        :cache-root        (config :cache-root configuration)
+                        :model "gpt-6.1-sol" :telemetry-enabled-p nil))
+
+(-> test-web-search-registration () null)
+(defun test-web-search-registration ()
+  "Test that settings changes add and remove SearXNG search registration."
+  (with-test-environment (("AUTOLITH_SEARXNG_ENDPOINT" nil))
+    (with-test-configuration (configuration)
+      (let* ((registry    (make-default-tool-registry :configuration configuration))
+             (application (make-instance 'application :configuration configuration
+                                         :tool-registry              registry
+                                         :conversation               (conversation-create configuration))))
+        (test-assert (null (tool-registry-find registry "web_extra" "search"))
+                     "an unset endpoint omits search from the registry")
+        (test-assert (null (tool-registry-find (make-default-tool-registry) "web_extra" "search"))
+                     "a registry without configuration omits search")
+        (dolist (endpoint '("http://localhost:8080/" "https://search.example/proxy/search"))
+          (application--builtin-settings-command application :searxng-endpoint endpoint)
+          (test-assert (and (tool-registry-find registry "web_extra" "search")
+                            (tool-registry-resolve registry "web_extra.search")
+                            (tool-registry-find (make-default-tool-registry :configuration configuration)
+                                                "web_extra" "search"))
+                       "configured search is registered for current and new registries")
+          (test-assert (equal (config :searxng-endpoint configuration) endpoint)
+                       "the settings command stores the endpoint"))
+        (let ((fresh (tool-tests--web-search-load-configuration configuration)))
+          (test-assert (equal (config :searxng-endpoint fresh) "https://search.example/proxy/search")
+                       "a fresh configuration reads the saved endpoint"))
+        (dolist (endpoint '(nil "" "   "))
+          (application--builtin-settings-command application :searxng-endpoint "http://localhost:8080/search")
+          (application--builtin-settings-command application :searxng-endpoint endpoint)
+          (test-assert (and (null (config :searxng-endpoint configuration))
+                            (null (tool-registry-find registry "web_extra" "search")))
+                       "clearing the setting removes the current search registration"))
+        (dolist (endpoint '(42 "search.example" "ftp://search.example/" "https:///search"
+                            "http://user:secret@search.example/" "https://search.example/?token=x"
+                            "https://search.example/#fragment" "http://bad host/search"))
+          (test-assert
+           (handler-case
+               (progn (application--builtin-settings-command application :searxng-endpoint endpoint) nil)
+             (setting-invalid () t))
+           "invalid endpoints are rejected through settings"))
+        (with-test-environment (("AUTOLITH_SEARXNG_ENDPOINT" "http://localhost:8080/search"))
+          (let ((from-environment (tool-tests--web-search-load-configuration configuration)))
+            (test-assert
+             (tool-registry-find (make-default-tool-registry :configuration from-environment)
+                                 "web_extra" "search")
+             "the endpoint environment variable enables search"))))))
+  nil)
+
+(-> test-web-search-tool () null)
+(defun test-web-search-tool ()
+  "Test that search dispatch encodes requests and delivers SearXNG JSON results."
+  (with-test-configuration (configuration)
+    (setf (config :searxng-endpoint configuration) "https://search.example/proxy/search")
+    (let* ((registry (make-default-tool-registry :configuration configuration))
+           (context  (make-instance 'tool-context :configuration configuration :worker nil))
+           (requests nil)
+           (document (json-object "query" "čaj & lisp +" "results"
+                                  (vector (json-object "title" "Tea and Lisp"
+                                                       "url" "https://example.com/tea"
+                                                       "content" "A search snippet."))
+                                  "suggestions" #("Common Lisp tea"))))
+      (test-call-with-function-replacements
+       (list (list 'dexador:get
+                   (lambda (url &rest options)
+                     (push (list url options) requests)
+                     (values (json-encode document) 200))))
+       (lambda ()
+         (let* ((result     (tool-tests--web-search-call
+                             registry context (json-object "query" "čaj & lisp +" "page" 2
+                                                           "language" "cs" "time-range" "month")))
+                (url        (quri:uri (first (first requests))))
+                (parameters (quri:url-decode-params (quri:uri-query url))))
+           (test-assert (and (tool-result-success-p result)
+                             (string= (quri:uri-host url) "search.example")
+                             (string= (quri:uri-path url) "/proxy/search"))
+                        "search uses the configured instance and path")
+           (test-assert (equal parameters '(("q" . "čaj & lisp +") ("format" . "json")
+                                            ("pageno" . "2") ("language" . "cs")
+                                            ("time_range" . "month")))
+                        "query text and optional filters reach SearXNG as encoded parameters")
+           (test-assert (equalp (json-decode (tool-result-content result)) document)
+                        "results and search metadata reach the caller"))
+         (tool-tests--web-search-call registry context (json-object "query" "default page"))
+         (test-assert (equal (cdr (assoc "pageno" (quri:url-decode-params
+                                                   (quri:uri-query (quri:uri (first (first requests)))))
+                                        :test #'equal))
+                             "1")
+                      "search defaults to the first page")
+         (let ((count (length requests)))
+           (dolist (arguments (list (json-object) (json-object "query" "")
+                                    (json-object "query" "   ") (json-object "query" 42)
+                                    (json-object "query" "q" "page" 0)
+                                    (json-object "query" "q" "page" "two")
+                                    (json-object "query" "q" "language" 42)
+                                    (json-object "query" "q" "time-range" "week")))
+             (test-assert (not (tool-result-success-p
+                                (tool-tests--web-search-call registry context arguments)))
+                          "invalid search arguments fail before the HTTP request"))
+           (test-assert (= count (length requests)) "invalid arguments send no HTTP requests"))
+         (setf (config :searxng-endpoint configuration) nil)
+         (test-assert (not (tool-result-success-p
+                            (tool-tests--web-search-call registry context (json-object "query" "stale"))))
+                      "a stale tool invocation fails if the endpoint has been cleared")))))
+  nil)
+
+(-> test-web-search-failures () null)
+(defun test-web-search-failures ()
+  "Test that empty results succeed and HTTP, JSON and transport failures are reported."
+  (with-test-configuration (configuration)
+    (setf (config :searxng-endpoint configuration) "http://localhost:8080/search")
+    (let ((registry (make-default-tool-registry :configuration configuration))
+          (context  (make-instance 'tool-context :configuration configuration :worker nil)))
+      (dolist (case '(("{\"results\":[]}" 200 t)
+                      ("not json" 200 nil) ("{}" 200 nil)
+                      ("{\"results\":\"invalid\"}" 200 nil)
+                      ("[]" 200 nil) ("{\"results\":[]}" 503 nil)))
+        (destructuring-bind (body status success-p) case
+          (test-call-with-function-replacements
+           (list (list 'dexador:get
+                       (lambda (url &rest options)
+                         (declare (ignore url options))
+                         (values body status))))
+           (lambda ()
+             (test-assert (eq (tool-result-success-p
+                               (tool-tests--web-search-call registry context (json-object "query" "q")))
+                             success-p)
+                          "search validates the response status and JSON shape")))))
+      (dolist (failure '(:http :transport))
+        (test-call-with-function-replacements
+         (list (list 'dexador:get
+                     (lambda (url &rest options)
+                       (declare (ignore options))
+                       (if (eq failure ':http)
+                           (error 'dexador.error:http-request-forbidden
+                                  :body "private response body" :status 403
+                                  :headers (json-object) :uri (quri:uri url) :method ':get)
+                           (error 'simple-error :format-control "private transport detail")))))
+         (lambda ()
+           (let* ((result  (tool-tests--web-search-call registry context (json-object "query" "q")))
+                  (content (tool-result-content result)))
+             (test-assert (and (not (tool-result-success-p result))
+                               (search "SearXNG" content)
+                               (not (search "private" content))
+                               (or (not (eq failure ':http)) (search "403" content)))
+                          "HTTP and transport conditions become bounded named tool failures")))))))
+  nil)
+
 (-> test-tool-registry () null)
 (defun test-tool-registry ()
   "Test tool schemas, dispatch failure handling, and runtime lifecycle cleanup."
