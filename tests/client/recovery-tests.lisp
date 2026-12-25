@@ -116,9 +116,9 @@
                              for row = (clinedi:transcript-viewport-row-display viewport index)
                              when (search (terminal-style-sequence ':failure) row) return row))
              (column   (search "m-12345" (clinedi:transcript-viewport-row-text viewport 0))))
-        (test-assert (and (search (terminal-style-sequence ':dim) facts)
+        (test-assert (and (search (terminal-style-sequence ':strong) facts)
                           cache (search (terminal-style-sequence ':notice) cache))
-                     "The fact count is dim and the cache warning has a distinct failure marker.")
+                     "The fact count is bold and the cache warning has a distinct failure marker.")
         (test-assert column "The related fact is visible.")
         (when column
           (terminal-ui-process-event ui (list ':click (1+ column) 1))

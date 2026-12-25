@@ -238,8 +238,8 @@
                   (agent-observer-status observer :provider-request-started nil)
                   (notify)
                   (let ((summary (first (test-document-spans (first notices)))))
-                    (test-assert (eq (getf summary :kind) ':detail)
-                                 "the fact notice is a detail"))
+                    (test-assert (eq (getf summary :kind) ':title)
+                                 "The related fact count uses the title style."))
                   (agent-observer-status observer :provider-request-started nil)
                   (notify)
                   (funcall callback (make-instance 'provider-retry-event
