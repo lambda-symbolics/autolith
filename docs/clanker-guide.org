@@ -1220,6 +1220,11 @@ again before access or publication.
 Recursive parenthesis checks reject a tree if a path in it could match,
 even if that path does not exist yet. A refusal has code =path-blacklisted=.
 
+If you configure protected folders, each model request includes the patterns
+and an instruction to refuse access without attempting a bypass. If a tool
+command mentions a protected path, subsequent requests in that turn also
+include a Komissar warning.
+
 This policy governs native tool path arguments, such as workspace resources,
 images, explicit ASDF files and command working directories. It does not
 confine arbitrary shell commands, Lisp forms, indexed-search queries or

@@ -42,6 +42,7 @@
                                                                :identifier "discipline-test"))
           (*interpreter-discipline-policy* (komissar:default-policy))
           (*context-contributors*          nil)
+          (*tool-path-blacklist*           nil)
           (*context-last-deliveries*       (make-hash-table :test #'equal))
           (*context-last-delivery-order*   nil))
       (register-context-contributor "interpreter-discipline"
@@ -196,4 +197,115 @@
            (null (context-delivery-contributions
                   (context-resolve-request configuration conversation #())))
            "model-specific rules do not reprimand other models")))))
+  nil)
+
+(-> test-protected-folder-discipline () null)
+(defun test-protected-folder-discipline ()
+  "Test protected-folder context and Komissar warnings across command forms and turns."
+  (with-test-configuration (configuration root)
+    (let* ((protected                       (merge-pathnames "private files/" root))
+           (conversation                    (conversation-create configuration :identifier "protected-discipline"))
+           (*tool-path-blacklist*           (list protected))
+           (*interpreter-discipline-policy* (komissar:make-policy :rules nil))
+           (*context-contributors*          nil)
+           (*context-last-deliveries*       (make-hash-table :test #'equal))
+           (*context-last-delivery-order*   nil))
+      (setf (config :working-directory configuration) root)
+      (register-context-contributor "protected-folders" 'protected-folders-context :source ':built-in)
+      (register-context-contributor "interpreter-discipline" 'interpreter-discipline-context :source ':built-in)
+      (conversation-append-user-message conversation "Inspect public files.")
+      (let ((contribution (interpreter-discipline-tests--contribution
+                           configuration conversation :identifier "protected-folders")))
+        (test-assert (and contribution
+                          (eq (context-contribution-class contribution) ':mandatory)
+                          (eq (context-contribution-lifetime contribution) ':while-relevant))
+                     "protected-folder policy is mandatory before the first tool call"))
+      (dolist (case
+               (list
+                (list (format nil "cat '~A/report'" (string-right-trim "/" (uiop:native-namestring protected))) t)
+                '("cat 'private files/report'" t)
+                '("printf ok > 'private files/output'" t)
+                '("sh -c \"cat 'private files/report'\"" t)
+                (list (format nil "cat '~Aunterminated" (uiop:native-namestring protected)) t)
+                '("cat 'private files-extra/report'" nil)
+                '("printf ok" nil)))
+        (conversation-append-user-message conversation "Inspect a file.")
+        (conversation-append-provider-item
+         conversation (interpreter-discipline-tests--shell-call (first case)))
+        (let* ((delivery (context-resolve-request configuration conversation #()))
+               (warning  (find "protected-folder-access" (context-delivery-contributions delivery)
+                               :key #'context-contribution-identifier :test #'string=)))
+          (test-assert (eq (not (null warning)) (second case))
+                       (format nil "protected command classification: ~S" (first case)))
+          (test-assert (null (context-delivery-failures delivery))
+                       "malformed shell input does not suppress policy context")))
+      (dolist (case
+               (list
+                (list "lisp" "eval" (json-object "forms" (vector (format nil "(probe-file ~S)" (uiop:native-namestring protected)))) t)
+                (list "resource" "read" (json-object "uri" "workspace:private files/report") t)
+                (list "resource" "read" (json-object "uri" "workspace:private%20files/report") t)
+                (list "resource" "read" (json-object "uri" "workspace:private%20files-extra/report") nil)
+                (list "child" "spawn" (json-object "task" (format nil "Inspect ~A" (uiop:native-namestring protected))) t)))
+        (conversation-append-user-message conversation "Inspect with another tool.")
+        (conversation-append-provider-item
+         conversation
+         (json-object "type" "function_call" "call_id" (make-identifier)
+                      "namespace" (first case) "name" (second case)
+                      "arguments" (json-encode (third case))))
+        (test-assert (eq (not (null (interpreter-discipline-tests--contribution
+                                     configuration conversation :identifier "protected-folder-access")))
+                         (fourth case))
+                     "native, Lisp and delegated tool arguments use the protected-path policy"))
+      (let ((*tool-path-blacklist*
+              (list (format nil "~A**/.priv*/" (uiop:native-namestring (merge-pathnames "projects/" root))))))
+        (dolist (case '(("cat projects/.private/report" t)
+                        ("cat projects/a/b/.private/report" t)
+                        ("cat projects/a/private/report" nil)))
+          (conversation-append-user-message conversation "Inspect a project file.")
+          (conversation-append-provider-item
+           conversation (interpreter-discipline-tests--shell-call (first case)))
+          (test-assert (eq (not (null (interpreter-discipline-tests--contribution
+                                       configuration conversation :identifier "protected-folder-access")))
+                           (second case))
+                       "Komissar uses the native protected-path glob matcher")))
+      (conversation-append-user-message conversation "Use a protected working directory.")
+      (conversation-append-provider-item
+       conversation
+       (json-object "type" "function_call" "call_id" (make-identifier)
+                    "name" "run" "namespace" "shell"
+                    "arguments" (json-encode (json-object "command" "pwd"
+                                                          "directory" (uiop:native-namestring protected)))))
+      (test-assert (interpreter-discipline-tests--contribution
+                    configuration conversation :identifier "protected-folder-access")
+                   "a protected shell working directory triggers advice")
+      (conversation-append-user-message conversation "Inspect another file.")
+      (let* ((rule                            (komissar:make-rule
+                                               :identifier "custom-policy" :instruction "Review this command."
+                                               :history-kind ':tool
+                                               :predicate    (lambda (history model context)
+                                                               (declare (ignore model context))
+                                                               (not (null history)))))
+             (*interpreter-discipline-policy* (komissar:make-policy :rules (list rule))))
+        (loop repeat 2
+              do (conversation-append-provider-item
+                  conversation (interpreter-discipline-tests--shell-call "cat 'private files/report'")))
+        (let* ((delivery (context-resolve-request configuration conversation #()))
+               (warnings (remove "protected-folders" (context-delivery-contributions delivery)
+                                 :key #'context-contribution-identifier :test #'string=)))
+          (test-assert (equal (mapcar #'context-contribution-identifier warnings)
+                              '("custom-policy" "protected-folder-access"))
+                       "custom Komissar rules and one deduplicated protected-path warning coexist")
+          (test-assert (every (lambda (warning)
+                                (and (eq (context-contribution-class warning) ':mandatory)
+                                     (eq (context-contribution-lifetime warning) ':turn)))
+                              warnings)
+                       "command warnings are mandatory for the current turn")))
+      (conversation-append-user-message conversation "Start a fresh task.")
+      (test-assert (null (interpreter-discipline-tests--contribution
+                          configuration conversation :identifier "protected-folder-access"))
+                   "a new turn clears the command warning")
+      (let ((*tool-path-blacklist* nil))
+        (test-assert (null (interpreter-discipline-tests--contribution
+                            configuration conversation :identifier "protected-folders"))
+                     "clearing the policy removes its context"))))
   nil)
