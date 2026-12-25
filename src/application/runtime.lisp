@@ -1764,11 +1764,11 @@ input of that command as :COMMAND."
   "Name the event that caused the automatic continuation CONTENT."
   (cond
     ((application--goal-continuation-message-p content)
-     "· goal continues")
+     "goal continues")
     ((string= content *application-job-completion-continuation-prompt*)
-     "· continuing with job results")
+     "continuing with job results")
     (t
-     (format nil "· mission wakeup: ~A" content))))
+     (format nil "mission wakeup: ~A" content))))
 
 
 ;;;; -- Agent Presentation --
