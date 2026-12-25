@@ -543,18 +543,19 @@ stays cached across midnight; this separate block carries the change instead."
 
 A matched measurement already includes request-local guidance. Charge only
 new retained history here; admission replaces temporary context when encoding."
-  (let* ((schemas (if tool-registry (tool-registry-provider-schemas tool-registry) #()))
-         (tools   (if provider
-                      (provider-request-tool-namespaces provider schemas)
-                      (provider-request--without-web-run-namespaces schemas)))
-         (items   (conversation-input-items-for-family
+  (let* ((schemas  (if tool-registry (tool-registry-provider-schemas tool-registry) #()))
+         (tools    (if provider
+                       (provider-request-tool-namespaces provider schemas)
+                       (provider-request--without-web-run-namespaces schemas)))
+         (items    (conversation-input-items-for-family
                     conversation (or family (and provider (provider-family provider))
                                      (model-family (config :model configuration)
                                                    (config :model-provider configuration)))
                     :model (when (or (null provider) (typep provider 'responses-api-provider)
                                      (null (compute-applicable-methods #'provider-configuration (list provider))))
                              (config :model configuration))))
-         (sample  (conversation-context-usage-sample conversation)))
+         (portable (make-instance 'responses-api-provider))
+         (sample   (conversation-context-usage-sample conversation)))
     ;; Without a measurement, estimate the current input directly.
     (when (and provider sample (null (conversation-ephemeral-input-entries conversation)))
       (let ((header     (provider-context--soft-header provider tools))
@@ -565,7 +566,7 @@ new retained history here; admission replaces temporary context when encoding."
                  (charge (if (= 2 (getf sample :format))
                              (provider-context--header-charge sample components) 0)))
             (return-from context-estimate-known-tokens
-              (values (+ charge (provider-context--input-tokens provider sample (and new (coerce new 'vector))))
+              (values (+ charge (provider-context--input-tokens portable sample (and new (coerce new 'vector))))
                       (and (null new) (equal header (getf sample :soft-header)))))))
         (multiple-value-bind (added matched-p)
             (provider-context--switch-history provider conversation :sample sample :current items)
@@ -573,14 +574,15 @@ new retained history here; admission replaces temporary context when encoding."
             (return-from context-estimate-known-tokens
               (values (+ (provider-context--header-charge sample components)
                          (provider-context--input-tokens
-                          provider sample (and added (coerce added 'vector))))
+                          portable sample (and added (coerce added 'vector))))
                       nil))))))
-    (values
-     (provider-context--input-tokens
-      provider nil (vector (provider-system-prompt provider configuration)
-                           (request-context-session-state configuration)
-                           (coerce items 'vector) tools))
-     nil)))
+    (let ((header-characters  (provider-context--request-characters
+                               provider (vector (provider-system-prompt provider configuration)
+                                                (request-context-session-state configuration)
+                                                tools)))
+          (history-characters (provider-context--request-characters
+                               portable (coerce items 'vector))))
+      (values (ceiling (+ header-characters history-characters) 4) nil))))
 
 (-> context--render (list) (option string))
 (defun context--render (contributions)

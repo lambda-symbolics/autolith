@@ -161,7 +161,9 @@ KNOWLEDGE-P enables proposition proofs and structured views in fact: resources."
     (tool-object-schema
      (json-object
       "path" (tool-string-property
-              "The image path, absolute or workspace-relative. Paths outside the workspace and source roots require full-access approval."))
+              "The image path, absolute or workspace-relative. Paths outside the workspace and source roots require full-access approval.")
+      "enforce-token-limit" (tool-boolean-property
+                             "Set true to fail before attaching the image if its estimated image tokens plus the current request estimate exceed the model context window."))
      '("path"))))
   registry)
 
