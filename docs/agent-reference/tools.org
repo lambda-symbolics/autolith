@@ -85,7 +85,7 @@ Send one operation per call. Use =agenda:current= for agenda operations and
 | =papercut-close= | =resolution= | =diagnostic= |
 
 - Use the stable item ID for =id=. Supply nonempty =text= for the complete
-  agenda item. Text longer than 500 characters is cut at a word boundary.
+  agenda item. The complete submitted text is stored for additions and replacements.
 - The values of =status= are =todo= (the add default), =doing=, =blocked=,
   =done=, and =note=.
 - Pass up to 16 stable fact IDs in =fact-ids=. Pass an empty array to clear them.

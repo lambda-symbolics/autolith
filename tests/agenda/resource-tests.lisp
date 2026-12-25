@@ -22,7 +22,7 @@
 
 (-> test-agenda-resource-long-text () null)
 (defun test-agenda-resource-long-text ()
-  "Cut agenda text over the limit at a word boundary and say so."
+  "Test that long agenda additions and replacements survive exact readback."
   (with-test-configuration (base-configuration root)
     (let* ((workspace     (merge-pathnames "agenda-long/" root))
            (configuration (configuration-copy base-configuration :working-directory workspace))
@@ -31,25 +31,36 @@
                                          :configuration configuration
                                          :worker        nil
                                          :conversation  (conversation-create configuration)))
-           (text          (format nil "~{word~D ~}" (loop for index below 120 collect index))))
+           (original      (format nil "  λ~%~{word~D ~}~%complete tail  "
+                                  (loop for index below 120 collect index)))
+           (replacement   (concatenate 'string original
+                                       (make-string 700 :initial-element #\x)
+                                       (string #\Newline) "replacement tail  ")))
       (ensure-directories-exist (merge-pathnames "marker" workspace))
       (flet ((call (name &rest arguments)
-               (test-resource-call registry context :namespace          "resource"
-                                                             :name      name
-                                                             :arguments arguments)))
-        (let* ((read     (call "read" "uri" "agenda:current"))
-               (revision (test-resource-field (tool-result-content read) "Revision: "))
-               (added    (call "edit" "uri" "agenda:current" "base-revision" revision
-                               "operations" (vector (agenda-resource-tests--operation
-                                                     "agenda-add" "text" text))))
-               (item     (agenda-resource-tests--current-item configuration)))
-          (test-assert (and (tool-result-success-p added)
-                            (search "Agenda text had" (tool-result-content added)))
-                       "long agenda text is added with a note instead of failing")
-          (test-assert (and (<= (length (agenda-item-text item)) *agenda-item-text-limit*)
-                            (uiop:string-prefix-p (agenda-item-text item) text)
-                            (not (find #\Space (agenda-item-text item) :start (1- (length (agenda-item-text item))))))
-                       "the kept text is a prefix cut at a word boundary")))))
+               (test-resource-call registry context :namespace "resource"
+                                                    :name      name
+                                                    :arguments arguments)))
+        (let ((identifier nil))
+          (dolist (text (list original replacement))
+            (let* ((read      (call "read" "uri" "agenda:current"))
+                   (revision  (test-resource-field (tool-result-content read) "Revision: "))
+                   (operation (if identifier
+                                  (agenda-resource-tests--operation
+                                   "agenda-update" "id" identifier "text" text)
+                                  (agenda-resource-tests--operation "agenda-add" "text" text)))
+                   (edited    (call "edit" "uri" "agenda:current" "base-revision" revision
+                                   "operations" (vector operation)))
+                   (item      (agenda-resource-tests--current-item configuration))
+                   (reread    (call "read" "uri" "agenda:current")))
+              (test-assert (tool-result-success-p edited)
+                           "long agenda additions and replacements succeed through resource.edit")
+              (test-assert (string= text (agenda-item-text item))
+                           "freshly loaded agenda text matches the complete submitted text")
+              (test-assert (and (tool-result-success-p reread)
+                                (search text (tool-result-content reread)))
+                           "resource.read returns the complete persisted agenda text")
+              (setf identifier (agenda-item-identifier item))))))))
   nil)
 
 (-> test-agenda-resources () null)

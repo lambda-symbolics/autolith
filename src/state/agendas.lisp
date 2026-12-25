@@ -5,9 +5,6 @@
 (defparameter *agenda-version* 2
   "The readable workspace-agenda state format version.")
 
-(defparameter *agenda-item-text-limit* 500
-  "The maximum character count of one agenda item.")
-
 (defparameter *agenda-item-fact-limit* 16
   "The maximum fact identifiers linked to one agenda item.")
 
@@ -31,7 +28,7 @@
     :initarg       :text
     :reader        agenda-item-text
     :type          non-empty-string
-    :documentation "The bounded task, thought, or note text.")
+    :documentation "The complete task, thought, or note text.")
    (status
     :initarg       :status
     :reader        agenda-item-status
@@ -101,14 +98,12 @@
                            (record-property-present-p form property))
                          '(:id :text :status :created-at :updated-at))
                   (non-empty-string-p (getf properties :id))
-                  (let ((text (getf properties :text)))
-                    (and (non-empty-string-p text)
-                         (<= (length text) *agenda-item-text-limit*)))
-                  (typep (getf properties :status) 'agenda-status)
-                  (typep (getf properties :created-at) 'timestamp)
-                  (typep (getf properties :updated-at) 'timestamp)
-                  (record-property-present-p form :fact-ids)
-                  (agenda--fact-identifiers-p (getf properties :fact-ids)))))
+                 (non-empty-string-p (getf properties :text))
+                 (typep (getf properties :status) 'agenda-status)
+                 (typep (getf properties :created-at) 'timestamp)
+                 (typep (getf properties :updated-at) 'timestamp)
+                 (record-property-present-p form :fact-ids)
+                 (agenda--fact-identifiers-p (getf properties :fact-ids)))))
     (error ()
       nil)))
 
@@ -360,11 +355,9 @@ when REQUIRE-EXISTING-P is false, but it must still name an absolute path."
 (-> agenda--validate-text (configuration string) string)
 (defun agenda--validate-text (configuration text)
   "Return a copied valid agenda TEXT or signal a typed validation failure."
-  (unless (and (non-empty-string-p text)
-               (<= (length text) *agenda-item-text-limit*))
+  (unless (non-empty-string-p text)
     (error 'agenda-error
-           :message   (format nil "Agenda text must contain 1 to ~D characters."
-                              *agenda-item-text-limit*)
+           :message   "Agenda text must be a non-empty string."
            :pathname  (configuration-agenda-path configuration)
            :operation ':validate-item
            :cause     nil))

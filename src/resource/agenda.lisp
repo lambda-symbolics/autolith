@@ -252,17 +252,9 @@
 
 (-> agenda-resource--text (json-object &key (:required boolean)) (option string))
 (defun agenda-resource--text (operation &key required)
-  "Return OPERATION's agenda text, truncating overlong text at a word boundary when possible.
-When truncating, report how many characters were kept."
-  (let ((text (agenda-resource--string-argument operation "text" "resource.edit"
-                                                :required required)))
-    (if (and text (> (length text) *agenda-item-text-limit*))
-        (let* ((space (position #\Space text :end *agenda-item-text-limit* :from-end t))
-               (cut   (if (and space (plusp space)) space *agenda-item-text-limit*)))
-          (resource-tool-note "Agenda text had ~D characters; the first ~D were kept to stay within the ~D-character limit."
-                              (length text) cut *agenda-item-text-limit*)
-          (subseq text 0 cut))
-        text)))
+  "Return the complete agenda text from OPERATION."
+  (agenda-resource--string-argument operation "text" "resource.edit"
+                                    :required required))
 
 (-> agenda-resource--string-argument
     (json-object string string &key (:required boolean))
