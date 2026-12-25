@@ -23,7 +23,7 @@ stdenv.mkDerivation {
   installPhase = ''
     runHook preInstall
     install -Dm755 build/liblightfast${sharedLibrary} "$out/lib/liblightfast${sharedLibrary}"
-    install -Dm644 LICENSE "$out/share/licenses/lightfast/LICENSE"
+    install -Dm644 LICENSE.lisp "$out/share/licenses/lightfast/LICENSE.lisp"
     runHook postInstall
   '';
   passthru = { inherit fltk; };

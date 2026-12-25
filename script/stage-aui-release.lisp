@@ -222,7 +222,7 @@
      (when (stage--debian-p)
        (dolist (file (uiop:directory-files "/usr/share/common-licenses/"))
          (stage--license file (merge-pathnames (file-namestring file) "common-licenses/"))))))
-  (stage--license "lightfast/LICENSE" "Lightfast")
+  (stage--license "lightfast/LICENSE.lisp" "Lightfast")
   (stage--license "fltk-release-1.4.5/COPYING" "FLTK")
   (let ((root (stage--colorlisp-root)))
     (stage--license (merge-pathnames "LICENSE" root) "ColorLisp/LICENSE")

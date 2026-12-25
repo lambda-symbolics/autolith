@@ -173,6 +173,21 @@ If NATIVE-P, include a packager-supplied native tool and its license."
        (lambda ()
          (let ((*package* package))
            (catch 'stage-entry (load script)))
+         (uiop:with-current-directory (root)
+           (dolist (path '("lightfast/LICENSE.lisp" "fltk-release-1.4.5/COPYING"
+                           "fltk-release-1.4.5/png/LICENSE" "fltk-release-1.4.5/jpeg/README"
+                           "fltk-release-1.4.5/zlib/README" "colorlisp/LICENSE"
+                           "colorlisp/vendor/licenses/grammar.txt"))
+             (test-write-text (merge-pathnames path root) "Fixture license contents."))
+           (progv (list (find-symbol "*DARWIN-P*" package)) (list t)
+             (test-call-with-function-replacements
+              (list (list (find-symbol "STAGE--COLORLISP-ROOT" package)
+                          (lambda () (merge-pathnames "colorlisp/" root))))
+              (lambda ()
+                (funcall (symbol-function (find-symbol "STAGE--SOURCE-LICENSES" package))))))
+           (test-assert (equal (uiop:read-file-string "lightfast/LICENSE.lisp")
+                               (uiop:read-file-string "stage/share/aui/licenses/Lightfast"))
+                        "The native stage includes the complete Lightfast source license"))
          (let ((run-aui (symbol-function (find-symbol "STAGE--RUN-AUI" package))))
            (uiop:with-current-directory (root)
              (test-write-text (merge-pathnames "autolith/release/lightfast-commit" root)
