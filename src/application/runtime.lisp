@@ -1944,10 +1944,12 @@ input of that command as :COMMAND."
 (defun application--related-facts-notice (count &key (stale 0) (unverified 0) ids)
   "Return the notice of COUNT related facts with the STALE and UNVERIFIED counts and a lookup of each of IDS."
   (document-line
-   (cons (document-span (if (or (plusp stale) (plusp unverified)) ':warning ':detail)
-                        (format nil "~D related fact~:P~@[, ~D stale~]~@[, ~D unverified~]"
-                                count (and (plusp stale) stale) (and (plusp unverified) unverified)))
-         (application--fact-lookups ids))
+   (append (list (document-span ':title (format nil "~D related fact~:P" count)))
+           (when (or (plusp stale) (plusp unverified))
+             (list (document-span ':warning
+                                  (format nil "~@[, ~D stale~]~@[, ~D unverified~]"
+                                          (and (plusp stale) stale) (and (plusp unverified) unverified)))))
+           (application--fact-lookups ids))
    :subject ':related-facts))
 
 (-> application--fact-lookups (list) list)

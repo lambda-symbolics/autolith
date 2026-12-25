@@ -4,19 +4,19 @@
 
 (-> test-symbolic-session-notices () null)
 (defun test-symbolic-session-notices ()
-  "Test that notice severity is visible through the application observer."
+  "Test the presentation of request-local notices through the application observer."
   (with-test-configuration (configuration)
     (let* ((terminal    (make-instance 'recording-terminal :columns 80 :styled-p t))
            (application (make-instance 'application
                                        :configuration configuration
                                        :conversation  (conversation-create configuration
                                                                            :identifier (make-identifier)))))
-      (dolist (case (list (list ':related-facts '(:count 2 :facts 3) ':dim)
-                         (list ':related-facts '(:count 2 :stale 1) ':notice)
-                         (list ':related-facts '(:count 2 :unverified 1) ':notice)
-                         (list ':knowledge-changes '(:count 1) ':notice)
-                         (list ':plan-changes '(:count 1) ':notice)))
-        (destructuring-bind (status details style) case
+      (dolist (case (list (list ':related-facts '(:count 2 :facts 3) '(:strong))
+                          (list ':related-facts '(:count 2 :stale 1) '(:strong :notice))
+                          (list ':related-facts '(:count 2 :unverified 1) '(:strong :notice))
+                          (list ':knowledge-changes '(:count 1) '(:notice))
+                          (list ':plan-changes '(:count 1) '(:notice))))
+        (destructuring-bind (status details styles) case
           (let (presented)
             (test-call-with-function-replacements
              (list (list 'application-present-document
@@ -27,8 +27,11 @@
              (lambda ()
                (agent-observer-status (application-agent-observer application) status details)))
             (test-assert (and (terminal-styled-text-p presented)
-                              (some (lambda (span) (eq (terminal-span-style span) style)) presented))
-                         (format nil "~A has a visible semantic severity" status))
+                              (every (lambda (style)
+                                       (some (lambda (span) (eq (terminal-span-style span) style))
+                                             (rest presented)))
+                                     styles))
+                         (format nil "~A has visible semantic styles" status))
             (let ((text (string-right-trim '(#\Newline) (terminal--spans-text presented))))
               (test-assert (and (plusp (length text))
                                 (not (find #\Escape text))
