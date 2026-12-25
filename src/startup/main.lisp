@@ -821,13 +821,11 @@ release and exits without starting a session.
              (format nil "~A Process ~D held the conversation lease when checked." original pid))))
         original)))
 
-(-> main--restore-caller-asdf-environment () null)
-(defun main--restore-caller-asdf-environment ()
-  "Restore one captured caller environment after loading our system and dependencies.
-
-The initialized ASDF configuration belongs to this image. Only the process
-variables for later user and child consumers are restored here."
-  (dolist (name '("CL_SOURCE_REGISTRY" "ASDF_OUTPUT_TRANSLATIONS"))
+(-> main--restore-caller-environment () null)
+(defun main--restore-caller-environment ()
+  "Restore the captured environment for child processes and remove the capture variables."
+  ;; ASDF and the Linux dynamic linker have already initialized their search paths.
+  (dolist (name '("CL_SOURCE_REGISTRY" "ASDF_OUTPUT_TRANSLATIONS" "LD_LIBRARY_PATH"))
     (let* ((value-name (concatenate 'string "AUTOLITH_CALLER_" name))
            (state-name (concatenate 'string value-name "_STATE"))
            (state      (uiop:getenv state-name)))
@@ -850,9 +848,9 @@ variables for later user and child consumers are restored here."
 (-> main--run (list boolean) null)
 (defun main--run (arguments daemon-p)
   "Run ARGUMENTS as a server if DAEMON-P or as a client otherwise and return NIL."
-  ;; Save the loader environment before restoring the ASDF variables of the caller.
+  ;; Save the ASDF settings for source workers before restoring the caller's paths.
   (supervised-process-record-loader-environment)
-  (main--restore-caller-asdf-environment)
+  (main--restore-caller-environment)
   (shell-log-accounting-reset)
   (handler-case
       (if daemon-p

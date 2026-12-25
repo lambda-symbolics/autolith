@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
 
-# Capture before a runtime wrapper prefixes its private ASDF configuration.
+# Capture variables before runtime wrappers add their private paths.
 # Nested launchers retain the outer caller's snapshot, including empty values.
-autolith_launcher_capture_asdf_environment()
+autolith_launcher_capture_environment()
 {
   local name state value
-  for name in CL_SOURCE_REGISTRY ASDF_OUTPUT_TRANSLATIONS; do
+  for name in "$@"; do
     state=AUTOLITH_CALLER_${name}_STATE
     value=AUTOLITH_CALLER_${name}
     if [[ ! ${!state+x} ]]; then
@@ -18,6 +18,11 @@ autolith_launcher_capture_asdf_environment()
       export "$state" "$value"
     fi
   done
+}
+
+autolith_launcher_capture_asdf_environment()
+{
+  autolith_launcher_capture_environment CL_SOURCE_REGISTRY ASDF_OUTPUT_TRANSLATIONS
 }
 
 # Print the name of the product in user-facing text. AUTOLITH_PRODUCT_NAME

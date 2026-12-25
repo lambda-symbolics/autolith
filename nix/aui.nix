@@ -64,7 +64,7 @@ let
   nativeEnvironment = let
     variable = if stdenv.hostPlatform.isDarwin then "DYLD_LIBRARY_PATH" else "LD_LIBRARY_PATH";
   in ''
-    export ${variable}="${lib.makeLibraryPath [ pkgs.openssl ]}''${${variable}:+:$${variable}}"
+    export ${variable}="${lib.makeLibraryPath [ pkgs.openssl ]}''${${variable}:+:''${${variable}}}"
   '';
   # The pinned imagemagick_light disables PNG support.
   screenshotConverter = if stdenv.hostPlatform.isDarwin then
@@ -77,6 +77,11 @@ let
     export PATH="${lib.makeBinPath [ pkgs.coreutils pkgs.gitMinimal screenshotConverter ]}''${PATH:+:$PATH}"
     export AUTOLITH_NIX_SOURCE_ROOT="${autolith.autolithSystem}/"
     export AUTOLITH_INSTALLATION_KIND=nix
+    ${lib.optionalString stdenv.hostPlatform.isLinux ''
+      # Capture the caller's path before AUI adds OpenSSL and launches Autolith.
+      source "${autolith.autolithSystem}/script/launcher-cli.sh"
+      autolith_launcher_capture_environment LD_LIBRARY_PATH
+    ''}
     ${nativeEnvironment}
     ${defaultEnvironment}
   '';

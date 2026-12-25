@@ -168,6 +168,21 @@
               mkdir -p "$HOME" "$XDG_STATE_HOME/autolith"
               printf '%s\n' preserved > "$XDG_STATE_HOME/autolith/private-state"
 
+              ${pkgs.lib.optionalString pkgs.stdenv.hostPlatform.isLinux ''
+                # Check the environment of a shell started by the packaged worker.
+                check_library_path() {
+                  env "$@" autolith --worker > "$TMPDIR/response" <<'EOF'
+                (:request :id 1 :operation :eval :arguments (:forms ("(uiop:run-program (uiop:getenv \"CHECK_LIBRARY_PATH\"))")))
+                EOF
+                  grep -F ':STATUS :OK' "$TMPDIR/response"
+                }
+                export CHECK_LIBRARY_PATH='test "''${LD_LIBRARY_PATH-unset}" = "$expected"'
+                check_library_path -u LD_LIBRARY_PATH expected=unset
+                for path in "" "/host/lib with spaces::/host/lib:"; do
+                  check_library_path LD_LIBRARY_PATH="$path" expected="$path"
+                done
+                unset CHECK_LIBRARY_PATH
+              ''}
               runtime_root="$XDG_DATA_HOME/autolith/runtimes/${autolith.sbcl.version}"
               mkdir -p "$runtime_root/source"
               printf '%s\n' 'unmanaged source tree' > \

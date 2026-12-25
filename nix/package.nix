@@ -310,13 +310,13 @@ let
       wrapProgram "$out/bin/sbcl" \
         --set AUTOLITH_DEFINGERPRINTER_LIBRARY "${defingerprinterNative.lib}/lib/libdefingerprinter${sharedLibrary}"
     '' + ''
-      # Capture before withPackages' binary wrapper prefixes ASDF settings,
-      # including direct worker and development-runtime invocations.
+      # Capture the caller's paths before the withPackages wrapper prefixes them.
       mv "$out/bin/sbcl" "$out/bin/.autolith-sbcl"
       cat > "$out/bin/sbcl" <<EOF
       #!${bash}/bin/bash
       source "${autolithSystem}/script/launcher-cli.sh"
       autolith_launcher_capture_asdf_environment
+      ${lib.optionalString pkgs.stdenv.hostPlatform.isLinux "autolith_launcher_capture_environment LD_LIBRARY_PATH"}
       # Keep private startup independent of the captured caller configuration.
       unset CL_SOURCE_REGISTRY ASDF_OUTPUT_TRANSLATIONS
       exec "$out/bin/.autolith-sbcl" "\$@"
