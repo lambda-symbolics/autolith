@@ -25,24 +25,64 @@
     (world-mux-reject ':conflict "The subscription is no longer admitted."))
   nil)
 
+(-> application-client--deletion-source-live-p (application string) boolean)
+(defun application-client--deletion-source-live-p (application source)
+  "Return true if SOURCE is the live host of APPLICATION."
+  (let* ((server (application-world-server application))
+         (host   (and server (world-server--find-host server source))))
+    (and host (eq application (world-host-application host)) (world-host-live-p host))))
+
 (-> application-client-resolve-deletion (application world-mux-route (option string)) list)
 (defun application-client-resolve-deletion (application route designator)
-  "Resolve DESIGNATOR from ROUTE and return the exact durable subtree for display."
-  (let* ((server (application-world-server application))
-         (source (world-mux-route-channel-id route))
-         (target (if designator
-                     (getf (world-catalogue-resolve (world-server-catalogue server) designator :channel-id source)
-                           :channel-id)
-                     source))
-         (world  (world-load (application-configuration application)))
-         (row    (world-channel-find world target)))
-    (unless row
-      (world-mux-reject ':not-found "The target is not a recorded channel."))
-    (when (channel-inbox-p row)
-      (world-mux-reject ':permission-denied "The inbox cannot be deleted."))
-    (append (list :source source :target target :channels (channel--subtree world target))
-            (when-let ((title (channel-title row)))
-              (list :title title)))))
+  "Resolve DESIGNATOR from ROUTE and return the exact subtree for display."
+  (let* ((server       (application-world-server application))
+         (source       (world-mux-route-channel-id route))
+         (target       (if (or (null designator) (equal designator source))
+                           source
+                           (getf (world-catalogue-resolve (world-server-catalogue server) designator :channel-id source)
+                                 :channel-id)))
+         (world        (world-load (application-configuration application)))
+         (row          (world-channel-find world target))
+         (conversation (application-conversation application)))
+    (cond
+      (row
+       (when (channel-inbox-p row)
+         (world-mux-reject ':permission-denied "The inbox cannot be deleted."))
+       (append (list :source source :target target :channels (channel--subtree world target))
+               (when-let ((title (channel-title row)))
+                 (list :title title))))
+      ((and (equal target source) (application-client--deletion-source-live-p application source))
+       (when (conversation-inbox-p conversation)
+         (world-mux-reject ':permission-denied "The inbox cannot be deleted."))
+       (append (list :source source :target source :channels (list source))
+               (when-let ((title (conversation-title conversation)))
+                 (list :title title))))
+      (t
+       (world-mux-reject ':not-found "The target is not a recorded channel.")))))
+
+(-> application-client--prepare-fresh-deletion (application string &key (:target string) (:scope list)) null)
+(defun application-client--prepare-fresh-deletion (application source &key target scope)
+  "Register an unrecorded SOURCE after confirming its exact singleton SCOPE.
+A later refusal retains the registration. A registration failure may leave the conversation persisted."
+  (let ((configuration (application-configuration application))
+        (conversation  (application-conversation application)))
+    (when (and (equal source target) (equal scope (list source))
+               (not (world-channel-find (world-load configuration) source)))
+      (unless (and (application-client--deletion-source-live-p application source)
+                   (not (conversation-inbox-p conversation)))
+        (world-mux-reject ':conflict "The deletion source is no longer available."))
+      (unless (world-inbox-channel (world-load configuration))
+        (world-mux-reject ':conflict "There is no inbox to move to. Nothing was deleted."))
+      (with-recursive-lock-held ((conversation-append-lock conversation))
+        (unless (conversation-persisted-p conversation)
+          (conversation-append-record
+           conversation
+           (cons ':configuration
+                 (list :model            (conversation-model conversation)
+                       :model-provider   (conversation-model-provider conversation)
+                       :reasoning-effort (conversation-reasoning-effort conversation))))))
+      (world-register-conversation configuration conversation)))
+  nil)
 
 (-> application-client--quiesce-deletion-source (application world-mux-route string) null)
 (defun application-client--quiesce-deletion-source (application route operation)
@@ -81,19 +121,21 @@
     (unless (equal source (getf fields :source))
       (world-mux-reject ':invalid-arguments "The deletion source must match the subscription."))
     (handler-case
-        (channel-remove
-         configuration (list target) :tool-name "(delete)" :expected-scope scope
-         :quiesce-function
-         (lambda (channels)
-           (let ((inbox (when current-p (world-inbox-channel (world-load configuration)))))
-             (when (and current-p (not inbox))
-               (world-mux-reject ':conflict "There is no inbox to move to. Nothing was deleted."))
-             (setf destination (and inbox (channel-identifier inbox))))
-           (channel--quiesce configuration (remove source channels :test #'equal) "(delete)")
-           (application-client--authorize-deletion application route)
-           (when current-p
-             (application-client--quiesce-deletion-source application route operation)))
-         :on-commit (lambda () (setf committed-p t)))
+        (progn
+          (application-client--prepare-fresh-deletion application source :target target :scope scope)
+          (channel-remove
+           configuration (list target) :tool-name "(delete)" :expected-scope scope
+           :quiesce-function
+           (lambda (channels)
+             (let ((inbox (when current-p (world-inbox-channel (world-load configuration)))))
+               (when (and current-p (not inbox))
+                 (world-mux-reject ':conflict "There is no inbox to move to. Nothing was deleted."))
+               (setf destination (and inbox (channel-identifier inbox))))
+             (channel--quiesce configuration (remove source channels :test #'equal) "(delete)")
+             (application-client--authorize-deletion application route)
+             (when current-p
+               (application-client--quiesce-deletion-source application route operation)))
+           :on-commit (lambda () (setf committed-p t))))
       (error (condition)
         (cond
           (committed-p
@@ -105,9 +147,10 @@
                                   "Channel removal did not complete.")
                               (list :operation-id operation :source source
                                     :source-available-p
-                                    (handler-case
-                                        (not (null (world-channel-find (world-load configuration) source)))
-                                      ((or autolith-error file-error) () nil)))))
+                                     (or (handler-case
+                                             (not (null (world-channel-find (world-load configuration) source)))
+                                           ((or autolith-error file-error) () nil))
+                                         (application-client--deletion-source-live-p application source)))))
           (t
            (error condition)))))
     (append (list :status ':deleted :source source :target target :operation-id operation)

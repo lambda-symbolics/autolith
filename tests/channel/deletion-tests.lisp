@@ -72,46 +72,64 @@
 
 (-> test-terminal-delete-confirmation () null)
 (defun test-terminal-delete-confirmation ()
-  "Test that the terminal defaults to Cancel and follows the inbox only after Delete."
+  "Test Cancel and confirmed Delete on a fresh channel before its first message."
   (world-server-tests--call
    (lambda (server configuration root)
-     (declare (ignore root))
-     (world-tests--persisted-conversation configuration "terminal-delete" 1000)
-     (let ((source "terminal-delete")
-           (inbox  (world-tests--inbox configuration)))
-       (world-server-open server (list :channel source))
-       (world-server-tests--call-with-terminal-client
-        configuration source
-        (lambda (type-event await-exit view)
-          (let ((ui (channel-view-ui view)))
-            (flet ((picker-p ()
-                     "Return whether the terminal is asking for local confirmation."
-                     (with-terminal-ui-locked (ui)
-                       (not (null (terminal-ui-selector ui)))))
-                   (ask ()
-                     "Submit the literal Delete command through the terminal composer."
-                     (funcall type-event '(:insert "(delete)"))
-                     (funcall type-event ':submit)))
-              (ask)
-              (test-assert (task-tests--wait-until #'picker-p 10)
-                           "The terminal asks for confirmation before submitting Delete.")
-              (test-assert (world-channel-find (world-load configuration) source)
-                           "The channel is durable while confirmation is unanswered.")
-              (funcall type-event ':submit)
-              (test-assert (task-tests--wait-until (lambda () (not (picker-p))) 10)
-                           "Submit on the initial choice dismisses the picker.")
-              (test-assert (world-channel-find (world-load configuration) source)
-                           "The default choice does not delete the channel.")
-              (ask)
-              (test-assert (task-tests--wait-until #'picker-p 10)
-                           "The exact source can still ask for Delete.")
-              (funcall type-event ':down)
-              (funcall type-event ':submit)
-              (multiple-value-bind (exit ended-p) (funcall await-exit)
-                (test-assert (and ended-p (equal exit (list ':deleted-switch :session-id inbox)))
-                             "Explicit Delete follows the destination in the physical receipt."))
-              (test-assert (not (world-channel-find (world-load configuration) source))
-                           "The confirmed channel was removed from durable state."))))))))
+     (let* ((inbox        (channel-identifier (world-ensure-inbox configuration)))
+            (source       (world-server-tests--call-with-mux
+                           server (lambda (connection)
+                                    (world-client-open connection
+                                                       :directory (world-tests--workspace root "terminal-delete")
+                                                       :new-p     t))))
+            (host         (world-server--find-host server source))
+            (conversation (application-conversation (world-host-application host)))
+            (pathname     (conversation-pathname conversation)))
+       (flet ((fresh-p ()
+                "Return whether the hosted conversation has no durable record."
+                (and (not (conversation-persisted-p conversation))
+                     (not (conversation-storage-occupied-p pathname))
+                     (not (world-channel-find (world-load configuration) source)))))
+         (test-assert (fresh-p) "The new hosted channel has no conversation or world record.")
+         (world-server-tests--call-with-terminal-client
+          configuration source
+          (lambda (type-event await-exit view)
+            (let ((ui (channel-view-ui view)))
+              (flet ((picker-p ()
+                       "Return whether the terminal is asking for local confirmation."
+                       (with-terminal-ui-locked (ui)
+                         (not (null (terminal-ui-selector ui)))))
+                     (ask ()
+                       "Submit the literal Delete command through the terminal composer."
+                       (funcall type-event '(:insert "(delete)"))
+                       (funcall type-event ':submit)))
+                (ask)
+                (test-assert (task-tests--wait-until #'picker-p 10)
+                             "The terminal asks for confirmation before submitting Delete.")
+                (test-assert (fresh-p) "Resolving the confirmation does not persist the channel.")
+                (funcall type-event ':submit)
+                (test-assert (task-tests--wait-until (lambda () (not (picker-p))) 10)
+                             "Submit on the initial choice dismisses the picker.")
+                (test-assert (and (fresh-p) (eq host (world-server--find-host server source)))
+                             "Cancel leaves the fresh channel hosted without persisting it.")
+                (ask)
+                (test-assert (task-tests--wait-until #'picker-p 10)
+                             "The exact source can still ask for Delete.")
+                (funcall type-event ':down)
+                (funcall type-event ':submit)
+                (multiple-value-bind (exit ended-p) (funcall await-exit)
+                  (test-assert (and ended-p (equal exit (list ':deleted-switch :session-id inbox)))
+                               "Explicit Delete follows the destination in the physical receipt."))))))
+        (test-assert (and (not (world-channel-find (world-load configuration) source))
+                          (not (conversation-storage-occupied-p pathname))
+                          (task-tests--wait-until (lambda () (not (world-server--find-host server source))) 10))
+                     "The confirmed channel and its storage and host are removed.")
+        (world-server-tests--call-with-mux
+         server
+         (lambda (connection)
+           (let ((error (channel-deletion-tests--error
+                         (lambda () (world-mux-call connection ':resolve :fields (list :designator source))))))
+             (test-assert (and error (eq (world-mux-request-error-code error) ':not-found))
+                          "The deleted channel no longer resolves in the catalogue."))))))))
   nil)
 
 (-> test-delete-channel-hosted () null)
@@ -185,7 +203,7 @@
 
 (-> test-delete-channel-hosted-refusals () null)
 (defun test-delete-channel-hosted-refusals ()
-  "Test a watch route, stale scope, and active route and work guards."
+  "Test fresh and recorded channel deletion refusals and their retained state."
   (world-server-tests--call
    (lambda (server configuration root)
      (declare (ignore root))
@@ -231,6 +249,88 @@
                                   (world-channel-find world "delete-new-child"))
                              "A new descendant invalidates the resolved scope without deleting either channel.")))))
         :capabilities '(:approvals)))))
+  (world-server-tests--call
+   (lambda (server configuration root)
+     (let* ((opened       (world-server-open server (list :directory (world-tests--workspace root "fresh-delete-guards")
+                                                           :new-p    t)))
+            (source       (getf opened :channel-id))
+            (host         (world-server--find-host server source))
+            (application  (world-host-application host))
+            (conversation (application-conversation application))
+            (pathname     (conversation-pathname conversation))
+            (controller   (application-input-controller application)))
+       (flet ((fresh-p ()
+                "Return whether the live source has no durable conversation or world record."
+                (and (not (conversation-persisted-p conversation))
+                     (not (conversation-storage-occupied-p pathname))
+                     (not (world-channel-find (world-load configuration) source)))))
+         (world-server-tests--call-with-mux
+          server
+          (lambda (connection)
+            (let* ((route    (channel-deletion-tests--subscribe connection opened :fields '(:approves-p t)))
+                   (implicit (channel-deletion-tests--call route ':resolve-channel-deletion))
+                   (explicit (channel-deletion-tests--call route ':resolve-channel-deletion (list :target source)))
+                   (scope    (channel-deletion-tests--fields implicit)))
+              (test-assert (and (equal implicit explicit)
+                                (equal scope (list :source source :target source :channels (list source)))
+                                (fresh-p))
+                           "Implicit and exact-ID previews identify the fresh singleton without writing.")
+              (let* ((watch (channel-deletion-tests--subscribe connection opened :fields '(:watches-p t)))
+                     (error (channel-deletion-tests--error
+                             (lambda () (channel-deletion-tests--call watch ':delete-channel scope)))))
+                (unwind-protect
+                     (test-assert (and error (eq (world-mux-request-error-code error) ':permission-denied)
+                                       (fresh-p))
+                                  "A watch route cannot promote or delete a fresh source.")
+                  (world-mux-unsubscribe watch)))
+              (let ((error (channel-deletion-tests--error
+                            (lambda () (channel-deletion-tests--call route ':delete-channel scope)))))
+                (test-assert (and error (eq (world-mux-request-error-code error) ':conflict)
+                                  (fresh-p) (eq host (world-server--find-host server source)))
+                             "A missing inbox refuses before promotion and leaves the host live."))
+              (world-ensure-inbox configuration)
+              (test-call-with-function-replacements
+               (list (list 'world-register-conversation
+                           (lambda (&rest arguments)
+                             (declare (ignore arguments))
+                             (error 'task-error :message "Injected registration failure."))))
+               (lambda ()
+                 (let ((error (channel-deletion-tests--error
+                               (lambda () (channel-deletion-tests--call route ':delete-channel scope)))))
+                   (test-assert (and error (eq (world-mux-request-error-code error) ':conflict)
+                                     (getf (world-mux-request-error-details error) :source-available-p)
+                                     (conversation-persisted-p conversation)
+                                     (not (world-channel-find (world-load configuration) source))
+                                     (eq host (world-server--find-host server source))
+                                     (world-host-live-p host))
+                                "Registration failure preserves the persisted source and reports its live host."))))
+              (conversation-append-user-message conversation "Keep this work.")
+              (let ((watch (channel-deletion-tests--subscribe connection opened :fields '(:watches-p t))))
+                (unwind-protect
+                     (let ((error (channel-deletion-tests--error
+                                   (lambda () (channel-deletion-tests--call route ':delete-channel scope)))))
+                       (test-assert (and error (eq (world-mux-request-error-code error) ':conflict)
+                                         (world-channel-find (world-load configuration) source)
+                                         (eq host (world-server--find-host server source)))
+                                    "A second attachment refuses deletion after promotion and keeps the host."))
+                  (world-mux-unsubscribe watch)))
+              (test-assert (test-input-controller-begin-external-work controller)
+                           "The fixture starts external work on the fresh host.")
+              (unwind-protect
+                   (let ((error (channel-deletion-tests--error
+                                 (lambda () (channel-deletion-tests--call route ':delete-channel scope)))))
+                     (test-assert (and error (eq (world-mux-request-error-code error) ':conflict)
+                                       (eq host (world-server--find-host server source))
+                                       (equal source (getf (channel-deletion-tests--call route ':state) :session-id)))
+                                  "Active work refuses deletion without retiring the source route."))
+                (test-input-controller-finish-external-work controller))
+              (let* ((reloaded (conversation-load-by-id configuration source))
+                     (items    (conversation-input-items reloaded)))
+                (test-assert (and (= (length items) 1)
+                                  (equal "Keep this work."
+                                         (json-get (aref (json-get (first items) "content") 0) "text")))
+                             "The message that arrived after refusal remains in durable storage."))))
+          :capabilities '(:approvals))))))
   nil)
 
 (-> test-delete-channel-commit-boundary () null)
