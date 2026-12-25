@@ -1196,16 +1196,29 @@ arguments beneath selected folders, including in full-access sessions:
 
 #+begin_src lisp
 (setf *tool-path-blacklist*
-      '("~/.ssh/" "/srv/private/"))
+      '("~/.ssh/" "/srv/private/" "~/projects/**/secrets/" "/srv/team-?/key[0-9]*"))
 #+end_src
 
-Entries are absolute directory pathnames or strings. A leading =~/= expands
-to your home directory. The default is =nil=. The check precedes permission
-approval and covers the folder itself, missing descendants, and current
-symlink targets. Retained resource observations and prepared edits are
-rechecked before access or publication. Recursive parenthesis checks reject
-an entire requested tree if it contains a denied folder. A refusal has code
-=path-blacklisted=.
+Use absolute paths or start a string with =~/= for your home directory.
+The default is =nil=. In strings, use =*= for zero or more characters and
+=?= for one character within a name. Include leading dots in the match.
+Use =[ab]= for either character, =[0-9]= for a range and =[!ab]= for any
+other character. Use =**= as a whole component for zero or more folders.
+For example, =~/projects/**/secrets/= covers both =~/projects/secrets/=
+and =~/projects/app/secrets/=. For literal names with wildcard characters,
+pass a pathname made with =uiop:parse-native-namestring=.
+
+Before permission approval, Autolith checks both the requested path and
+its resolved path. If you list a symlink by its literal path, Autolith also
+blocks direct access to its current target. For globs, Autolith resolves
+links only in the fixed prefix. If a wildcard matches a symlink, list the
+target separately to block direct access outside the pattern.
+
+Each match covers the path itself and all descendants, including missing
+paths. Autolith checks retained resource observations and prepared edits
+again before access or publication.
+Recursive parenthesis checks reject a tree if a path in it could match,
+even if that path does not exist yet. A refusal has code =path-blacklisted=.
 
 This policy governs native tool path arguments, such as workspace resources,
 images, explicit ASDF files and command working directories. It does not

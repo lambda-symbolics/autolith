@@ -250,6 +250,13 @@ reason :MISSING when PATHNAME does not exist."))
       (platform-parse-namestring *platform* designator)
       designator))
 
+(-> platform-path-comparison-key (string) string)
+(defun platform-path-comparison-key (text)
+  "Return TEXT in the case used for lexical path comparisons on this host."
+  (if (uiop:os-windows-p)
+      (string-upcase text)
+      text))
+
 (defparameter *platform-application-directory-name* "autolith"
   "This is the per-user directory name if AUTOLITH_DIRECTORY_NAME is unset or empty.")
 

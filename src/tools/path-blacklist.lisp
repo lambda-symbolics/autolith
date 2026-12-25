@@ -3,11 +3,24 @@
 ;;;; -- Mandatory Tool Path Policy --
 
 (defparameter *tool-path-blacklist* nil
-  "Absolute directory pathnames or strings denied to native path-taking tools.
+  "Absolute directory pathnames or string globs denied to native path-taking tools.
 
 Configure this process-wide policy in trusted init.lisp. A leading ~/ expands
 against the user's home directory. Full-access approval does not override it.
 This is a tool argument policy, not confinement of arbitrary Lisp or commands.")
+
+(-> tool-path-blacklist--directory ((or pathname string)) pathname)
+(defun tool-path-blacklist--directory (entry)
+  "Parse ENTRY as a native directory without interpreting Lisp pathname wildcards."
+  (let ((text (if (pathnamep entry) (uiop:native-namestring entry) entry)))
+    (cond
+      ((and (stringp entry) (string= entry "~"))
+       (user-homedir-pathname))
+      ((and (stringp entry) (uiop:string-prefix-p "~/" entry))
+       (uiop:parse-native-namestring
+        (concatenate 'string (uiop:native-namestring (user-homedir-pathname)) (subseq entry 2) "/")))
+      (t
+       (uiop:parse-native-namestring (concatenate 'string text "/"))))))
 
 (-> tool-path-blacklist--roots () list)
 (defun tool-path-blacklist--roots ()
@@ -18,21 +31,96 @@ This is a tool argument policy, not confinement of arbitrary Lisp or commands.")
     (error 'configuration-error
            :message "The tool path blacklist must be a proper list of directory pathnames or nonempty strings."))
   (mapcar (lambda (root)
-            (let ((directory
-                    (uiop:ensure-directory-pathname
-                     (configuration--expanded-working-directory root))))
+            (let ((directory (tool-path-blacklist--directory root)))
               (unless (uiop:absolute-pathname-p directory)
                 (error 'configuration-error
                        :message "Tool path blacklist directories must be absolute (or begin with ~/)."))
               directory))
           *tool-path-blacklist*))
 
-(-> tool-path-blacklist--within-p (pathname pathname) boolean)
-(defun tool-path-blacklist--within-p (path root)
-  "Return whether PATH names directory ROOT itself or one of its descendants."
-  (and (or (uiop:pathname-equal (uiop:ensure-directory-pathname path) root)
-           (uiop:subpathp path root))
-       t))
+(-> tool-path-blacklist--match-p (list vector function &key (:recursive-p boolean)) boolean)
+(defun tool-path-blacklist--match-p (tokens input test &key recursive-p)
+  "Match TOKENS against INPUT. A star consumes any number of elements.
+For recursive requests, accept any prefix of a possible match."
+  ;; Track reachable input offsets instead of backtracking through adjacent stars.
+  (let ((offsets '(0))
+        (size    (length input)))
+    (dolist (token tokens)
+      (unless offsets
+        (return-from tool-path-blacklist--match-p nil))
+      (when (and recursive-p (member size offsets))
+        (return-from tool-path-blacklist--match-p t))
+      (setf offsets
+            (if (eq token ':star)
+                (loop for index from (first offsets) to size collect index)
+                (loop for index in offsets
+                      when (and (< index size) (funcall test token (aref input index)))
+                        collect (1+ index)))))
+    (and (member size offsets) t)))
+
+(-> tool-path-blacklist--character-p ((or string character) character) boolean)
+(defun tool-path-blacklist--character-p (token character)
+  "Match CHARACTER against a literal, a question mark or a bracket class."
+  (if (characterp token)
+      (or (char= token #\?) (char= token character))
+      (let* ((negative (char= (char token 0) #\!))
+             (found
+               (loop for index from (if negative 1 0) below (length token)
+                     for start = (char token index)
+                     thereis (if (and (< (+ index 2) (length token))
+                                      (char= (char token (1+ index)) #\-))
+                                 (char<= start character (char token (incf index 2)))
+                                 (char= start character)))))
+        (not (eq negative found)))))
+
+(-> tool-path-blacklist--component-p (string t) boolean)
+(defun tool-path-blacklist--component-p (pattern name)
+  "Match a single component of a glob against NAME."
+  (when (stringp name)
+    (setf pattern (platform-path-comparison-key pattern)
+          name    (platform-path-comparison-key name))
+    (let ((tokens
+            (loop for index from 0 below (length pattern)
+                  for character = (char pattern index)
+                  for end = (and (char= character #\[) (position #\] pattern :start (1+ index)))
+                  collect (cond
+                            ((char= character #\*)
+                             ':star)
+                            ((and end (> end (1+ index)))
+                             (prog1 (subseq pattern (1+ index) end)
+                               (setf index end)))
+                            (t
+                             character)))))
+      (tool-path-blacklist--match-p tokens name #'tool-path-blacklist--character-p))))
+
+(-> tool-path-blacklist--split (pathname (or pathname string)) (values pathname list))
+(defun tool-path-blacklist--split (root entry)
+  "Return the literal prefix of ROOT and the component patterns from string ENTRY."
+  (let* ((parts (pathname-directory root))
+         (start (and (stringp entry)
+                     (position-if (lambda (part)
+                                    (and (stringp part) (find-if (lambda (char) (find char "*?[")) part)))
+                                  parts))))
+    (if start
+        (values (make-pathname :directory (subseq parts 0 start) :defaults root)
+                (loop for part in (nthcdr start parts)
+                      unless (stringp part)
+                        do (error 'configuration-error :message "Use directory names after a folder wildcard.")
+                      collect (if (string= part "**") ':star part)))
+        (values root nil))))
+
+(-> tool-path-blacklist--covers-p (pathname pathname list &key (:recursive-p boolean)) boolean)
+(defun tool-path-blacklist--covers-p (path prefix patterns &key recursive-p)
+  "Return whether PATH falls under PREFIX and PATTERNS or its tree could contain a match."
+  (let* ((directory     (tool-path-blacklist--directory path))
+         (directory-key (platform-path-comparison-key (uiop:native-namestring directory)))
+         (prefix-key    (platform-path-comparison-key (uiop:native-namestring prefix))))
+    (or (and recursive-p (uiop:string-prefix-p directory-key prefix-key))
+        (and (uiop:string-prefix-p prefix-key directory-key)
+             (tool-path-blacklist--match-p
+              (append patterns '(:star))
+              (coerce (nthcdr (length (pathname-directory prefix)) (pathname-directory directory)) 'vector)
+              #'tool-path-blacklist--component-p :recursive-p recursive-p)))))
 
 (-> tool-path-blacklist--directory-identity (pathname) t)
 (defun tool-path-blacklist--directory-identity (path)
@@ -43,12 +131,15 @@ This is a tool argument policy, not confinement of arbitrary Lisp or commands.")
 
 (-> tool-path-blacklist--ancestor-identities (pathname) list)
 (defun tool-path-blacklist--ancestor-identities (path)
-  "Return existing directory identities from PATH's parent through its filesystem root."
-  (loop for directory = (uiop:pathname-directory-pathname path)
-          then (uiop:pathname-parent-directory-pathname directory)
-        for identity = (tool-path-blacklist--directory-identity directory)
-        when identity collect identity
-        until (<= (length (pathname-directory directory)) 1)))
+  "Return identities by distance from PATH, with NIL for files and missing directories."
+  (let ((identities
+          (loop for directory = (uiop:pathname-directory-pathname path)
+                  then (uiop:pathname-parent-directory-pathname directory)
+                collect (tool-path-blacklist--directory-identity directory)
+                until (<= (length (pathname-directory directory)) 1))))
+    (if (uiop:directory-pathname-p path)
+        identities
+        (cons nil identities))))
 
 (-> tool-path-blacklist-check
     (pathname &key (:tool-name non-empty-string) (:recursive-p boolean)) pathname)
@@ -64,25 +155,29 @@ requested trees containing a denied root. Resolution failures propagate."
                (error 'tool-path-blacklisted
                       :pathname path :root root :tool-name tool-name
                       :message (format nil "Path ~A is denied by the folder blacklist." path))))
-      (dolist (root roots)
-        (when (tool-path-blacklist--within-p path root)
-          (deny root)))
-      (let* ((canonical (canonical-pathname path))
-             (ancestors (when roots
-                          (tool-path-blacklist--ancestor-identities canonical))))
-        (dolist (root roots)
-          (let* ((canonical-root (uiop:ensure-directory-pathname (canonical-pathname root)))
-                 (identity       (tool-path-blacklist--directory-identity canonical-root)))
-            (when (or (tool-path-blacklist--within-p canonical root)
-                      (tool-path-blacklist--within-p canonical canonical-root)
-                      (tool-path-blacklist--within-p path canonical-root)
-                      (and identity (member identity ancestors :test #'equal))
-                      (and recursive-p
-                           (or (tool-path-blacklist--within-p root (uiop:ensure-directory-pathname path))
-                               (tool-path-blacklist--within-p canonical-root
-                                                              (uiop:ensure-directory-pathname canonical)))))
-              (deny root))))
-        canonical))))
+      (let ((rules (mapcar (lambda (root entry)
+                             (multiple-value-bind (prefix patterns) (tool-path-blacklist--split root entry)
+                               (when (tool-path-blacklist--covers-p path prefix patterns :recursive-p recursive-p)
+                                 (deny root))
+                               (list root prefix patterns)))
+                           roots *tool-path-blacklist*)))
+        (let* ((canonical (canonical-pathname path))
+               (directory (when rules (tool-path-blacklist--directory canonical)))
+               (ancestors (when rules (tool-path-blacklist--ancestor-identities canonical))))
+          (loop for (root prefix patterns) in rules
+                for target = (tool-path-blacklist--directory (canonical-pathname prefix))
+                for identity = (tool-path-blacklist--directory-identity target)
+                for depth = (and identity (position identity ancestors :test #'equal))
+                when (or (tool-path-blacklist--covers-p canonical prefix patterns :recursive-p recursive-p)
+                         (tool-path-blacklist--covers-p canonical target patterns :recursive-p recursive-p)
+                         (tool-path-blacklist--covers-p path target patterns :recursive-p recursive-p)
+                         (and depth
+                              (tool-path-blacklist--match-p
+                               (append patterns '(:star))
+                               (coerce (last (pathname-directory directory) depth) 'vector)
+                               #'tool-path-blacklist--component-p :recursive-p recursive-p)))
+                  do (deny root))
+          canonical)))))
 
 (define-condition tool-path-blacklisted (tool-authority-denied)
   ((pathname

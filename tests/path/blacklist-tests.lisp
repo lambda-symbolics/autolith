@@ -39,7 +39,7 @@
                      (read                  (test-resource-call registry context :namespace "resource" :name "read"
                                                                 :arguments '("uri" "workspace:private/secret.txt")))
                      (revision              (test-resource-field (tool-result-content read) "Revision: "))
-                     (*tool-path-blacklist* (list denied outside)))
+                     (*tool-path-blacklist* (list denied (concatenate 'string (uiop:native-namestring root) "out*"))))
                 (setf authorization-count 0)
                 (dolist (uri (list "workspace:private" "workspace:private/"
                                   "workspace:private/secret.txt" "workspace:private/new.txt"
@@ -143,6 +143,13 @@
                     (path-blacklist-tests--denied-p
                      (lambda () (tool-path-blacklist-check (merge-pathnames path root))))
                     (format nil "deny alias path ~A" path))))
+               (dolist (pair '(("alias/sec*" "private/secret.txt") ("priv*" "alias/new/child.txt")
+                               ("priv*" "private/escape/visible.txt")))
+                 (let ((*tool-path-blacklist* (list (concatenate 'string (uiop:native-namestring root) (first pair)))))
+                   (test-assert
+                    (path-blacklist-tests--denied-p
+                     (lambda () (tool-path-blacklist-check (merge-pathnames (second pair) root))))
+                    "Glob checks cover the requested name and resolved aliases.")))
                (let ((*tool-path-blacklist* (list alias)))
                  (test-assert
                   (path-blacklist-tests--denied-p
@@ -214,6 +221,34 @@
       (lambda () (tool-path-blacklist-check (merge-pathnames ".autolith-private/missing.txt"
                                                                            (user-homedir-pathname)))))
      "home-relative configuration protects missing descendants"))
+  (with-test-configuration (configuration root)
+    (declare (ignore configuration))
+    (let* ((base                  (uiop:native-namestring root))
+           (*tool-path-blacklist* (list (concatenate 'string base "team-?/key[0-2][!x]")
+                                        (concatenate 'string base "projects/**/.priv*/"))))
+      (loop for (name recursive-p denied-p)
+              in '(("team-a/key1y" nil t) ("team-a/key0x" nil nil) ("team-b/key3y" nil nil)
+                   ("team-ab/key0y" nil nil) ("team-a/sub/key1y" nil nil) ("team-a/" t t)
+                   ("team-a/public/" t nil) ("projects/.priv" nil t) ("projects/a/b/.private/new" nil t)
+                   ("projects/a/" nil nil) ("projects/a/" t t) ("project/" t nil))
+            do (test-assert
+                (eq denied-p
+                    (path-blacklist-tests--denied-p
+                     (lambda () (tool-path-blacklist-check (merge-pathnames name root) :recursive-p recursive-p))))
+                (format nil "Check folder glob overlap for ~A." name)))
+      (dolist (name '("TEAM-A/key1y" "team-a/KEY1y" "PROJECTS/sub/.PRIVATE"))
+        (test-assert
+         (eq (not (null (uiop:os-windows-p)))
+             (path-blacklist-tests--denied-p
+              (lambda () (tool-path-blacklist-check (merge-pathnames name root)))))
+         (format nil "Check the host case policy for ~A." name)))
+      (with-test-fixture (':wildcard-file-names "literal wildcard folder names")
+        (let* ((literal               (uiop:parse-native-namestring (concatenate 'string base "a*?[b]\\c/")))
+               (*tool-path-blacklist* (list literal)))
+          (test-assert (path-blacklist-tests--denied-p (lambda () (tool-path-blacklist-check literal)))
+                       "Pathname entries protect literal wildcard characters.")
+          (test-assert (pathnamep (tool-path-blacklist-check (merge-pathnames "axb/" root)))
+                       "Pathname entries match only literal names.")))))
   nil)
 
 (-> test-tool-path-blacklist-inherited-shell-directory () null)
