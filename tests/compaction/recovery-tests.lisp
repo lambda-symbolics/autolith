@@ -910,8 +910,8 @@
                                    (compaction-tail-tests--call "paired-image")
                                    (json-object "type" "function_call_output" "call_id" "paired-image"
                                                 "output" (vector (json-object "type" "input_text" "text" literal)
-                                                                 (json-object "type" "image_url" "image_url"
-                                                                              (json-object "url" "https://example.invalid/?token=URL-SECRET-MARKER"))))
+                                                                 (json-object "type" "input_image" "image_url"
+                                                                              "https://example.invalid/?token=URL-SECRET-MARKER")))
                                    (json-object "type" "message" "id" "newest-user" "role" "user"
                                                 "content" (vector (json-object "type" "input_text" "text" "LATEST-INSTRUCTION")
                                                                   (compaction-image-tests--image size)))))
@@ -947,8 +947,6 @@
   (with-test-configuration (configuration)
     (dolist (case (list
                    (list (clinker-transcript:input-image-item "data:image/png;base64,CANONICAL") t)
-                   (list (json-object "type" "image_url" "image_url"
-                                      (json-object "url" "https://example.invalid/legacy-image")) t)
                    (list (json-object "type" "image" "value" "ordinary result") nil)
                    (list (json-object "mimeType" "image/png" "data" "ordinary result") nil)
                    (list (json-object "mime_type" "image/png" "data" "ordinary result") nil)
@@ -967,7 +965,7 @@
                (audit     (find :plain-text (compaction-recovery-notes state)
                                 :key        (lambda (note) (getf note :tier)))))
           (test-assert (= (if image-p 1 0) (getf audit :images-omitted))
-                       "Only canonical and supported legacy media parts count as omitted images.")
+                       "Only canonical media parts count as omitted images.")
           (test-assert (if image-p
                            (json-string= (json-get projected "type") "input_text")
                            (equal (json-encode part) (json-encode projected)))

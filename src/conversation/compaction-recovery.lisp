@@ -211,15 +211,15 @@ messages."
 (defun compaction-recovery-text-item (value)
   "Copy canonical VALUE for a text-only transcript, replacing media parts with bounded notices.
 
-Return the copy and omitted image count. Recognize canonical input_image
-and legacy image_url parts. Ordinary strings and MIME metadata are retained."
+Return the copy and omitted image count. Ordinary strings and MIME metadata are
+retained."
   (let ((images 0))
     (values
      (clinker-transcript:transform-json
       value :node-function
       (lambda (item)
         (if (and (hash-table-p item)
-                 (member (json-get item "type") '("input_image" "image_url") :test #'equal))
+                 (equal (json-get item "type") "input_image"))
             (progn
               (incf images)
               (values :replace
@@ -405,7 +405,7 @@ Return one of ':TEXT, ':MEDIA, ':ANTHROPIC-THINKING,
        ':unknown)
       ((member type '("input_text" "output_text" "text" "refusal") :test #'equal)
        ':text)
-      ((member type '("input_image" "image_url") :test #'equal)
+      ((string= type "input_image")
        ':media)
       ((string= type "thinking")
        ':anthropic-thinking)
