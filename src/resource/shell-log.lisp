@@ -90,20 +90,6 @@ Return the octets, current file size and actual next byte position."
                      size (+ start read))))
       (close stream))))
 
-(-> shell-log-resource--integer
-    (hash-table string &key (:default integer) (:maximum integer)) integer)
-(defun shell-log-resource--integer (arguments key &key (default 0) maximum)
-  "Require a nonnegative integer; cap values above MAXIMUM and emit a note."
-  (let ((value (gethash key arguments default)))
-    (unless (and (integerp value) (<= 0 value))
-      (error 'tool-error
-             :message (format nil "~A must be an integer between 0 and ~D." key maximum)))
-    (if (> value maximum)
-        (progn
-          (resource-tool-note "~A ~D was reduced to the per-read limit of ~D." key value maximum)
-          maximum)
-        value)))
-
 (-> shell-log-resource--search
     (configuration pathname &key (:query string) (:offset integer) (:maximum integer)) list)
 (defun shell-log-resource--search (configuration path &key query (offset 0) (maximum 20))
@@ -149,13 +135,17 @@ The next offset resumes without skipping matches spanning the scan boundary."
   (let* ((metadata      (shell-log-resource-metadata resource))
          (capture       (shell-log-resource--capture resource))
          (configuration (tool-context-configuration context))
-         (offset        (shell-log-resource--integer arguments "byte-offset"
-                                                     :default 0 :maximum most-positive-fixnum))
-         (count         (shell-log-resource--integer arguments "byte-count" :default 4096
-                                                     :maximum                        *shell-log-resource-maximum-bytes*))
-         (maximum       (shell-log-resource--integer arguments "max-results" :default 20
-                                                     :maximum                         *shell-log-resource-maximum-results*))
-         (query         (tool-argument arguments "query"))
+         (offset        (tool-integer-argument arguments "byte-offset" :fallback 0))
+         (count         (tool-integer-argument
+                         arguments "byte-count"
+                         :fallback 4096
+                         :maximum  *shell-log-resource-maximum-bytes*))
+         (maximum       (tool-integer-argument
+                         arguments "max-results"
+                         :fallback 20
+                         :minimum  1
+                         :maximum  *shell-log-resource-maximum-results*))
+         (query         (tool-string-argument arguments "query" :empty-p nil))
          (file          (getf capture :file)))
     (when (or (member (getf metadata :state) '(:missing :pruned)) (null file))
       (return-from resource-tool-read
@@ -172,20 +162,16 @@ The next offset resumes without skipping matches spanning the scan boundary."
           (tool-success (format nil "URI: ~A~%Shell log unavailable: missing capture file.~%Capture status: ~A"
                                 (resource-uri resource) (getf capture :status)))))
       (if query
-          (progn
-            (unless (and (stringp query) (plusp maximum))
-              (error 'tool-error
-                     :message "Shell log search needs a nonempty query and positive max-results."))
-            (let ((result (shell-log-resource--search configuration path :query query
-                                                     :offset offset :maximum maximum)))
-              (tool-success
-               (with-output-to-string (output)
-                 (format output "URI: ~A~%Capture status: ~A; complete: ~A~%Total bytes: ~D~%Scanned bytes: ~D~%Next byte offset: ~A~%"
-                         (resource-uri resource) (getf capture :status) (getf capture :complete-p)
-                         (getf result :byte-count) (getf result :scanned-byte-count)
-                         (getf result :next-byte-offset))
-                 (dolist (match (getf result :matches))
-                   (format output "~D: ~A~%" (getf match :byte-offset) (getf match :text)))))))
+          (let ((result (shell-log-resource--search configuration path :query query
+                                                   :offset offset :maximum maximum)))
+            (tool-success
+             (with-output-to-string (output)
+               (format output "URI: ~A~%Capture status: ~A; complete: ~A~%Total bytes: ~D~%Scanned bytes: ~D~%Next byte offset: ~A~%"
+                       (resource-uri resource) (getf capture :status) (getf capture :complete-p)
+                       (getf result :byte-count) (getf result :scanned-byte-count)
+                       (getf result :next-byte-offset))
+               (dolist (match (getf result :matches))
+                 (format output "~D: ~A~%" (getf match :byte-offset) (getf match :text))))))
           (multiple-value-bind (bytes size next)
               (shell-log-resource--read-bytes configuration path :offset offset :count count)
             (tool-success

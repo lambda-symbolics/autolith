@@ -744,6 +744,45 @@ ARGUMENTS is a proper alternating key/value list. Preserve caller-owned data."))
              :message (format nil "Required tool argument ~S is missing." name)))
     value))
 
+(-> tool-integer-argument
+    (json-object string &key (:fallback (option integer)) (:minimum integer) (:maximum integer))
+    (option integer))
+(defun tool-integer-argument
+    (arguments name &key fallback (minimum 0) (maximum most-positive-fixnum))
+  "Return the integer NAME from ARGUMENTS, or FALLBACK if the value is absent or null.
+
+A value below MINIMUM is replaced with MINIMUM. A value above MAXIMUM is replaced
+with MAXIMUM, and a note about it is recorded for the current resource tool result."
+  (let ((value (tool-argument arguments name)))
+    (cond
+      ((null value)
+       fallback)
+      ((and (realp value) (= value (round value)))
+       (when (> value maximum)
+         (resource-tool-note "~A ~D was reduced to the limit of ~D." name (round value) maximum))
+       (max minimum (min maximum (round value))))
+      (t
+       (error 'tool-error
+              :message (format nil "Tool argument ~S must be an integer." name))))))
+
+(-> tool-string-argument
+    (json-object string &key (:required boolean) (:fallback (option string)) (:empty-p boolean))
+    (option string))
+(defun tool-string-argument (arguments name &key required fallback (empty-p t))
+  "Return the string NAME from ARGUMENTS, or FALLBACK if the value is absent or null.
+
+If REQUIRED is true, signal a TOOL-ERROR for an absent value. If EMPTY-P is NIL,
+signal a TOOL-ERROR for an empty string."
+  (let ((value (tool-argument arguments name :required required)))
+    (cond
+      ((and (null value) (not required))
+       fallback)
+      ((and (stringp value) (or empty-p (non-empty-string-p value)))
+       value)
+      (t
+       (error 'tool-error
+              :message (format nil "Tool argument ~S must be a ~:[non-empty ~;~]string." name empty-p))))))
+
 (-> tool-boolean-argument
     (json-object string &key (:default boolean))
     boolean)

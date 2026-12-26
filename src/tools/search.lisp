@@ -58,53 +58,19 @@ AUTOLITH_FFF_LIBRARY overrides the library path; the Nix package uses this overr
 
 ;;;; -- Tool Arguments --
 
-(-> search-tool--string-argument
-    (tool json-object string &key (:required boolean) (:fallback string))
-    string)
-(defun search-tool--string-argument
-    (tool arguments name &key required (fallback ""))
-  "Return string argument NAME or signal a typed TOOL failure."
-  (let ((value (tool-argument arguments name :required required)))
-    (cond
-      ((null value)
-       fallback)
-      ((stringp value)
-       value)
-      (t
-       (error 'tool-error
-              :message (format nil "~A requires string argument ~S."
-                               (tool-canonical-name tool)
-                               name))))))
-
-(-> search-tool--bounded-integer
-    (json-object string
-     &key (:fallback integer) (:minimum integer) (:maximum integer))
-    integer)
-(defun search-tool--bounded-integer
-    (arguments name &key (fallback 0) (minimum 0) (maximum most-positive-fixnum))
-  "Return integer argument NAME clamped between MINIMUM and MAXIMUM."
-  (min maximum
-       (max minimum
-            (or (workspace-tool-integer-argument arguments name)
-                fallback))))
-
 (-> search-tool--common-content-options (json-object) list)
 (defun search-tool--common-content-options (arguments)
   "Return validated keyword options shared by content search tools."
   (list :file-offset
-        (search-tool--bounded-integer arguments "file-offset"
-                                      :maximum #xffffffff)
+        (tool-integer-argument arguments "file-offset" :fallback 0 :maximum #xffffffff)
         :maximum-results
-        (search-tool--bounded-integer
+        (tool-integer-argument
          arguments
          "max-results"
          :fallback *search-default-result-limit*
          :minimum  1
          :maximum  *search-maximum-result-limit*)
         :maximum-matches-per-file
-        (search-tool--bounded-integer arguments "max-matches-per-file"
-                                      :fallback 20
-                                      :minimum  1
-                                      :maximum  100)
+        (tool-integer-argument arguments "max-matches-per-file" :fallback 20 :minimum 1 :maximum 100)
         :context-lines
-        (search-tool--bounded-integer arguments "context" :maximum 10)))
+        (tool-integer-argument arguments "context" :fallback 0 :maximum 10)))

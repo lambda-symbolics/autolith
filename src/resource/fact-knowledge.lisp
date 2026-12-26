@@ -464,7 +464,7 @@ the number of definitions. Otherwise return all definitions."
   (flet ((fail (message)
            (error 'tool-error :message message)))
     (let ((query   (tool-argument arguments "query"))
-          (maximum (tool-argument arguments "max-results")))
+          (maximum (tool-integer-argument arguments "max-results" :minimum 1)))
       (when (and (or query maximum)
                  (not (or (fact-resource--collection-p resource)
                           (member (fact-resource-kind resource) '(:predicates :rules :contracts :procedures :diagnoses)))))
@@ -473,8 +473,6 @@ the number of definitions. Otherwise return all definitions."
         (setf query nil maximum nil))
       (when (and query (not (non-empty-string-p query)))
         (fail "query must be non-empty text."))
-      (when (and maximum (not (and (integerp maximum) (plusp maximum))))
-        (fail "max-results must be a positive integer."))
       (handler-case
           (multiple-value-bind (observation delivered view)
               (fact-resource--observe resource context :query query :maximum-results maximum)

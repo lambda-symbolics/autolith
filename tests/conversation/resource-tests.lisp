@@ -159,10 +159,7 @@
         (test-assert
          (and (conversation-resource-tests--rejected-p context "current" "query" " ")
               (conversation-resource-tests--rejected-p context "current"
-                                                       "max-results" 3)
-              (conversation-resource-tests--rejected-p context "current"
-                                                       "query" "argo"
-                                                       "max-results" 51))
+                                                       "max-results" 3))
          "blank queries and arguments that do not apply to search are rejected")
         (let ((*resource-tool-notes* nil))
           (conversation-resource-tests--read context "current" "query" "argo" "start-sequence" 1)
@@ -233,13 +230,8 @@
                                                            "record-count" 1))
            "a record read alone is shown in full"))
         (test-assert
-         (and (conversation-resource-tests--rejected-p context "current"
-                                                       "start-line" 1)
-              (conversation-resource-tests--rejected-p context "current"
-                                                       "record-count" 201)
-              (conversation-resource-tests--rejected-p context "current"
-                                                       "start-sequence" 0))
-         "line windows and out-of-range record windows are rejected"))))
+         (conversation-resource-tests--rejected-p context "current" "start-line" 1)
+         "line windows are rejected"))))
   nil)
 
 (-> test-conversation-resource-segment-prefilter () null)

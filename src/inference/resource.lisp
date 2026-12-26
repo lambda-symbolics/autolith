@@ -83,22 +83,6 @@
       (dolist (segment segments)
         (write-string (uiop:read-file-string segment) stream)))))
 
-(-> rlm--window-argument
-    (hash-table string &key (:fallback (integer 1)) (:maximum (integer 1)))
-    (integer 1))
-(defun rlm--window-argument (arguments name &key fallback maximum)
-  "Return the validated window integer NAME from ARGUMENTS."
-  (let ((value (gethash name arguments)))
-    (cond
-      ((null value)
-       fallback)
-      ((and (integerp value) (<= 1 value maximum))
-       value)
-      (t
-       (error 'tool-error
-              :message (format nil "~A must be an integer between 1 and ~D."
-                               name maximum))))))
-
 (-> rlm--window-render
     (list &key (:start (integer 0)) (:end (integer 0)) (:total (integer 0)))
     string)
@@ -125,13 +109,12 @@ whole text into the model context: the header reports the total line
 count, so a follow-up read can target any region, including the tail."
   (let* ((lines (text--split-lines content))
          (total (length lines))
-         (start (min (rlm--window-argument
-                      arguments "start-line" :fallback 1
-                                             :maximum  most-positive-fixnum)
-                     (max 1 total)))
-         (count (rlm--window-argument
+         (start (tool-integer-argument
+                 arguments "start-line" :fallback 1 :minimum 1 :maximum (max 1 total)))
+         (count (tool-integer-argument
                  arguments "line-count"
                  :fallback *rlm-resource-default-line-count*
+                 :minimum  1
                  :maximum  *rlm-resource-maximum-line-count*))
          (end   (min total (1- (+ start count)))))
     (rlm--window-render
@@ -208,12 +191,11 @@ bounded window lines, the total line count, and the bounded newest line."
 Streams the segments line by line, so memory stays proportional to the
 requested window rather than the complete trace."
   (let ((requested-start
-          (rlm--window-argument arguments "start-line"
-                                :fallback 1
-                                :maximum  most-positive-fixnum))
-        (count (rlm--window-argument arguments "line-count"
-                                     :fallback *rlm-resource-default-line-count*
-                                     :maximum  *rlm-resource-maximum-line-count*)))
+          (tool-integer-argument arguments "start-line" :fallback 1 :minimum 1))
+        (count (tool-integer-argument arguments "line-count"
+                                      :fallback *rlm-resource-default-line-count*
+                                      :minimum  1
+                                      :maximum  *rlm-resource-maximum-line-count*)))
     (multiple-value-bind (lines total newest)
         (rlm--segment-window-lines segments requested-start count)
       (let* ((start (min requested-start (max 1 total)))

@@ -18,12 +18,9 @@
   (with-recursive-lock-held (*agenda-lock*)
     (let* ((configuration (tool-context-configuration context))
            (state         (agenda-load configuration))
-           (operation     (agenda-resource--string-argument
-                           arguments "operation" "agenda.transport" :required t))
-           (source        (agenda-resource--string-argument
-                           arguments "source-directory" "agenda.transport"))
-           (target        (or (agenda-resource--string-argument
-                               arguments "target-directory" "agenda.transport")
+           (operation     (tool-string-argument arguments "operation" :required t :empty-p nil))
+           (source        (tool-string-argument arguments "source-directory" :empty-p nil))
+           (target        (or (tool-string-argument arguments "target-directory" :empty-p nil)
                               (namestring
                                (config :working-directory configuration)))))
       (cond

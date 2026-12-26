@@ -168,23 +168,6 @@ Other paths require full access through WORKSPACE-TOOL-AUTHORIZE-OUTSIDE-PATH."
                      tool-name canonical)))
     canonical))
 
-(-> workspace-tool-integer-argument
-    (json-object string &key (:fallback (option integer)))
-    (option integer))
-(defun workspace-tool-integer-argument (arguments name &key fallback)
-  "Return integer argument NAME from ARGUMENTS, or FALLBACK when absent."
-  (let ((value (tool-argument arguments name)))
-    (cond
-      ((null value)
-       fallback)
-      ((integerp value)
-       value)
-      ((and (numberp value) (= value (round value)))
-       (round value))
-      (t
-       (error 'tool-error
-              :message (format nil "Tool argument ~S must be an integer." name))))))
-
 
 ;;;; -- Tool Executions --
 

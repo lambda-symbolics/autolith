@@ -445,23 +445,6 @@ filesystem paths are only a programmatic Lisp designator."
      (error 'rlm-inference-error
             :message "Frame capabilities must be none or read."))))
 
-(-> rlm--bounded-tool-integer
-    (hash-table string
-     &key (:fallback (integer 0)) (:minimum (integer 0)) (:maximum (integer 0)))
-    (integer 0))
-(defun rlm--bounded-tool-integer (arguments name &key fallback minimum maximum)
-  "Return the integer argument NAME clamped into [MINIMUM, MAXIMUM]."
-  (let ((value (gethash name arguments)))
-    (cond
-      ((null value)
-       fallback)
-      ((integerp value)
-       (max minimum (min maximum value)))
-      (t
-       (error 'rlm-inference-error
-              :message (format nil "The ~A allowance must be an integer."
-                               name))))))
-
 (-> rlm--tool-budget
     (rlm-frame-tool hash-table string
      &key (:calls (integer 1)) (:tokens (integer 1)) (:depth (integer 0)))
@@ -474,17 +457,17 @@ filesystem paths are only a programmatic Lisp designator."
   (if-let ((parent (rlm-frame-tool--budget tool)))
       (rlm-budget-descend parent :task task)
       (rlm-budget-create
-       :calls  (rlm--bounded-tool-integer
+       :calls  (tool-integer-argument
                 arguments "calls"
                 :fallback calls
                 :minimum  1
                 :maximum  *rlm-tool-maximum-call-budget*)
-       :tokens (rlm--bounded-tool-integer
+       :tokens (tool-integer-argument
                 arguments "tokens"
                 :fallback tokens
                 :minimum  1
                 :maximum  *rlm-tool-maximum-token-budget*)
-       :depth  (rlm--bounded-tool-integer
+       :depth  (tool-integer-argument
                 arguments "depth"
                 :fallback depth
                 :minimum  0
@@ -767,7 +750,7 @@ at admission."
                               (rlm--tool-routing tool context arguments)))
             (provider        (first routing))
             (configuration   (second routing))
-            (concurrency     (rlm--bounded-tool-integer
+            (concurrency     (tool-integer-argument
                               arguments "concurrency"
                               :fallback *rlm-map-default-concurrency*
                               :minimum  1

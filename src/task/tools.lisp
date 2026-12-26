@@ -777,18 +777,12 @@ poll a job whose completion will wake it."
       (:list
        (task--validate-tool-arguments arguments '("offset" "limit")
                                       "job.list")
-       (let ((offset (or (tool-argument arguments "offset") 0))
-             (limit  (or (tool-argument arguments "limit")
-                         *task-job-page-default*)))
-         (unless (and (integerp offset) (<= 0 offset 1000000))
-           (error 'task-error
-                  :message "job.list offset must be an integer from 0 to 1000000."))
-         (unless (and (integerp limit)
-                      (<= 1 limit *task-job-page-maximum*))
-           (error 'task-error
-                  :message
-                  (format nil "job.list limit must be an integer from 1 to ~D."
-                          *task-job-page-maximum*)))
+       (let ((offset (tool-integer-argument arguments "offset" :fallback 0))
+             (limit  (tool-integer-argument
+                      arguments "limit"
+                      :fallback *task-job-page-default*
+                      :minimum  1
+                      :maximum  *task-job-page-maximum*)))
          (let* ((jobs
                   (task-orchestrator-list-visible-jobs orchestrator viewer))
                 (snapshots (mapcar #'session-job-snapshot jobs)))

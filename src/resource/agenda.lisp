@@ -247,28 +247,6 @@
        (error 'tool-error
               :message "Agenda status must be todo, doing, blocked, done, or note.")))))
 
-(-> agenda-resource--text (json-object &key (:required boolean)) (option string))
-(defun agenda-resource--text (operation &key required)
-  "Return the complete agenda text from OPERATION."
-  (agenda-resource--string-argument operation "text" "resource.edit"
-                                    :required required))
-
-(-> agenda-resource--string-argument
-    (json-object string string &key (:required boolean))
-    (option string))
-(defun agenda-resource--string-argument
-    (arguments name tool-name &key required)
-  "Return the string argument named NAME from ARGUMENTS for TOOL-NAME."
-  (multiple-value-bind (value present-p)
-      (gethash name arguments)
-    (when (and required (not present-p))
-      (error 'tool-error
-             :message (format nil "~A requires ~A." tool-name name)))
-    (when (and present-p (not (non-empty-string-p value)))
-      (error 'tool-error
-             :message (format nil "~A must be a non-empty string." name)))
-    value))
-
 (-> agenda-resource--fact-identifiers
     (json-object)
     (values list boolean))
@@ -310,7 +288,7 @@
            (agenda-resource--fact-identifiers operation)
          (declare (ignore fact-identifiers-supplied-p))
          (list :kind             ':add
-               :text             (agenda-resource--text operation :required t)
+               :text             (tool-string-argument operation "text" :required t :empty-p nil)
                :status           (or (agenda-resource--status operation) ':todo)
                :fact-identifiers fact-identifiers)))
       ((string= name "agenda-update")
@@ -320,9 +298,8 @@
         :allowed  '("op" "id" "text" "status" "fact-ids")
         :required '("op" "id"))
        (let ((identifier
-               (agenda-resource--string-argument
-                operation "id" "resource.edit" :required t))
-             (text   (agenda-resource--text operation))
+               (tool-string-argument operation "id" :required t :empty-p nil))
+             (text   (tool-string-argument operation "text" :empty-p nil))
              (status (agenda-resource--status operation)))
          (multiple-value-bind (fact-identifiers fact-identifiers-supplied-p)
              (agenda-resource--fact-identifiers operation)
@@ -344,8 +321,7 @@
         :required '("op" "id"))
        (list :kind ':remove
              :identifier
-             (agenda-resource--string-argument
-              operation "id" "resource.edit" :required t)))
+             (tool-string-argument operation "id" :required t :empty-p nil)))
       (t
        (error 'tool-error
               :message

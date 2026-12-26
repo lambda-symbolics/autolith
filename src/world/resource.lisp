@@ -270,15 +270,12 @@ names contain it, ignoring case."
      (context tool-context) (arguments hash-table))
   "Return the most recently changed channels, those matching the query argument when given, up to max-results."
   (declare (ignore tool))
-  (let ((query   (tool-argument arguments "query"))
-        (maximum (or (tool-argument arguments "max-results") *channel-resource-list-default-results*)))
-    (unless (or (null query) (non-empty-string-p query))
-      (error 'tool-error
-             :message "channel:list query must be non-empty text."))
-    (unless (typep maximum `(integer 1 ,*channel-resource-list-maximum-results*))
-      (error 'tool-error
-             :message (format nil "channel:list max-results must be an integer from 1 to ~D."
-                              *channel-resource-list-maximum-results*)))
+  (let ((query   (tool-string-argument arguments "query" :empty-p nil))
+        (maximum (tool-integer-argument
+                  arguments "max-results"
+                  :fallback *channel-resource-list-default-results*
+                  :minimum  1
+                  :maximum  *channel-resource-list-maximum-results*)))
     (tool-success (channel-resource--list-text
                    (channel-list-resource-world resource)
                    (world-channel-served-identifiers (tool-context-configuration context))

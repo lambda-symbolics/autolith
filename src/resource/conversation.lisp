@@ -51,14 +51,13 @@ to a readable context object rather than truncated.")
            :message "Channel history pages by start-sequence and record-count, not line windows."
            :code    ':line-windows-unsupported))
   (let ((query          (tool-argument arguments "query"))
-        (maximum        (conversation-resource--integer-argument
+        (maximum        (tool-integer-argument
                          arguments "max-results"
-                         *conversation-resource-maximum-results*))
-        (start-sequence (conversation-resource--integer-argument
-                         arguments "start-sequence" most-positive-fixnum))
-        (record-count   (conversation-resource--integer-argument
+                         :minimum 1 :maximum *conversation-resource-maximum-results*))
+        (start-sequence (tool-integer-argument arguments "start-sequence" :minimum 1))
+        (record-count   (tool-integer-argument
                          arguments "record-count"
-                         *conversation-resource-maximum-record-count*)))
+                         :minimum 1 :maximum *conversation-resource-maximum-record-count*)))
     (cond
       (query
        (when (or start-sequence record-count)
@@ -121,22 +120,6 @@ and signal a TOOL-ERROR naming TOOL-NAME rather than return partial history."
 
 
 ;;;; -- Read Arguments and Rendering --
-
-(-> conversation-resource--integer-argument
-    (hash-table string (integer 1))
-    (option (integer 1)))
-(defun conversation-resource--integer-argument (arguments name maximum)
-  "Return ARGUMENTS' optional integer NAME, between 1 and MAXIMUM."
-  (let ((value (tool-argument arguments name)))
-    (cond
-      ((null value)
-       nil)
-      ((and (integerp value) (<= 1 value maximum))
-       value)
-      (t
-       (error 'tool-error
-              :message (format nil "~A must be an integer between 1 and ~D."
-                               name maximum))))))
 
 (-> conversation-resource--label (conversation-resource) string)
 (defun conversation-resource--label (resource)

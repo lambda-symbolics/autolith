@@ -83,10 +83,10 @@ which may no longer exist."
     tool-result)
 (defun search-tool--execute-files (tool context arguments &key argument-name glob-p)
   "Search indexed paths using the required ARGUMENT-NAME and matching mode."
-  (let ((query (search-tool--string-argument tool arguments argument-name :required t))
-        (page  (search-tool--bounded-integer arguments "page" :maximum #xffffffff))
+  (let ((query (tool-string-argument arguments argument-name :required t))
+        (page  (tool-integer-argument arguments "page" :fallback 0 :maximum #xffffffff))
         (maximum-results
-          (search-tool--bounded-integer
+          (tool-integer-argument
            arguments "max-results"
            :fallback *search-default-result-limit*
            :minimum  1
@@ -132,7 +132,7 @@ which may no longer exist."
         (let* ((patterns (and (vectorp patterns-value)
                               (coerce patterns-value 'list)))
                (constraints
-                 (search-tool--string-argument tool arguments "constraints")))
+                 (tool-string-argument arguments "constraints" :fallback "")))
           (when (nth-value 1 (gethash "mode" arguments))
             (error 'tool-error
                    :message "search.content mode applies only to a single query."))
@@ -147,12 +147,10 @@ which may no longer exist."
             :operation ':structured-multi-content
             :arguments (append (list patterns :constraints constraints)
                                (search-tool--common-content-options arguments)))))
-        (let* ((query     (search-tool--string-argument tool arguments "query"
-                                                        :required t))
+        (let* ((query     (tool-string-argument arguments "query" :required t))
                (constraints
-                 (search-tool--string-argument tool arguments "constraints"))
-               (mode-name (search-tool--string-argument tool arguments "mode"
-                                                        :fallback "plain"))
+                 (tool-string-argument arguments "constraints" :fallback ""))
+               (mode-name (tool-string-argument arguments "mode" :fallback "plain"))
                (mode      (cond
                             ((string= mode-name "plain")
                              ':plain)

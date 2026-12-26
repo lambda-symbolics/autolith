@@ -71,13 +71,6 @@
             :message (format nil "Unknown definition kind ~S. Choose one of ~{~(~A~)~^, ~}."
                              value *definition-kinds*)))))
 
-(-> lisp-apropos--limit-argument (hash-table) (integer 1))
-(defun lisp-apropos--limit-argument (arguments)
-  "Return the requested match limit from ARGUMENTS, clamped to the supported range."
-  (min *lisp-apropos-maximum-limit*
-       (max 1 (or (workspace-tool-integer-argument arguments "limit")
-                  *lisp-apropos-default-limit*))))
-
 (defmethod tool-execute ((tool lisp-apropos-tool)
                          (context tool-context)
                          (arguments hash-table))
@@ -89,7 +82,11 @@
              :message "lisp.apropos requires a non-empty query string."))
     (let* ((package (self-resolve-package (tool-argument arguments "package")))
            (kind    (lisp-apropos--kind-argument (tool-argument arguments "kind")))
-           (limit   (lisp-apropos--limit-argument arguments))
+           (limit   (tool-integer-argument
+                     arguments "limit"
+                     :fallback *lisp-apropos-default-limit*
+                     :minimum  1
+                     :maximum  *lisp-apropos-maximum-limit*))
            (matches (package-apropos query :package package :kind kind)))
       (tool-success
        (lisp-apropos-render matches

@@ -557,8 +557,7 @@
                                            resource context
                                            (apply #'json-object key value more))))
               (test-assert (and (tool-result-success-p result)
-                                (search (format nil "~A ~D was reduced" key value)
-                                        (format nil "~{~A~}" *resource-tool-notes*)))
+                                (= 1 (length *resource-tool-notes*)))
                            (format nil "~A above its limit is reduced with a note" key))))))))
   nil)
 

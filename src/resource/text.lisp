@@ -248,11 +248,12 @@ An edit may produce an overlong line; its successful publication is still report
     ((resource text-resource) (tool resource-read-tool) (context tool-context) (arguments hash-table))
   "Read one bounded text window and establish its fully visible edit ranges."
   (declare (ignore tool))
-  (let* ((start-line  (max 1 (or (workspace-tool-integer-argument arguments "start-line" :fallback 1) 1)))
-         (line-count  (min *workspace-file-resource-maximum-line-count*
-                           (max 1 (or (workspace-tool-integer-argument
-                                       arguments "line-count" :fallback *workspace-file-resource-default-line-count*)
-                                      *workspace-file-resource-default-line-count*))))
+  (let* ((start-line  (tool-integer-argument arguments "start-line" :fallback 1 :minimum 1))
+         (line-count  (tool-integer-argument
+                       arguments "line-count"
+                       :fallback *workspace-file-resource-default-line-count*
+                       :minimum  1
+                       :maximum  *workspace-file-resource-maximum-line-count*))
          (observation (resource-observe resource context))
          (lines       (text-resource-observation-lines observation))
          (start       (text-resource-read-start resource :start-line  start-line
