@@ -74,11 +74,7 @@
    (usage
     :initform      nil
     :accessor      client-hub-usage
-    :documentation "Latest provider usage, as an immutable list of (NAME COUNT) pairs.")
-   (verified-models
-    :initform      (make-hash-table :test #'equal :synchronized t)
-    :reader        client-hub-verified-models
-    :documentation "Recent successful requests by provider and exact model identity."))
+    :documentation "Latest provider usage, as an immutable list of (NAME COUNT) pairs."))
   (:documentation "Semantic delivery and request ownership for one loaded channel."))
 
 (defvar *application-client-route* nil
@@ -722,14 +718,12 @@ waiting caller owns the pool. Cancellation does not interrupt the channel thread
 
 ;;;; -- Measurements --
 
-(-> application-clients-note-usage (application t &key (:verified-model (option cons))) null)
-(defun application-clients-note-usage (application usage &key verified-model)
-  "Keep the completed request's USAGE and mark its exact model if accepted."
+(-> application-clients-note-usage (application t) null)
+(defun application-clients-note-usage (application usage)
+  "Store the token counts of USAGE as the latest usage of APPLICATION."
   (let ((hub (application-client-hub application)))
     (with-lock-held ((client-hub-lock hub))
       (setf (client-hub-usage hub)
             (loop for name in '("input_tokens" "output_tokens" "cached_input_tokens")
-                  collect (list name (conversation--usage-field usage name)))))
-    (when verified-model
-      (setf (gethash verified-model (client-hub-verified-models hub)) (get-universal-time))))
+                  collect (list name (conversation--usage-field usage name))))))
   nil)

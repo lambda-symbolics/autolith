@@ -91,19 +91,15 @@
                   when (application-client--visible-setting-p setting)
                     collect (application-client--setting-item application setting)))))
 
-(-> application-client--model-item (application provider-registration provider-model &key (:stored-p boolean)) list)
-(defun application-client--model-item (application registration model &key stored-p)
-  "Return model metadata, credential availability and verification observed within the past hour."
-  (let* ((hub         (application-client-hub application))
-         (key         (list (provider-registration-name registration) (provider-model-name model)))
-         (verified-at (gethash key (client-hub-verified-models hub))))
-    (list :id                  (provider-model-name model)
-          :provider            (provider-registration-name registration)
-          :selection-id        (provider-model-selection-id (provider-model-name model) registration)
-          :description         (provider-model-description model)
-          :credential-stored-p stored-p
-          :recently-verified-p (and verified-at (< (- (get-universal-time) verified-at) 3600))
-          :context-window      (provider-model-context-window model))))
+(-> application-client--model-item (provider-registration provider-model &key (:stored-p boolean)) list)
+(defun application-client--model-item (registration model &key stored-p)
+  "Return the metadata of MODEL. STORED-P tells whether a credential of REGISTRATION is stored."
+  (list :id                  (provider-model-name model)
+        :provider            (provider-registration-name registration)
+        :selection-id        (provider-model-selection-id (provider-model-name model) registration)
+        :description         (provider-model-description model)
+        :credential-stored-p stored-p
+        :context-window      (provider-model-context-window model)))
 
 (-> application-client-models (application) list)
 (defun application-client-models (application)
@@ -117,7 +113,7 @@
                                    (eq (provider-credential-status configuration registration :refresh-p nil) ':available)
                                  (error () nil))
                 append (loop for model in (provider-registration-models registration)
-                             collect (application-client--model-item application registration model
+                             collect (application-client--model-item registration model
                                                                     :stored-p stored-p))))))
 
 (-> application-client--setting-input (application setting t) t)

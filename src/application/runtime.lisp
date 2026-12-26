@@ -2032,8 +2032,7 @@ The sequence is NIL before the first message and :CLOSED after the turn.")
          (stream-call
           (lambda ()
             (when (eq status ':provider-request-completed)
-              (application-clients-note-usage
-               application (getf details :usage) :verified-model (getf details :verified-model)))
+              (application-clients-note-usage application (getf details :usage)))
             (case status
               (:user-message-persisted
                (setf related-facts-shown-p nil)

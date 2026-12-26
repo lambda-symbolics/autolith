@@ -2260,7 +2260,6 @@ compaction before the user message."
                                          :tool-allowlist     tool-allowlist))
                (cache-prefix    nil)
                (context-request nil)
-               (verified-model  nil)
                (mcp-mode        nil)
                (mcp-candidates  nil)
                (mcp-targets     nil)
@@ -2283,7 +2282,6 @@ compaction before the user message."
                    (handler-case
                        (return
                           (let* ((provider                         (agent-provider agent))
-                                 (registration                     (model-provider-registration provider))
                                  (context-request
                                    (setf context-request
                                          (provider-context-request-create
@@ -2319,10 +2317,6 @@ compaction before the user message."
                                    mcp-targets
                                    (and mcp-mode
                                         (agent--mcp-request-targets agent mcp-mode :tool-allowlist tool-allowlist)))
-                            (setf verified-model
-                                  (when registration
-                                    (list (provider-registration-name registration)
-                                          (config :model (provider-configuration provider)))))
                             (provider-stream-turn
                              provider conversation
                              :tool-namespaces tool-namespaces
@@ -2438,8 +2432,7 @@ compaction before the user message."
                                           :calls          calls
                                           :request-number request-number
                                           :usage          (provider-result-usage result))
-              (agent-observer-status observer :provider-request-completed
-                                     (list* :verified-model verified-model completion-details)))
+              (agent-observer-status observer :provider-request-completed completion-details))
             (when (or submission-p
                       (agent-turn-complete-p agent result)
                       (and (null calls) (mission-agent-terminal-p agent)))
