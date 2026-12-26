@@ -415,18 +415,20 @@ Return NIL if no model is selected."
 Concrete adapters and deferred configurations may name models before discovery.
 Keep selection validation in PROVIDER-RESOLVE-MODEL; metadata callers use their
 normal defaults when no exact model metadata exists. Ambiguous selections and
-contradictory provider prefixes still signal their selection errors."
-  (handler-case (provider-resolve-model model :provider provider)
-    (model-selection-error (condition)
-      (unless (member (model-selection-error-reason condition)
-                      '(:unsupported-model :unknown-provider))
-        (error condition))
-      (let* ((slash        (position #\/ model))
-             (name         (or provider (and slash (subseq model 0 slash))))
-             (registration (and name
-                                (provider-registration-find
-                                 (provider--canonical-name name)))))
-        (values model registration)))))
+contradictory provider prefixes still signal their selection errors. An empty
+PROVIDER means that no provider is selected."
+  (let ((provider (when (non-empty-string-p provider) provider)))
+    (handler-case (provider-resolve-model model :provider provider)
+      (model-selection-error (condition)
+        (unless (member (model-selection-error-reason condition)
+                        '(:unsupported-model :unknown-provider))
+          (error condition))
+        (let* ((slash        (position #\/ model))
+               (name         (or provider (and slash (subseq model 0 slash))))
+               (registration (and name
+                                  (provider-registration-find
+                                   (provider--canonical-name name)))))
+          (values model registration))))))
 
 (-> provider-model-for (string &key (:provider (option string))) (option provider-model))
 (defun provider-model-for (model &key provider)

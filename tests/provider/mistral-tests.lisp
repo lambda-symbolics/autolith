@@ -86,6 +86,11 @@
           (destructuring-bind (model effort expected) case
             (test-assert (equal (json-get (request :model model :effort effort) "reasoning_effort") expected)
                          (format nil "~A sends the effort ~A as ~A" model effort expected))))
+        (setf (config :model-provider configuration) "")
+        (test-assert (and (equal (json-get (request :effort "low") "reasoning_effort") "low")
+                          (eql (json-get (request) "max_tokens") 256))
+                     "An empty provider setting retains the effort and the output limit of the model.")
+        (setf (config :model-provider configuration) "mistral-test")
         (test-assert (and (eql (json-get (request) "max_tokens") 256)
                           (eql (json-get (request :model "mistral-default") "max_tokens") 321)
                           (null (json-get (request) "max_completion_tokens")))
