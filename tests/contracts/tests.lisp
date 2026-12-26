@@ -239,7 +239,7 @@
 
 (-> test-contract-admission-reload () null)
 (defun test-contract-admission-reload ()
-  "Persist exact admissions, reject stale approval, and keep legacy definitions inactive."
+  "Test that exact admissions persist and that stale approvals are rejected."
   (with-test-configuration (configuration)
     (contract-tests--define-ready configuration)
     (knowledge-define-contract configuration :id "report-read" :tool "resource.read"
@@ -258,23 +258,7 @@
                                    base "resource.read" :workspace (knowledge--workspace configuration))))
                      "a fresh fold restores the exact authorized contract")
         (test-assert (= 3 (length records))
-                     "proposal and admission are separate append-only records after the schema")
-        (let ((named (copy-tree (first (last records))))
-              (stray (copy-tree (first (last records)))))
-          (setf (getf (getf (rest named) :admission) :by) "user"
-                (getf (getf (rest stray) :admission) :by) ':someone)
-          (test-assert (and (knowledge--record-valid-p named)
-                            (not (knowledge--record-valid-p stray)))
-                       "an admitter an older store named by a string stays readable; an unknown one is refused"))
-        (let ((legacy      (copy-tree (first (last records))))
-              (legacy-base (make-instance 'knowledge-base)))
-          (remf (rest legacy) :admission)
-          (remf (rest legacy) :contract-version)
-          (test-assert (knowledge--record-valid-p legacy) "legacy contract records remain readable")
-          (knowledge--reduce pathname legacy-base legacy)
-          (test-assert (null (knowledge-base-contracts
-                              legacy-base "resource.read" :workspace (knowledge--workspace configuration)))
-                       "legacy records without admission provenance are inactive")))
+                     "proposal and admission are separate append-only records after the schema"))
       (knowledge-define-contract configuration :id "report-read" :tool "resource.read"
                                  :observes (gethash "observes" (contract-tests--operation "report-43"))
                                  :admit    nil)

@@ -745,16 +745,11 @@ own words are a user assertion. The model may ask for a weaker basis."
   "Verify OUTPUT's presentation and return the retained retrieved text.
 
 Without overflow storage only the original prefix is evidence, never the
-omission notice. With storage, verify the complete object's retrieval digest.
-Older receipts identify their complete, unbounded output directly."
-  (let ((output-digest   (getf receipt :output-digest))
-        (content-object  (getf receipt :content-object))
+omission notice. With storage, verify the complete object's retrieval digest."
+  (let ((content-object  (getf receipt :content-object))
         (retained-length (getf receipt :retained-length)))
-    (when (equal (or output-digest (getf receipt :result-digest))
-                 (fact-source-text-digest output))
+    (when (equal (getf receipt :output-digest) (fact-source-text-digest output))
       (cond
-        ((null output-digest)
-         output)
         (content-object
          (when (and configuration
                     (stringp content-object)

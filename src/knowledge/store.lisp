@@ -2,9 +2,8 @@
 
 ;;;; -- Knowledge Log --
 
-;;; Structured knowledge is an append-only log beside the fact log. Older
-;;; Autolith versions never read it, so a downgrade keeps every prose fact
-;;; readable. Records define schemas, record evidence, assert supports for
+;;; All facts and structured knowledge are stored in one append-only log.
+;;; Records update facts, define schemas, record evidence, assert supports for
 ;;; claims, and retract supports. Reading folds the log into a KNOWLEDGE-BASE
 ;;; with indexes; appends extend the cached fold when the log keeps its identity.
 ;;; Replacing or shortening the log requires a fresh fold.
@@ -342,27 +341,21 @@ Without a configuration, as in standalone tool registries, knowledge is active."
             (and (knowledge--scope-valid-p (getf properties :scope)
                                            (getf properties :workspace))
                  (knowledge-contract-p (getf properties :contract))
-                 (or (null (getf properties :contract-version))
-                     (typep (getf properties :contract-version) '(integer 1)))
+                 (typep (getf properties :contract-version) '(integer 1))
                  (let ((admission (getf properties :admission)))
                    (or (null admission)
                        (and (knowledge--properties-p admission)
                             (knowledge-contract-p (getf admission :contract))
                             (equal (getf (rest (getf admission :contract)) :id)
                                    (getf (rest (getf properties :contract)) :id))
-                            (typep (getf properties :contract-version) '(integer 1))
                             (typep (getf admission :contract-version) '(integer 1))
                             (<= (getf admission :contract-version)
                                 (getf properties :contract-version))
-                            ;; Stores written before 0.67.58 name the admitter with a
-                            ;; string; those records are accepted until 0.69.0.
-                            (typep (getf admission :by) '(or knowledge-admitter non-empty-string))
                             (typep (getf admission :time) 'timestamp))))
                  (typep (getf properties :time) 'timestamp))))
          (:experience-trace-recorded
           (experience-trace-record-valid-p record))
-         ((:annealing-turn :annealing-reviewed :annealing-signal :annealing-toggled
-           :annealing-rules-reviewed :annealing-rule-signal)
+         ((:annealing-turn :annealing-reviewed :annealing-toggled :annealing-rules-reviewed)
           (annealing-record-valid-p record))
          ((:lisp-procedure-defined :lisp-procedure-retired)
           (procedure-record-valid-p record))
@@ -441,10 +434,7 @@ Without a configuration, as in standalone tool registries, knowledge is active."
 
 (-> knowledge--reduce (pathname knowledge-base list) knowledge-base)
 (defun knowledge--reduce (pathname base record)
-  "Fold one validated RECORD into fresh BASE.
-
-Records of kinds this version does not know are skipped, so a log written
-by a newer version stays readable after a downgrade."
+  "Fold one validated RECORD into fresh BASE. Records of unknown kinds are skipped."
   (flet ((fail (message)
            (error 'knowledge-error
                   :code    ':corrupt
@@ -555,8 +545,8 @@ by a newer version stays readable after a downgrade."
                 (previous  (gethash key (knowledge-base-contracts-table base)))
                 ;; An unadmitted proposal cannot retire a local authorization or
                 ;; move the local version backwards when importing older history.
-                (version   (max (or (getf properties :contract-version) 1)
-                                (or (getf previous :contract-version) 1)
+                (version   (max (getf properties :contract-version)
+                                (getf previous :contract-version 1)
                                 (1+ (gethash (cons ':contract-retired key)
                                              (knowledge-base-retired-definition-versions base) 0))))
                 (admission (or (getf properties :admission)
@@ -574,8 +564,7 @@ by a newer version stays readable after a downgrade."
                        :time      (getf properties :time)))))
         (:experience-trace-recorded
          (experience-record-apply base record))
-        ((:annealing-turn :annealing-reviewed :annealing-signal :annealing-toggled
-          :annealing-rules-reviewed :annealing-rule-signal)
+        ((:annealing-turn :annealing-reviewed :annealing-toggled :annealing-rules-reviewed)
          (annealing-record-apply base record))
         ((:lisp-procedure-defined :lisp-procedure-retired)
          (let ((key (list (getf properties :workspace) (getf properties :id))))
@@ -621,11 +610,9 @@ by a newer version stays readable after a downgrade."
            (knowledge--reduce pathname base inner))
          (decf (knowledge-base-revision base)))
         (otherwise
-         ;; A record kind from a newer generation: skip it.
          nil)))
     (unless (member (first record) '(:transaction :experience-trace-recorded :annealing-turn
-                                     :annealing-reviewed :annealing-signal :annealing-toggled
-                                     :annealing-rules-reviewed :annealing-rule-signal))
+                                     :annealing-reviewed :annealing-toggled :annealing-rules-reviewed))
       (setf (knowledge-base-graph-token base) (list nil)))
     (incf (knowledge-base-revision base))
     base))

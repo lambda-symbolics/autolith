@@ -151,11 +151,6 @@
                                         (typep (getf object :maturity) '(real 0))))
                                (typep (getf object :reviewed-at) 'timestamp)))
                         (getf properties :objects))))
-           ;; Historical usage records are readable but have no effect on maturity.
-           ((:annealing-signal :annealing-rule-signal)
-            (and (rule-name-p (getf properties :id))
-                 (stringp (getf properties :revision))
-                 (member (getf properties :outcome) '(:success :failure))))
            (otherwise
             nil))
          t)))
