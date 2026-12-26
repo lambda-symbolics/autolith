@@ -10,6 +10,12 @@
   ()
   (:documentation "Record one new papercut report."))
 
+(defmethod tool-description ((tool papercut-report-tool))
+  "Describe reporting for incidental friction encountered during work."
+  (concatenate 'string
+               "Papercuts are for unexpected friction encountered while carrying out the user's task. Findings that the user asked you to investigate belong in the requested report or task plan, not papercuts. "
+               (call-next-method)))
+
 
 ;;;; -- Tool Results --
 

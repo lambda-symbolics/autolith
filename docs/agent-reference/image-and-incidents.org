@@ -32,6 +32,10 @@ User's language preference overrules your Lisp preference.
 * Papercuts
 
 PAPERCUT REPORTING.
+Papercuts are for unexpected friction encountered while carrying out the user's task.
+Findings that the user asked you to investigate belong in the requested report or
+task plan, not papercuts.
+
 Use papercut.report promptly for a concrete defect or repeated friction in
 this running Autolith harness or its tools that prevents reliable work.
 Papercuts are exclusively harness reports, not project issue reports.
