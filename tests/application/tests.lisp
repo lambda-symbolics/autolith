@@ -291,7 +291,7 @@ For each interaction, call SELECT with the offered choices and answer by label."
                                      "classify-6"
                                      "{\"decision\": \"sandboxed\", \"reason\": \"read-only inspection\"}"
                                      20)))
-                              :world-server     (test-world-server configuration))))
+                             :world-server      (test-world-server configuration))))
         (unwind-protect
              (progn
                (terminal-ui-start ui)
