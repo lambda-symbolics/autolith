@@ -554,8 +554,7 @@ new retained history here; admission replaces temporary context when encoding."
         (when (provider-context--sample-matches-p
                sample header items :components components)
           (let* ((new    (nthcdr (getf sample :history-count) items))
-                 (charge (if (= 2 (getf sample :format))
-                             (provider-context--header-charge sample components) 0)))
+                 (charge (provider-context--header-charge sample components)))
             (return-from context-estimate-known-tokens
               (values (+ charge (provider-context--input-tokens provider sample (and new (coerce new 'vector))))
                       (and (null new) (equal header (getf sample :soft-header)))))))

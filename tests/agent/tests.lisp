@@ -2049,10 +2049,10 @@ REASONING-CONTEXT is the retention mode its response metadata reports."
                             collect (agent-test-result "empty" nil :turn-completion ':end))
                       (list (agent-test-result "refusal" (list (agent-test-refusal)))))))
            (sample
-             (list :format 1 :soft-header (provider-context--soft-header (agent-provider agent) #())
-                   :history-count 0 :history-digest (provider-cache-prefix--entry #())
-                   :wire-fields nil :wire-count 0 :wire-digest (provider-cache-prefix--entry #())
-                   :tokens 1200)))
+             (let ((empty (provider-cache-prefix--entry #())))
+               (list :format 2 :soft-header empty :policy empty :prompt empty :tool-header empty
+                     :history-count 0 :history-digest empty :wire-fields nil :encoder-fields nil
+                     :wire-count 0 :wire-digest empty :tokens 1200 :temporary-characters 0))))
       (conversation-append-user-message conversation "first request")
       (let ((carried (1- (conversation-next-sequence conversation))))
         (agent-compact-conversation agent observer)

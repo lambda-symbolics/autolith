@@ -1326,15 +1326,7 @@ admission."
                           (first (conversation-input-items-for-family conversation (provider-family provider))))
                  "Edited measured history")
            (test-assert (not (nth-value 1 (provider-context--matched-input provider request)))
-                        "history is revalidated at admission rather than trusting its captured snapshot")))
-       (let ((legacy (copy-tree sample)))
-          (dolist (key '(:policy :prompt :tool-header :encoder-fields :header-text :wire-history-p))
-            (remf legacy key))
-         (setf (getf legacy :format) 1)
-         (test-assert (conversation-context-usage-sample-p legacy) "legacy exact anchors are readable")
-         (test-assert (not (provider-context--sample-matches-p
-                            legacy (provider-cache-prefix--entry "changed legacy header") nil))
-                      "legacy samples do not authorize a changed header")))))
+                        "history is revalidated at admission rather than trusting its captured snapshot"))))))
   nil)
 
 (-> test-context-admission-measured-resume () null)

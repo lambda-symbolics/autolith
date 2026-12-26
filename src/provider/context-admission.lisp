@@ -143,11 +143,11 @@ may use provider token counts when available; the default is not a tokenizer."))
 
 (-> provider-context--sample-eligible-p (list (option list) list) boolean)
 (defun provider-context--sample-eligible-p (sample header components)
-  "Return true if SAMPLE is valid and the header or format-two policy matches."
+  "Return true if SAMPLE is valid and the header or the policy matches."
   (and (conversation-context-usage-sample-p sample)
        header
        (or (equal (getf sample :soft-header) header)
-           (and (= 2 (getf sample :format)) components
+           (and components
                 (equal (getf sample :policy) (getf components :policy))))
        t))
 
@@ -196,8 +196,7 @@ Verify the original measured prefix. Only sealed reasoning may disappear from
 that prefix. Count every new item and take no credit for removed reasoning."
   (block nil
     (unless (and (typep provider 'codex-subscription-provider)
-                 (conversation-context-usage-sample-p sample)
-                 (= 2 (getf sample :format)))
+                 (conversation-context-usage-sample-p sample))
       (return (values nil nil)))
     (let* ((count (getf sample :history-count))
            (model (and (plusp count) (<= count (getf sample :wire-count))
@@ -348,7 +347,6 @@ that prefix. Count every new item and take no credit for removed reasoning."
   (block nil
     (unless (and (typep provider 'codex-subscription-provider)
                  (conversation-context-usage-sample-p sample)
-                 (= 2 (getf sample :format))
                  (not (equal (getf sample :policy) (getf context :policy)))
                  (or (getf sample :wire-history-p)
                      (and (= (getf sample :wire-count) (getf sample :history-count))

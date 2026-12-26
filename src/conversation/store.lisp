@@ -2775,25 +2775,19 @@ history it covers. Compaction replaces the measured history."
        (evenp (length sample))
        (loop for tail on sample by (partial #'nthcdr 2)
              always (keywordp (first tail)))
-       (case (getf sample :format)
-         (1
-          (member (length sample) '(16 18)))
-         (2
-           (and (= (length sample)
-                   (+ 26 (if (getf sample :wire-history-p) 2 0)
-                      (if (plist-key-present-p sample :header-text) 2 0)))
-                (member (getf sample :wire-history-p) '(nil t))
-               (every (lambda (key) (get-properties sample (list key)))
-                      '(:format :soft-header :policy :prompt :tool-header
-                        :history-count :history-digest :wire-fields :encoder-fields
-                        :wire-count :wire-digest :tokens :temporary-characters))
-               (every #'conversation--context-fingerprint-p
-                      (list (getf sample :policy) (getf sample :prompt)
-                            (getf sample :tool-header)))
-               (or (not (plist-key-present-p sample :header-text))
-                   (conversation--context-header-text-p
-                        (getf sample :header-text)
-                        (getf sample :prompt) (getf sample :tool-header))))))
+       (eql (getf sample :format) 2)
+       (member (getf sample :wire-history-p) '(nil t))
+       (every (lambda (key) (get-properties sample (list key)))
+              '(:format :soft-header :policy :prompt :tool-header
+                :history-count :history-digest :wire-fields :encoder-fields
+                :wire-count :wire-digest :tokens :temporary-characters))
+       (every #'conversation--context-fingerprint-p
+              (list (getf sample :policy) (getf sample :prompt)
+                    (getf sample :tool-header)))
+       (or (not (plist-key-present-p sample :header-text))
+           (conversation--context-header-text-p
+            (getf sample :header-text)
+            (getf sample :prompt) (getf sample :tool-header)))
        (typep (getf sample :temporary-characters 0) '(integer 0))
        (typep (getf sample :tokens) '(integer 1))
        (typep (getf sample :history-count) '(integer 0))
@@ -2807,9 +2801,7 @@ history it covers. Compaction replaces the measured history."
                               (and (consp field) (stringp (first field))
                                    (conversation--context-fingerprint-p (rest field))))
                             fields)))
-              (if (= 2 (getf sample :format))
-                  (list (getf sample :wire-fields) (getf sample :encoder-fields))
-                  (list (getf sample :wire-fields))))
+              (list (getf sample :wire-fields) (getf sample :encoder-fields)))
        t))
 
 (-> conversation-context-usage-resolve (t t) (option list))
@@ -2817,12 +2809,10 @@ history it covers. Compaction replaces the measured history."
   "Validate SAMPLE, inheriting only omitted header text from matching valid PREVIOUS.
 
 Both component fingerprints must match. Numeric evidence always comes from SAMPLE;
-malformed current evidence returns NIL. Legacy format-one samples are unchanged."
+malformed current evidence returns NIL."
   (when (conversation-context-usage-sample-p sample)
-    (if (and (= 2 (getf sample :format))
-             (not (plist-key-present-p sample :header-text))
+    (if (and (not (plist-key-present-p sample :header-text))
              (conversation-context-usage-sample-p previous)
-             (= 2 (getf previous :format))
              (getf previous :header-text)
              (every (lambda (key) (equal (getf sample key) (getf previous key)))
                     '(:prompt :tool-header)))
