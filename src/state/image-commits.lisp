@@ -739,8 +739,8 @@ Return NIL and true if no tracked definition was found."
   (case (getf entry :kind)
     (:definition
      (let ((package-name (or (getf entry :package) "AUTOLITH")))
-       (format stream "(self-replay-definition ~S ~S"
-               package-name (getf entry :source))
+       (format stream "(~(~A~) ~S ~S"
+               'self-replay-definition package-name (getf entry :source))
        (multiple-value-bind (present home-package)
            (get-properties entry '(:home-package))
          (when (and present (not (equal home-package package-name)))

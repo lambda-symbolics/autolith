@@ -125,7 +125,7 @@
      "declining restart selection records the prompt abort restart"))
   (let ((evaluation
           (application-lisp-evaluate
-           "(error 'lisp-machine-tests--warning-condition)")))
+           (format nil "(error '~(~A~))" 'lisp-machine-tests--warning-condition))))
     (test-assert
      (and (eq (application-lisp-evaluation-status evaluation) ':aborted)
           (non-empty-string-p

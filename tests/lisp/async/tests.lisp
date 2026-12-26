@@ -102,7 +102,7 @@
                  "the submitted form starts in the background")
                 (test-assert (not (job-terminal-p blocked))
                              "the caller regained control before evaluation finished")
-                (application-run-async-lisp-input application "? *async-lisp-test-value*")
+                (application-run-async-lisp-input application (format nil "? ~(~A~)" '*async-lisp-test-value*))
                 (test-assert
                  (search "42" (getf (async-lisp-tests--wait
                                      (async-lisp-tests--last-job application)) :content))
