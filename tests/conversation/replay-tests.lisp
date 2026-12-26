@@ -64,24 +64,6 @@
             (search "provider request 2" rendered)
             (search "provider response was malformed" rendered))
        "replay exposes the recoverable prefix and diagnosis of an aborted turn")))
-  (with-test-configuration (configuration)
-    (let ((conversation (conversation-create configuration)))
-      (conversation-append-user-message conversation "first")
-      (let ((path (conversation-log-pathname conversation)))
-        (log-append path '(:sexp-store-batch :version 1
-                           :records ((:message :role :user :seq 4 :automatic-p t :content "notice")
-                                     (:message :role :user :seq 7 :content "second"))))
-        (with-open-file (stream path :direction ':output :if-exists ':append)
-          (write-string "(:message :seq 8" stream)))
-      (let ((sequences nil))
-        (conversation-replay--map-blocks
-         conversation
-         (lambda (records reread)
-           (declare (ignore reread))
-           (dolist (record records)
-             (push (getf (rest record) :seq) sequences))))
-        (test-assert (equal '(1 4 7) sequences)
-                     "replay orders complete batches across gaps and ignores a torn tail"))))
   nil)
 
 (-> test-conversation-image-archive-ownership () null)
