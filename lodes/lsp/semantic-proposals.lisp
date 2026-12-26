@@ -27,19 +27,33 @@
   "Preserve the semantic policy failure code while marking the authority refusal."
   ':tool-failure)
 
-(defclass lsp-semantic-state (edit-proposal-store)
-  ((operation-lock :initform      (make-recursive-lock "LSP semantic operations")
+(defclass lsp-semantic-state ()
+  ((entries :initform      (make-hash-table :test #'eq :weakness :key)
+            :reader        lsp-semantic-state-entries
+            :documentation "The retained entries of each conversation, newest first. The table does not keep conversations alive.")
+   (lock :initform      (make-lock "LSP semantic entries")
+         :reader        lsp-semantic-state-lock
+         :documentation "Protects the retained entries and the state of their application.")
+   (operation-lock :initform      (make-recursive-lock "LSP semantic operations")
                    :reader        lsp-semantic-state-operation-lock
                    :documentation "Serializes semantic operations independently of the server pool lock."))
-  (:documentation "Semantic choices with independent entry and snapshot retention budgets."))
+  (:documentation "The proposals and action choices retained for each conversation."))
 
 (defclass lsp-semantic-observation-state (workspace-file-observation-state)
   ((stamp :initarg :stamp :reader lsp-semantic-observation-stamp
           :documentation "Opaque library freshness stamp for this addressed URI."))
   (:documentation "An owned host baseline with text-free synchronized-document identity."))
 
-(defclass lsp-semantic-entry (edit-proposal)
-  ((client :initarg :client :reader lsp-semantic-entry-client
+(defclass lsp-semantic-entry ()
+  ((identifier :initform (daemon-random-token) :reader lsp-semantic-entry-identifier
+               :documentation "The identifier of the entry in its conversation.")
+   (snapshots :initarg :snapshots :reader lsp-semantic-entry-snapshots
+              :documentation "A table from URIs to lists of a resource, an observation state and an optional version.")
+   (applying-p :initform nil :accessor lsp-semantic-entry-applying-p
+               :documentation "Whether a call is applying the entry.")
+   (consumed-p :initform nil :accessor lsp-semantic-entry-consumed-p
+               :documentation "Whether the entry was applied successfully.")
+   (client :initarg :client :reader lsp-semantic-entry-client
            :documentation "Server that returned this choice.")
    (transport :initarg :transport :reader lsp-semantic-entry-transport
               :documentation "Opaque library session stamp, invalidated by restart.")
@@ -131,63 +145,75 @@
                        (resource-observation-content observation))
                   (third record) (workspace-file-observation-kind observation)))))))
 
-(defmethod edit-proposal-store-limits ((store lsp-semantic-state))
-  "Return the semantic limits for entry count, snapshot count and retained snapshot bytes."
-  (values *lsp-semantic-maximum-entries* *lsp-semantic-maximum-snapshots*
-          *lsp-semantic-maximum-snapshot-bytes*))
-
-(defmethod edit-proposal-fail ((store lsp-semantic-state) code message)
-  "Signal proposal-store failures as semantic policy errors."
-  (declare (ignore code))
-  (lsp-semantic--fail message))
-
-(-> lsp-semantic-entry-identifier (lsp-semantic-entry) string)
-(defun lsp-semantic-entry-identifier (entry)
-  "Return the shared conversation-local proposal identity."
-  (edit-proposal-identifier entry))
-
-(-> lsp-semantic-entry-snapshots (lsp-semantic-entry) hash-table)
-(defun lsp-semantic-entry-snapshots (entry)
-  "Return independently owned semantic baselines."
-  (edit-proposal-snapshots entry))
+(-> lsp-semantic--over-limit-p (list) boolean)
+(defun lsp-semantic--over-limit-p (entries)
+  "Return true if ENTRIES exceed the retention limits of one conversation."
+  (or (> (length entries) *lsp-semantic-maximum-entries*)
+      (> (loop for entry in entries
+               sum (hash-table-count (lsp-semantic-entry-snapshots entry)))
+         *lsp-semantic-maximum-snapshots*)
+      (> (loop for entry in entries
+               sum (lsp-semantic--snapshot-bytes (lsp-semantic-entry-snapshots entry)))
+         *lsp-semantic-maximum-snapshot-bytes*)))
 
 (-> lsp-semantic--store (lsp-semantic-state tool-context lsp-semantic-entry) string)
 (defun lsp-semantic--store (state context entry)
-  "Enforce semantic payload limits and retain ENTRY in the common bounded store."
+  "Retain ENTRY for the conversation of CONTEXT and return the identifier of ENTRY.
+
+The oldest entries that are not being applied are removed until the rest fits the
+retention limits. Signal an error if ENTRY does not fit."
   (when (> (length (json-encode (lsp-semantic-entry-value entry)))
            *lsp-semantic-maximum-characters*)
     (lsp-semantic--fail "Semantic proposal exceeds the retained choice limit; narrow the request."))
-  (when (> (hash-table-count (edit-proposal-snapshots entry))
+  (when (> (hash-table-count (lsp-semantic-entry-snapshots entry))
            *lsp-semantic-maximum-snapshots-per-entry*)
     (lsp-semantic--fail "Semantic proposal addresses too many resources; narrow the request."))
-  (edit-proposal-retain state context entry)
-  (edit-proposal-identifier entry))
+  (with-lock-held ((lsp-semantic-state-lock state))
+    (let* ((conversation (tool-context-conversation context))
+           (retained     (gethash conversation (lsp-semantic-state-entries state))))
+      (loop while (lsp-semantic--over-limit-p (cons entry retained))
+            do (let ((oldest (find-if-not #'lsp-semantic-entry-applying-p retained :from-end t)))
+                 (unless oldest
+                   (lsp-semantic--fail "The proposal does not fit the retention limits. Narrow the request."))
+                 (setf retained (remove oldest retained))))
+      (setf (gethash conversation (lsp-semantic-state-entries state)) (cons entry retained))))
+  (lsp-semantic-entry-identifier entry))
 
 (-> lsp-semantic--find
     (lsp-semantic-state tool-context &key (:identifier string) (:kind symbol))
     (values lsp-semantic-entry &rest t))
 (defun lsp-semantic--find (state context &key identifier kind)
   "Find an unexpired semantic choice of KIND in the current conversation."
-  (let ((entry (edit-proposal-find state context identifier)))
+  (let ((entry (with-lock-held ((lsp-semantic-state-lock state))
+                 (find identifier (gethash (tool-context-conversation context) (lsp-semantic-state-entries state))
+                       :key #'lsp-semantic-entry-identifier :test #'equal))))
+    (unless entry
+      (lsp-semantic--fail "The proposal or choice is not available. Request a new one."))
     (unless (eq kind (lsp-semantic-entry-kind entry))
       (lsp-semantic--fail "Semantic choice has the wrong kind; request a fresh proposal."))
     entry))
 
-(defmethod edit-proposal-validate :after ((context tool-context) (entry lsp-semantic-entry))
-  "Check library session and addressed-URI freshness after host baseline validation."
-  (let ((client (lsp-semantic-entry-client entry)))
+(-> lsp-semantic--validate (tool-context lsp-semantic-entry) null)
+(defun lsp-semantic--validate (context entry)
+  "Signal an error if a resource, a document or the language server changed after ENTRY was created."
+  (let ((client    (lsp-semantic-entry-client entry))
+        (snapshots (lsp-semantic-entry-snapshots entry)))
+    (loop for record being the hash-values of snapshots
+          for resource = (first record)
+          for before = (lsp-semantic--observation context record)
+          for current = (workspace-file--call-with-authorized-access
+                         resource context ':edit
+                         :function (lambda () (resource-observe resource context)))
+          unless (workspace-file--same-observation-p before current)
+            do (workspace-file--signal-stale resource before current))
     (unless (cl-lsp:lsp-client-snapshot-current-p client (lsp-semantic-entry-transport entry))
       (lsp-semantic--fail "Language server restarted; request a fresh proposal."))
     (maphash (lambda (uri record)
                (unless (cl-lsp:lsp-client-snapshot-current-p
                         client (lsp-semantic-observation-stamp (second record)) :uri uri)
                  (lsp-semantic--fail "Document version changed; request a fresh proposal.")))
-             (edit-proposal-snapshots entry))))
-
-(-> lsp-semantic--validate (tool-context lsp-semantic-entry) null)
-(defun lsp-semantic--validate (context entry)
-  "Validate owned baselines and server identity before resolving a choice."
-  (edit-proposal-validate context entry))
+             snapshots))
+  nil)
 
 (-> lsp-semantic--requests (tool-context lsp-semantic-entry &key (:snapshot (or null function))) list)
 (defun lsp-semantic--requests (context entry &key snapshot)
@@ -238,10 +264,6 @@
       (lsp-semantic--requests context entry :snapshot snapshot)
       entry)))
 
-(defmethod edit-proposal-requests ((context tool-context) (entry lsp-semantic-entry))
-  "Materialize semantic changes through the semantic adapter."
-  (lsp-semantic--requests context entry))
-
 (-> lsp-semantic--approve (tool-context lsp-semantic-entry vector) null)
 (defun lsp-semantic--approve (context entry approved)
   "Require explicit annotation approval and fresh host authority before applying."
@@ -263,12 +285,59 @@
    (json-get (lsp-semantic-entry-value entry) "annotations"))
   nil)
 
-(-> lsp-semantic--apply (tool-context lsp-semantic-entry vector) list)
-(defun lsp-semantic--apply (context entry approved)
-  "Publish a semantic proposal through shared one-time consumption."
-  ;; Directly constructed entries use the same lifecycle as tool-retained entries.
-  (let ((store (or (edit-proposal-store entry) (make-instance 'lsp-semantic-state))))
-    (unless (edit-proposal-store entry)
-      (edit-proposal-retain store context entry))
-    (edit-proposal-apply store context entry
-                         :before (lambda () (lsp-semantic--approve context entry approved)))))
+(-> lsp-semantic--reserve (lsp-semantic-state tool-context lsp-semantic-entry) null)
+(defun lsp-semantic--reserve (state context entry)
+  "Mark the retained ENTRY as being applied. Signal an error if it is not available."
+  (with-lock-held ((lsp-semantic-state-lock state))
+    (when (or (lsp-semantic-entry-consumed-p entry)
+              (not (member entry (gethash (tool-context-conversation context) (lsp-semantic-state-entries state)))))
+      (lsp-semantic--fail "The proposal is not available. Request a new one."))
+    (when (lsp-semantic-entry-applying-p entry)
+      (lsp-semantic--fail "The proposal is already being applied. Wait for that call."))
+    (setf (lsp-semantic-entry-applying-p entry) t))
+  nil)
+
+(-> lsp-semantic--consume (lsp-semantic-state tool-context lsp-semantic-entry) null)
+(defun lsp-semantic--consume (state context entry)
+  "Remove the applied ENTRY from the conversation of CONTEXT."
+  (let ((conversation (tool-context-conversation context))
+        (entries      (lsp-semantic-state-entries state)))
+    (with-lock-held ((lsp-semantic-state-lock state))
+      (setf (lsp-semantic-entry-consumed-p entry) t
+            (gethash conversation entries) (remove entry (gethash conversation entries)))))
+  nil)
+
+(-> lsp-semantic--observations (tool-context lsp-semantic-entry) hash-table)
+(defun lsp-semantic--observations (context entry)
+  "Return the observation states of ENTRY as a value for *WORKSPACE-FILE-PROPOSAL-OBSERVATIONS*."
+  (let ((observations (make-hash-table :test #'equal)))
+    (loop for (resource state) being the hash-values of (lsp-semantic-entry-snapshots entry)
+          do (setf (gethash (list (tool-context-conversation context) (resource-uri resource)
+                                  (resource-observation-state-alias state))
+                            observations)
+                   state))
+    observations))
+
+(-> lsp-semantic--apply
+    (lsp-semantic-state tool-context lsp-semantic-entry &key (:approved vector)) list)
+(defun lsp-semantic--apply (state context entry &key (approved #()))
+  "Write the changes of ENTRY once and return the published observations.
+
+APPROVED contains the identifiers of the approved annotations. If validation or
+publication fails, ENTRY can be applied again."
+  (sb-sys:without-interrupts
+    (lsp-semantic--reserve state context entry)
+    (unwind-protect
+         (let ((results
+                 (sb-sys:with-local-interrupts
+                   (lsp-semantic--approve context entry approved)
+                   (let ((*workspace-file-proposal-observations* (lsp-semantic--observations context entry))
+                         (requests                               (lsp-semantic--requests context entry)))
+                     (with-recursive-lock-held (*workspace-file-mutation-lock*)
+                       (lsp-semantic--validate context entry)
+                       (when requests
+                         (workspace-change-set-apply context requests)))))))
+           (lsp-semantic--consume state context entry)
+           results)
+      (with-lock-held ((lsp-semantic-state-lock state))
+        (setf (lsp-semantic-entry-applying-p entry) nil)))))

@@ -139,7 +139,7 @@
                   (approved (or (tool-argument arguments "approved-annotations") #())))
              (unless (and (vectorp approved) (not (stringp approved)) (every #'stringp approved))
                (lsp-semantic--fail "Approved annotation IDs must be an array of strings."))
-             (let ((results (lsp-semantic--apply context entry approved)))
+             (let ((results (lsp-semantic--apply state context entry :approved approved)))
                (json-object "applied" t "resources" (length results)))))
           (t
            (lsp-semantic--fail "Unknown semantic operation."))))))))

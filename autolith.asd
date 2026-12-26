@@ -242,7 +242,6 @@
                                           (:file "skills/resource")
                                           (:file "skills/tools")
                                           (:file "resource/workspace-changes")
-                                          (:file "resource/edit-proposals")
                                           (:file "resource/agenda")
                                           (:file "resource/fact")
                                           (:file "resource/fact-knowledge")
