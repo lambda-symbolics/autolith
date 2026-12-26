@@ -31,9 +31,7 @@
          (setf (agenda-state-records current)
                (list (make-instance
                       'workspace-agenda
-                      :directory (agenda-directory-name
-                                  configuration (config :working-directory configuration)
-                                  :require-existing-p t)
+                      :directory (agenda-directory-name configuration)
                       :items     (loop for identifier in identifiers
                                        collect (make-instance 'agenda-item
                                                               :identifier identifier :text identifier
@@ -119,36 +117,7 @@
          (identifier-clear-reservations)
          (let ((second (agenda-add :configuration configuration :state (agenda-load configuration) :text "second")))
            (test-assert (not (string= (agenda-item-identifier first) (agenda-item-identifier second)))
-                        "agenda allocation excludes persisted IDs after reservation loss")
-           (identifier-clear-reservations)
-           (let* ((source (make-instance 'agenda-item
-                                         :identifier (agenda-item-identifier first)
-                                         :text "transported" :status ':todo
-                                         :created-at 1 :updated-at 1))
-                  (merged (agenda--merge-items configuration (list first second) (list source))))
-             (test-assert (= 3 (length (remove-duplicates (mapcar #'agenda-item-identifier merged) :test #'string=)))
-                          "transport probes past every occupied target identity"))))
-       (let* ((target (first (workspace-agenda-items
-                              (agenda-current configuration (agenda-load configuration)))))
-              (source (make-instance 'agenda-item
-                                     :identifier (agenda-item-identifier target)
-                                     :text "colliding source" :status ':todo
-                                     :created-at 1 :updated-at 1))
-              (later  (make-instance 'agenda-item
-                                     :identifier "K8vQ2mp"
-                                     :text "later source" :status ':todo
-                                     :created-at 1 :updated-at 1)))
-         (test-call-with-function-replacements
-          (list (list 'make-user-identifier
-                      (lambda (&key namespace occupied-p)
-                        (declare (ignore namespace))
-                        (if (funcall occupied-p "K8vQ2mp") "K8vQ2mq" "K8vQ2mp"))))
-          (lambda ()
-            (let ((merged (agenda--merge-items configuration (list target) (list source later))))
-              (test-assert (string= "K8vQ2mp" (agenda-item-identifier (third merged)))
-                           "transport preserves a later source identity during collision allocation")
-              (test-assert (string= "K8vQ2mq" (agenda-item-identifier (second merged)))
-                           "replacement allocation excludes every source identity")))))
+                        "agenda allocation excludes persisted IDs after reservation loss")))
        (identifier-clear-reservations)
        (let ((closed (papercut-report configuration :title "red fox" :content "red fox")))
          (papercut-mark-closed configuration (papercut-identifier closed) :resolution "verified")

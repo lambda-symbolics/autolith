@@ -251,43 +251,27 @@
         :records (mapcar #'agenda--record->form
                          (agenda-state-records state))))
 
-(-> agenda-directory-name
-    (configuration (or pathname string) &key (:require-existing-p boolean))
-    string)
-(defun agenda-directory-name
-    (configuration location &key require-existing-p)
-  "Return LOCATION as an absolute directory key.
-
-Existing locations are canonicalized. A transported source may remain missing
-when REQUIRE-EXISTING-P is false, but it must still name an absolute path."
-  (handler-case
-      (let ((existing (uiop:directory-exists-p location)))
-        (cond
-          (existing
-           (namestring (uiop:ensure-directory-pathname (platform-truename *platform* existing))))
-          (require-existing-p
-           (error 'agenda-error
-                  :message   (format nil "Agenda directory ~A does not exist."
-                                     location)
-                  :pathname  (configuration-agenda-path configuration)
-                  :operation ':validate-directory
-                  :cause     nil))
-          (t
-           (let ((pathname
-                   (uiop:ensure-pathname (platform-pathname location)
-                                         :ensure-absolute  t
-                                         :ensure-directory t
-                                         :want-non-wild    t)))
-             (namestring pathname)))))
-    (agenda-error (condition)
-      (error condition))
-    (error (cause)
-      (error 'agenda-error
-             :message   (format nil "Cannot use ~A as an agenda directory."
-                                location)
-             :pathname  (configuration-agenda-path configuration)
-             :operation ':validate-directory
-             :cause     cause))))
+(-> agenda-directory-name (configuration) string)
+(defun agenda-directory-name (configuration)
+  "Return the canonical working directory of CONFIGURATION, which is the key of the agenda."
+  (let ((location (config :working-directory configuration)))
+    (handler-case
+        (let ((existing (uiop:directory-exists-p location)))
+          (unless existing
+            (error 'agenda-error
+                   :message   (format nil "Agenda directory ~A does not exist." location)
+                   :pathname  (configuration-agenda-path configuration)
+                   :operation ':validate-directory
+                   :cause     nil))
+          (namestring (uiop:ensure-directory-pathname (platform-truename *platform* existing))))
+      (agenda-error (condition)
+        (error condition))
+      (error (cause)
+        (error 'agenda-error
+               :message   (format nil "Cannot use ~A as an agenda directory." location)
+               :pathname  (configuration-agenda-path configuration)
+               :operation ':validate-directory
+               :cause     cause)))))
 
 (-> agenda-find (agenda-state string) (option workspace-agenda))
 (defun agenda-find (state directory)
@@ -300,11 +284,7 @@ when REQUIRE-EXISTING-P is false, but it must still name an absolute path."
 (-> agenda-current (configuration agenda-state) (option workspace-agenda))
 (defun agenda-current (configuration state)
   "Return STATE's agenda for CONFIGURATION's current workspace."
-  (agenda-find state
-               (agenda-directory-name
-                configuration
-                (config :working-directory configuration)
-                :require-existing-p t)))
+  (agenda-find state (agenda-directory-name configuration)))
 
 (-> agenda--prompt-item-line (agenda-item) string)
 (defun agenda--prompt-item-line (item)
@@ -336,21 +316,14 @@ when REQUIRE-EXISTING-P is false, but it must still name an absolute path."
       (when items
         (format nil "~{~A~^~%~}" (mapcar #'agenda--prompt-item-line items))))))
 
-(-> agenda--replace-record
-    (list workspace-agenda &key (:remove-directory (option string)))
-    list)
-(defun agenda--replace-record (records replacement &key remove-directory)
-  "Return RECORDS with REPLACEMENT installed and REMOVE-DIRECTORY omitted."
+(-> agenda--replace-record (list workspace-agenda) list)
+(defun agenda--replace-record (records replacement)
+  "Return RECORDS with REPLACEMENT in place of the record for the same directory."
   (agenda--sort-records
    (cons replacement
-         (remove-if
-          (lambda (record)
-            (or (string= (workspace-agenda-directory record)
-                         (workspace-agenda-directory replacement))
-                (and remove-directory
-                     (string= (workspace-agenda-directory record)
-                              remove-directory))))
-          records))))
+         (remove (workspace-agenda-directory replacement) records
+                 :key  #'workspace-agenda-directory
+                 :test #'string=))))
 
 (-> agenda--validate-text (configuration string) string)
 (defun agenda--validate-text (configuration text)
@@ -409,13 +382,9 @@ when REQUIRE-EXISTING-P is false, but it must still name an absolute path."
            :pathname  (configuration-agenda-path configuration)
            :operation ':validate-item
            :cause     nil))
-  (let* ((directory
-           (agenda-directory-name
-            configuration
-            (config :working-directory configuration)
-            :require-existing-p t))
-         (record (agenda-find state directory))
-         (items  (and record (workspace-agenda-items record))))
+  (let* ((directory (agenda-directory-name configuration))
+         (record    (agenda-find state directory))
+         (items     (and record (workspace-agenda-items record))))
     (let* ((item
              (make-instance 'agenda-item
                              :identifier (make-user-identifier
@@ -526,129 +495,6 @@ when REQUIRE-EXISTING-P is false, but it must still name an absolute path."
           (setf (agenda-state-records state) records)
           t))))
 
-(-> agenda--copy-item
-    (agenda-item &key (:identifier (option string)) (:fact-identifiers list))
-    agenda-item)
-(defun agenda--copy-item
-    (item &key identifier
-          (fact-identifiers nil fact-identifiers-supplied-p))
-  "Return a detached copy of ITEM with optional identifier and fact links."
-  (make-instance 'agenda-item
-                 :identifier (or identifier
-                                 (copy-seq (agenda-item-identifier item)))
-                 :text       (copy-seq (agenda-item-text item))
-                 :status     (agenda-item-status item)
-                 :created-at (agenda-item-created-at item)
-                 :updated-at (agenda-item-updated-at item)
-                 :fact-identifiers
-                 (copy-list
-                  (if fact-identifiers-supplied-p
-                      fact-identifiers
-                      (agenda-item-fact-identifiers item)))))
-
-(-> agenda--merge-fact-identifiers (configuration list list) list)
-(defun agenda--merge-fact-identifiers (configuration target source)
-  "Return stable union of TARGET and SOURCE fact identifiers."
-  (let ((merged (remove-duplicates (append target source)
-                                   :test     #'string=
-                                   :from-end t)))
-    (when (> (length merged) *agenda-item-fact-limit*)
-      (error 'agenda-error
-             :message   (format nil
-                                "Transport would attach more than ~D facts to one agenda item."
-                                *agenda-item-fact-limit*)
-             :pathname  (configuration-agenda-path configuration)
-             :operation ':transport
-             :cause     nil))
-    merged))
-
-(-> agenda--merge-items (configuration list list) list)
-(defun agenda--merge-items (configuration target-items source-items)
-  "Return TARGET-ITEMS followed by non-duplicate copies from SOURCE-ITEMS."
-  (let ((result (copy-list target-items)))
-    (dolist (source source-items)
-      (if-let ((duplicate
-                 (find-if
-                  (lambda (target)
-                    (and (string= (agenda-item-text source)
-                                  (agenda-item-text target))
-                         (eq (agenda-item-status source)
-                             (agenda-item-status target))))
-                  result)))
-          (setf result
-                (substitute
-                 (agenda--copy-item
-                  duplicate
-                  :fact-identifiers
-                  (agenda--merge-fact-identifiers
-                   configuration
-                   (agenda-item-fact-identifiers duplicate)
-                   (agenda-item-fact-identifiers source)))
-                 duplicate
-                 result
-                 :test #'eq))
-          (let ((identifier (agenda-item-identifier source)))
-            (setf result
-                  (append
-                   result
-                   (list
-                    (agenda--copy-item
-                     source
-                     :identifier
-                     (if (find identifier result
-                               :key  #'agenda-item-identifier
-                               :test #'string=)
-                         (make-user-identifier
-                          :occupied-p (lambda (candidate)
-                                        (or (find candidate result
-                                                  :key #'agenda-item-identifier :test #'string=)
-                                            (find candidate source-items
-                                                  :key #'agenda-item-identifier :test #'string=))))
-                         (copy-seq identifier)))))))))
-    result))
-
-(-> agenda--transport-unlocked
-    (&key (:configuration configuration) (:state agenda-state)
-          (:source-directory (or pathname string))
-          (:target-directory (or pathname string)) (:move-p boolean))
-    workspace-agenda)
-(defun agenda--transport-unlocked
-    (&key configuration state source-directory target-directory move-p)
-  "Copy or move SOURCE-DIRECTORY's agenda into existing TARGET-DIRECTORY."
-  (let* ((source-name
-           (agenda-directory-name configuration source-directory))
-         (target-name
-           (agenda-directory-name configuration target-directory
-                                  :require-existing-p t))
-         (source (agenda-find state source-name))
-         (target (agenda-find state target-name)))
-    (unless source
-      (error 'agenda-error
-             :message   (format nil "No agenda is keyed by ~A." source-name)
-             :pathname  (configuration-agenda-path configuration)
-             :operation ':transport
-             :cause     nil))
-    (when (string= source-name target-name)
-      (error 'agenda-error
-             :message   "Agenda source and target directories are identical."
-             :pathname  (configuration-agenda-path configuration)
-             :operation ':transport
-             :cause     nil))
-    (let* ((items       (agenda--merge-items
-                         configuration
-                         (and target (workspace-agenda-items target))
-                         (workspace-agenda-items source)))
-           (replacement (make-instance 'workspace-agenda
-                                       :directory target-name
-                                       :items     items))
-           (records
-             (agenda--replace-record
-              (agenda-state-records state)
-              replacement
-              :remove-directory (and move-p source-name))))
-      (setf (agenda-state-records state) records)
-      replacement)))
-
 
 ;;;; -- Process-Shared Transactions --
 
@@ -715,20 +561,3 @@ when REQUIRE-EXISTING-P is false, but it must still name an absolute path."
    configuration state
    (lambda (current)
      (agenda--remove-unlocked configuration current identifier))))
-
-(-> agenda-transport
-    (&key (:configuration configuration) (:state agenda-state)
-          (:source-directory (or pathname string))
-          (:target-directory (or pathname string)) (:move-p boolean))
-    workspace-agenda)
-(defun agenda-transport
-    (&key configuration state source-directory target-directory move-p)
-  "Transport an agenda in one process-shared read-modify-write transaction."
-  (agenda--call-with-transaction
-   configuration state
-   (lambda (current)
-     (agenda--transport-unlocked :configuration    configuration
-                                 :state            current
-                                 :source-directory source-directory
-                                 :target-directory target-directory
-                                 :move-p           move-p))))

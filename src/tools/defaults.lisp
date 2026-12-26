@@ -347,31 +347,6 @@ KNOWLEDGE-P enables proposition proofs and structured views in fact: resources."
      '("title" "content"))))
   registry)
 
-(-> default-tools--register-agenda (tool-registry) tool-registry)
-(defun default-tools--register-agenda (registry)
-  "Register workspace agenda transport in REGISTRY."
-  (tool-registry-describe-namespace
-   registry "agenda"
-   "Short persistent tasks and notes keyed by workspace directory.")
-  (default-tools--register
-   registry
-   (list
-    'agenda-transport-tool
-    "agenda" "transport"
-    "Enumerate or inspect workspace agendas, or copy or move one agenda to an existing workspace directory. Move rekeys an agenda after its repository changes location."
-    (tool-object-schema
-     (json-object
-      "operation" (json-object
-                   "type" "string"
-                   "enum" #("workspaces" "view" "copy" "move")
-                   "description" "workspaces lists known keys; view reads one; copy merges into a target while retaining the source; move merges and removes the source key.")
-      "source-directory" (tool-string-property
-                          "The source workspace key. Required for view, copy, and move; it may name a repository path that no longer exists.")
-      "target-directory" (tool-string-property
-                          "An existing destination workspace for copy or move; defaults to the current workspace."))
-     '("operation"))))
-  registry)
-
 (-> default-tools--register-procedure (tool-registry) tool-registry)
 (defun default-tools--register-procedure (registry)
   "Register the tools defining and running procedures in REGISTRY."
@@ -802,7 +777,6 @@ Omit mutable self tools when IMMUTABLE-P is true."
     (default-tools--register-papercut registry)
     (lode-register-tools registry)
     (lode-change-register-tools registry)
-    (default-tools--register-agenda registry)
     (default-tools--register-plan registry
                                   :knowledge-p (knowledge-active-p configuration))
     (when (knowledge-active-p configuration)
