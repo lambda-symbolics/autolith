@@ -420,9 +420,7 @@ exec ~A \"$@\"
                  (format nil "release program ~A is readable Lisp" relative)))
   (multiple-value-bind (output error-output status)
       (release-script-tests--run
-       (list (or (uiop:getenv "AUTOLITH_SBCL")
-                 (namestring (truename (uiop:argv0)))
-                 "sbcl")
+       (list (sbcl-command)
              "--noinform" "--no-userinit" "--no-sysinit"
              "--script"
              (namestring
@@ -449,18 +447,6 @@ exec ~A \"$@\"
                 (*error-output*    diagnostics))
             (load (merge-pathnames "script/validate-static-release.lisp" source-root)))))
        "the static release smoke program highlights Rust and searches files through the pinned native APIs")))
-  (let ((bundled-version
-          (string-trim '(#\Space #\Tab #\Newline #\Return)
-                       (uiop:read-file-string (merge-pathnames "sbcl.version" source-root))))
-        (bundled-source-sha256
-          (string-trim '(#\Space #\Tab #\Newline #\Return)
-                       (uiop:read-file-string (merge-pathnames "sbcl-source.sha256" source-root))))
-        (release-source-identities
-          (uiop:read-file-string (merge-pathnames "sbcl-source-releases.sha256" source-root))))
-    (test-assert
-     (search (format nil "~A  sbcl-~A-source.tar.bz2" bundled-source-sha256 bundled-version)
-             release-source-identities)
-     "the source catalog agrees with the bundled runtime source pin"))
   nil)
 
 (-> release-script-tests--darwin-fff-library-path (pathname pathname) null)
@@ -675,7 +661,7 @@ printf '%s\\n' \"${LIBRARY_PATH:-}\" > \"${AUTOLITH_TEST_EVENT_LOG:?}\"
                        "(asdf:defsystem #:bootstrap-registry-fixture)"))
     (test-write-text
      (merge-pathnames "runtime-requirement.lisp" script-directory)
-     "(defun autolith-require-minimum-runtime (pathname)
+     "(defun autolith-require-pinned-runtime (pathname)
   (declare (ignore pathname))
   nil)
 ")
@@ -801,8 +787,6 @@ esac
     (test-write-text
      (merge-pathnames "sbcl.version" fixture)
      (format nil "~A~%" (lisp-implementation-version)))
-    (test-write-text
-     (merge-pathnames "sbcl-minimum.version" fixture) "2.6.4")
     (flet ((run-bootstrap (fff-status &key (qlot-status 0) (sandbox-status 0)
                                        colorlisp-fail-p startup-fail-p terminal-p)
              (let* ((command (list (sbcl-command)
@@ -929,16 +913,13 @@ esac
      (merge-pathnames "sbcl.version" fixture-root)
      (format nil "2.6.6~%"))
     (test-write-text
-     (merge-pathnames "sbcl-minimum.version" fixture-root) "2.6.4")
-    (test-write-text
-     (merge-pathnames "sbcl-source-releases.sha256" fixture-root)
-     (format nil "~A  sbcl-2.6.6-source.tar.bz2~%"
-             (make-string 64 :initial-element #\0)))
+     (merge-pathnames "sbcl-source.sha256" fixture-root)
+     (make-string 64 :initial-element #\0))
     (test-write-text
      fake-sbcl
-     "#!/bin/sh
+     (format nil "#!/bin/sh
 set -eu
-printf 'SBCL %s\\n' \"$*\" >> \"$AUTOLITH_TEST_LOG\"
+~Aprintf 'SBCL %s\\n' \"$*\" >> \"$AUTOLITH_TEST_LOG\"
 mode=UNKNOWN
 probe=false
 for argument in \"$@\"; do
@@ -956,7 +937,8 @@ case \" $* \" in
   *\" fixture-data-failure \"*) exit 1 ;;
   *\" fixture-session-crash \"*) exit 70 ;;
 esac
-")
+"
+             (test-fake-sbcl-version "2.6.6")))
     (test-write-text
      bootstrap
      "#!/bin/sh
@@ -970,7 +952,8 @@ printf '(:SBCL-GENERATIONS-IMAGE-MANIFEST :VERSION 2\\n)\\n' > \"$active/manifes
     (dolist (pathname (list launcher fake-sbcl bootstrap))
       (release-script-tests--chmod "755" pathname))
     (let* ((environment
-             (list (format nil "XDG_DATA_HOME=~A" (namestring data-home))
+             (list (format nil "XDG_DATA_HOME=~A"
+                                  (string-right-trim "/" (namestring data-home)))
                    (format nil "XDG_STATE_HOME=~A" (namestring state-home))
                    (format nil "AUTOLITH_SBCL=~A" (namestring fake-sbcl))
                    "AUTOLITH_ACTIVE_CORE="
@@ -986,95 +969,53 @@ printf '(:SBCL-GENERATIONS-IMAGE-MANIFEST :VERSION 2\\n)\\n' > \"$active/manifes
             (not (search "fast startup image" source-output))
             (not (search "--from-source" (uiop:read-file-string log))))
        "--from-source quietly bypasses images and is not forwarded")
-      (let* ((managed-runtime
-               (merge-pathnames "autolith/runtimes/2.6.6/installation/bin/sbcl" data-home))
-             (recorded-command (merge-pathnames "autolith/runtimes/command" data-home))
-             (recorded-runtime (merge-pathnames "recorded-sbcl" fixture-root))
-             (path-directory   (merge-pathnames "path/" fixture-root))
-             (path-runtime     (merge-pathnames "sbcl" path-directory)))
-        (labels ((install-runtime (pathname version)
-                   "Install a launcher fixture reporting VERSION and its selected pathname."
-                   (test-write-text
-                    pathname
-                    (format nil
-                            "#!/bin/sh~%if [ \"${1-}\" = --version ]; then printf 'SBCL ~A\\n'; exit 0; fi~%printf 'SELECTED=%s\\n' \"$0\"~%exec ~A \"$@\"~%"
-                            version
-                            (test-fixture-shell-quote *platform* (namestring fake-sbcl))))
-                   (release-script-tests--chmod "755" pathname)))
-          (install-runtime recorded-runtime "2.6.4")
-          (install-runtime path-runtime "2.6.4")
-          (unwind-protect
-               (dolist (case '((t t t :recorded)
-                               (nil t t :managed)
-                               (nil t nil :managed)
-                               (nil nil t :recorded)
-                               (nil nil nil :path)
-                               (nil :nonexecutable t :recorded)))
-                 (destructuring-bind (explicit-p managed recorded-p expected) case
-                   (if managed
-                       (progn
-                         (install-runtime managed-runtime "2.6.6")
-                         (when (eq managed ':nonexecutable)
-                           (release-script-tests--chmod "644" managed-runtime)))
-                       (when (probe-file managed-runtime)
-                         (delete-file managed-runtime)))
-                   (if recorded-p
-                       (test-write-text
-                        recorded-command (format nil "~A~%" (namestring recorded-runtime)))
-                       (when (probe-file recorded-command)
-                         (delete-file recorded-command)))
-                   (let* ((environment
-                            (cons
-                             (format nil "PATH=~A:~A" (namestring path-directory)
-                                     (or (uiop:getenv "PATH") ""))
-                             (substitute
-                              (format nil "AUTOLITH_SBCL=~A"
-                                      (if explicit-p (namestring recorded-runtime) ""))
-                              (format nil "AUTOLITH_SBCL=~A" (namestring fake-sbcl))
-                              environment :test #'equal)))
-                          (selected
-                            (ecase expected
-                              (:managed
-                               managed-runtime)
-                              (:recorded
-                               recorded-runtime)
-                              (:path
-                               path-runtime)))
-                          (output (release-script-tests--run
-                                   (list (namestring launcher) "--from-source")
-                                   :environment environment)))
-                    (test-assert
-                     (let ((line (find-if (lambda (line) (uiop:string-prefix-p "SELECTED=" line))
-                                          (uiop:split-string output :separator '(#\Newline)))))
-                       (and line
-                            (equal (platform-truename *platform* selected)
-                                   (platform-truename *platform*
-                                                      (platform-pathname (subseq line (length "SELECTED=")))))))
-                     (format nil "source launcher runtime choice ~S selects ~A: ~A" case selected output)))))
-            (dolist (pathname (list managed-runtime recorded-command recorded-runtime path-runtime))
-              (when (probe-file pathname)
-                (delete-file pathname))))))
-      (let* ((recorded-command
-               (merge-pathnames "autolith/runtimes/command" data-home))
-             (missing-runtime       (merge-pathnames "missing-sbcl" fixture-root))
-             (nonexecutable-runtime (merge-pathnames "nonexecutable-sbcl" fixture-root)))
-        (test-write-text
-         recorded-command (format nil "~A~%" (namestring fake-sbcl)))
-        (test-write-text nonexecutable-runtime "")
-        (release-script-tests--chmod "644" nonexecutable-runtime)
-        (flet ((run-with-runtime (runtime &rest arguments)
-                 (release-script-tests--run
-                  (append (list (namestring launcher) "--from-source") arguments)
-                  :environment
-                  (substitute
-                   (format nil "AUTOLITH_SBCL=~A" (namestring runtime))
-                   (format nil "AUTOLITH_SBCL=~A" (namestring fake-sbcl))
-                   environment :test #'equal))))
-          (dolist (runtime (list missing-runtime nonexecutable-runtime fixture-root))
-            (test-assert
-             (search "SOURCE" (run-with-runtime runtime))
-             "unavailable configured runtimes fall back to the executable registry runtime")))
-        (delete-file recorded-command))
+      (let ((managed-runtime
+              (merge-pathnames "autolith/runtimes/2.6.6/installation/bin/sbcl" data-home))
+            (pinned-runtime (merge-pathnames "pinned-sbcl" fixture-root))
+            (other-runtime  (merge-pathnames "other-sbcl" fixture-root))
+            (path-runtime   (merge-pathnames "path/sbcl" fixture-root)))
+        (flet ((install-runtime (pathname version)
+                 "Install a runtime at PATHNAME that reports VERSION and prints its name if it is used."
+                 (test-write-text
+                  pathname
+                  (format nil "#!/bin/sh~%~Aprintf 'SELECTED=%s\\n' \"$0\"~%"
+                          (test-fake-sbcl-version version)))
+                 (release-script-tests--chmod "755" pathname)))
+          (install-runtime pinned-runtime "2.6.6")
+          (install-runtime other-runtime "2.6.7")
+          (install-runtime path-runtime "2.6.6")
+          (dolist (case (list (list pinned-runtime t pinned-runtime)
+                              (list pinned-runtime nil pinned-runtime)
+                              (list other-runtime t managed-runtime)
+                              (list (merge-pathnames "missing-sbcl" fixture-root) t managed-runtime)
+                              (list nil t managed-runtime)
+                              (list other-runtime nil nil)
+                              (list nil nil nil)))
+            (destructuring-bind (configured managed-p expected) case
+              (if managed-p
+                  (install-runtime managed-runtime "2.6.6")
+                  (uiop:delete-file-if-exists managed-runtime))
+              (multiple-value-bind (output error-output status)
+                  (release-script-tests--run
+                   (list (namestring launcher) "--from-source")
+                   :environment
+                   (cons (format nil "PATH=~A:~A"
+                                 (namestring (uiop:pathname-directory-pathname path-runtime))
+                                 (uiop:getenv "PATH"))
+                         (substitute
+                          (format nil "AUTOLITH_SBCL=~@[~A~]"
+                                  (and configured (namestring configured)))
+                          (format nil "AUTOLITH_SBCL=~A" (namestring fake-sbcl))
+                          environment :test #'equal))
+                   :ignore-error-status t)
+                (test-assert
+                 (if expected
+                     (and (zerop status)
+                          (search (format nil "SELECTED=~A~%" (namestring expected)) output))
+                     (and (= status 64) (not (search "SELECTED=" output))))
+                 (format nil "The source launcher selects ~A for ~S: ~A~A"
+                         expected case output error-output)))))
+          (uiop:delete-file-if-exists managed-runtime)))
       (let* ((fallback-environment
                (list (format nil "HOME=~A" (namestring home))
                      "XDG_DATA_HOME=relative/data"
@@ -2618,343 +2559,108 @@ esac
 
 (-> release-script-tests--runtime-adapter (pathname pathname) null)
 (defun release-script-tests--runtime-adapter (source-root root)
-  "Exercise minimum-version runtime selection in the pinned-runtime adapter."
-  (let* ((fixture-root    (merge-pathnames "runtime-adapter/" root))
-         (bundled-version
-           (string-trim '(#\Space #\Tab #\Newline #\Return)
-                        (uiop:read-file-string (merge-pathnames "sbcl.version" source-root))))
-         (bin-directory   (merge-pathnames "bin/" fixture-root))
-         (tools-directory (merge-pathnames "tools/" fixture-root))
-         (data-home       (merge-pathnames "data/" fixture-root))
-         (adapter-target
-           (merge-pathnames "autolith-runtime-target" bin-directory))
-         (adapter         (merge-pathnames "autolith-runtime" bin-directory))
-         (fake-curl       (merge-pathnames "curl" tools-directory))
-         (fake-readlink   (merge-pathnames "readlink" tools-directory))
-         (fake-sha256sum  (merge-pathnames "sha256sum" tools-directory))
-         (fake-tar        (merge-pathnames "tar" tools-directory))
-         (script          (merge-pathnames "script.lisp" fixture-root)))
-    (uiop:ensure-all-directories-exist
-     (list bin-directory tools-directory data-home))
-    (uiop:copy-file (merge-pathnames "bin/autolith-runtime" source-root)
-                    adapter-target)
-    (dolist (name '("launcher-cli.sh" "runtime-probe.lisp" "runtime-requirement.lisp"))
-      (let ((target (merge-pathnames (format nil "script/~A" name) fixture-root)))
-        (ensure-directories-exist target)
-        (uiop:copy-file (merge-pathnames (format nil "script/~A" name) source-root)
-                        target)))
-    (release-script-tests--chmod "755" adapter-target)
+  "Test which runtime and SBCL source the runtime adapter selects and installs."
+  (let* ((fixture-root      (merge-pathnames "runtime-adapter/" root))
+         (tools-directory   (merge-pathnames "tools/" fixture-root))
+         (data-home         (merge-pathnames "data/" fixture-root))
+         (runtime-root      (merge-pathnames "autolith/runtimes/2.6.7/" data-home))
+         (managed-source    (merge-pathnames "source/" runtime-root))
+         (adapter-target    (merge-pathnames "bin/autolith-runtime-target" fixture-root))
+         (adapter           (merge-pathnames "bin/autolith-runtime" fixture-root))
+         (builder           (merge-pathnames "script/build-release-runtime" fixture-root))
+         (script            (merge-pathnames "script.lisp" fixture-root))
+         (pinned-runtime    (merge-pathnames "pinned-sbcl" fixture-root))
+         (other-runtime     (merge-pathnames "other-sbcl" fixture-root))
+         (source-sha256     (make-string 64 :initial-element #\1))
+         (matching-source   (merge-pathnames "matching-source/" fixture-root))
+         (mismatched-source (merge-pathnames "mismatched-source/" fixture-root)))
+    (loop for (name . target) in (list (cons "bin/autolith-runtime" adapter-target)
+                                       (cons "script/launcher-cli.sh"
+                                             (merge-pathnames "script/launcher-cli.sh" fixture-root)))
+          do (ensure-directories-exist target)
+             (uiop:copy-file (merge-pathnames name source-root) target))
     (sb-posix:symlink (namestring adapter-target) (namestring adapter))
+    (release-script-tests--write-uname tools-directory "FreeBSD" "amd64")
+    (loop for (name . body)
+            in `(("readlink" . ,(format nil "case ${1-} in -f|--) exit 64 ;; esac~%exec ~A \"$@\""
+                                        (release-script-tests--host-tool "readlink")))
+                 ("curl" . "while [ \"$1\" != --output ]; do shift; done
+printf 'fixture archive\\n' > \"$2\"")
+                 ("sha256sum" . "printf '%s  %s\\n' \"${AUTOLITH_TEST_SHA256:?}\" \"$1\"")
+                 ("tar" . "while [ \"$1\" != -C ]; do shift; done
+mkdir -p \"$2/sbcl-2.6.7\"
+printf '\"2.6.7\"\\n' > \"$2/sbcl-2.6.7/version.lisp-expr\""))
+          for pathname = (merge-pathnames name tools-directory)
+          do (test-write-text pathname (format nil "#!/bin/sh~%set -eu~%~A~%" body))
+             (release-script-tests--chmod "755" pathname))
+    (loop for (pathname version) in (list (list pinned-runtime "2.6.7") (list other-runtime "2.6.8"))
+          do (test-write-text
+              pathname
+              (format nil "#!/bin/sh~%~Aprintf 'RUNTIME=%s SOURCE=%s\\n' \"$0\" \"${AUTOLITH_SBCL_SOURCE_ROOT-}\"~%"
+                      (test-fake-sbcl-version version))))
     (test-write-text
-     fake-readlink
-     (format nil "#!/bin/sh
-set -eu
-case ${1-} in
-  -f|--) exit 64 ;;
-esac
-exec ~A \"$@\"
-"
-             (release-script-tests--host-tool "readlink")))
-    (release-script-tests--chmod "755" fake-readlink)
-    (test-write-text
-     fake-curl
-     "#!/bin/sh
-set -eu
-output=
-while [ \"$#\" -gt 0 ]; do
-  case $1 in
-    --output) output=$2; shift 2 ;;
-    *) shift ;;
-  esac
-done
-[ -n \"$output\" ]
-printf 'fixture archive\n' > \"$output\"
-")
-    (test-write-text
-     fake-sha256sum
-     "#!/bin/sh
-set -eu
-printf '%s  %s\n' \"${AUTOLITH_TEST_SHA256:?}\" \"$1\"
-")
-    (test-write-text
-     fake-tar
-     "#!/bin/sh
-set -eu
-archive=
-destination=
-while [ \"$#\" -gt 0 ]; do
-  case $1 in
-    -C) destination=$2; shift 2 ;;
-    *.tar.bz2) archive=$1; shift ;;
-    *) shift ;;
-  esac
-done
-[ -n \"$archive\" ]
-[ -n \"$destination\" ]
-name=${archive##*/}
-version=${name#sbcl-}
-version=${version%-source.tar.bz2}
-mkdir -p \"$destination/sbcl-$version/src/code\"
-printf '\"%s\"\n' \"$version\" > \"$destination/sbcl-$version/version.lisp-expr\"
-: > \"$destination/sbcl-$version/src/code/list.lisp\"
-")
-    (dolist (pathname (list fake-curl fake-sha256sum fake-tar))
+     builder
+     (format nil "#!/bin/sh~%set -eu~%mkdir -p \"$1/bin\"~%cp ~A \"$1/bin/sbcl\"~%"
+             (test-fixture-shell-quote *platform* (namestring pinned-runtime))))
+    (dolist (pathname (list adapter-target pinned-runtime other-runtime builder))
       (release-script-tests--chmod "755" pathname))
-    (test-write-text
-     (merge-pathnames "sbcl.version" fixture-root)
-     (format nil "~A~%" bundled-version))
-    (test-write-text
-     (merge-pathnames "sbcl-minimum.version" fixture-root) "2.6.4")
-    (test-write-text
-     (merge-pathnames "sbcl-source-releases.sha256" fixture-root)
-     (format nil "~A  sbcl-2.6.6-source.tar.bz2~%~A  sbcl-2.6.7-source.tar.bz2~%"
-             (make-string 64 :initial-element #\0)
-             (make-string 64 :initial-element #\1)))
+    (test-write-text (merge-pathnames "sbcl.version" fixture-root) (format nil "2.6.7~%"))
+    (test-write-text (merge-pathnames "sbcl-source.sha256" fixture-root) source-sha256)
+    (test-write-text (merge-pathnames "version.lisp-expr" matching-source) (format nil "~S~%" "2.6.7"))
+    (test-write-text (merge-pathnames "version.lisp-expr" mismatched-source) (format nil "~S~%" "2.6.6"))
     (test-write-text script (format nil "(quit)~%"))
-    (flet ((fake-runtime (version)
-             (let ((pathname
-                     (merge-pathnames (format nil "sbcl-~A" version)
-                                      fixture-root)))
-               (test-write-text
-                pathname
-                (format nil
-                        "#!/bin/sh
-set -eu
-case \" $* \" in
-  *runtime-probe.lisp*) shift 3; exec ~A --noinform --no-userinit --no-sysinit --eval ~A \"$@\" ;;
-  *' --script '*) printf 'ADAPTER-SCRIPT version=~A source=%s %s\\n' \"${AUTOLITH_SBCL_SOURCE_ROOT-}\" \"$*\" ;;
-esac
-"
-                        (test-fixture-shell-quote *platform* (namestring sb-ext:*runtime-pathname*))
-                        (test-fixture-shell-quote
-                         *platform*
-                         (format nil "(progn (require :asdf) (sb-ext:without-package-locks (setf (symbol-function 'lisp-implementation-version) (lambda () ~S))))"
-                                 version))
-                        version))
-               (release-script-tests--chmod "755" pathname)
-               pathname))
-           (run-adapter (runtime &key install-p
-                                    inherited-source
-                                    (sha256
-                                      (make-string 64 :initial-element #\1)))
-             (multiple-value-bind (output error-output status)
-                 (release-script-tests--run
-                  (list "/bin/sh" "-c"
-                        (format nil "~A~:[~; --install~] --script ~A 2>&1"
-                                (namestring adapter)
-                                install-p
-                                (namestring script)))
-                  :directory           fixture-root
-                  :environment
-                  (list (format nil "PATH=~A:~A"
-                                (namestring tools-directory)
-                                (or (uiop:getenv "PATH") ""))
-                        (format nil "XDG_DATA_HOME=~A" (namestring data-home))
-                        (format nil "AUTOLITH_SBCL=~A"
-                                (if runtime (namestring runtime) ""))
-                        (format nil "AUTOLITH_SBCL_SOURCE_ROOT=~A"
-                                (or inherited-source ""))
-                        (format nil "AUTOLITH_TEST_SHA256=~A" sha256))
-                  :ignore-error-status t)
-               (declare (ignore error-output))
-               (values (or output "") status))))
-      (dolist (version '("2.6.4" "2.6.5" "2.6.6" "2.6.4.guix"))
-        (multiple-value-bind (output status)
-            (run-adapter (fake-runtime version))
-          (test-assert (and (zerop status) (search "ADAPTER-SCRIPT" output))
-                       (format nil "the adapter accepts supported runtime ~A" version))))
-      (let* ((runtime-four     (fake-runtime "2.6.4"))
-             (bundled-runtime  (fake-runtime bundled-version))
-             (managed-runtime
-               (merge-pathnames (format nil "autolith/runtimes/~A/installation/bin/sbcl" bundled-version)
-                                data-home))
-             (recorded-command (merge-pathnames "autolith/runtimes/command" data-home))
-             (path-runtime     (merge-pathnames "sbcl" tools-directory)))
-        (uiop:copy-file runtime-four path-runtime)
-        (release-script-tests--chmod "755" path-runtime)
-        (unwind-protect
-             (dolist (case '((t t t nil :recorded)
-                             (nil t t nil :managed)
-                             (nil t nil nil :managed)
-                             (nil nil t nil :recorded)
-                             (nil nil nil nil :path)
-                             (nil nil nil t :path)
-                             (nil :nonexecutable t nil :recorded)))
-               (destructuring-bind (explicit-p managed recorded-p install-p expected) case
-                 (if managed
-                     (progn
-                       (ensure-directories-exist managed-runtime)
-                       (uiop:copy-file bundled-runtime managed-runtime)
-                       (release-script-tests--chmod
-                        (if (eq managed ':nonexecutable) "644" "755") managed-runtime))
-                     (when (probe-file managed-runtime)
-                       (delete-file managed-runtime)))
-                 ;; The adapter publishes the command read-only, so replace
-                 ;; it by removal rather than by overwriting it in place.
-                 (when (probe-file recorded-command)
-                   (delete-file recorded-command))
-                 (when recorded-p
-                   (test-write-text
-                    recorded-command (format nil "~A~%" (namestring runtime-four))))
-                 (multiple-value-bind (output status)
-                     (run-adapter (and explicit-p runtime-four) :install-p install-p)
-                   (let ((selected (ecase expected
-                                     (:managed
-                                      managed-runtime)
-                                     (:recorded
-                                      runtime-four)
-                                     (:path
-                                      path-runtime))))
-                     (test-assert
-                      (and (zerop status)
-                           (search "ADAPTER-SCRIPT" output)
-                           (equal (platform-truename *platform* selected)
-                                  (platform-truename
-                                   *platform*
-                                   (platform-pathname
-                                    (string-trim '(#\Newline #\Return)
-                                                 (uiop:read-file-string recorded-command))))))
-                      (format nil "adapter runtime choice ~S selects ~A, recorded ~A: ~A"
-                              case selected (uiop:read-file-string recorded-command) output))))))
-          (dolist (pathname (list managed-runtime recorded-command path-runtime))
-            (when (probe-file pathname)
-              (delete-file pathname)))))
+    (labels ((run-adapter (runtime &key install-p source (sha256 source-sha256))
+               "Run the adapter with the configured RUNTIME and SOURCE and return its output and status."
+               (multiple-value-bind (output error-output status)
+                   (release-script-tests--run
+                    (append (list (namestring adapter))
+                            (when install-p '("--install"))
+                            (list "--script" (namestring script)))
+                    :environment
+                    (list (format nil "PATH=~A:~A" (namestring tools-directory) (uiop:getenv "PATH"))
+                          (format nil "XDG_DATA_HOME=~A"
+                                  (string-right-trim "/" (namestring data-home)))
+                          (format nil "AUTOLITH_SBCL=~@[~A~]" (and runtime (namestring runtime)))
+                          (format nil "AUTOLITH_SBCL_SOURCE_ROOT=~@[~A~]" source)
+                          (format nil "AUTOLITH_TEST_SHA256=~A" sha256))
+                    :ignore-error-status t)
+                 (values (format nil "~A~A" output error-output) status)))
+
+             (check-selection (description runtime source &rest arguments)
+               "Check that the adapter called with ARGUMENTS runs RUNTIME with SOURCE."
+               (multiple-value-bind (output status) (apply #'run-adapter arguments)
+                 (test-assert
+                  (and (zerop status)
+                       (search (format nil "RUNTIME=~A SOURCE=~@[~A~]~%" (namestring runtime)
+                                       (and source (string-right-trim "/" (namestring source))))
+                               output))
+                  (format nil "~A: ~A" description output)))))
+      (dolist (runtime (list nil other-runtime))
+        (multiple-value-bind (output status) (run-adapter runtime)
+          (test-assert (and (= status 64) (not (search "RUNTIME=" output)))
+                       (format nil "The adapter requires the pinned runtime: ~A" output))))
+      (check-selection "The adapter uses a configured runtime of the pinned version"
+                       pinned-runtime nil pinned-runtime)
       (multiple-value-bind (output status)
-          (run-adapter (fake-runtime "2.6.7"))
-        (test-assert (zerop status)
-                     "the adapter accepts a newer runtime than the minimum")
-        (test-assert (search "ADAPTER-SCRIPT" output)
-                     "the adapter runs the script on a newer runtime")
-        (test-assert
-         (probe-file
-          (merge-pathnames "autolith/runtimes/command" data-home))
-         "the adapter records the accepted runtime command"))
-      (multiple-value-bind (output status)
-          (run-adapter (fake-runtime "2.6.7") :install-p t)
-        (test-assert (and (zerop status) (search "ADAPTER-SCRIPT" output))
-                     "the adapter installs tracked source for a newer runtime")
-        (test-assert
-         (string=
-          (uiop:read-file-string
-           (merge-pathnames "autolith/runtimes/2.6.7/source.identity"
-                            data-home))
-          (format nil "2.6.7 ~A~%"
-                  (make-string 64 :initial-element #\1)))
-         "the adapter records the independently tracked source identity")
-        (test-assert
-         (probe-file
-          (merge-pathnames
-           "autolith/runtimes/2.6.7/source/src/code/list.lisp"
-           data-home))
-         "the adapter publishes the matching read-only source tree"))
-      (multiple-value-bind (output status)
-          (run-adapter (fake-runtime "2.10.0"))
-        (test-assert (and (zerop status) (search "ADAPTER-SCRIPT" output))
-                     "the adapter compares version fields numerically"))
-      (multiple-value-bind (output status)
-          (run-adapter (fake-runtime "2.10.0") :install-p t)
-        (test-assert (and (zerop status) (search "ADAPTER-SCRIPT" output))
-                     "an untracked newer runtime can bootstrap without managed source"))
-      (let* ((version    "2.10.0-local")
-             (runtime    (fake-runtime version))
-             (matching   (merge-pathnames "inherited-source/" fixture-root))
-             (mismatched (merge-pathnames "mismatched-source/" fixture-root)))
-        (test-write-text
-         (merge-pathnames "version.lisp-expr" matching)
-         (format nil "~S~%" version))
-        (test-write-text
-         (merge-pathnames "version.lisp-expr" mismatched)
-         (format nil "~S~%" "2.6.6"))
-        (dolist (entry (list (list (namestring matching) t)
-                            (list (namestring mismatched) nil)
-                            (list "inherited-source/" nil)
-                            (list (namestring (merge-pathnames "missing-source/"
-                                                             fixture-root))
-                                  nil)))
-          (destructuring-bind (inherited accepted-p) entry
-            (multiple-value-bind (output status)
-                (run-adapter runtime :inherited-source inherited)
-              (test-assert
-               (and (zerop status)
-                    (search (format nil "version=~A source=~A " version
-                                    (if accepted-p inherited ""))
-                            output))
-               (format nil "inherited implementation source ~S is ~:[rejected~;preserved~]"
-                       inherited accepted-p))))))
-      (let ((identity
-              (merge-pathnames "autolith/runtimes/2.6.7/source.identity"
-                               data-home)))
-        (release-script-tests--chmod "600" identity)
-        (test-write-text
-         identity
-         (format nil "2.6.7 ~A~%" (make-string 64 :initial-element #\0)))
-        (release-script-tests--chmod "444" identity)
-        (multiple-value-bind (output status)
-            (run-adapter (fake-runtime "2.6.7")
-                         :install-p t
-                         :sha256    (make-string 64 :initial-element #\0))
-          (declare (ignore output))
-          (test-assert (not (zerop status))
-                       "source installation rejects a mismatched archive digest")))
-      (dolist (version '("2.6.8.termux" "2.6.6-local" "2.7.0.123-gabc" "2.6.6+build_1"))
-        (multiple-value-bind (output status)
-            (run-adapter (fake-runtime version) :install-p t)
-          (test-assert (and (zerop status)
-                            (search (format nil "version=~A source= " version) output))
-                       (format nil "custom runtime ~A keeps its identity without mismatched source" version))))
-      (dolist (version '("2.6.3.termux" "2.6" "2..8" "2.6.8." "2.6.8garbage"))
-        (multiple-value-bind (output status)
-            (run-adapter (fake-runtime version))
-          (declare (ignore output))
-          (test-assert (not (zerop status))
-                       (format nil "the adapter rejects invalid or old runtime ~S" version))))
-      (multiple-value-bind (output status)
-          (run-adapter (fake-runtime "2.6.3"))
-        (declare (ignore output))
-        (test-assert (not (zerop status))
-                     "the adapter rejects a runtime older than the minimum")))
-    (let ((*package* (find-package "CL-USER")))
-      (load (merge-pathnames "script/runtime-requirement.lisp" source-root)))
-    (let ((at-least-p
-            (fdefinition
-             (find-symbol "AUTOLITH-VERSION-AT-LEAST-P" "CL-USER")))
-          (require-runtime
-            (fdefinition
-             (find-symbol "AUTOLITH-REQUIRE-MINIMUM-RUNTIME" "CL-USER"))))
-      (let ((minimum (string-trim '(#\Space #\Tab #\Newline #\Return)
-                                  (uiop:read-file-string
-                                   (merge-pathnames "sbcl-minimum.version" source-root)))))
-        (dolist (case '(("2.6.3" nil) ("2.6.4" t) ("2.6.5" t) ("2.6.6" t)
-                        ("2.10.0" t) ("2.6.4.guix" t) ("2.6.4-local" t)
-                        ("2.6.4+build_1" t) ("1.9.9" nil) ("2.6.3.termux" nil)
-                        ("" nil) ("2" nil) ("2.6" nil) ("2..6" nil)
-                        ("2.6.4." nil) ("2.6.4-" nil) ("2.6.4+" nil)
-                        ("2.6.4/guix" nil) ("2.6.4. ../bad" nil) ("2.6.4guix" nil)))
-          (destructuring-bind (version accepted-p) case
-            (test-assert (eq (not (null (funcall at-least-p version minimum))) accepted-p)
-                         (format nil "runtime boundary ~S is ~:[rejected~;accepted~]" version accepted-p))))
-        (funcall require-runtime (merge-pathnames "sbcl-minimum.version" source-root)))
-      (test-assert
-       (handler-case
-           (progn
-             (funcall require-runtime (merge-pathnames "missing-sbcl-minimum.version" fixture-root))
-             nil)
-         (file-error ()
-           t))
-       "a missing minimum policy file is rejected")
-      (dolist (minimum '("" "garbage" "2..4" "2.6" "2.6.4.1"))
-        (let ((pathname (merge-pathnames "malformed-sbcl-minimum.version" fixture-root)))
-          (test-write-text pathname minimum)
-          (test-assert
-           (handler-case
-               (progn
-                 (funcall require-runtime pathname)
-                 nil)
-             (error ()
-               t))
-           (format nil "the runtime requirement rejects malformed minimum ~S"
-                   minimum)))))
-    nil))
+          (run-adapter pinned-runtime :install-p t :sha256 (make-string 64 :initial-element #\0))
+        (test-assert (and (not (zerop status)) (not (uiop:directory-exists-p managed-source)))
+                     (format nil "A source archive with a wrong digest is not installed: ~A" output)))
+      (check-selection "The adapter installs the source of the pinned version"
+                       pinned-runtime managed-source pinned-runtime :install-p t)
+      (check-selection "The adapter reuses the installed source"
+                       pinned-runtime managed-source pinned-runtime)
+      (check-selection "A configured source of the pinned version is kept"
+                       pinned-runtime matching-source
+                       pinned-runtime :source (string-right-trim "/" (namestring matching-source)))
+      (dolist (source (list (namestring mismatched-source) "matching-source"))
+        (check-selection "A configured source that does not match is replaced"
+                         pinned-runtime managed-source pinned-runtime :source source))
+      (let ((managed-runtime (merge-pathnames "installation/bin/sbcl" runtime-root)))
+        (check-selection "The adapter builds the runtime if the host has no official binary"
+                         managed-runtime managed-source other-runtime :install-p t)
+        (check-selection "The adapter uses the installed runtime"
+                         managed-runtime managed-source nil))))
+  nil)
 
 (-> release-script-tests--write-uname (pathname string string) pathname)
 (defun release-script-tests--write-uname (directory os architecture)
@@ -4154,8 +3860,8 @@ esac
       (let ((target (merge-pathnames name fixture)))
         (ensure-directories-exist target)
         (uiop:copy-file (merge-pathnames name source-root) target)))
-    (uiop:copy-file (merge-pathnames "sbcl-minimum.version" source-root)
-                    (merge-pathnames "sbcl-minimum.version" fixture))
+    (uiop:copy-file (merge-pathnames "sbcl.version" source-root)
+                    (merge-pathnames "sbcl.version" fixture))
     (test-write-text (merge-pathnames "script/build-sandbox.lisp" fixture) "nil")
     (test-write-text
      locked-setup

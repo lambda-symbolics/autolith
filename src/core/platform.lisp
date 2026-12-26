@@ -764,8 +764,6 @@ owns the response stream and must bound its body before allocating it."))
 
 (-> sbcl-command () string)
 (defun sbcl-command ()
-  "Return the configured SBCL executable, or sbcl from PATH."
-  (let ((configured-command (uiop:getenv "AUTOLITH_SBCL")))
-    (if (non-empty-string-p configured-command)
-        configured-command
-        "sbcl")))
+  "Return the SBCL executable in AUTOLITH_SBCL, or the one that runs this process."
+  (or (uiop:getenvp "AUTOLITH_SBCL")
+      (uiop:native-namestring sb-ext:*runtime-pathname*)))

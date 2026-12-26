@@ -1456,13 +1456,6 @@
   (and (test-fixture-available-p *platform* ':fork)
        (= 1 (length (sb-thread:list-all-threads)))))
 
-(-> test-conversation--sbcl-command () string)
-(defun test-conversation--sbcl-command ()
-  "Return the SBCL command used to spawn isolated lease children."
-  (or (uiop:getenv "AUTOLITH_SBCL")
-      (namestring sb-ext:*runtime-pathname*)
-      "sbcl"))
-
 (-> test-conversation--child-configuration-form (configuration) string)
 (defun test-conversation--child-configuration-form (configuration)
   "Return a readable form that reconstructs CONFIGURATION in a child process."
@@ -1504,7 +1497,7 @@
 (defun test-conversation--child-command (form)
   "Return a fresh-SBCL command loading locked Autolith dependencies and FORM."
   (let ((source-root (asdf:system-source-directory :autolith)))
-    (list (test-conversation--sbcl-command)
+    (list (sbcl-command)
           "--noinform"
           "--no-sysinit"
           "--no-userinit"

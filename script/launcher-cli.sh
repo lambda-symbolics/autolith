@@ -206,6 +206,14 @@ autolith_xdg_directory()
   esac
 }
 
+# Print the directory that contains the application data.
+autolith_data_root()
+{
+  local name
+  name=$(autolith_directory_name) || return 1
+  printf '%s/%s\n' "$(autolith_xdg_directory "${XDG_DATA_HOME:-}" "$HOME/.local/share")" "$name"
+}
+
 # Print the SHA-256 of a file.
 autolith_sha256()
 {
@@ -222,6 +230,65 @@ autolith_sha256()
     return 1
   fi
   printf '%s\n' "${digest%% *}"
+}
+
+# Return success if COMMAND is an SBCL runtime of exactly VERSION.
+autolith_runtime_matches()
+{
+  local command=$1
+  local version=$2
+  [[ -x $command && $("$command" --version 2>/dev/null) == "SBCL $version" ]]
+}
+
+# Export the SBCL runtime for SOURCE_ROOT as AUTOLITH_SBCL, and the SBCL source
+# as AUTOLITH_SBCL_SOURCE_ROOT. The version in sbcl.version is required. The
+# current values are kept if they match the version. Otherwise, the runtime and
+# the source installed by script/bootstrap are used. A variable is unset if
+# there is no match.
+autolith_select_runtime()
+{
+  local source_root=$1
+  local configured_runtime=${AUTOLITH_SBCL:-}
+  local configured_source=${AUTOLITH_SBCL_SOURCE_ROOT:-}
+  local version data_root runtime_root candidate
+
+  version=$(< "$source_root/sbcl.version")
+  data_root=$(autolith_data_root) || return 1
+  runtime_root=$data_root/runtimes/$version
+  unset AUTOLITH_SBCL AUTOLITH_SBCL_SOURCE_ROOT
+
+  if [[ -n $configured_runtime ]]; then
+    candidate=$(command -v -- "$configured_runtime" 2>/dev/null) || candidate=
+    if autolith_runtime_matches "$candidate" "$version"; then
+      export AUTOLITH_SBCL=$candidate
+    else
+      printf 'AUTOLITH_SBCL is set to %s, which is not SBCL %s. The runtime installed by script/bootstrap is used instead.\n' \
+        "$configured_runtime" "$version" >&2
+    fi
+  fi
+  candidate=$runtime_root/installation/bin/sbcl
+  if [[ -z ${AUTOLITH_SBCL:-} ]] && autolith_runtime_matches "$candidate" "$version"; then
+    export AUTOLITH_SBCL=$candidate
+  fi
+
+  if [[ $configured_source == /* ]] &&
+     grep -Fxq "\"$version\"" "$configured_source/version.lisp-expr" 2>/dev/null; then
+    export AUTOLITH_SBCL_SOURCE_ROOT=$configured_source
+  elif [[ $(cat "$runtime_root/source.identity" 2>/dev/null) == \
+          "$version $(< "$source_root/sbcl-source.sha256")" ]]; then
+    export AUTOLITH_SBCL_SOURCE_ROOT=$runtime_root/source
+  fi
+}
+
+# Fail with a usage status if autolith_select_runtime found no runtime.
+autolith_require_runtime()
+{
+  local source_root=$1
+  if [[ -z ${AUTOLITH_SBCL:-} ]]; then
+    printf 'SBCL %s is not installed. Run "%s/script/bootstrap" to install it.\n' \
+      "$(< "$source_root/sbcl.version")" "$source_root" >&2
+    return 64
+  fi
 }
 
 autolith_resolve_path()

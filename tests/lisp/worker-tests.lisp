@@ -138,8 +138,9 @@
                                  "/tmp/autolith-test-sbcl")
                         "the disposable worker honors the configured SBCL")
            (platform-setenv "AUTOLITH_SBCL" "")
-           (test-assert (string= (sbcl-command) "sbcl")
-                        "the disposable worker falls back to PATH"))
+           (test-assert (string= (sbcl-command)
+                                 (uiop:native-namestring sb-ext:*runtime-pathname*))
+                        "the disposable worker falls back to the current runtime"))
       (if previous-command
           (platform-setenv "AUTOLITH_SBCL" previous-command)
           (platform-unsetenv "AUTOLITH_SBCL"))))

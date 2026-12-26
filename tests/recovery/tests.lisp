@@ -126,11 +126,12 @@
          (progn
            (recovery-tests--write-executable
             fake-sbcl
-            "#!/bin/sh
+            (format nil "#!/bin/sh
 set -eu
-printf 'call\\n' >> \"$AUTOLITH_TEST_LOG\"
+~Aprintf 'call\\n' >> \"$AUTOLITH_TEST_LOG\"
 exit 64
-")
+"
+                    (test-fake-sbcl-version)))
            (multiple-value-bind (output error-output status)
                (uiop:run-program
                 (list "env"

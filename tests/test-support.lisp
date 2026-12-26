@@ -9,6 +9,11 @@
   "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/iZk9HQAAAABJRU5ErkJggg=="
   "A one-pixel PNG used to exercise durable image input.")
 
+(-> test-fake-sbcl-version (&optional string) string)
+(defun test-fake-sbcl-version (&optional (version (lisp-implementation-version)))
+  "Return shell code that makes a fake SBCL report VERSION if it is started with --version."
+  (format nil "if [ \"${1-}\" = --version ]; then echo 'SBCL ~A'; exit 0; fi~%" version))
+
 (-> test-assert (t string) null)
 (defun test-assert (value description)
   "Record a FiveAM assertion, or signal directly outside a registered test."

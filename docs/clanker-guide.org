@@ -89,26 +89,27 @@ again.
 
 ** Source checkout
 
-1. Install the exact SBCL version recorded in =sbcl.version=.
-   Use =AUTOLITH_SBCL= to select that runtime.
-2. Install [[https://www.quicklisp.org/beta/][Quicklisp]] under =~/quicklisp=,
-   along with Rust, CMake, pkg-config, and OpenSSL.
+1. Install Rust, CMake, pkg-config, and OpenSSL.
    On Linux, install Bubblewrap as well. On macOS arm64, install the Xcode
    command-line tools and Cargo.
+2. Install [[https://www.quicklisp.org/beta/][Quicklisp]] under =~/quicklisp=.
 3. From the checkout, run =./script/bootstrap=.
    Use =./script/check= to check the build.
 4. Start Autolith with =./bin/autolith=. To run it from other directories,
    link =bin/autolith= into a directory on your =PATH=.
 
-Step 1 & 2 above can be resolved with these commands:
+You do not need to install SBCL. The version in =sbcl.version= is installed
+by the first command that needs it.
 
-- Ubuntu 26.04: =sudo apt install sbcl cmake pkg-config libssl-dev bubblewrap rustc cargo=
-- Arch: =sudo pacman -S sbcl cmake pkgconf openssl bubblewrap rust=
+These commands install the packages of step 1:
 
-To install and configure Quicklisp:
+- Ubuntu 26.04: =sudo apt install cmake pkg-config libssl-dev bubblewrap rustc cargo=
+- Arch: =sudo pacman -S cmake pkgconf openssl bubblewrap rust=
+
+These commands install SBCL and Quicklisp:
 #+BEGIN_SRC sh
 curl --create-dirs -o ~/quicklisp/quicklisp.lisp https://beta.quicklisp.org/quicklisp.lisp
-sbcl --script script/ensure-quicklisp.lisp ~/quicklisp/quicklisp.lisp
+./bin/autolith-runtime --install --script script/ensure-quicklisp.lisp ~/quicklisp/quicklisp.lisp
 #+END_SRC
 
 On macOS with Homebrew OpenSSL 4, an older Quicklisp copy of =cl+ssl= can
@@ -129,7 +130,8 @@ provides SBCL, the native libraries and every locked Lisp dependency with its
 compiled files from the pinned flake. Autolith itself loads from the checkout,
 so running and testing it need no bootstrap. To change a dependency, install
 Quicklisp as described above, edit =qlfile=, run =./script/bootstrap= and
-=sbcl --script script/lock-nix-sources.lisp=, and enter the shell again.
+=./bin/autolith-runtime --script script/lock-nix-sources.lisp=, and enter the
+shell again.
 
 Run =just --list= to see the optional Unix shortcuts. Use =just setup= to
 bootstrap the checkout. If Nix is on =PATH=, all recipes run inside the
@@ -140,15 +142,21 @@ During bootstrap, follow the progress bar for the current build step. Output
 from successful steps is hidden. If a step fails, read its captured output and
 exit status below the progress bar.
 
-The runtime version for releases, development and tests is recorded in
-=sbcl.version=. If you do not set =AUTOLITH_SBCL=, an installed bundled
-runtime takes precedence over a recorded runtime or a runtime on =PATH=.
+The SBCL version for releases, builds, development and tests is recorded in
+=sbcl.version=. Bootstrap installs that version and the SBCL source under
+=~/.local/share/autolith/runtimes=. An SBCL on =PATH= is not used and is not
+replaced. If =AUTOLITH_SBCL= is set to a runtime of the recorded version, that
+runtime is used. If it is set to another version, a notice is printed and the
+installed runtime is used.
 
-The complete runtime identity is recorded during bootstrap. Matching SBCL
-source is installed if the version is listed in
-=sbcl-source-releases.sha256=. The source archive is verified against the
-listed hash. For unlisted versions, bootstrap continues without managed
-implementation source. Your Homebrew SBCL installation is not replaced.
+On Linux x86-64, the official SBCL binary is installed if it runs on the
+host. On other Unix hosts, SBCL is compiled from source. The compiler is the
+runtime of an earlier Autolith release, which is listed for each platform in
+=sbcl-bootstrap.sha256=. All downloaded archives are verified against the
+tracked SHA-256 hashes.
+
+The version in =sbcl-minimum.version= is the declared minimum SBCL version of
+the Autolith source. Autolith is not built or tested with it.
 
 See [[#source-development][Source development]] for checks and development commands.
 
@@ -158,9 +166,9 @@ See [[#source-development][Source development]] for checks and development comma
    =%USERPROFILE%\quicklisp=. Put =clang= on =PATH= for ColorLisp. You can use
    OpenSSL 3 from Git for Windows or set =AUTOLITH_OPENSSL_DIRECTORY= to the
    directory that contains it.
-2. From PowerShell in the checkout, run =.\script\bootstrap.ps1=. If there is
-   no compatible SBCL, a runtime is downloaded and verified against the
-   checksum in =sbcl-windows-releases.sha256=.
+2. From PowerShell in the checkout, run =.\script\bootstrap.ps1=. The SBCL
+   version in =sbcl.version= is downloaded and verified against the checksum
+   in =sbcl-windows-releases.sha256=.
 3. Use =.\script\check.ps1= to check the build. It accepts the same selectors
    as =./script/check=.
 4. In Windows Terminal, start =.\bin\autolith.cmd= or =.\bin\autolith.ps1=.

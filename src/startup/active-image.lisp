@@ -39,7 +39,6 @@
                      "VERSION"
                      "qlfile"
                      "qlfile.lock"
-                     "sbcl-minimum.version"
                      "sbcl.version")
                    lisp-paths manifests)
            :test #'string=)

@@ -599,8 +599,8 @@ stable launcher
   the build and host OS releases. The launcher and fresh-process selector
   use this image format only for a matching Nix store installation. They
   still verify the packaged source and the other runtime fields.
-- =script/bootstrap= finds a supported SBCL, builds the pristine recovery
-  core and a separate active image, and boot-probes both
+- =script/bootstrap= installs the SBCL version in =sbcl.version=, builds the
+  pristine recovery core and a separate active image, and boot-probes both
 - Updates validate provenance and refresh a readable availability cache.
   Startup reads cached state only. An accepted packaged update runs the
   bundled installer and restarts.

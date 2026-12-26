@@ -6,7 +6,7 @@
 (let* ((script-path      (truename *load-truename*))
        (script-directory (uiop:pathname-directory-pathname script-path))
        (source-root      (uiop:pathname-parent-directory-pathname script-directory))
-       (version-pathname (merge-pathnames "sbcl-minimum.version" source-root))
+       (version-pathname (merge-pathnames "sbcl.version" source-root))
        (arguments        (uiop:command-line-arguments))
        (child-p          (and arguments (string= (first arguments) "--child")))
        (home             (user-homedir-pathname))
@@ -20,7 +20,7 @@
        (project-setup    (autolith-script-project-setup source-root))
        (user-setup       (merge-pathnames "quicklisp/setup.lisp" home)))
   (load (merge-pathnames "script/runtime-requirement.lisp" source-root))
-  (autolith-require-minimum-runtime version-pathname)
+  (autolith-require-pinned-runtime version-pathname)
   (unless (autolith-script-load-dependencies project-setup)
     (unless (probe-file user-setup)
       (error "Recovery provenance needs Quicklisp at ~A." user-setup))
@@ -52,7 +52,6 @@
                                   "script/check"
                                   "script/check.lisp"
                                   "qlfile.lock"
-                                  "sbcl-minimum.version"
                                   "sbcl.version"))
                     (source     (uiop:symbol-call '#:sbcl-generations
                                                   '#:make-source-provenance
@@ -81,7 +80,6 @@
                        :check-blob                  (file-identity "script/check")
                        :check-source-blob           (file-identity "script/check.lisp")
                        :dependency-lock-blob        (file-identity "qlfile.lock")
-                       :sbcl-minimum-version-blob   (file-identity "sbcl-minimum.version")
                        :sbcl-version-blob           (file-identity "sbcl.version")))))
 
            (probe-core (pathname sbcl-command)
@@ -159,7 +157,7 @@
                  (merge-pathnames
                   (format nil ".autolith-recovery.~D.core" (sb-posix:getpid))
                   directory))
-               (sbcl-command    (or (uiop:getenv "AUTOLITH_SBCL") "sbcl"))
+               (sbcl-command    (autolith-script-sbcl-command))
                (identity-before (source-identity)))
           (ensure-directories-exist core-pathname)
           (when (probe-file temporary)

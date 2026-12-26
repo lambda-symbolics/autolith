@@ -139,14 +139,15 @@
             (log       (merge-pathnames "calls.log" root)))
         (recovery-tests--write-executable
          fake-sbcl
-         "#!/bin/sh
-printf '%s\\n' \"$@\" >> \"$AUTOLITH_TEST_LOG\"
+         (format nil "#!/bin/sh
+~Aprintf '%s\\n' \"$@\" >> \"$AUTOLITH_TEST_LOG\"
 if [ \"$AUTOLITH_TEST_STATUS\" != 1 ]; then
   printf 'child stdout\\n'
   printf 'child stderr\\n' >&2
 fi
 exit \"$AUTOLITH_TEST_STATUS\"
-")
+"
+                 (test-fake-sbcl-version)))
         (dolist (case '((1 "acp")
                         (75 "client" "--" "program" "--recovery" "" "two words")
                         (76 "client" "--" "program" "--from-source")))

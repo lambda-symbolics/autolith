@@ -72,11 +72,7 @@ let
   });
 
   sbclVersion = lib.removeSuffix "\n" (builtins.readFile (metadataSource + "/sbcl.version"));
-  sbclSourceArchive = "sbcl-${sbclVersion}-source.tar.bz2";
-  sbclSourceChecksum = builtins.head (lib.splitString " " (lib.findFirst
-    (lib.hasSuffix "  ${sbclSourceArchive}")
-    (throw "SBCL ${sbclVersion} has no tracked source checksum.")
-    (lib.splitString "\n" (builtins.readFile (metadataSource + "/sbcl-source-releases.sha256")))));
+  sbclSourceChecksum = lib.removeSuffix "\n" (builtins.readFile (metadataSource + "/sbcl-source.sha256"));
 
   # Build SBCL with the default generational collector, as the release runtime
   # does. nixpkgs selects the mark-region collector, whose saved cores are
@@ -87,7 +83,7 @@ let
     pkg = pkgs.sbcl.overrideAttrs {
       version = sbclVersion;
       src = pkgs.fetchurl {
-        url = "https://downloads.sourceforge.net/project/sbcl/sbcl/${sbclVersion}/${sbclSourceArchive}";
+        url = "https://downloads.sourceforge.net/project/sbcl/sbcl/${sbclVersion}/sbcl-${sbclVersion}-source.tar.bz2";
         sha256 = sbclSourceChecksum;
       };
       markRegionGC = false;

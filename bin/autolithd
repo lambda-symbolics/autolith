@@ -10,5 +10,9 @@ while [[ -L $launcher ]]; do
   esac
 done
 root=$(CDPATH= cd -P "$(dirname "$launcher")/.." && pwd)
-exec "${AUTOLITH_SBCL:-sbcl}" --noinform --no-userinit --no-sysinit \
+# shellcheck source=../script/launcher-cli.sh
+source "$root/script/launcher-cli.sh"
+autolith_select_runtime "$root"
+autolith_require_runtime "$root"
+exec "$AUTOLITH_SBCL" --noinform --no-userinit --no-sysinit \
   --script "$root/script/launcher.lisp" --autolith-daemon "$@"

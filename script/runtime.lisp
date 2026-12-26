@@ -37,20 +37,6 @@
   (and (= (length string) 64)
        (every (lambda (character) (digit-char-p character 16)) string)))
 
-(defun runtime-source-checksum (checksums-pathname version)
-  "Return the tracked SHA-256 of SBCL VERSION's source archive, or NIL."
-  (let ((archive-name (format nil "sbcl-~A-source.tar.bz2" version)))
-    (with-open-file (stream checksums-pathname :direction :input :external-format :utf-8)
-      (loop for line = (read-line stream nil nil)
-            while line
-            do (let ((fields (remove "" (uiop:split-string (runtime-trimmed line)
-                                                           :separator " ")
-                                     :test #'string=)))
-                 (when (and (= (length fields) 2)
-                            (string= (second fields) archive-name)
-                            (runtime-hex-digest-p (first fields)))
-                   (return (string-downcase (first fields)))))))))
-
 (defun runtime-command-available-p (program)
   "Return true when PROGRAM runs from the search path."
   (handler-case
@@ -94,9 +80,8 @@
                                 (format nil "\"~A\"" version))))))
 
 (defun runtime-source-available-p (managed-source &key identity-pathname version expected-sha256)
-  "Return true when MANAGED-SOURCE holds the verified SBCL VERSION source tree."
-  (and expected-sha256
-       (uiop:directory-exists-p managed-source)
+  "Return true if MANAGED-SOURCE holds the verified SBCL VERSION source tree."
+  (and (uiop:directory-exists-p managed-source)
        (probe-file (merge-pathnames "version.lisp-expr" managed-source))
        (let ((identity (runtime-first-line identity-pathname)))
          (and identity
@@ -147,11 +132,6 @@
 (defun runtime-install-source (runtime-root managed-source
                                &key identity-pathname version expected-sha256)
   "Download, verify, and publish the SBCL VERSION source tree below RUNTIME-ROOT."
-  (unless (autolith-version-components version)
-    (runtime-fail "SBCL ~A is not an official release with a published source archive; set AUTOLITH_SBCL to a release build."
-                  version))
-  (unless expected-sha256
-    (runtime-fail "SBCL ~A has no tracked source archive identity." version))
   (dolist (program '("curl" "tar"))
     (unless (runtime-command-available-p program)
       (runtime-fail "automatic source installation needs ~A." program)))
@@ -229,41 +209,29 @@
     (runtime-fail "no Lisp script was provided."))
   (unless (probe-file script)
     (runtime-fail "Lisp script ~A does not exist." script))
-  (let* ((source-root        (uiop:pathname-parent-directory-pathname
-                              (uiop:pathname-directory-pathname (truename *load-truename*))))
-         (version-pathname   (merge-pathnames "sbcl-minimum.version" source-root))
-         (checksums-pathname (merge-pathnames "sbcl-source-releases.sha256" source-root))
-         (version            (lisp-implementation-version))
-         (runtimes-root      (merge-pathnames "runtimes/" (autolith-application-root :data)))
-         (runtime-command    (uiop:native-namestring sb-ext:*runtime-pathname*)))
+  (let* ((source-root     (uiop:pathname-parent-directory-pathname
+                           (uiop:pathname-directory-pathname (truename *load-truename*))))
+         (version         (lisp-implementation-version))
+         (runtimes-root   (merge-pathnames "runtimes/" (autolith-application-root :data)))
+         (runtime-command (uiop:native-namestring sb-ext:*runtime-pathname*)))
     (handler-case
-        (autolith-require-minimum-runtime version-pathname)
+        (autolith-require-pinned-runtime (merge-pathnames "sbcl.version" source-root))
       (error (condition)
         (runtime-fail "~A" condition)))
-    (unless (probe-file checksums-pathname)
-      (runtime-fail "sbcl-source-releases.sha256 is unavailable."))
-    (ensure-directories-exist runtimes-root)
-    (runtime-publish-private-file (merge-pathnames "command" runtimes-root) runtime-command)
     (let* ((runtime-root      (merge-pathnames (format nil "~A/" version) runtimes-root))
            (managed-source    (merge-pathnames "source/" runtime-root))
            (identity-pathname (merge-pathnames "source.identity" runtime-root))
-           (expected-sha256   (and (autolith-version-components version)
-                                   (runtime-source-checksum checksums-pathname version))))
+           (expected-sha256   (runtime-first-line
+                               (merge-pathnames "sbcl-source.sha256" source-root))))
       (when (and install-p
                  (not (runtime-source-available-p managed-source
                                                   :identity-pathname identity-pathname
                                                   :version           version
                                                   :expected-sha256   expected-sha256)))
-        ;; Install only source archives listed in the checksum table. Other
-        ;; compatible runtimes can use an explicit matching source tree.
-        (if expected-sha256
-            (runtime-install-source runtime-root managed-source
-                                    :identity-pathname identity-pathname
-                                    :version           version
-                                    :expected-sha256   expected-sha256)
-            (format *error-output*
-                    "~&SBCL ~A has no tracked source archive; continuing without managed implementation sources.~%"
-                    version)))
+        (runtime-install-source runtime-root managed-source
+                                :identity-pathname identity-pathname
+                                :version           version
+                                :expected-sha256   expected-sha256))
       (autolith-script-setenv "AUTOLITH_SBCL" runtime-command)
       (let ((source (or (runtime-configured-source version)
                         (and (runtime-source-available-p

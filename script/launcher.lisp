@@ -305,7 +305,7 @@ Pristine recovery keeps the default.")
 
 (defstruct launcher-context
   "The paths and runtime one launch works with."
-  source-root sbcl data-root
+  source-root sbcl
   recovery-core recovery-manifest active-core active-manifest)
 
 (defun launcher-environment-pathname (variable default)
@@ -328,9 +328,7 @@ Pristine recovery keeps the default.")
             (merge-pathnames "active/autolith-active.core" data-root))))
     (make-launcher-context
      :source-root       source-root
-     :sbcl              (or (uiop:getenvp "AUTOLITH_SBCL")
-                            (uiop:native-namestring sb-ext:*runtime-pathname*))
-     :data-root         data-root
+     :sbcl              (autolith-script-sbcl-command)
      :recovery-core     recovery-core
      :recovery-manifest (merge-pathnames "manifest.sexp" recovery-core)
      :active-core       active-core
@@ -432,22 +430,6 @@ Pristine recovery keeps the default.")
                                context core "--autolith-internal-active-image-probe")
                               :output nil :error-output nil)))))
 
-(defun launcher-refresh-runtime (context)
-  "Adopt the runtime the bootstrap recorded, when it recorded one."
-  (let* ((command-pathname (merge-pathnames "runtimes/command"
-                                            (launcher-context-data-root context)))
-         (recorded         (with-open-file (stream command-pathname :direction         :input
-                                                                    :if-does-not-exist nil
-                                                                    :external-format   :utf-8)
-                             (and stream (read-line stream nil nil)))))
-    (when (and recorded
-               (plusp (length recorded))
-               (uiop:absolute-pathname-p (uiop:parse-native-namestring recorded))
-               (probe-file recorded))
-      (setf (launcher-context-sbcl context) recorded)
-      (autolith-script-setenv "AUTOLITH_SBCL" recorded)))
-  nil)
-
 (defun launcher-bootstrap (context)
   "Run the bootstrap and return 0, or 64 when no usable image results."
   (let ((status (launcher-run-diagnostic
@@ -462,7 +444,6 @@ Pristine recovery keeps the default.")
        (launcher-note "Run autolith --pristine to start a pristine session.")
        64)
       (t
-       (launcher-refresh-runtime context)
        (launcher-refresh-sandbox)
        (if (launcher-active-image-valid-p context)
            0

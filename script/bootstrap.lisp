@@ -101,15 +101,15 @@
   (bootstrap-section 1)
   (let* ((script-directory (uiop:pathname-directory-pathname script-path))
          (source-root      (uiop:pathname-parent-directory-pathname script-directory))
-         (version-pathname (merge-pathnames "sbcl-minimum.version" source-root))
-         (sbcl-command     (or (uiop:getenv "AUTOLITH_SBCL") "sbcl"))
+         (version-pathname (merge-pathnames "sbcl.version" source-root))
+         (sbcl-command     (autolith-script-sbcl-command))
          (script-command   (lambda (name &rest arguments)
                              (list* sbcl-command "--script"
                                     (uiop:native-namestring (merge-pathnames name script-directory))
                                     arguments)))
          (quicklisp-setup  (merge-pathnames "quicklisp/setup.lisp" (user-homedir-pathname))))
     (load (merge-pathnames "script/runtime-requirement.lisp" source-root))
-    (autolith-require-minimum-runtime version-pathname)
+    (autolith-require-pinned-runtime version-pathname)
     (unless (probe-file quicklisp-setup)
       (error "Autolith bootstrap needs Quicklisp at ~A" quicklisp-setup))
     (uiop:with-current-directory (source-root)
@@ -141,7 +141,7 @@
   ;; keeps its loaded dependencies and Windows helper selection between steps.
   (uiop:with-temporary-file (:stream capture :pathname log :external-format ':utf-8)
     (let* ((process (uiop:launch-program
-                     (list (or (uiop:getenv "AUTOLITH_SBCL") "sbcl") "--script"
+                     (list (autolith-script-sbcl-command) "--script"
                            (uiop:native-namestring script-path) "--worker")
                      :input           nil
                      :output          ':stream

@@ -185,9 +185,7 @@ that is running this check, since the launcher is a Bash script."
   #+win32
   (progn
     source-root
-    (list (or (uiop:getenv "AUTOLITH_SBCL")
-              (namestring sb-ext:*runtime-pathname*))
-          "--noinform" "--script")))
+    (list (autolith-script-sbcl-command) "--noinform" "--script")))
 
 (defun check--kill-process-group (process)
   "Kill PROCESS's process group where the host has process groups."
@@ -465,7 +463,7 @@ that start fresh Autolith processes. Private XDG roots isolate user preferences.
                                        (merge-pathnames "recovery/autolith-recovery.core" data-root))))
          (manifest-path  (merge-pathnames "manifest.sexp" core))
          (temporary-home (merge-pathnames "home/" temporary-root))
-         (command        (list (or (uiop:getenv "AUTOLITH_SBCL") "sbcl")
+         (command        (list (autolith-script-sbcl-command)
                                "--noinform" "--core" (namestring core)
                                "--end-runtime-options" (namestring source-root))))
     (unless (and (probe-file core) (probe-file manifest-path))

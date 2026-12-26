@@ -291,3 +291,8 @@ if the value does not match the ASCII pattern ^[A-Za-z0-9][A-Za-z0-9._-]*$."
                                            (:cache
                                             ".cache/"))
                                          (user-homedir-pathname)))))))
+
+(defun autolith-script-sbcl-command ()
+  "Return the SBCL executable in AUTOLITH_SBCL, or the one that runs this process."
+  (or (uiop:getenvp "AUTOLITH_SBCL")
+      (uiop:native-namestring sb-ext:*runtime-pathname*)))

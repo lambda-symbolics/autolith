@@ -24,14 +24,6 @@ resolve_path()
   printf '%s/%s\n' "$directory" "$(basename "$path")"
 }
 
-xdg_base_directory()
-{
-  case ${1:-} in
-    /*) printf '%s\n' "$1" ;;
-    *) printf '%s\n' "$2" ;;
-  esac
-}
-
 launcher_path=$(resolve_path "${BASH_SOURCE[0]}")
 source_root=$(CDPATH= cd -P "$(dirname "$launcher_path")/.." && pwd)
 
@@ -50,101 +42,12 @@ if [[ $client_requested == true && $recovery_requested == true ]]; then
   printf '%s\n' 'The client command cannot start through interactive recovery.' >&2
   exit 64
 fi
-source_checksums_path=$source_root/sbcl-source-releases.sha256
 terminal_state=
-state_home=$(xdg_base_directory "${XDG_STATE_HOME:-}" "$HOME/.local/state")
-data_home=$(xdg_base_directory "${XDG_DATA_HOME:-}" "$HOME/.local/share")
-directory_name=$(autolith_directory_name) || exit 1
-runtime_command_path=$data_home/$directory_name/runtimes/command
-inherited_runtime_source_root=${AUTOLITH_SBCL_SOURCE_ROOT:-}
-configured_sbcl=${AUTOLITH_SBCL:-}
-select_runtime_command()
-{
-  local candidate=
-  local recorded_runtime=
-  local bundled_version=
-
-  if [[ -n "$configured_sbcl" ]]; then
-    candidate=$(command -v -- "$configured_sbcl" 2>/dev/null) || candidate=
-    if [[ -f "$candidate" && -x "$candidate" ]]; then
-      sbcl_command=$candidate
-      export AUTOLITH_SBCL=$sbcl_command
-      return 0
-    fi
-    printf 'Configured SBCL runtime is unavailable: %s; selecting another runtime.\n' \
-      "$configured_sbcl" >&2
-    configured_sbcl=
-  fi
-  if [[ -r "$source_root/sbcl.version" ]]; then
-    bundled_version=$(< "$source_root/sbcl.version")
-    candidate=$data_home/$directory_name/runtimes/$bundled_version/installation/bin/sbcl
-    if [[ -n "$bundled_version" && -f "$candidate" && -x "$candidate" ]]; then
-      sbcl_command=$candidate
-      export AUTOLITH_SBCL=$sbcl_command
-      return 0
-    fi
-  fi
-  if [[ -r "$runtime_command_path" ]]; then
-    IFS= read -r recorded_runtime < "$runtime_command_path" || recorded_runtime=
-  fi
-  if [[ "$recorded_runtime" == /* && -f "$recorded_runtime" && -x "$recorded_runtime" ]]; then
-    sbcl_command=$recorded_runtime
-  else
-    sbcl_command=$(command -v sbcl 2>/dev/null) || sbcl_command=
-  fi
-  if [[ ! -f "$sbcl_command" || ! -x "$sbcl_command" ]]; then
-    printf 'No executable SBCL runtime is available. Set AUTOLITH_SBCL to an installed runtime.\n' >&2
-    return 64
-  fi
-  export AUTOLITH_SBCL=$sbcl_command
-}
-
-select_runtime_command || exit $?
-selected_runtime_version=
-if [[ -d "$data_home/$directory_name/runtimes" ]] &&
-   selected_runtime_probe=$("$sbcl_command" --version 2>/dev/null); then
-  selected_runtime_version=${selected_runtime_probe#SBCL }
-  selected_runtime_version=${selected_runtime_version%% *}
-fi
-runtime_source_root=
-source_identity_path=
-source_identity=
-if [[ -n "$selected_runtime_version" ]]; then
-  runtime_source_root=$data_home/$directory_name/runtimes/$selected_runtime_version/source
-  source_identity_path=$data_home/$directory_name/runtimes/$selected_runtime_version/source.identity
-  if [[ -r "$source_identity_path" ]]; then
-    IFS= read -r source_identity < "$source_identity_path" || source_identity=
-  fi
-fi
-source_identity_version=${source_identity%% *}
-source_identity_sha256=${source_identity#* }
-tracked_source_sha256=
-if [[ "$selected_runtime_version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ &&
-      -r "$source_checksums_path" ]]; then
-  source_archive_name=sbcl-$selected_runtime_version-source.tar.bz2
-  tracked_source_sha256=$(awk -v archive_name="$source_archive_name" \
-    '$2 == archive_name { print $1 }' "$source_checksums_path")
-fi
-if [[ "$inherited_runtime_source_root" == /* &&
-      -f "$inherited_runtime_source_root/version.lisp-expr" ]] &&
-   { [[ -z "$selected_runtime_version" ]] ||
-     grep -Fx "\"$selected_runtime_version\"" \
-       "$inherited_runtime_source_root/version.lisp-expr" >/dev/null; }; then
-  export AUTOLITH_SBCL_SOURCE_ROOT=$inherited_runtime_source_root
-elif [[ -n "$runtime_source_root" &&
-      -n "$tracked_source_sha256" &&
-      "$source_identity_version" == "$selected_runtime_version" &&
-      "$source_identity_sha256" == "$tracked_source_sha256" &&
-      -f "$runtime_source_root/version.lisp-expr" ]] &&
-   grep -Fx "\"$source_identity_version\"" \
-     "$runtime_source_root/version.lisp-expr" >/dev/null; then
-  export AUTOLITH_SBCL_SOURCE_ROOT=$runtime_source_root
-else
-  unset AUTOLITH_SBCL_SOURCE_ROOT
-fi
-recovery_core=${AUTOLITH_RECOVERY_CORE:-$data_home/$directory_name/recovery/autolith-recovery.core}
+data_root=$(autolith_data_root) || exit 1
+autolith_select_runtime "$source_root" || exit 1
+recovery_core=${AUTOLITH_RECOVERY_CORE:-$data_root/recovery/autolith-recovery.core}
 recovery_manifest=$(dirname -- "$recovery_core")/manifest.sexp
-active_core=${AUTOLITH_ACTIVE_CORE:-$data_home/$directory_name/active/autolith-active.core}
+active_core=${AUTOLITH_ACTIVE_CORE:-$data_root/active/autolith-active.core}
 active_manifest=$(dirname -- "$active_core")/manifest.sexp
 
 if [[ $client_requested == false && -t 0 ]]; then
@@ -179,21 +82,17 @@ finish_launcher()
 
 run_recovery()
 {
-  # The active process can outlive a removed development runtime.
-  if [[ ! -f "$sbcl_command" || ! -x "$sbcl_command" ]]; then
-    select_runtime_command || return $?
-    unset AUTOLITH_SBCL_SOURCE_ROOT
-  fi
+  autolith_require_runtime "$source_root" || return $?
   if [[ -f "$recovery_core" && -f "$recovery_manifest" ]] &&
      grep -Eq '^\(:RECOVERY-IMAGE :VERSION 2([[:space:]]|$)' "$recovery_manifest" &&
-     "$sbcl_command" --noinform --core "$recovery_core" \
+     "$AUTOLITH_SBCL" --noinform --core "$recovery_core" \
        --end-runtime-options "$source_root" --probe >/dev/null 2>&1; then
-    "$sbcl_command" --noinform --core "$recovery_core" \
+    "$AUTOLITH_SBCL" --noinform --core "$recovery_core" \
       --end-runtime-options "$source_root" "$@"
   else
     printf '%sPristine recovery image is missing or invalid; using source bootstrap.%s %sRun ./script/build-recovery to replace it.%s\n' \
       "$launcher_notice" "$launcher_reset" "$launcher_dim" "$launcher_reset" >&2
-    "$sbcl_command" --script "$source_root/recovery/launcher.lisp" \
+    "$AUTOLITH_SBCL" --script "$source_root/recovery/launcher.lisp" \
       "$source_root" "$@"
   fi
 }
@@ -207,9 +106,9 @@ active_image_valid()
         ${nix_source_root%/} == "$source_root" ]]; then
     manifest_version='(2|3)'
   fi
-  [[ -f "$active_core" && -f "$active_manifest" ]] &&
+  [[ -n ${AUTOLITH_SBCL:-} && -f "$active_core" && -f "$active_manifest" ]] &&
      grep -Eq "^\(:SBCL-GENERATIONS-IMAGE-MANIFEST :VERSION $manifest_version([[:space:]]|$)" "$active_manifest" &&
-     "$sbcl_command" --noinform --core "$active_core" \
+     "$AUTOLITH_SBCL" --noinform --core "$active_core" \
        --end-runtime-options "$source_root" \
        --autolith-internal-active-image-probe >/dev/null 2>&1
 }
@@ -220,38 +119,22 @@ active_heap_size=4GB
 
 run_active_core()
 {
-  "$sbcl_command" --noinform --dynamic-space-size "$active_heap_size" \
+  "$AUTOLITH_SBCL" --noinform --dynamic-space-size "$active_heap_size" \
     --core "$active_core" --end-runtime-options "$source_root" "$@"
 }
 
 run_active_source()
 {
-  "$sbcl_command" --dynamic-space-size "$active_heap_size" \
+  autolith_require_runtime "$source_root" || return $?
+  "$AUTOLITH_SBCL" --dynamic-space-size "$active_heap_size" \
     --script "$source_root/bin/autolith-active" "$@"
-}
-
-refresh_runtime_command()
-{
-  local installed_runtime=
-
-  if [[ -r "$runtime_command_path" ]]; then
-    IFS= read -r installed_runtime < "$runtime_command_path" || installed_runtime=
-  fi
-  if [[ "$installed_runtime" == /* && -x "$installed_runtime" ]]; then
-    sbcl_command=$installed_runtime
-    export AUTOLITH_SBCL=$sbcl_command
-  fi
 }
 
 bootstrap_active_image()
 {
   local bootstrap_status
 
-  if [[ -n "$configured_sbcl" ]]; then
-    AUTOLITH_SBCL="$configured_sbcl" "$source_root/script/bootstrap"
-  else
-    env -u AUTOLITH_SBCL "$source_root/script/bootstrap"
-  fi
+  "$source_root/script/bootstrap"
   bootstrap_status=$?
   if [[ "$bootstrap_status" -ne 0 ]]; then
     printf '%sAutolith bootstrap failed with status %d.%s\n' \
@@ -259,7 +142,7 @@ bootstrap_active_image()
     printf 'Run autolith --pristine to start a pristine session.\n' >&2
     return 64
   fi
-  refresh_runtime_command
+  autolith_select_runtime "$source_root"
   if ! active_image_valid; then
     printf '%sAutolith bootstrap completed without a usable fast startup image.%s\n' \
       "$launcher_failure" "$launcher_reset" >&2

@@ -12,7 +12,7 @@
 (let* ((script-path      (truename *load-truename*))
        (script-directory (uiop:pathname-directory-pathname script-path))
        (source-root      (uiop:pathname-parent-directory-pathname script-directory))
-       (version-pathname (merge-pathnames "sbcl-minimum.version" source-root))
+       (version-pathname (merge-pathnames "sbcl.version" source-root))
        (project-setup    (autolith-script-project-setup source-root))
        (default-core
          (merge-pathnames "active/autolith-active.core"
@@ -37,7 +37,7 @@
                   (uiop:getenv "AUTOLITH_ACTIVE_CORE"))
               (uiop:native-namestring default-core)))))
   (load (merge-pathnames "script/runtime-requirement.lisp" source-root))
-  (autolith-require-minimum-runtime version-pathname)
+  (autolith-require-pinned-runtime version-pathname)
   (format t "~&Loading Autolith for its preloaded active image.~%")
   (finish-output)
   (unless (autolith-script-load-dependencies project-setup)
