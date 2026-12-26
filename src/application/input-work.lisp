@@ -208,122 +208,16 @@
     (error ()
       nil)))
 
-(-> input-work--native-entry-p (t) boolean)
-(defun input-work--native-entry-p (form)
-  "Return true for a finite native work entry containing unevaluated source."
-  (and (input-work--form-shape-p form)
-       (eq (first form) ':native-lisp)
-       (stringp (second form))))
-
-;; Only read the positional extension at the pending v2 and vault v1 boundary.
-;; Remove this adapter when support for those historical records is retired.
-(-> input-state--restore-native (list) (option list))
-(defun input-state--restore-native (payload)
-  "Decode the historical positional native extension as an inline payload."
-  (block restore
-    (unless (record-check payload :properties-p t :keyword-keys-p t)
-      (return-from restore nil))
-    (let* ((properties payload)
-           (native     (getf properties :native-work))
-           (work       (getf properties :work))
-           (active     (getf properties :active-work)))
-      (unless
-          (and
-           (record-check native :properties-p t :allow-other-keys nil :maximum-length 6
-                         :fields
-                         '((:indicator :active-work :required t)
-                           (:indicator :items :required t)
-                           (:indicator :steering-promotion-prefix-count :required t)))
-           (proper-list-p work)
-           (every
-            (lambda (entry)
-              (and (input-work--form-shape-p entry)
-                   (member (first entry) '(:message :lisp))))
-            work)
-           (or (null active)
-               (and
-                (record-check active :properties-p t :allow-other-keys nil
-                              :maximum-length 6 :fields
-                              '((:indicator :identifier :required t)
-                                (:indicator :work :required t)
-                                (:indicator :promoted-steering-p)))
-                (let ((entry (getf active :work)))
-                  (and (input-work--form-shape-p entry)
-                       (member (first entry) '(:message :lisp)))))))
-        (return-from restore nil))
-      (let* ((native-active (getf native :active-work))
-             (items         (getf native :items))
-             (prefix        (getf native :steering-promotion-prefix-count))
-             (compat-prefix (getf properties :steering-promotion-prefix-count 0)))
-        (unless
-            (and (proper-list-p items) (or native-active items)
-                 (not (and native-active active))
-                 (or (null native-active)
-                     (and
-                      (record-check native-active :properties-p t :allow-other-keys nil
-                                    :maximum-length 4 :fields
-                                    '((:indicator :identifier :required t)
-                                      (:indicator :work :required t)))
-                      (non-empty-string-p (getf native-active :identifier))
-                      (input-work--native-entry-p (getf native-active :work))))
-                 (typep prefix '(integer 0)) (typep compat-prefix '(integer 0)))
-          (return-from restore nil))
-        (let ((total (+ (length work) (length items))) (previous -1) (native-prefix 0))
-          (unless (<= prefix total) (return-from restore nil))
-          (dolist (item items)
-            (unless
-                (and
-                 (record-check item :properties-p t :allow-other-keys nil :maximum-length
-                               4 :fields
-                               '((:indicator :position :required t)
-                                 (:indicator :work :required t)))
-                 (typep (getf item :position) '(integer 0))
-                 (< previous (getf item :position) total)
-                 (input-work--native-entry-p (getf item :work)))
-              (return-from restore nil))
-            (setf previous (getf item :position))
-            (when (< previous prefix) (incf native-prefix)))
-          (unless (= compat-prefix (- prefix native-prefix)) (return-from restore nil))
-          (let ((merged
-                 (loop for position below total
-                       collect (if (and items
-                                        (= position (getf (first items) :position)))
-                                   (getf (pop items) :work)
-                                   (pop work))))
-                (inline (copy-list properties)))
-            (remf inline :native-work)
-            (setf (getf inline :active-work) (or native-active active)
-                  (getf inline :work) merged
-                  (getf inline :steering-promotion-prefix-count) prefix)
-            (input-state-from-payload inline)))))))
-
 (-> input-state-from-form
     (list string)
     (option list))
 (defun input-state-from-form (form conversation-identifier)
   "Return normalized validated pending state from durable FORM."
-  (unless (record-check form :tag ':pending-inputs :allow-duplicate-keys t)
-    (return-from input-state-from-form nil))
-  (when
-      (and (record-property-present-p form ':native-work)
-           (not (eql (record-version form) 2)))
-    (return-from input-state-from-form nil))
-  (when
-      (and (listp form) (eq (first form) ':pending-inputs)
-           (stringp (getf (rest form) :conversation-id))
-           (string= (getf (rest form) :conversation-id) conversation-identifier))
-    (let ((version (or (getf (rest form) :version) 0)))
-      (case version
-        (1
-         (when-let ((state (input-state-from-payload (rest form))))
-           (list* :snapshot-identifier (make-identifier) state)))
-        (2
-         (let ((snapshot-identifier (getf (rest form) :snapshot-identifier)))
-           (when (non-empty-string-p snapshot-identifier)
-             (when-let ((state (input-state-from-payload (rest form))))
-               (list* :snapshot-identifier (copy-seq snapshot-identifier) state)))))
-        (otherwise
-         nil)))))
+  (when (and (record-check form :tag ':pending-inputs :versions '(2) :allow-duplicate-keys t)
+             (equal (getf (rest form) :conversation-id) conversation-identifier)
+             (non-empty-string-p (getf (rest form) :snapshot-identifier)))
+    (when-let ((state (input-state-from-payload (rest form))))
+      (list* :snapshot-identifier (copy-seq (getf (rest form) :snapshot-identifier)) state))))
 
 (-> input-state-count (list) (integer 0))
 (defun input-state-count (state)
@@ -421,7 +315,7 @@
 
 (-> input-state->form (list string) list)
 (defun input-state->form (state conversation-identifier)
-  "Return the version-two durable pending-input envelope for STATE."
+  "Return the durable pending-input envelope for STATE."
   (append (list :pending-inputs      :version 2
                 :snapshot-identifier (getf state :snapshot-identifier)
                 :conversation-id     conversation-identifier)
@@ -432,8 +326,6 @@
   "Return normalized state from a portable input payload, without envelope identities."
   (unless (record-check payload :properties-p t :allow-duplicate-keys t)
     (return-from input-state-from-payload nil))
-  (when (record-property-present-p (cons :payload payload) ':native-work)
-    (return-from input-state-from-payload (input-state--restore-native payload)))
   (let* ((active-form               (getf payload :active-work))
          (active-work               (and active-form (input-work-from-form (getf active-form :work))))
          (active-work-identifier    (and active-form (getf active-form :identifier)))

@@ -1585,8 +1585,6 @@
   test-application-resource-edit-unobserved-preview-gutter)
 
 (define-test-suite pending-native-work
-  test-pending-native-work-form-rejections
-  test-pending-native-work-finite-and-legacy
   test-pending-native-work-lifecycle
   test-pending-native-work-vault
   test-pending-native-work-identities)

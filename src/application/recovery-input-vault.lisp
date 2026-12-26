@@ -84,13 +84,12 @@
 (defun application-recovery-input-vault--capture-from-form (form pathname)
   "Return one validated normalized vault capture from FORM."
   (when
-      (record-check form :properties-p t :allow-other-keys nil :fields
+      (record-check form :properties-p t :fields
                     '((:indicator :id :required t) (:indicator :captured-at :required t)
                       (:indicator :active-work :required t)
                       (:indicator :steering-in-flight :required t)
                       (:indicator :steering :required t) (:indicator :work :required t)
-                      (:indicator :steering-promotion-prefix-count)
-                      (:indicator :native-work)))
+                      (:indicator :steering-promotion-prefix-count)))
     (let ((identifier (getf form :id)) (captured-at (getf form :captured-at)))
       (when (and (non-empty-string-p identifier) (typep captured-at '(integer 0)))
         (handler-case

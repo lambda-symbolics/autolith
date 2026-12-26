@@ -25,63 +25,10 @@
         (getf state :vault-capture-identifiers)
         (getf state :steering-promotion-prefix-count)))
 
-(-> test-pending-native--extended-form () list)
-(defun test-pending-native--extended-form ()
-  "Return a historical v2 fixture with a positional native extension."
-  '(:pending-inputs :version 2 :snapshot-identifier "snapshot" :conversation-id "c"
-    :active-work nil :steering-in-flight nil :steering nil :work ((:message "keep"))
-    :vault-capture-identifiers nil :steering-promotion-prefix-count 0
-    :native-work (:active-work nil :items ((:position 1 :work (:native-lisp "never")))
-                  :steering-promotion-prefix-count 0)))
-
-(-> test-pending-native-work-form-rejections () null)
-(defun test-pending-native-work-form-rejections ()
-  "Test finite strict extension records, conflicts, positions and prefix projection."
-  (test-assert (input-state-from-form
-                (test-pending-native--extended-form) "c")
-               "valid proposed format is accepted before malformed controls")
-  (dolist (extension
-           '(nil () (:items nil) (:active-work nil :items nil :steering-promotion-prefix-count 0)
-             (:active-work nil :items ((:position -1 :work (:native-lisp "x")))
-              :steering-promotion-prefix-count 0)
-             (:active-work nil :items ((:position 0.5 :work (:native-lisp "x")))
-              :steering-promotion-prefix-count 0)
-             (:active-work nil :items ((:position 2 :work (:native-lisp "x")))
-              :steering-promotion-prefix-count 0)
-             (:active-work nil :items ((:position 0 :work (:message "x")))
-              :steering-promotion-prefix-count 0)
-             (:active-work nil :items ((:position 0 :position 1 :work (:native-lisp "x")))
-              :steering-promotion-prefix-count 0)
-             (:active-work nil :items ((:position 0 :work (:native-lisp "x" "extra")))
-              :steering-promotion-prefix-count 0)
-             (:active-work (:identifier "" :work (:native-lisp "x")) :items nil
-              :steering-promotion-prefix-count 0)
-             (:active-work (:identifier "id" :work (:native-lisp 42)) :items nil
-              :steering-promotion-prefix-count 0)
-             (:active-work nil :items ((:position 1 :work (:native-lisp "x"))
-                                       (:position 0 :work (:native-lisp "y")))
-              :steering-promotion-prefix-count 0)
-             (:active-work nil :items ((:position 0 :work (:native-lisp "x"))
-                                       (:position 0 :work (:native-lisp "y")))
-              :steering-promotion-prefix-count 0)
-             (:active-work nil :items ((:position 1 :work (:native-lisp "x")))
-              :steering-promotion-prefix-count 3)
-             (:active-work nil :items ((:position 1 :work (:native-lisp "x")))
-              :steering-promotion-prefix-count 1)
-             (:active-work nil :items ((:position 1 :work (:native-lisp "x")))
-              :steering-promotion-prefix-count 0 :unknown t)
-             (:active-work nil :items ((:position 1 :work (:native-lisp "x")))
-              :steering-promotion-prefix-count 0 :items nil)))
-    (let ((form (copy-tree (test-pending-native--extended-form))))
-      (setf (getf (rest form) :native-work) extension)
-      (test-assert (null (input-state-from-form form "c"))
-                   "malformed native metadata rejects the entire snapshot")))
-  nil)
-
 (-> test-pending-native--lifecycle
-    (&key (:native-active-p boolean) (:empty-p boolean) (:extended-p boolean))
+    (&key (:native-active-p boolean) (:empty-p boolean))
     null)
-(defun test-pending-native--lifecycle (&key native-active-p empty-p extended-p)
+(defun test-pending-native--lifecycle (&key native-active-p empty-p)
   "Test that recovered inputs are published inline."
   (with-test-configuration (configuration)
     (let* ((conversation (conversation-create configuration :identifier "c"))
@@ -94,17 +41,7 @@
                              (test-pending-native--state
                               :active (if native-active-p '(:native-lisp "active-native") '(:message "active"))
                               :work '((:native-lisp "head") (:message "keep") (:native-lisp "tail")) :prefix 1)))
-           (form
-             (if extended-p
-                 '(:pending-inputs :version 2 :snapshot-identifier "native-snapshot" :conversation-id "c"
-                   :active-work nil :steering-in-flight ((:identifier "flight-id" :input "flight"))
-                   :steering ("steer") :work ((:message "keep"))
-                   :vault-capture-identifiers ("capture-id") :steering-promotion-prefix-count 0
-                   :native-work (:active-work                     (:identifier "active-id" :work (:native-lisp "active-native"))
-                                 :items                           ((:position 0 :work (:native-lisp "head"))
-                                                                   (:position 2 :work (:native-lisp "tail")))
-                                 :steering-promotion-prefix-count 1))
-                 (input-state->form state "c")))
+           (form         (input-state->form state "c"))
            (expected     (cond
                            (empty-p
                             '((:native-lisp "never")))
@@ -141,36 +78,17 @@
 
 (-> test-pending-native-work-lifecycle () null)
 (defun test-pending-native-work-lifecycle ()
-  "Test that inputs from current and historical snapshots are recovered."
+  "Test that inputs from snapshots are recovered."
   (dolist (native-active-p '(nil t))
     (test-pending-native--lifecycle :native-active-p native-active-p))
   (test-pending-native--lifecycle :empty-p t)
-  (test-pending-native--lifecycle :native-active-p t :extended-p t)
   nil)
 
 (-> test-pending-native-work-vault () null)
 (defun test-pending-native-work-vault ()
-  "Test that current and historical vault captures are republished inline."
+  "Test that native work in vault captures is preserved."
   (with-test-configuration (configuration)
-    (let* ((application (recovery-input-vault-tests--application configuration "c"))
-           (path        (application-recovery-input-vault--path application))
-           (old-form    '(:id "capture" :captured-at 1 :active-work nil
-                          :steering-in-flight nil :steering nil :work ((:message "keep"))
-                          :steering-promotion-prefix-count 0
-                          :native-work (:active-work nil :items ((:position 1 :work (:native-lisp "never")))
-                                        :steering-promotion-prefix-count 0))))
-      (ensure-directories-exist path)
-      (snapshot-write path (recovery-input-vault-tests--vault-form
-                             (application-conversation application) (list old-form)))
-      (let ((captures (application-recovery-input-vault-captures application)))
-        (test-assert (equal (getf (first captures) :work-items) '((:message "keep") (:native-lisp "never")))
-                     "Both ordinary and native work are read from the historical vault.")
-        (application-recovery-input-vault--write-captures application captures)
-        (multiple-value-bind (saved complete-p) (snapshot-read path)
-          (test-assert (and complete-p
-                            (equal (getf (first (getf (rest saved) :captures)) :work)
-                                   '((:message "keep") (:native-lisp "never"))))
-                       "Historical vault work is republished inline in its original order.")))
+    (let ((application (recovery-input-vault-tests--application configuration "c")))
       (dolist (active '(nil (:native-lisp "active-native")))
         (let* ((state   (test-pending-native--state
                          :active active :work '((:message "keep") (:native-lisp "never")) :prefix 1))
@@ -182,59 +100,6 @@
             (test-assert (equal (test-pending-native--projection restored)
                                 (test-pending-native--projection state))
                          "The active identity and full payload are preserved in the saved capture."))))))
-  nil)
-
-(-> test-pending-native-work-finite-and-legacy () null)
-(defun test-pending-native-work-finite-and-legacy ()
-  "Test finite parsing, duplicate/conflicting records, and historical input formats."
-  (dolist (location '(:outer :native :items :item :source))
-    (let* ((form   (copy-tree (test-pending-native--extended-form)))
-           (native (getf (rest form) :native-work))
-           (cycle  (list :cycle)))
-      (setf (rest cycle) cycle)
-      (ecase location
-        (:outer
-         (setf (rest (last form)) form))
-        (:native
-         (setf (getf (rest form) :native-work) cycle))
-        (:items
-         (setf (getf native :items) cycle))
-        (:item
-         (setf (getf native :items) (list cycle)))
-        (:source
-         (setf (getf (first (getf native :items)) :work) cycle)))
-      (test-assert (null (input-state-from-form form "c"))
-                   "circular extension structures reject without traversal hangs")))
-  (dolist (kind '(:duplicate :conflict :inline :improper :wrong-conversation))
-    (let ((form (copy-tree (test-pending-native--extended-form))))
-      (ecase kind
-        (:duplicate
-         (setf form (append form '(:work nil))))
-        (:conflict
-         (setf (getf (rest form) :active-work) '(:identifier "a" :work (:message "ordinary"))
-               (getf (getf (rest form) :native-work) :active-work)
-               '(:identifier "b" :work (:native-lisp "native"))))
-        (:inline
-         (setf (getf (rest form) :work) '((:native-lisp "ambiguous"))))
-        (:improper
-         (setf (getf (rest form) :native-work) '(:items . :bad)))
-        (:wrong-conversation
-         (setf (getf (rest form) :conversation-id) "other")))
-      (test-assert (null (input-state-from-form form "c"))
-                   "conflicting and wrong-identity extensions reject")))
-  (test-assert
-   (equal (getf (input-state-from-form
-                 '(:pending-inputs :version 1 :conversation-id "c" :steering ("s")
-                   :work ((:message "m"))) "c") :work-items)
-          '((:message "m")))
-   "v1 restore keeps its historical behavior")
-  (test-assert
-   (equal (getf (input-state-from-form
-                 '(:pending-inputs :version 2 :snapshot-identifier "old" :conversation-id "c"
-                   :active-work (:identifier "id" :work (:native-lisp "old-active"))
-                   :steering-in-flight nil :steering nil :work ((:native-lisp "old-inline"))) "c")
-               :work-items) '((:native-lisp "old-inline")))
-   "historical inline-native v2 input is readable without an extension")
   nil)
 
 (-> test-pending-native-work-identities () null)
@@ -281,10 +146,5 @@
         (test-assert (and (equal (getf restored :active-work) '(:native-lisp "only-active"))
                           (equal (getf restored :active-work-identifier) "native-id")
                           (null (getf restored :work-items)))
-                     "native-active-only captures retain their identity without an ordinary payload"))
-      (let ((capture '(:id "capture" :captured-at 1 :active-work nil
-                       :steering-in-flight nil :steering nil :work ((:message "keep"))
-                       :native-work nil)))
-        (test-assert (null (application-recovery-input-vault--capture-from-form capture path))
-                     "capture reconstruction preserves present NIL metadata for rejection"))))
+                     "native-active-only captures retain their identity without an ordinary payload"))))
   nil)

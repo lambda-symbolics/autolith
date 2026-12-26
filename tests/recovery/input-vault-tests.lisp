@@ -41,8 +41,6 @@
                             (lambda (form) (nconc form (list :version 1)))
                             (lambda (form) (nconc form (list :unexpected t)))
                             (lambda (form) (remf (rest form) :captures))
-                            (lambda (form) (nconc (first (getf (rest form) :captures))
-                                                  (list :version 1)))
                             (lambda (form)
                               (let ((capture (first (getf (rest form) :captures))))
                                 (nconc capture (list :id (getf capture :id)))))))
