@@ -792,7 +792,6 @@ Omit mutable self tools when IMMUTABLE-P is true."
     (mission-review-augment-tool-registry registry)
     (mission-schedule-register-tools registry)
     (skill-augment-tool-registry registry)
-    (executable-skill-register-tools registry)
     (when immutable-p
       (default-tools--remove-mutable-self-tools registry))
     (lode-apply-installations registry configuration)))
