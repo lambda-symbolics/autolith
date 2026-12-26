@@ -508,17 +508,25 @@
 (asdf:defsystem #:autolith/clients
   :depends-on (#:autolith/tui #:autolith/acp))
 
-(asdf:defsystem #:autolith/tests
-  :description             "Tests for Autolith."
-  :depends-on              (#:autolith/clients
-                            (:feature (:not :win32) #:autolith/release-archive)
-                            #:fiveam)
+(asdf:defsystem #:autolith/test-fixtures
+  :description             "The fixtures shared by the Autolith tests and the Nix ACP check."
+  :depends-on              (#:autolith/clients #:fiveam)
   :default-component-class autolith-source-file
   :serial                  t
   :components              ((:module     "tests"
                              :serial     t
                              :components ((:file "test-support")
-                                          (:file "posix-fixtures" :if-feature (:not :win32))
+                                          (:file "acp/launcher-fixture")))))
+
+(asdf:defsystem #:autolith/tests
+  :description             "Tests for Autolith."
+  :depends-on              (#:autolith/test-fixtures
+                            (:feature (:not :win32) #:autolith/release-archive))
+  :default-component-class autolith-source-file
+  :serial                  t
+  :components              ((:module     "tests"
+                             :serial     t
+                             :components ((:file "posix-fixtures" :if-feature (:not :win32))
                                           (:file "win32-fixtures" :if-feature :win32)
                                           (:file "authentication/device-support")
                                           (:file "stream/tests")
