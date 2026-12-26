@@ -11,7 +11,7 @@
 
 (-> test-fake-sbcl-version (&optional string) string)
 (defun test-fake-sbcl-version (&optional (version (lisp-implementation-version)))
-  "Return shell code that makes a fake SBCL report VERSION if it is started with --version."
+  "Return shell code for a fake SBCL. The code prints VERSION if the argument is --version."
   (format nil "if [ \"${1-}\" = --version ]; then echo 'SBCL ~A'; exit 0; fi~%" version))
 
 (-> test-assert (t string) null)

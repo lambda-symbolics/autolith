@@ -975,7 +975,7 @@ printf '(:SBCL-GENERATIONS-IMAGE-MANIFEST :VERSION 2\\n)\\n' > \"$active/manifes
             (other-runtime  (merge-pathnames "other-sbcl" fixture-root))
             (path-runtime   (merge-pathnames "path/sbcl" fixture-root)))
         (flet ((install-runtime (pathname version)
-                 "Install a runtime at PATHNAME that reports VERSION and prints its name if it is used."
+                 "Write a fake SBCL with VERSION to PATHNAME. All other calls of the fake SBCL print PATHNAME."
                  (test-write-text
                   pathname
                   (format nil "#!/bin/sh~%~Aprintf 'SELECTED=%s\\n' \"$0\"~%"
