@@ -1,0 +1,94 @@
+#+TITLE: Mistral provider audit
+#+DATE: 2026-12-26
+
+* Scope and summary
+
+This audit combines the investigation of three Mistral conversations with the supplied seven-part integration report. It covers Autolith [[https://github.com/lambda-symbolics/autolith/commit/de304bf60d27bbd422786b276ef73bd45e42158d][de304bf60d27bbd422786b276ef73bd45e42158d]] and its pinned =cl-llm-provider-api= [[https://github.com/lambda-symbolics/cl-llm-provider-api/commit/15eb1a6bd1a544856422c32b476c359211f72754][15eb1a6bd1a544856422c32b476c359211f72754]]. The findings describe those revisions, not necessarily later versions.
+
+The observed Mistral streaming format contains nested thinking chunks that the pinned decoder does not retain. The Mistral adapter also omits the selected reasoning effort. The supplied report identifies additional retry, cache, tool argument, error, discovery and output-limit discrepancies. The retry simulation indicates that the decoder mismatch can cause extra attempts and potentially extra charges, but it does not measure their frequency or billing. None of the changes proposed here has been implemented as part of this audit.
+
+Evidence is distinguished throughout between source inspection, the fresh direct API probes, historical normalized records and the supplied report's reproductions. Mistral's documentation describes the provider contract but does not establish how a particular historical request was processed.
+
+* Conversation investigation
+
+The three sampled conversations used the direct Mistral provider. Their configuration records selected =max= reasoning effort. The histories were inspected through fixed record-sequence cutoffs without copying private conversation content into this report.
+
+| Sample | Model | Cutoff | Assistant messages | Tool calls | Recorded reasoning items | Usage records | Reported reasoning tokens | Reported output tokens |
+|--------+-------+--------+--------------------+------------+--------------------------+---------------+---------------------------+------------------------|
+| Flash  | Flash |    556 |                 49 |        165 |                        0 |            58 |                   122,707 |                147,718 |
+| Nano A | Nano  |   2024 |                159 |        662 |                        0 |           171 |                   158,756 |                226,671 |
+| Nano B | Nano  |   2442 |                204 |        773 |                        0 |           217 |                   214,454 |                280,426 |
+
+The 446 nonempty usage records had distinct response IDs within each sample. Records without usage were excluded rather than counted as zero-token completions. The counts are provider-reported usage, not proof of the model's internal cognition. The stored provider items are normalized results, not the original server-sent event streams, so they do not establish the exact historical wire shape.
+
+A fresh synthetic direct Flash streaming request, with no explicit effort, returned HTTP 200 and a normal end marker. Five events contained =delta.content= arrays with nested =thinking= objects. One contained a typed text object. The provider reported 41 reasoning tokens out of 52 output tokens. A separate direct nonstreaming request with ~reasoning_effort=max~ returned HTTP 200 and typed thinking and text content. This establishes that the request was accepted, not that the service honored the setting. The two requests were not a controlled comparison.
+
+The observed nested shape is discarded by the pinned parser. Its absence from the sampled normalized histories is consistent with that mismatch, but the historical streams were not retained. The repeated progress announcements in the Flash conversation were ordinary assistant messages. Missing thinking may contribute to repetition, but this investigation did not establish the cause of those announcements.
+
+* Findings and proposed changes
+
+** 1. Selected reasoning effort is omitted
+
+The [[https://github.com/lambda-symbolics/autolith/blob/de304bf60d27bbd422786b276ef73bd45e42158d/src/provider/mistral/client.lisp#L35-L43][Mistral constructor]] does not set the inherited =:reasoning-parameter=. The [[https://github.com/lambda-symbolics/cl-llm-provider-api/blob/15eb1a6bd1a544856422c32b476c359211f72754/src/request.lisp#L196-L198][shared request encoder]] therefore omits the effort field. A recorded historical request fingerprint also lacked that field. In the inspected request path, selecting =low=, =high= or =max= does not send the corresponding =reasoning_effort= value.
+
+The [[https://huggingface.co/mistralai/NemoChonk-Flash-422B-A24B-Preview][Flash Preview]] and [[https://huggingface.co/mistralai/NemoChonk-Nano-95B-A7B-Preview][Nano Preview]] model cards list =low=, =high= and =max=, with =high= as the default. They describe the open-weight models. The effective default of the hosted endpoint was not independently measured, and accepting an explicit =max= request does not prove that the hosted service honored it. [[https://docs.mistral.ai/inference/conversations/reasoning][Mistral's reasoning documentation]] describes effort support as model-dependent.
+
+Set =:reasoning-parameter "reasoning_effort"= for models that support it, and respect each model's advertised choices. Check the generated request for each supported choice and for models that do not support the parameter.
+
+** 2. Nested thinking is discarded and cannot be replayed
+
+[[https://docs.mistral.ai/inference/conversations/reasoning][Mistral documents]] thinking chunks in streaming =delta.content=. The [[https://docs.mistral.ai/api/endpoint/chat][chat API schema]] also describes nested thinking and an optional signature. In the fresh probe, the thinking text was nested under a =thinking= key. The pinned [[https://github.com/lambda-symbolics/cl-llm-provider-api/blob/15eb1a6bd1a544856422c32b476c359211f72754/src/chat-completions.lisp#L262-L271][content extractor]] reads top-level =text= from array parts and does not descend into that shape. The [[https://github.com/lambda-symbolics/cl-llm-provider-api/blob/15eb1a6bd1a544856422c32b476c359211f72754/src/chat-completions.lisp#L492-L514][stream decoder]] recognizes other reasoning fields but does not accumulate the observed nested chunks. The extractor does not check the type of a part before reading top-level text, so this finding is about the observed nested shape, not every possible typed thinking representation.
+
+The discarded chunks produce no reasoning-specific progress events and are absent from normalized conversation history. The inspected ordinary client-side request path builds later requests from that history, so it cannot replay those omitted chunks or their signatures. Visible messages and tool results are still replayed. Historical raw streams and any remote-side state were not retained or exhaustively audited.
+
+[[https://docs.mistral.ai/inference/conversations/reasoning#multi-turn-conversations][Mistral recommends]] replaying the complete assistant message, including =ThinkChunk=, and states that dropping it degrades performance. That is provider guidance, not a measured performance result for the sampled conversations.
+
+Preserve native typed thinking blocks and signatures in their original order and replay them with the complete assistant message. Emit reasoning progress while decoding the chunks, including when reasoning is not displayed. Verify streaming, persistence and multi-turn replay at the wire boundary.
+
+** 3. Native thinking can bypass the intended streaming retry budget
+
+The supplied report simulated a disconnect immediately after the first generated chunk. It reported the following attempt counts:
+
+| Output before disconnect | Normal attempts | Compaction attempts |
+|--------------------------+-----------------+---------------------|
+| Visible text             |               3 |                   1 |
+| Flat reasoning           |               3 |                   1 |
+| Native Mistral thinking  |               7 |                   7 |
+
+The reported counts are consistent with the pinned [[https://github.com/lambda-symbolics/cl-llm-provider-api/blob/15eb1a6bd1a544856422c32b476c359211f72754/src/engine.lisp#L255-L326][retry engine]]: without a recognized generation-progress event, it applies the pre-generation retry path. This can bypass [[https://github.com/lambda-symbolics/autolith/blob/de304bf60d27bbd422786b276ef73bd45e42158d/src/agent/runtime.lisp#L1796][compaction's zero streaming retry budget]]. These are the supplied simulation results, not measured production frequency or billing. The simulation was not rerun during this consolidation.
+
+Emit =generation-progress-event= for native thinking regardless of display settings. Repeat the disconnect fixture for visible text, flat reasoning and native thinking in normal and compaction requests, and verify both retry budgets.
+
+** 4. Requests omit prompt-cache affinity
+
+[[https://docs.mistral.ai/inference/conversations/advanced/prompt-caching][Mistral's prompt-caching documentation]] recommends a stable conversation or session =prompt_cache_key= to improve the chance of cache hits. The Mistral request path does not send it. Affinity can improve hit probability; it is not a cache-hit guarantee.
+
+Use the existing =(conversation-prompt-cache-key conversation)= for the Mistral request, with tests for stable reuse within a conversation and appropriate isolation between conversations.
+
+** 5. Object tool arguments can become an empty object
+
+The [[https://docs.mistral.ai/api/endpoint/chat][Mistral chat schema]] permits function arguments as a JSON object or a JSON-encoded string. The pinned [[https://github.com/lambda-symbolics/cl-llm-provider-api/blob/15eb1a6bd1a544856422c32b476c359211f72754/src/chat-completions.lisp#L285-L350][tool-call accumulator]] processes argument deltas only when they are strings. The supplied report reproduced the following results:
+
+| Received arguments | Normalized result |
+|--------------------+-------------------|
+| ="{\"n\":42}"=        | ={"n":42}=          |
+| ={"n":42}=           | ={}=                |
+
+The frequency of object arguments and the behavior of partial or mixed representations are unknown. This reproduction was not rerun during consolidation.
+
+Serialize complete object arguments before normalization. Define and test how partial and mixed argument deltas are handled, rather than silently replacing valid arguments with an empty object.
+
+** 6. API errors lose detail and an error finish reason is misclassified
+
+[[https://docs.mistral.ai/resources/error-glossary][Mistral's error glossary]] documents top-level =message= and =code= fields, including code 3051 for unsupported reasoning effort. Other error responses can use =detail=. The pinned [[https://github.com/lambda-symbolics/cl-llm-provider-api/blob/15eb1a6bd1a544856422c32b476c359211f72754/src/wire-client.lisp#L89-L130][error decoder]] looks for =error.message=, =error= or =detail=. The supplied report reproduced a response with top-level diagnostic fields being reduced to =The provider returned HTTP 400.=.
+
+Mistral's [[https://docs.mistral.ai/api/endpoint/chat][chat schema]] also permits =finish_reason: "error"=. The pinned [[https://github.com/lambda-symbolics/cl-llm-provider-api/blob/15eb1a6bd1a544856422c32b476c359211f72754/src/chat-completions.lisp#L529-L548][finish-reason decoder]] treats it as an invalid protocol response. These reproductions were not rerun during consolidation.
+
+Retain the provider's top-level message and code while preserving support for the other error shapes. Represent an error finish reason as a provider generation failure rather than an invalid protocol response. Cover both HTTP and streaming error cases.
+
+** 7. Cache diagnostics, discovery and output ceilings
+
+- *Cache blocks.* [[https://docs.mistral.ai/inference/conversations/advanced/prompt-caching][Mistral documents]] 64-token blocks. Autolith uses a [[https://github.com/lambda-symbolics/autolith/blob/de304bf60d27bbd422786b276ef73bd45e42158d/src/application/prompt-cache.lisp#L14-L15][global 128-token threshold]]. A single drop from 1,024 to 960 cached tokens does not trigger a loss notice at that point. The loss can accumulate with subsequent drops. Use provider-appropriate granularity for the diagnostic.
+- *Cache stalls.* The [[https://github.com/lambda-symbolics/autolith/blob/de304bf60d27bbd422786b276ef73bd45e42158d/src/provider/wire-protocol.lisp#L91-L106][default stall policy]] is unknown, and Mistral has no specific policy in the inspected implementation. Generic OpenAI-compatible providers also lack one at this revision. Model a Mistral policy from the documented cache behavior before claiming stall detection for it.
+- *Direct discovery.* The [[https://github.com/lambda-symbolics/autolith/blob/de304bf60d27bbd422786b276ef73bd45e42158d/src/provider/mistral/client.lisp#L55-L80][direct Mistral discovery path]] checks =completion_chat= but does not filter on function-calling capability or model-specific reasoning choices. The [[https://github.com/lambda-symbolics/autolith/blob/de304bf60d27bbd422786b276ef73bd45e42158d/src/models/provider-catalog.lisp#L40-L84][public catalog path]] checks tool-call capability and captures advertised efforts, but does not comprehensively validate every reasoning capability. Preserve those distinctions when improving discovery.
+- *Output ceilings.* The [[https://github.com/lambda-symbolics/autolith/blob/de304bf60d27bbd422786b276ef73bd45e42158d/src/models/provider-catalog.lisp#L67-L84][public catalog projection]] retains the context window but discards =limit.output=. Missions can consequently request more than Flash's output ceiling while staying inside its context window. Mistral's [[https://docs.mistral.ai/resources/release-notes/2026-12-17-mistral-5-nano-and-flash-public-preview][preview release notes]] list a 256K output limit and a 1M context window for Flash. Retain the advertised output ceiling and enforce it when constructing requests.
