@@ -11,9 +11,6 @@
 (defparameter *prompt-cache-stall-ratio* 1/16
   "The reference history's share that shared growth must reach before a stall notice.")
 
-(defparameter *prompt-cache-block-tokens* 128
-  "The provider's cache granularity: the smallest drop in cache reads that counts as lost prefix.")
-
 (deftype prompt-cache-anomaly-kind ()
   "How cache reads compare with the previous request's.
 
@@ -261,8 +258,10 @@ It does not establish why those tokens were uncached. NIL means no attribution."
     (when (and (prompt-cache--stall-extends-p reference previous)
                (prompt-cache--stall-extends-p previous current)
                (< (getf ref :end) (getf old :end))
-               ;; Other historical endings are not guaranteed lookup candidates.
-               (or (= (getf old :end) (getf new :end))
+               ;; Other historical endings are not guaranteed lookup candidates,
+               ;; unless the cache can match every prefix.
+               (or (getf new :any-end-p)
+                   (= (getf old :end) (getf new :end))
                    (= (getf old :end) (getf new :initial-end))))
       (max 0 (- (min (provider-cache-prefix-shared-characters old new) (getf old :characters))
                 (getf ref :characters))))))
@@ -276,7 +275,7 @@ It does not establish why those tokens were uncached. NIL means no attribution."
     (cond
       ((or (null previous-cached) (> cached-tokens previous-cached))
        (values nil nil 0))
-      ((>= (- loss-reference cached-tokens) *prompt-cache-block-tokens*)
+      ((>= (- loss-reference cached-tokens) (getf prefix :block-tokens *prompt-cache-block-tokens*))
        (values ':shrunk (- loss-reference cached-tokens) 0))
       (t
        (let* ((reference (prompt-cache-baseline-stall-reference-prefix baseline))

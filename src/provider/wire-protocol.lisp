@@ -88,6 +88,19 @@ local retention estimate, which only schedules idle compaction."
             (provider-cache-prefix--volatile-history provider conversation))))
     (call-next-method)))
 
+(defparameter *prompt-cache-block-tokens* 128
+  "The size of a prompt cache block, in tokens, for providers without a documented size.")
+
+(defgeneric provider-prompt-cache-block-tokens (provider)
+  (:documentation "Return the number of tokens in one block of the prompt cache of PROVIDER.
+
+A smaller drop in cache reads is not a lost prefix."))
+
+(defmethod provider-prompt-cache-block-tokens ((provider model-provider))
+  "Return the common size of a cache block."
+  (declare (ignore provider))
+  *prompt-cache-block-tokens*)
+
 (defgeneric provider-cache-stall-policy (provider)
   (:documentation "Return the supported implicit cache policy for PROVIDER's route, or NIL."))
 
@@ -115,9 +128,11 @@ local retention estimate, which only schedules idle compaction."
                  provider request :volatile-items (getf *provider-cache-request-prefix* :volatile-items 0))))
       (funcall *provider-cache-prefix-function*
                (append *provider-cache-request-prefix*
-                       (list :wire  wire
-                             :stall (provider-cache-stall-evidence
-                                     provider request wire :conversation conversation :credentials credentials))))))
+                       (list :wire         wire
+                             :block-tokens (provider-prompt-cache-block-tokens provider)
+                             :stall        (provider-cache-stall-evidence
+                                            provider request wire :conversation conversation
+                                                                  :credentials  credentials))))))
   nil)
 
 (defmethod provider-request-object :around

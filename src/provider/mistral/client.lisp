@@ -50,6 +50,41 @@
                          :stream (or stream *standard-output*)))
 
 
+;;;; -- Prompt Cache --
+
+;;; The cache is described at
+;;; https://docs.mistral.ai/inference/conversations/advanced/prompt-caching.
+
+(defmethod provider-prompt-cache-block-tokens ((provider mistral-api-key-provider))
+  "Return the documented size of the cache blocks of Mistral."
+  (declare (ignore provider))
+  64)
+
+(defmethod provider-cache-stall-policy ((provider mistral-api-key-provider))
+  "Return the policy for the public Mistral endpoint, or NIL for other endpoints.
+
+A request can read all complete blocks at the start of the prompt that are also
+in an earlier prompt."
+  (when (equal (config :provider-endpoint (provider-configuration provider))
+               *mistral-chat-completions-endpoint*)
+    ':mistral-prefix-blocks-v1))
+
+(defmethod provider-cache-stall-evidence
+    ((provider mistral-api-key-provider) request wire &key conversation credentials)
+  "Return the durable messages of WIRE as evidence for the cache policy of Mistral."
+  (declare (ignore request conversation))
+  (let ((policy (provider-cache-stall-policy provider)))
+    (when (and policy credentials)
+      (list :state      ':mapped
+            :policy     policy
+            :account    (first (provider-cache-prefix--entry (oauth-credentials-access-token credentials)))
+            :end        (getf wire :prefix-items)
+            :any-end-p  t
+            :fields     (getf wire :fields)
+            :items      (getf *provider-cache-request-prefix* :items)
+            :characters (provider-cache-prefix-characters *provider-cache-request-prefix*)))))
+
+
 ;;;; -- Model Discovery --
 
 (-> mistral--agent-model-p (json-object) boolean)

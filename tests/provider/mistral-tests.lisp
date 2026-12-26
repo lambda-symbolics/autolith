@@ -85,6 +85,55 @@
       (platform-delete-directory-tree *platform* root :validate t :if-does-not-exist ':ignore)))
   nil)
 
+(-> mistral-provider-test--cache-diagnostics () null)
+(defun mistral-provider-test--cache-diagnostics ()
+  "Test that lost cache blocks and stalled cache reads of Mistral are detected."
+  (with-test-environment (("AUTOLITH_MISTRAL_PROVIDER_ENDPOINT" nil))
+    (with-test-configuration (configuration)
+      (setf (configuration-validation-deferred-p configuration) t
+            (config :model-provider configuration) "mistral-test"
+            (config :model configuration) "mistral-test")
+      (let ((conversation (conversation-create configuration))
+            (credentials  (make-instance 'oauth-credentials :access-token "mistral-cache-key"))
+            (usage        (prompt-cache-tests--usage 12000 1024)))
+        (labels ((project (text)
+                   "Append TEXT as a user message and return the fingerprints of the next request."
+                   (conversation-append-user-message conversation text)
+                   (let* ((provider                         (mistral-provider-create configuration))
+                          (prefix                           nil)
+                          (*provider-cache-request-prefix*  nil)
+                          (*provider-cache-prefix-function* (lambda (value) (setf prefix value)))
+                          (request                          (provider-request-object
+                                                             provider conversation #() :goal-context "temporary")))
+                     (provider-cache-prefix-observe provider request :conversation conversation
+                                                                     :credentials  credentials)
+                     prefix)))
+          (let* ((first    (project "Start."))
+                 (second   (project (make-string 20000 :initial-element #\x)))
+                 (third    (project "Continue."))
+                 (baseline (prompt-cache-baseline-create usage :prefix first)))
+            (test-assert (and (eql 64 (getf (prompt-cache-miss-detect
+                                             baseline (prompt-cache-tests--usage 12000 960) :prefix second)
+                                            :lost-tokens))
+                              (null (prompt-cache-miss-detect
+                                     baseline (prompt-cache-tests--usage 12000 961) :prefix second)))
+                         "The loss of one block of 64 tokens is reported.")
+            (let* ((advanced (prompt-cache-baseline-advance baseline usage :prefix second))
+                   (miss     (prompt-cache-miss-detect advanced usage :prefix third)))
+              (test-assert (and (eq (getf miss :kind) ':stalled)
+                                (eql (getf miss :history-growth-characters)
+                                     (- (provider-cache-prefix-characters second)
+                                        (provider-cache-prefix-characters first))))
+                           "Unchanged reads after shared growth are a stall at any message boundary.")
+              (test-assert (null (prompt-cache-miss-detect
+                                  advanced (prompt-cache-tests--usage 12000 1088) :prefix third))
+                           "Growing reads are not a stall."))))
+        (platform-setenv "AUTOLITH_MISTRAL_PROVIDER_ENDPOINT" "https://proxy.invalid/v1/chat/completions")
+        (test-assert (null (provider-cache-stall-policy
+                            (mistral-provider-create (configuration-copy configuration))))
+                     "The cache policy does not apply to other endpoints."))))
+  nil)
+
 (-> mistral-provider-test--endpoints-and-discovery () null)
 (defun mistral-provider-test--endpoints-and-discovery ()
   "Test endpoint overrides, authenticated discovery, and key validation."
@@ -179,6 +228,7 @@
             :source   ':runtime)
            (mistral-provider-test--credentials)
            (mistral-provider-test--provider)
+           (mistral-provider-test--cache-diagnostics)
            (mistral-provider-test--endpoints-and-discovery))
       (provider--registry-restore registry-snapshot)))
   nil)
