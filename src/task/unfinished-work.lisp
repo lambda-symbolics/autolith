@@ -11,21 +11,18 @@
 (defparameter *task-unfinished-work-field-limit* 1024
   "Maximum reference or identity characters; oversized rows are omitted whole.")
 
-(-> task-unfinished-work--keys-p (t list &optional list) boolean)
-(defun task-unfinished-work--keys-p (value required-keys &optional optional-keys)
-  "Recognize a proper plist with all required keys and only the allowed optional keys."
-  (let ((allowed-keys (append required-keys optional-keys)))
-    (sexp-store:plist-schema-p value
-                               :allowed-keys   allowed-keys
-                               :required-keys  required-keys
-                               :keyword-keys-p nil
-                               :maximum-length (* 2 (length allowed-keys)))))
+(-> task-unfinished-work--keys-p (t list) boolean)
+(defun task-unfinished-work--keys-p (value keys)
+  "Return true if VALUE is a proper plist that contains exactly KEYS."
+  (sexp-store:plist-schema-p value
+                             :allowed-keys   keys
+                             :required-keys  keys
+                             :keyword-keys-p nil
+                             :maximum-length (* 2 (length keys))))
 
 (-> task-unfinished-work-snapshot-p (t) boolean)
 (defun task-unfinished-work-snapshot-p (value)
-  "Validate portable checkpoint data and its encoded request-evidence bound.
-
-Older checkpoints may include the retired completion policy in job rows."
+  "Validate portable checkpoint data and its encoded request-evidence bound."
   (handler-case
       (and (task-unfinished-work--keys-p
             value '(:format :owner-conversation :total :omitted-count :jobs))
@@ -42,8 +39,7 @@ Older checkpoints may include the retired completion policy in job rows."
            (every (lambda (row)
                     (and (task-unfinished-work--keys-p
                            row '(:job-id :execution-id :owner-conversation :status
-                                 :delivery :artifact-path :continuity-path)
-                           '(:completion-policy))
+                                 :delivery :artifact-path :continuity-path))
                          (every (lambda (key) (non-empty-string-p (getf row key)))
                                 '(:job-id :execution-id))
                          (every (lambda (key)
@@ -52,7 +48,6 @@ Older checkpoints may include the retired completion policy in job rows."
                                 '(:owner-conversation :artifact-path :continuity-path))
                          (member (getf row :status)
                                  '(:queued :running :completed :failed :cancelled :unknown))
-                         (member (getf row :completion-policy) '(nil :notify :continue))
                          (member (getf row :delivery)
                                  '(:pending :undelivered :other-conversation :unknown))
                          (loop for (nil field) on row by (partial #'nthcdr 2)
