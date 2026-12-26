@@ -2,8 +2,7 @@
   description = "Autolith - a live, self-modifying Common Lisp agent";
 
   # Pin the tested nixpkgs and its Quicklisp package set for reproducible builds.
-  # sbcl.version names the bundled release; sbcl-minimum.version sets the
-  # independent minimum accepted from nixpkgs or the host.
+  # sbcl.version pins the runtime for packages, development shells and tests.
   inputs = {
     nixpkgs.url = "github:NixOS/nixpkgs/nixpkgs-unstable";
 

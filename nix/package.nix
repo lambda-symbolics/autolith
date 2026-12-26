@@ -71,6 +71,13 @@ let
     '';
   });
 
+  sbclVersion = lib.removeSuffix "\n" (builtins.readFile (metadataSource + "/sbcl.version"));
+  sbclSourceArchive = "sbcl-${sbclVersion}-source.tar.bz2";
+  sbclSourceChecksum = builtins.head (lib.splitString " " (lib.findFirst
+    (lib.hasSuffix "  ${sbclSourceArchive}")
+    (throw "SBCL ${sbclVersion} has no tracked source checksum.")
+    (lib.splitString "\n" (builtins.readFile (metadataSource + "/sbcl-source-releases.sha256")))));
+
   # Build SBCL with the default generational collector, as the release runtime
   # does. nixpkgs selects the mark-region collector, whose saved cores are
   # mostly zero-filled pages: an empty core is 109 MiB rather than 33 MiB.
@@ -78,6 +85,11 @@ let
   # about an hour to each CI build, so the build skips it.
   sbcl = pkgs.wrapLisp {
     pkg = pkgs.sbcl.overrideAttrs {
+      version = sbclVersion;
+      src = pkgs.fetchurl {
+        url = "https://downloads.sourceforge.net/project/sbcl/sbcl/${sbclVersion}/${sbclSourceArchive}";
+        sha256 = sbclSourceChecksum;
+      };
       markRegionGC = false;
       doCheck = false;
     };
@@ -85,7 +97,6 @@ let
     # These flags repeat the ones nixpkgs gives its own SBCL wrapper.
     flags = [ "--dynamic-space-size" "3000" ];
   };
-  minimumSbclVersion = lib.removeSuffix "\n" (builtins.readFile (metadataSource + "/sbcl-minimum.version"));
   fffSourceCommit = lib.removeSuffix "\n" (builtins.readFile (metadataSource + "/native/fff/commit"));
 
   # The Lisp dependency graph comes from qlfile.lock through
@@ -427,7 +438,7 @@ assert lib.assertMsg lispSourcesCurrent
   "nix/sources.nix does not match qlfile.lock; run sbcl --script script/lock-nix-sources.lisp.";
 assert with pkgs.stdenv.hostPlatform;
   (isLinux && (isx86_64 || isAarch64)) || (isDarwin && isAarch64);
-assert lib.versionAtLeast sbcl.version minimumSbclVersion;
+assert sbcl.version == sbclVersion;
 assert lib.assertMsg (defingerprinterSupported -> defingerprinter != null)
   "defingerprinterSupported requires the defingerprinter flake.";
 assert lib.assertMsg (directoryName == null || portableName directoryName)

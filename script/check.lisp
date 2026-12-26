@@ -527,8 +527,12 @@ that start fresh Autolith processes. Private XDG roots isolate user preferences.
 (defun check--load-tests (source-root &key build-sandbox source-checks-p)
   "Load the test system and runtime libraries, and cheque with SOURCE-CHECKS-P; return the setup pathname."
   (let ((setup (merge-pathnames ".qlot/setup.lisp" source-root)))
-    (load (merge-pathnames "script/runtime-requirement.lisp" source-root))
-    (autolith-require-minimum-runtime (merge-pathnames "sbcl-minimum.version" source-root))
+    (let ((required (string-trim '(#\Space #\Tab #\Newline #\Return)
+                                 (uiop:read-file-string
+                                  (merge-pathnames "sbcl.version" source-root)))))
+      (unless (string= (lisp-implementation-version) required)
+        (check--fail "Checks require SBCL ~A, but this process is SBCL ~A. Set AUTOLITH_SBCL to the required runtime."
+                     required (lisp-implementation-version))))
     (unless (autolith-script-load-dependencies setup)
       (check--fail "Locked dependencies are missing; run ./script/bootstrap."))
     (when build-sandbox

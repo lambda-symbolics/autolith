@@ -89,8 +89,8 @@ again.
 
 ** Source checkout
 
-1. Install a compatible SBCL as specified in =sbcl-minimum.version=.
-   Use =AUTOLITH_SBCL= to select a specific runtime.
+1. Install the exact SBCL version recorded in =sbcl.version=.
+   Use =AUTOLITH_SBCL= to select that runtime.
 2. Install [[https://www.quicklisp.org/beta/][Quicklisp]] under =~/quicklisp=,
    along with Rust, CMake, pkg-config, and OpenSSL.
    On Linux, install Bubblewrap as well. On macOS arm64, install the Xcode
@@ -140,11 +140,9 @@ During bootstrap, follow the progress bar for the current build step. Output
 from successful steps is hidden. If a step fails, read its captured output and
 exit status below the progress bar.
 
-The minimum supported SBCL version is recorded in =sbcl-minimum.version=.
-The bundled release compiler version is recorded in =sbcl.version=.
-If you do not set =AUTOLITH_SBCL=, an installed bundled runtime takes
-precedence over a compatible recorded runtime or a runtime on =PATH=.
-Custom version suffixes such as =2.6.8.termux= are accepted.
+The runtime version for releases, development and tests is recorded in
+=sbcl.version=. If you do not set =AUTOLITH_SBCL=, an installed bundled
+runtime takes precedence over a recorded runtime or a runtime on =PATH=.
 
 The complete runtime identity is recorded during bootstrap. Matching SBCL
 source is installed if the version is listed in
@@ -195,6 +193,10 @@ already removed, use the PowerShell retry command printed by the uninstall.
 
 Run development commands from the repository root. See [[file:../AGENTS.md][AGENTS.md]] for
 engineering policy and [[file:architecture.org][the architecture reference]] for source boundaries.
+
+Use the exact SBCL version in =sbcl.version= for development and tests.
+Release packages and the Nix development shell include that version.
+The check command rejects other versions.
 
 ** Focused checks
 

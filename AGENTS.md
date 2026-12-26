@@ -35,6 +35,8 @@ another requirement, stop and ask.
 Develop for Linux x86-64, macOS arm64, and Windows x86-64 on SBCL. The
 interface is a terminal with one primary agent. See the guide for installation
 and platform support.
+Use the exact SBCL version in `sbcl.version` for development and tests.
+Do not add qualification gates for other SBCL versions.
 
 Put host differences behind the platform protocol in `src/core/platform.lisp`.
 Use one adapter per host family. Use `#+win32` only in those adapters, in
