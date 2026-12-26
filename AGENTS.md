@@ -355,8 +355,6 @@ Document Autolith commands in canonical Common Lisp form, such as `(status)` or
   requests further verification. Preserve deferred investigations without
   describing their unperformed checks as passed.
 
-The incident record in `docs/release-0.80.0-incident.org` explains these rules.
-
 ## Commit Policy
 
 - Do not post GitHub issue/PR comments or textual reviews in the user's name
