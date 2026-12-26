@@ -244,8 +244,8 @@
   :version "git-f46d7804d404274c6fbdc7d6c94f70e95573d4d6"))
 ("autolith-protocol" .
  (:class qlot/source/git:source-git
-  :initargs (:remote-url "https://github.com/lambda-symbolics/autolith-protocol.git" :ref "9aee6de93f03ac351fec0c1e509e32afb0eda358")
-  :version "git-9aee6de93f03ac351fec0c1e509e32afb0eda358"))
+  :initargs (:remote-url "https://github.com/lambda-symbolics/autolith-protocol.git" :ref "cd2a6bb293a64977aaab893f4b0943221eef4cfc")
+  :version "git-cd2a6bb293a64977aaab893f4b0943221eef4cfc"))
 ("prezdivka" .
  (:class qlot/source/git:source-git
   :initargs (:remote-url "https://github.com/lambda-symbolics/prezdivka.git" :ref "0fd6b14df39cc1e21e0ecefdb7b6b030b84cd3fd")

@@ -329,14 +329,8 @@
            (apply #'application-client-invoke application :admit-function admit-function arguments))
           (:jobs
            (apply #'application-client-jobs application arguments))
-          (:job
-           (apply #'application-client-job application arguments))
-          (:job-transcript
-           (apply #'application-client-job-transcript application :request-id request-id arguments))
           (:job-cancel
            (apply #'application-client-job-cancel application arguments))
-          (:resource
-           (apply #'application-client-resource application arguments))
           (:image-content
            (application-client-image-content
             application (getf fields :image-id)

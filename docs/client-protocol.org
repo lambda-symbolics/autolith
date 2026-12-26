@@ -141,9 +141,8 @@ Most channel methods require an attached writable subscription even if
 =:subscription-id= is optional in the schema. If you omit the identifier,
 exactly one eligible route must exist. The read methods =:state=, =:settings=,
 =:models=, =:interaction-detail=, =:facts=, =:fact-get=, =:operations=,
-=:complete=, =:jobs=, =:job=, =:job-transcript= and =:resource= do not require
-an input-capable subscription. Access to interaction detail still requires
-the exact eligible route. Use an explicit subscription identifier for
+=:complete= and =:jobs= do not require an input-capable subscription. Access
+to interaction detail still requires the exact eligible route. Use an explicit subscription identifier for
 route-private data and for mutations.
 
 *** World and connection requests
@@ -189,10 +188,7 @@ route-private data and for mutations.
 | =:resolve-channel-deletion= | =:subscription-id= | =:target= | no |
 | =:delete-channel= | =:subscription-id=, =:source=, =:target=, =:channels= | none | yes |
 | =:jobs= | none | =:cursor=, =:limit= | no |
-| =:job= | =:job-id= | none | no |
-| =:job-transcript= | =:job-id= | =:output=, =:offset=, =:before=, =:limit= | no |
 | =:job-cancel= | =:job-id= | none | yes |
-| =:resource= | =:uri= | =:start-line=, =:line-count=, =:byte-offset=, =:byte-count=, =:revision= | no |
 | =:image-content= | =:image-id= | =:offset=, =:limit= | no |
 | =:upload= | =:content= | =:name=, =:mime=, =:resource-id=, =:offset=, =:more-p= | yes |
 | =:submit= | =:text= | =:uploads=, =:steer-p=, =:source=, =:cancel-on-disconnect-p= | yes |
@@ -504,22 +500,9 @@ Apply the fields in state events as updates. If an event contains only
 queue data, replace =:queue=. On resume, read the current
 entries from =:queue= in the channel state.
 
-For jobs, use =:jobs= with =:cursor= and =:limit=. Supply =:job-id= to
-=:job=, =:job-transcript= or =:job-cancel=. For =:job-transcript=, choose
-one of the following page formats:
+To list jobs, use =:jobs= with =:cursor= and =:limit=. To cancel a job, supply
+=:job-id= to =:job-cancel=.
 
-- For text, specify =:offset= and =:limit= in characters.
-- To read backwards, set =:output :structured=. If =:more-p= is true,
-  pass =:next-cursor= as =:before= on the next request.
-- To read forwards, set =:output :structured= and =:offset 0=. Continue
-  from =:next-offset= until =:complete= is true.
-
-In structured job transcripts, read =:arguments= in tool calls as a native
-value, just as in channel transcripts. For example, an empty object is
-=(:object)=.
-
-Read resources with =:resource= and =:uri=. Request lines with =:start-line=
-and =:line-count= or bytes with =:byte-offset= and =:byte-count=.
 Read retained images with =:image-content= and the descriptor =:id= as =:image-id=.
 The channel must own the image. The =:offset= defaults to zero and =:limit=
 defaults to 65,536 decoded bytes. Set =:offset= to a nonnegative integer and

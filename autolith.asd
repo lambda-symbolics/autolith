@@ -383,7 +383,6 @@
                                           (:file "application/client-settings")
                                           (:file "application/client-facts")
                                           (:file "application/client-jobs")
-                                          (:file "application/client-resources")
                                           (:file "application/approvals")
                                           (:file "application/client-evaluation")
                                           (:file "application/idle-compaction")

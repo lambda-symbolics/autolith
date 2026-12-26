@@ -46,14 +46,6 @@
     :documentation "Whether this snapshot is a file, directory, or missing path."))
   (:documentation "An exact filesystem snapshot with backend-independent text lines."))
 
-(defgeneric workspace-file-observation-lines (observation)
-  (:documentation "Return OBSERVATION's logical lines for the current operation."))
-
-(defmethod workspace-file-observation-lines
-    ((observation workspace-file-observation))
-  "Return supplied logical lines or split OBSERVATION's exact content lazily."
-  (text-resource-observation-lines observation))
-
 (-> workspace-file--observation-retained-bytes
     (workspace-file-observation)
     (integer 0))
