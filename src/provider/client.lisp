@@ -1005,6 +1005,15 @@ are request-scoped and included in transport and result redaction."))
   ()
   (:documentation "The final failed attempt after the transient retry budget was spent."))
 
+(defgeneric provider-retry-delay (provider retry-number condition)
+  (:documentation
+   "Return the seconds to wait before one-based retry RETRY-NUMBER of a request that failed with CONDITION."))
+
+(defmethod provider-retry-delay ((provider model-provider) retry-number condition)
+  "Return the jittered backoff delay for RETRY-NUMBER."
+  (declare (ignore provider condition))
+  (provider-jittered-retry-delay retry-number))
+
 (-> provider--call-with-bounded-retries
     (subscription-provider function function)
     t)
@@ -1047,7 +1056,9 @@ streaming safety limit."
                             provider condition :refreshable-p refreshable-p)))))))
       (handler-case
           (call-with-streaming-retries #'attempt-with-authentication #'observe
-                                      :maximum-retries maximum-retries)
+                                       :maximum-retries maximum-retries
+                                       :delay-function  (lambda (retry-number condition)
+                                                          (provider-retry-delay provider retry-number condition)))
         (provider-retryable-error (condition)
           ;; The same final attempt must escape the ladder. A callback failure,
           ;; cancellation, or streaming safety stop is not transient exhaustion.

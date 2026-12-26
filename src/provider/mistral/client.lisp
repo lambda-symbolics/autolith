@@ -74,6 +74,23 @@
                          :stream (or stream *standard-output*)))
 
 
+;;;; -- Retries --
+
+;;; The rate limits are described at
+;;; https://docs.mistral.ai/resources/error-glossary.
+
+(defmethod provider-retryable-status-p ((provider mistral-api-key-provider) (status integer) headers)
+  "Return false for a request limit of zero, because a retry cannot succeed."
+  (and (not (and (= status 429)
+                 (equal (response-header headers "x-ratelimit-limit-req-minute") "0")))
+       (call-next-method)))
+
+(defmethod provider-retry-delay ((provider mistral-api-key-provider) retry-number condition)
+  "Return the backoff delay for RETRY-NUMBER, or the Retry-After time of CONDITION if it is longer."
+  (declare (ignore retry-number))
+  (max (call-next-method) (or (provider-error-retry-after condition) 0)))
+
+
 ;;;; -- Prompt Cache --
 
 ;;; The cache is described at

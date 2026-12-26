@@ -209,6 +209,28 @@ NAMES is the identifier of the model or a list of the identifier and the aliases
                        "The cache rules of Mistral do not apply to other endpoints.")))))
   nil)
 
+(-> mistral-provider-test--retries () null)
+(defun mistral-provider-test--retries ()
+  "Test that permanent request limits are not retried and that Retry-After is respected."
+  (with-test-configuration (configuration)
+    (let ((provider (mistral-provider-create configuration)))
+      (loop for (status headers retryable-p)
+              in '((429 (("x-ratelimit-limit-req-minute" . "0")) nil)
+                   (429 (("x-ratelimit-limit-req-minute" . "0") ("retry-after" . "5")) nil)
+                   (429 (("x-ratelimit-limit-req-minute" . "60")) t)
+                   (429 nil t)
+                   (503 nil t)
+                   (400 nil nil))
+            do (test-assert (eq retryable-p (not (null (provider-retryable-status-p provider status headers))))
+                            (format nil "Status ~D with the headers ~S has the correct retry class." status headers)))
+      (flet ((delay (seconds)
+               "Return the delay before the first retry after a failure with Retry-After SECONDS."
+               (provider-retry-delay provider 1 (make-condition 'provider-retryable-error
+                                                                :message "limited" :retry-after seconds))))
+        (test-assert (and (= (delay 90) 90) (<= 1 (delay 0) 2) (<= 1 (delay nil) 2))
+                     "The delay is at least the Retry-After time."))))
+  nil)
+
 (-> mistral-provider-test--endpoints-and-discovery () null)
 (defun mistral-provider-test--endpoints-and-discovery ()
   "Test endpoint overrides, authenticated discovery, and key validation."
@@ -314,6 +336,7 @@ NAMES is the identifier of the model or a list of the identifier and the aliases
            (mistral-provider-test--request-fields)
            (mistral-provider-test--thinking-replay)
            (mistral-provider-test--cache-diagnostics)
+           (mistral-provider-test--retries)
            (mistral-provider-test--endpoints-and-discovery))
       (provider--registry-restore registry-snapshot)))
   nil)

@@ -638,6 +638,7 @@
                 #:provider-error-code
                 #:provider-error-request-id
                 #:provider-error-response-id
+                #:provider-error-retry-after
                 #:provider-error-response
                 #:provider-incomplete-response-reason
                 #:*provider-error-body-deadline-seconds*
