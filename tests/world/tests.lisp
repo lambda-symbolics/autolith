@@ -515,8 +515,7 @@
           (let* ((delivery (world-delivery--record->delivery
                             (world-delivery--record (first parent-inbox))))
                  (entry    (application--channel-message-entry
-                            (make-instance 'application :configuration configuration)
-                            (world-delivery-request delivery) nil)))
+                            (make-instance 'transcript-presenter) (world-delivery-request delivery) nil)))
             (test-assert (equal (mapcar #'termdown:item-role entry) '(:dim :legend-accent :dim))
                          "a persisted idle event renders as a dim notice with an agent mention")
             (world-tests--call-with-mention-view
