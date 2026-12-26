@@ -150,7 +150,7 @@ NAMES is the identifier of the model or a list of the identifier and the aliases
 
 (-> mistral-provider-test--cache-diagnostics () null)
 (defun mistral-provider-test--cache-diagnostics ()
-  "Test that lost cache blocks and stalled cache reads of Mistral are detected."
+  "Test that lost blocks, stalled reads and omitted counters of the Mistral cache are handled."
   (with-test-environment (("AUTOLITH_MISTRAL_PROVIDER_ENDPOINT" nil))
     (with-test-configuration (configuration)
       (setf (configuration-validation-deferred-p configuration) t
@@ -158,7 +158,7 @@ NAMES is the identifier of the model or a list of the identifier and the aliases
             (config :model configuration) "mistral-test")
       (let ((conversation (conversation-create configuration))
             (credentials  (make-instance 'oauth-credentials :access-token "mistral-cache-key"))
-            (usage        (prompt-cache-tests--usage 12000 1024)))
+            (usage        (prompt-cache-tests--usage 12000 128)))
         (labels ((project (text)
                    "Append TEXT as a user message and return the fingerprints of the next request."
                    (conversation-append-user-message conversation text)
@@ -170,16 +170,27 @@ NAMES is the identifier of the model or a list of the identifier and the aliases
                                                              provider conversation #() :goal-context "temporary")))
                      (provider-cache-prefix-observe provider request :conversation conversation
                                                                      :credentials  credentials)
-                     prefix)))
+                     prefix))
+
+                 (cached-tokens (usage)
+                   "Return the normalized cache reads of the wire USAGE."
+                   (json-get (provider-usage-normalize
+                              (provider-usage-complete (mistral-provider-create (configuration-copy configuration))
+                                                       usage))
+                             "cached_input_tokens")))
+          (test-assert (and (eql 0 (cached-tokens (json-object "prompt_tokens" 100)))
+                            (eql 64 (cached-tokens (json-object "prompt_tokens" 100 "prompt_tokens_details"
+                                                                (json-object "cached_tokens" 64)))))
+                       "An omitted counter means that no tokens were read from the cache.")
           (let* ((first    (project "Start."))
                  (second   (project (make-string 20000 :initial-element #\x)))
                  (third    (project "Continue."))
                  (baseline (prompt-cache-baseline-create usage :prefix first)))
             (test-assert (and (eql 64 (getf (prompt-cache-miss-detect
-                                             baseline (prompt-cache-tests--usage 12000 960) :prefix second)
+                                             baseline (prompt-cache-tests--usage 12000 64) :prefix second)
                                             :lost-tokens))
                               (null (prompt-cache-miss-detect
-                                     baseline (prompt-cache-tests--usage 12000 961) :prefix second)))
+                                     baseline (prompt-cache-tests--usage 12000 65) :prefix second)))
                          "The loss of one block of 64 tokens is reported.")
             (let* ((advanced (prompt-cache-baseline-advance baseline usage :prefix second))
                    (miss     (prompt-cache-miss-detect advanced usage :prefix third)))
@@ -189,12 +200,13 @@ NAMES is the identifier of the model or a list of the identifier and the aliases
                                         (provider-cache-prefix-characters first))))
                            "Unchanged reads after shared growth are a stall at any message boundary.")
               (test-assert (null (prompt-cache-miss-detect
-                                  advanced (prompt-cache-tests--usage 12000 1088) :prefix third))
-                           "Growing reads are not a stall."))))
-        (platform-setenv "AUTOLITH_MISTRAL_PROVIDER_ENDPOINT" "https://proxy.invalid/v1/chat/completions")
-        (test-assert (null (provider-cache-stall-policy
-                            (mistral-provider-create (configuration-copy configuration))))
-                     "The cache policy does not apply to other endpoints."))))
+                                  advanced (prompt-cache-tests--usage 12000 192) :prefix third))
+                           "Growing reads are not a stall.")))
+          (platform-setenv "AUTOLITH_MISTRAL_PROVIDER_ENDPOINT" "https://proxy.invalid/v1/chat/completions")
+          (test-assert (and (null (provider-cache-stall-policy
+                                   (mistral-provider-create (configuration-copy configuration))))
+                            (null (cached-tokens (json-object "prompt_tokens" 100))))
+                       "The cache rules of Mistral do not apply to other endpoints.")))))
   nil)
 
 (-> mistral-provider-test--endpoints-and-discovery () null)

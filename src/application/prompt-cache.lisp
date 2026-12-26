@@ -112,13 +112,13 @@
 
 (-> prompt-cache--qualify-prefix (list (integer 0) (option (integer 0))) list)
 (defun prompt-cache--qualify-prefix (prefix input cached)
-  "Attach this completion's minimum-length witness to a mapped PREFIX."
+  "Add the CACHED tokens to a mapped PREFIX if they are at least the smallest possible cache read."
   (let ((stall (getf prefix :stall)))
     (if (eq (getf stall :state) ':mapped)
         (let ((completed (copy-list prefix))
               (evidence  (copy-list stall)))
           ;; All possible matched endings are at or before the selected end.
-          (setf (getf evidence :eligible-reads) (when (and cached (<= 1024 cached input)) cached)
+          (setf (getf evidence :eligible-reads) (when (and cached (<= (getf stall :minimum-read) cached input)) cached)
                 (getf completed :stall) evidence)
           completed)
         prefix)))

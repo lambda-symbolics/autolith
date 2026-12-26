@@ -108,6 +108,9 @@ CONVERSATION's prompt cache key routes its requests to the same cache."
 
 ;;;; -- Implicit Prompt-Cache Endings --
 
+(defparameter *openai-prompt-cache-minimum-tokens* 1024
+  "The smallest number of prompt tokens that the OpenAI cache stores.")
+
 (defmethod provider-cache-stall-policy ((provider openai-api-provider))
   "Recognize only the built-in public Responses route for GPT-6.2 Sol."
   (let ((configuration (provider-configuration provider))
@@ -295,18 +298,19 @@ implicit policy every possible lookup ending is at or before the selected end."
                    (openai-api--cache-durable-request provider projection (getf *provider-context-request* :tools))
                  (when (and durable (openai-api--cache-mapped-p durable wire end))
                    (let ((history (mapcar #'provider-cache-prefix--entry items)))
-                     (list :state       ':mapped
-                           :policy      policy
+                     (list :state        ':mapped
+                           :policy       policy
+                           :minimum-read *openai-prompt-cache-minimum-tokens*
                            ;; Compare bearer scopes without retaining the key or its length.
-                           :account     (first (provider-cache-prefix--entry token))
-                           :end         end
-                           :initial-end initial
-                           :fields      (if (eq (getf options :responses-instructions-placement)
-                                                ':input-prefix-and-top-level-suffix)
-                                            (remove "instructions" (getf wire :fields) :key #'first :test #'equal)
-                                            (getf wire :fields))
-                           :items       history
-                           :characters  (provider-cache-prefix-characters (list :items history)))))))))))))
+                           :account      (first (provider-cache-prefix--entry token))
+                           :end          end
+                           :initial-end  initial
+                           :fields       (if (eq (getf options :responses-instructions-placement)
+                                                 ':input-prefix-and-top-level-suffix)
+                                             (remove "instructions" (getf wire :fields) :key #'first :test #'equal)
+                                             (getf wire :fields))
+                           :items        history
+                           :characters   (provider-cache-prefix-characters (list :items history)))))))))))))
 
 (-> openai-api--registration-factory
     (configuration &key (:reasoning-summaries-p boolean)) openai-api-provider)

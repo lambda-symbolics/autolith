@@ -630,6 +630,7 @@
                 #:provider-wire-function-name--valid-p
                 #:provider-wire-function-name--encode
                 #:provider-wire-function-name--decode
+                #:provider-usage-complete
                 #:provider-usage-normalize
                 #:provider-retryable-error
                 #:provider-resample-requested

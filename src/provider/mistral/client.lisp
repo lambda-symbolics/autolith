@@ -84,13 +84,33 @@
   (declare (ignore provider))
   64)
 
+(-> mistral--public-endpoint-p (mistral-api-key-provider) boolean)
+(defun mistral--public-endpoint-p (provider)
+  "Return true if PROVIDER sends requests to the public Mistral endpoint."
+  (equal (config :provider-endpoint (provider-configuration provider))
+         *mistral-chat-completions-endpoint*))
+
+(defmethod provider-usage-complete ((provider mistral-api-key-provider) usage)
+  "Add zero cached tokens to the USAGE of the public endpoint if the counter is missing.
+
+Mistral can omit the counter if no tokens were read from the cache."
+  (if (and (mistral--public-endpoint-p provider)
+           (json-object-p usage)
+           (not (json-get (provider-usage-normalize usage) "cached_input_tokens")))
+      (let ((details (json-get usage "prompt_tokens_details"))
+            (usage   (json-object-copy usage)))
+        (setf details (if (json-object-p details) (json-object-copy details) (json-object))
+              (gethash "cached_tokens" details) 0
+              (gethash "prompt_tokens_details" usage) details)
+        usage)
+      usage))
+
 (defmethod provider-cache-stall-policy ((provider mistral-api-key-provider))
   "Return the policy for the public Mistral endpoint, or NIL for other endpoints.
 
 A request can read all complete blocks at the start of the prompt that are also
 in an earlier prompt."
-  (when (equal (config :provider-endpoint (provider-configuration provider))
-               *mistral-chat-completions-endpoint*)
+  (when (mistral--public-endpoint-p provider)
     ':mistral-prefix-blocks-v1))
 
 (defmethod provider-cache-stall-evidence
@@ -99,14 +119,15 @@ in an earlier prompt."
   (declare (ignore request conversation))
   (let ((policy (provider-cache-stall-policy provider)))
     (when (and policy credentials)
-      (list :state      ':mapped
-            :policy     policy
-            :account    (first (provider-cache-prefix--entry (oauth-credentials-access-token credentials)))
-            :end        (getf wire :prefix-items)
-            :any-end-p  t
-            :fields     (getf wire :fields)
-            :items      (getf *provider-cache-request-prefix* :items)
-            :characters (provider-cache-prefix-characters *provider-cache-request-prefix*)))))
+      (list :state        ':mapped
+            :policy       policy
+            :minimum-read (provider-prompt-cache-block-tokens provider)
+            :account      (first (provider-cache-prefix--entry (oauth-credentials-access-token credentials)))
+            :end          (getf wire :prefix-items)
+            :any-end-p    t
+            :fields       (getf wire :fields)
+            :items        (getf *provider-cache-request-prefix* :items)
+            :characters   (provider-cache-prefix-characters *provider-cache-request-prefix*)))))
 
 
 ;;;; -- Model Discovery --
