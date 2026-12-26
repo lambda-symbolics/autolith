@@ -508,14 +508,6 @@
         :bindings   '(("?leave" ("-" "?start" ("+" "?travel" "?buffer"))))
         :conclusion '("event.departure" "?event" "?leave")))
 
-(-> knowledge-tests--schema-function (configuration) function)
-(defun knowledge-tests--schema-function (configuration)
-  "Return a schema lookup over CONFIGURATION's current knowledge."
-  (let ((base (knowledge-base-read configuration)))
-    (lambda (predicate)
-      (knowledge-base-schema base predicate
-                             :workspace (namestring (config :working-directory configuration))))))
-
 (-> knowledge-tests--view (configuration &key (:now timestamp)) knowledge-view)
 (defun knowledge-tests--view (configuration &key (now (get-universal-time)))
   "Return CONFIGURATION's knowledge evaluated from its workspace at NOW."

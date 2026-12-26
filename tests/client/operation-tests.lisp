@@ -156,36 +156,6 @@
       (application-input-controller--publish-counts controller)
       (funcall function application controller))))
 
-(-> client-operation-tests--with-queue (function) t)
-(defun client-operation-tests--with-queue (function)
-  "Call FUNCTION with twelve owned queued inputs of 8,192 characters and one foreign input."
-  (with-test-configuration (configuration)
-    (let* ((conversation (conversation-create configuration))
-           (application  (make-instance 'application :configuration configuration :conversation conversation))
-           (controller   (make-instance 'application-input-controller :application application :main-thread (current-thread)))
-           (hub          (application-client-hub application))
-           (connection   (make-world-mux-connection :server (world-mux-server-create nil :identity nil)
-                                                     :physical-ready-p t :principal "pending-owner" :scope "pending-scope"))
-           (route        (make-world-mux-route :connection connection :identifier "pending-route" :request-id 1
-                                               :channel-id (conversation-identifier conversation) :principal "pending-owner"
-                                               :topics '(:state :transcript))))
-      (setf (application-input-controller application) controller
-            (gethash "pending-route" (world-mux-connection-routes connection)) route)
-      (dotimes (index 4)
-        (conversation-append-user-message conversation (format nil "History ~D" index)))
-      (loop for index from 0 to 12
-            for identifier = (format nil "pending-~D" index)
-            do (deque-push-back
-                (application-input-controller-work-items controller)
-                (list ':message (user-message-input-create :text      (make-string 8192 :initial-element #\λ)
-                                                          :submission (list :id     identifier
-                                                                            :client (if (= index 12) "foreign-owner" "pending-owner")
-                                                                            :source ':prompt))))
-               (setf (gethash identifier (client-hub-submissions hub))
-                     (list :scope (if (= index 12) "foreign-scope" "pending-scope") :visible-p t)))
-      (application-client-note-pending-input controller 1 (application-client--pending-locked controller))
-      (funcall function application controller route))))
-
 (-> test-client-queue-removal-publication () null)
 (defun test-client-queue-removal-publication ()
   "Test that recall and cancellation persist once and publish the committed generation.

@@ -312,34 +312,6 @@
              (task-orchestrator-close (task-completion--runtime fresh))))))))
   nil)
 
-(-> test-job-completion-capacity-recovery () null)
-(defun test-job-completion-capacity-recovery ()
-  "Drain an overflowing durable backlog in bounded batches without repeating effects."
-  (let ((*task-completion-capacity*      2)
-        (*task-completion-history-limit* 4))
-    (job-completion-tests--fixture
-     (lambda (parent runtime configuration)
-       (let ((executions 0))
-         (loop repeat 6
-               do (let ((job (task-orchestrator-start-execution-job
-                              runtime parent :tool-name "completion.fixture" :summary "overflow"
-                              :operation-function (lambda () (incf executions) (tool-success "done"))
-                              :detached-p         t)))
-                    (task-completion-watch job parent)
-                    (session-job-await job 5)))
-         (let ((fresh (job-completion-tests--fresh-agent parent configuration)))
-           (unwind-protect
-                (progn
-                  (task-completion-restore fresh)
-                  (test-assert (= 2 (length (task-completion-pending fresh)))
-                               "reconstruction retains only the bounded live notification window")
-                  (let ((delivered (loop repeat 4 sum (length (task-completion-deliver fresh)))))
-                    (test-assert (= 6 delivered) "capacity pressure cannot strand terminal outcomes"))
-                  (test-assert (= 6 executions) "notification recovery never repeats job effects")
-                  (test-assert (null (task-completion-pending fresh)) "the complete backlog is receipted"))
-             (task-orchestrator-close (task-completion--runtime fresh))))))))
-  nil)
-
 (-> job-completion-tests--held-cancellation (function) null)
 (defun job-completion-tests--held-cancellation (function)
   "Share real held jobs, controller, bounded entry and separate cleanup across cancellation tests."

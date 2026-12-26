@@ -1484,44 +1484,6 @@
        :model ,*default-model*
        :reasoning-effort ,*default-reasoning-effort*))))
 
-(-> test-conversation--child-project-setup () pathname)
-(defun test-conversation--child-project-setup ()
-  "Return the locked project setup loaded by fresh test children."
-  (let ((pathname
-          (merge-pathnames ".qlot/setup.lisp"
-                           (asdf:system-source-directory :autolith))))
-    (or (probe-file pathname)
-        (error "Autolith child tests need locked dependencies at ~A" pathname))))
-
-(-> test-conversation--child-command (string) list)
-(defun test-conversation--child-command (form)
-  "Return a fresh-SBCL command loading locked Autolith dependencies and FORM."
-  (let ((source-root (asdf:system-source-directory :autolith)))
-    (list (sbcl-command)
-          "--noinform"
-          "--no-sysinit"
-          "--no-userinit"
-          "--disable-debugger"
-          "--non-interactive"
-          "--eval" "(require :asdf)"
-          "--eval"
-          (format nil "(load ~S)"
-                  (namestring (test-conversation--child-project-setup)))
-          "--eval"
-          (format nil "(asdf:load-asd (pathname ~S))"
-                  (namestring (merge-pathnames "autolith.asd" source-root)))
-          "--eval" "(asdf:load-system :autolith)"
-          "--eval" form
-          "--quit")))
-
-(-> test-conversation--run-child-form
-    (string &key (:environment list))
-    (values integer string))
-(defun test-conversation--run-child-form (form &key environment)
-  "Evaluate FORM in a fresh SBCL and return its status and captured output."
-  (test-run-program-with-environment (test-conversation--child-command form)
-                                     environment))
-
 (-> test-conversation--call-with-child-lease/fork
     (configuration string function)
     null)

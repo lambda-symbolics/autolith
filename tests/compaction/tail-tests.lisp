@@ -8,11 +8,6 @@
   (json-object "type" "function_call" "call_id" call-id
                "name" "inspect" "namespace" "test" "arguments" "{}"))
 
-(-> compaction-tail-tests--reasoning (string) json-object)
-(defun compaction-tail-tests--reasoning (text)
-  "Return private reasoning that belongs to the current provider turn."
-  (json-object "type" "reasoning" "summary" (json-array text)))
-
 (-> compaction-tail-tests--items (conversation) list)
 (defun compaction-tail-tests--items (conversation)
   "Return the current durable input projection as a list."

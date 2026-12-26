@@ -84,15 +84,6 @@
     (funcall gate))
   (values ':selected "once"))
 
-(-> acp-session-test-connect (agentcomms:acp-agent acp-session-test-client) acp-session-test-client)
-(defun acp-session-test-connect (service client)
-  "Connect CLIENT to SERVICE over an in-memory ACP channel pair."
-  (multiple-value-bind (server client-channel) (agentcomms:make-acp-channel-pair)
-    (agentcomms:acp-agent-connect service server)
-    (agentcomms:acp-client-connect client client-channel)
-    (agentcomms:client-initialize client)
-    client))
-
 (-> acp-session-test-text-result (string) provider-result)
 (defun acp-session-test-text-result (text)
   "Return a deterministic provider result containing TEXT."

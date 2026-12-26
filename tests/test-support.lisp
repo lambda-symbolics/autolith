@@ -417,10 +417,6 @@ mode bits to restrict this process, and :POSIX-ADAPTER provides the POSIX adapte
            :pseudo-terminals :posix-shell :empty-environment-values
            :wildcard-file-names :posix-adapter))
 
-(deftype test-file-permissions ()
-  "A permission expectation TEST-FIXTURE-PERMISSIONS-P verifies."
-  '(member :private-file :private-directory :read-only))
-
 (defgeneric test-fixture-available-p (platform fixture)
   (:documentation
    "Return true when PLATFORM provides FIXTURE, a TEST-FIXTURE-KIND."))

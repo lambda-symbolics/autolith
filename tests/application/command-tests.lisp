@@ -1163,14 +1163,6 @@
 
 ;;;; -- Command View Semantics --
 
-(-> command-view-tests--role-p (list keyword string) boolean)
-(defun command-view-tests--role-p (entry style text)
-  "Return true when ENTRY contains TEXT in the semantic STYLE."
-  (not (null (find-if (lambda (span)
-                        (and (eq (terminal-span-style span) style)
-                             (search text (terminal-span-text span))))
-                      entry))))
-
 (-> command-view-tests--spans (list) list)
 (defun command-view-tests--spans (document)
   "Return the spans of all inline texts in the blocks of DOCUMENT."

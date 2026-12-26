@@ -209,11 +209,6 @@
     (when register-p (world-register-conversation configuration conversation))
     conversation))
 
-(-> world-tests--channel-identifiers (world) list)
-(defun world-tests--channel-identifiers (world)
-  "Return the identifiers of WORLD's channels other than the person's inbox."
-  (mapcar #'channel-identifier (remove-if #'channel-inbox-p (world-channels world))))
-
 (-> world-tests--inbox (configuration) string)
 (defun world-tests--inbox (configuration)
   "Return the identifier of the person's inbox in CONFIGURATION's world."
