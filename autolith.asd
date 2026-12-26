@@ -267,8 +267,6 @@
                                                         (:file "fetchers")
                                                         (:file "declaration")
                                                         (:file "status")
-                                                        (:file "lock")
-                                                        (:file "resolve")
                                                         (:file "git")
                                                         (:file "operations")
                                                         (:file "tools")

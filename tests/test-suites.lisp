@@ -370,10 +370,6 @@
 (define-test-suite lode
   test-lode-identity
   test-lode-store-paths
-  test-lode-lock-format
-  test-lode-lock-file
-  test-lode-lock-conflicts
-  test-lode-environment-resolution
   test-lode-file-fetcher-digest
   test-lode-boot-activates-enabled-set
   test-lode-startup-installs-and-activates-declared

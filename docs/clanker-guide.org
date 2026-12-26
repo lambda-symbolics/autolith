@@ -2122,8 +2122,8 @@ the next safe provider boundary.
 
 ** Lode storage
 
-Autolith stores lode pins in =plugins.lock= and enabled-lode settings in
-=plugins.sexp= below the configuration root. Source checkouts are stored in
+Autolith stores enabled-lode settings in =plugins.sexp= below the
+configuration root. Source checkouts are stored in
 =plugins/checkouts/= below the data root. Autolith stores local source changes
 in =lodes/= below the data root.
 
