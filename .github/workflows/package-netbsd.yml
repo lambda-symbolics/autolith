@@ -96,7 +96,7 @@ jobs:
                 done
               )
             fi
-            install_packages bash git gmake rust cmake zstd sbcl pkgconf coreutils icu \
+            install_packages bash git gmake rust cmake zstd pkgconf coreutils icu \
               openssl cairo fontconfig pango png jpeg
             for package in cairo pango pcre2; do pkg_info -e "$package-[0-9]*"; done
           run: |
@@ -106,7 +106,6 @@ jobs:
               rustc --version
               cmake --version
               gmake --version
-              sbcl --version
               exit 0
             fi
             AUTOLITH_PACKAGE_AUI=1 ./script/ci-package-release dist/

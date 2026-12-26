@@ -206,6 +206,24 @@ autolith_xdg_directory()
   esac
 }
 
+# Print the SHA-256 of a file.
+autolith_sha256()
+{
+  local digest
+
+  if command -v sha256sum >/dev/null 2>&1; then
+    digest=$(sha256sum -- "$1") || return 1
+  elif command -v shasum >/dev/null 2>&1; then
+    digest=$(shasum -a 256 -- "$1") || return 1
+  elif command -v sha256 >/dev/null 2>&1; then
+    digest=$(sha256 -q "$1") || return 1
+  else
+    printf 'A SHA-256 check needs sha256sum, shasum or sha256.\n' >&2
+    return 1
+  fi
+  printf '%s\n' "${digest%% *}"
+}
+
 autolith_resolve_path()
 {
   local path=$1

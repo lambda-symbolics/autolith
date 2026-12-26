@@ -41,7 +41,7 @@ case "$libc" in
     apt-get update
     DEBIAN_FRONTEND=noninteractive apt-get install --yes \
       binutils bubblewrap build-essential ca-certificates cmake curl file git \
-      libicu-dev libssl-dev libzstd-dev pkg-config sbcl patchelf \
+      libicu-dev libssl-dev libzstd-dev pkg-config patchelf \
       libfontconfig1-dev libpango1.0-dev libx11-dev libxext-dev libxft-dev \
       libxinerama-dev libxcursor-dev libxfixes-dev libxrender-dev \
       libpng-dev libjpeg-dev zlib1g-dev xvfb xauth
@@ -49,7 +49,7 @@ case "$libc" in
   musl)
     apk add --no-cache bash binutils build-base bubblewrap ca-certificates cmake \
       coreutils curl file git grep icu-dev linux-headers openssl-dev \
-      openssl-libs-static pkgconfig sbcl tar zlib-dev zlib-static zstd-dev zstd-static \
+      openssl-libs-static pkgconfig tar zlib-dev zlib-static zstd-dev zstd-static \
       cairo-dev fontconfig-dev pango-dev libpng-dev libjpeg-turbo-dev spdx-licenses-text \
       libx11-dev libxcursor-dev libxext-dev libxfixes-dev libxft-dev libxinerama-dev libxrender-dev \
       font-dejavu xvfb-run xauth
@@ -72,7 +72,7 @@ curl --fail --location --show-error --retry 3 --proto '=https' --tlsv1.2 \
 sh "$work/rustup-init.sh" -y --default-toolchain 1.97.1 --profile minimal
 export PATH="$HOME/.cargo/bin:$PATH" RUSTUP_TOOLCHAIN=1.97.1
 
-AUTOLITH_HOST_BOOTSTRAP=1 AUTOLITH_PACKAGE_AUI=1 \
+AUTOLITH_PACKAGE_AUI=1 \
   AUTOLITH_AUI_QUALIFICATION_DIRECTORY="$work/qualification" \
   ./script/ci-package-release "$work/archives"
 platform=$architecture-linux

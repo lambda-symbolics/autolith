@@ -27,66 +27,28 @@ resolve_path()
 launcher_path=$(resolve_path "${BASH_SOURCE[0]}")
 source_root=$(CDPATH= cd -P -- "$(dirname -- "$launcher_path")/.." && pwd)
 installation=${1:?usage: build-release-runtime INSTALLATION}
-bootstrap_version=2.4.0
-host_bootstrap_minimum=2.0.0
-unset AUTOLITH_HOST_BOOTSTRAP || true
+# shellcheck source=launcher-cli.sh
+source "$source_root/script/launcher-cli.sh" || exit 1
 
-os=$(uname -s)
-arch=$(uname -m)
-host_bootstrap=false
-case $os in
-  Linux)
-    command -v ldd >/dev/null 2>&1 || {
-      printf 'build-release-runtime needs ldd to identify the Linux C library.\n' >&2
-      exit 1
-    }
-    ldd_output=$(ldd /bin/sh 2>&1 || true)
-    if grep -iq musl <<< "$ldd_output"; then
-      detected_libc=musl
-    elif grep -Eq 'libc\.so\.6|ld-linux' <<< "$ldd_output"; then
-      detected_libc=glibc
-    else
-      printf 'build-release-runtime could not identify the Linux C library from: %s\n' \
-        "$ldd_output" >&2
-      exit 1
-    fi
-    if [[ -n ${AUTOLITH_LIBC:-} && ${AUTOLITH_LIBC} != "$detected_libc" ]]; then
-      printf 'build-release-runtime expected %s but detected %s.\n' \
-        "$AUTOLITH_LIBC" "$detected_libc" >&2
-      exit 1
-    fi
-    case $arch in
-      x86_64|amd64|aarch64|arm64)
-        host_bootstrap=true
-        ;;
-    esac
-    ;;
-  Darwin)
-    case $arch in
-      x86_64|amd64)
-        host_bootstrap=true
-        ;;
-      arm64|aarch64)
-        bootstrap_arch=arm64-darwin
-        bootstrap_sha256=1d01fac2d9748f769c9246a0a11a2c011d7843337f8f06ca144f5a500e10c117
-        ;;
-    esac
-    ;;
-  FreeBSD|NetBSD|OpenBSD)
-    case $arch in
-      amd64|x86_64) host_bootstrap=true ;;
-    esac
+case $(uname -s):$(uname -m) in
+  Linux:x86_64|Linux:amd64) platform=x86_64-linux ;;
+  Linux:aarch64|Linux:arm64) platform=aarch64-linux ;;
+  Darwin:x86_64) platform=x86_64-darwin ;;
+  Darwin:arm64) platform=arm64-darwin ;;
+  FreeBSD:amd64|FreeBSD:x86_64) platform=x86_64-freebsd ;;
+  NetBSD:amd64|NetBSD:x86_64) platform=x86_64-netbsd ;;
+  OpenBSD:amd64|OpenBSD:x86_64) platform=x86_64-openbsd ;;
+  *)
+    printf 'SBCL cannot be built on %s %s, because sbcl-bootstrap.sha256 contains no compiler for it.\n' \
+      "$(uname -s)" "$(uname -m)" >&2
+    exit 1
     ;;
 esac
-if [[ $host_bootstrap != true && -z ${bootstrap_arch:-} ]]; then
-  printf 'build-release-runtime currently supports Linux x86-64, Linux aarch64, macOS x86-64, macOS arm64, FreeBSD x86-64, NetBSD x86-64, and OpenBSD x86-64.\n' >&2
-  exit 1
+if [[ $platform == *-linux ]] && grep -iq musl <<< "$(ldd /bin/sh 2>&1 || true)"; then
+  platform=$platform-musl
 fi
 
 temporary_root=$(mktemp -d)
-bootstrap_archive=$temporary_root/sbcl-$bootstrap_version-${bootstrap_arch:-host}-binary.tar.bz2
-bootstrap_source=$temporary_root/sbcl-$bootstrap_version-${bootstrap_arch:-host}
-bootstrap_installation=$temporary_root/bootstrap
 
 cleanup()
 {
@@ -96,74 +58,25 @@ cleanup()
 
 trap cleanup EXIT HUP INT TERM
 
-sha256_verify()
-{
-  local expected=$1
-  local file=$2
-  if command -v sha256sum >/dev/null 2>&1; then
-    printf '%s  %s\n' "$expected" "$file" | sha256sum --check --status
-  elif command -v shasum >/dev/null 2>&1; then
-    printf '%s  %s\n' "$expected" "$file" | shasum -a 256 --check --status
-  elif command -v sha256 >/dev/null 2>&1; then
-    [ "$expected" = "$(sha256 -q "$file")" ]
-  else
-    return 1
-  fi
-}
-
-if [[ $host_bootstrap == true ]]; then
-  if [[ -n ${AUTOLITH_SBCL:-} ]]; then
-    host_sbcl=$AUTOLITH_SBCL
-  else
-    host_sbcl=$(command -v sbcl || true)
-  fi
-  if [[ -z $host_sbcl || ! -x $host_sbcl ]]; then
-    printf 'build-release-runtime needs a host SBCL on %s.\n' "$os" >&2
-    exit 1
-  fi
-  host_version=$(env -u SBCL_HOME "$host_sbcl" \
-    --noinform --no-userinit --no-sysinit --non-interactive \
-    --eval '(write-string (lisp-implementation-version))') || {
-      printf 'build-release-runtime could not inspect the host SBCL on %s.\n' "$os" >&2
-      exit 1
-    }
-  if [[ ! $host_version =~ ^([0-9]+)\.([0-9]+)\.([0-9]+)([.-].+)?$ ]]; then
-    printf 'build-release-runtime needs a release host SBCL, but found %s.\n' "$host_version" >&2
-    exit 1
-  fi
-  host_major=${BASH_REMATCH[1]}
-  host_minor=${BASH_REMATCH[2]}
-  host_patch=${BASH_REMATCH[3]}
-  IFS=. read -r minimum_major minimum_minor minimum_patch <<< "$host_bootstrap_minimum"
-  if ((host_major < minimum_major ||
-       (host_major == minimum_major && host_minor < minimum_minor) ||
-       (host_major == minimum_major &&
-        host_minor == minimum_minor &&
-        host_patch < minimum_patch))); then
-    printf 'build-release-runtime needs host SBCL %s or newer on %s, but found %s.\n' \
-      "$host_bootstrap_minimum" "$os" "$host_version" >&2
-    exit 1
-  fi
-  export AUTOLITH_HOST_BOOTSTRAP=1
-  export AUTOLITH_HOST_BOOTSTRAP_MINIMUM=$host_bootstrap_minimum
-  printf 'Using host SBCL %s as the %s bootstrap compiler.\n' "$host_version" "$os"
-  mkdir -p "$bootstrap_installation/bin"
-  ln -s "$host_sbcl" "$bootstrap_installation/bin/sbcl"
-else
-  printf 'Installing the pinned SBCL %s bootstrap compiler.\n' "$bootstrap_version"
-  curl --fail --location --show-error --retry 3 \
-    --proto '=https' --tlsv1.2 \
-    --output "$bootstrap_archive" \
-    "https://downloads.sourceforge.net/project/sbcl/sbcl/$bootstrap_version/sbcl-$bootstrap_version-$bootstrap_arch-binary.tar.bz2"
-  sha256_verify "$bootstrap_sha256" "$bootstrap_archive"
-  tar -xjf "$bootstrap_archive" -C "$temporary_root"
-  (
-    cd "$bootstrap_source"
-    env -u SBCL_HOME sh install.sh --prefix="$bootstrap_installation"
-  )
+# The runtime of an earlier Autolith release compiles SBCL. An SBCL that is
+# installed on the host is not used.
+read -r sha256 archive <<< "$(grep -- "-$platform.tar.gz\$" "$source_root/sbcl-bootstrap.sha256")"
+release=${archive%-"$platform.tar.gz"}
+tag=${release#autolith-}
+printf 'Installing the runtime of Autolith %s as the bootstrap compiler.\n' "$tag"
+curl --fail --location --show-error --retry 3 \
+  --proto '=https' --tlsv1.2 \
+  --output "$temporary_root/$archive" \
+  "https://github.com/lambda-symbolics/autolith/releases/download/$tag/$archive"
+if [[ $(autolith_sha256 "$temporary_root/$archive") != "$sha256" ]]; then
+  printf 'The SHA-256 of the downloaded %s is wrong.\n' "$archive" >&2
+  exit 1
 fi
+tar -xzf "$temporary_root/$archive" -C "$temporary_root" "$release-$platform/runtime"
+compiler=$temporary_root/$release-$platform/runtime
 
-env -u SBCL_HOME "$bootstrap_installation/bin/sbcl" \
+SBCL_HOME=$compiler/lib/sbcl "$compiler/bin/sbcl" \
+  --core "$compiler/lib/sbcl/sbcl.core" \
   --noinform --no-userinit --no-sysinit \
   --script "$source_root/script/build-release-runtime.lisp" \
-  "$source_root" "$installation" "$temporary_root" "$bootstrap_installation"
+  "$source_root" "$installation" "$temporary_root" "$compiler"

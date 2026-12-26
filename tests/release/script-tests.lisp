@@ -98,8 +98,6 @@
       (test-write-text
        (merge-pathnames "sbcl.version" source) "2.6.6")
       (test-write-text
-       (merge-pathnames "sbcl-minimum.version" source) "2.6.4")
-      (test-write-text
        (merge-pathnames "sbcl-source.sha256" source) digest)
       (dolist (platform '("OpenBSD" "FreeBSD"))
         (test-write-text
@@ -122,8 +120,7 @@
                         ((member (first command) '("sha256sum" "shasum" "sha256")
                                  :test #'string=)
                          digest)
-                        ((equal (subseq command 0 (min 2 (length command)))
-                                '("sh" "make.sh"))
+                        ((member "make.sh" command :test #'string=)
                          (setf build-flags
                                (uiop:split-string
                                 (funcall run-program
@@ -138,7 +135,7 @@
                          (setf installed-p t))
                         ((member "(write-string (lisp-implementation-version))"
                                  command :test #'string=)
-                         (if installed-p "2.6.6" "2.4.0"))
+                         "2.6.6")
                         ((member "(write (and (find :sb-thread *features*) t))"
                                  command :test #'string=)
                          "T"))))
@@ -148,8 +145,7 @@
                       (error "Runtime builder exited with status ~D." status))))
              (lambda ()
                (let ((*package* (find-package '#:cl-user)))
-                 (with-test-environment (("AUTOLITH_HOST_BOOTSTRAP" nil)
-                                         ("AUTOLITH_STATIC_MUSL" nil))
+                 (with-test-environment (("AUTOLITH_STATIC_MUSL" nil))
                    (load script))))))
           (test-assert installed-p "The release runtime reaches installation")
           (test-assert (member "-Wl,-z,wxneeded" build-flags :test #'string=)
@@ -3442,168 +3438,64 @@ esac
 
 (-> release-script-tests--runtime-bootstrap (pathname pathname) null)
 (defun release-script-tests--runtime-bootstrap (source-root root)
-  "Exercise pinned and host runtime bootstrap selection and validation."
+  "Test that SBCL is compiled by the pinned Autolith runtime and not by an SBCL of the host."
   (let* ((fixture      (merge-pathnames "runtime-bootstrap/" root))
          (bin          (merge-pathnames "bin/" fixture))
          (installation (merge-pathnames "installation/" fixture))
-         (log          (merge-pathnames "bootstrap.log" fixture))
-         (curl-log     (merge-pathnames "curl.log" fixture))
-         (sbcl         (merge-pathnames "sbcl" bin))
-         (curl         (merge-pathnames "curl" bin))
-         (ldd          (merge-pathnames "ldd" bin))
-         (bash         (release-archive--command-pathname "bash"))
+         (log          (merge-pathnames "commands.log" fixture))
          (script       (merge-pathnames "script/build-release-runtime" source-root))
-         (path         (format nil "~A:~A"
-                               (string-right-trim "/" (namestring bin))
-                               (uiop:getenv "PATH"))))
-    (uiop:ensure-all-directories-exist (list bin installation))
-    (release-script-tests--write-uname bin "FreeBSD" "amd64")
-    (test-write-text
-     sbcl
-     (format nil "#!/bin/sh~%case \" $* \" in~%  *lisp-implementation-version*) printf '%s' \"${AUTOLITH_TEST_SBCL_VERSION:-2.6.6}\"; exit 0 ;;~%esac~%printf '%s\\n' \"$*\" > \"${AUTOLITH_TEST_BOOTSTRAP_LOG:?}\"~%exit 0~%"))
-    (test-write-text
-     curl
-     (format nil "#!/bin/sh~%printf 'curl invoked\\n' > \"${AUTOLITH_TEST_CURL_LOG:?}\"~%exit 1~%"))
-    (test-write-text
-     ldd
-     "#!/bin/sh
-case ${AUTOLITH_TEST_LIBC:-glibc} in
-  musl) printf 'musl libc\\n' ;;
-  glibc) printf 'libc.so.6\\n' ;;
-  *) printf 'unknown libc\\n'; exit 1 ;;
-esac
-")
-    (dolist (pathname (list sbcl curl ldd))
-      (release-script-tests--chmod "755" pathname))
-    (labels ((environment (&rest extra)
-               (append
-                (list (format nil "PATH=~A" path)
-                      (format nil "AUTOLITH_SBCL=~A" (namestring sbcl))
-                      (format nil "AUTOLITH_TEST_BOOTSTRAP_LOG=~A"
-                              (namestring log))
-                      (format nil "AUTOLITH_TEST_CURL_LOG=~A"
-                              (namestring curl-log)))
-                extra))
-
-             (run-bootstrap (&rest extra)
-               (release-script-tests--run
-                (list (namestring bash) (namestring script)
-                      (namestring installation))
-                :environment         (apply #'environment extra)
-                :ignore-error-status t)))
-      (multiple-value-bind (output error-output status)
-          (run-bootstrap)
-        (declare (ignore error-output))
-        (test-assert (zerop status)
-                     "BSD runtime bootstrap uses the host SBCL")
-        (test-assert
-         (search "Using host SBCL 2.6.6 as the FreeBSD bootstrap compiler."
-                 output)
-         "BSD runtime bootstrap reports the validated host compiler")
-        (test-assert (not (probe-file curl-log))
-                     "BSD runtime bootstrap does not download an official binary")
-        (test-assert
-         (and (probe-file log)
-              (search "build-release-runtime.lisp" (uiop:read-file-string log)))
-         "BSD runtime bootstrap invokes the runtime builder"))
-      (when (probe-file log)
-        (delete-file log))
-      (multiple-value-bind (output error-output status)
-          (run-bootstrap "AUTOLITH_TEST_SBCL_VERSION=2.6.5-85913ede1")
-        (declare (ignore error-output))
-        (test-assert
-         (and (zerop status)
-              (search "Using host SBCL 2.6.5-85913ede1 as the FreeBSD bootstrap compiler."
-                      output)
-              (not (probe-file curl-log))
-              (probe-file log))
-         "host runtime bootstrap accepts a release with a vendor suffix"))
-      (when (probe-file log)
-        (delete-file log))
-      (multiple-value-bind (output error-output status)
-          (run-bootstrap "AUTOLITH_TEST_SBCL_VERSION=1.9.9-foo")
-        (let ((diagnostic (concatenate 'string (or output "")
-                                       (or error-output ""))))
-          (test-assert
-           (and (not (zerop status))
-                (search "needs host SBCL 2.0.0 or newer" diagnostic)
-                (not (probe-file log)))
-           "host runtime bootstrap rejects an unsupported compiler")))
-      (release-script-tests--write-uname bin "Linux" "x86_64")
-      (multiple-value-bind (output error-output status)
-          (run-bootstrap)
-        (declare (ignore error-output))
-        (test-assert
-         (and (zerop status)
-              (search "Using host SBCL 2.6.6 as the Linux bootstrap compiler."
-                      output)
-              (not (probe-file curl-log))
-              (probe-file log))
-         "Linux x86-64 runtime bootstrap uses a validated host compiler"))
-      (multiple-value-bind (output error-output status)
-          (run-bootstrap "AUTOLITH_LIBC=musl")
-        (let ((diagnostic (concatenate 'string (or output "")
-                                       (or error-output ""))))
-          (test-assert
-           (and (not (zerop status))
-                (search "expected musl but detected glibc" diagnostic))
-           "runtime bootstrap rejects a mismatched libc override")))
-      (multiple-value-bind (output error-output status)
-          (run-bootstrap "AUTOLITH_TEST_LIBC=unknown")
-        (let ((diagnostic (concatenate 'string (or output "")
-                                       (or error-output ""))))
-          (test-assert
-           (and (not (zerop status))
-                (search "could not identify the Linux C library" diagnostic))
-           "runtime bootstrap rejects unrecognized libc output")))
-      (when (probe-file curl-log)
-        (delete-file curl-log))
-      (multiple-value-bind (output error-output status)
-          (run-bootstrap "AUTOLITH_LIBC=musl" "AUTOLITH_TEST_LIBC=musl")
-        (declare (ignore error-output))
-        (test-assert
-         (and (zerop status)
-              (search "Using host SBCL 2.6.6 as the Linux bootstrap compiler."
-                      output)
-              (not (probe-file curl-log)))
-         "Linux musl runtime bootstrap uses a validated host compiler"))
-      (release-script-tests--write-uname bin "Darwin" "x86_64")
-      (multiple-value-bind (output error-output status)
-          (run-bootstrap)
-        (declare (ignore error-output))
-        (test-assert
-         (and (zerop status)
-              (search "Using host SBCL 2.6.6 as the Darwin bootstrap compiler."
-                      output)
-              (not (probe-file curl-log))
-              (probe-file log))
-         "Darwin x86-64 runtime bootstrap uses a validated host compiler"))
-      (release-script-tests--write-uname bin "SunOS" "amd64")
-      (multiple-value-bind (output error-output status)
-          (run-bootstrap)
-        (let ((diagnostic (concatenate 'string (or output "")
-                                       (or error-output ""))))
-          (test-assert
-           (and (not (zerop status))
-                (search "currently supports Linux x86-64, Linux aarch64, macOS x86-64, macOS arm64, FreeBSD x86-64, NetBSD x86-64, and OpenBSD x86-64"
-                        diagnostic))
-           "runtime bootstrap rejects unsupported platforms")))
-      (release-script-tests--write-uname bin "OpenBSD" "amd64")
-      (multiple-value-bind (output error-output status)
-          (release-script-tests--run
-           (list (namestring bash) (namestring script)
-                 (namestring installation))
-           :environment
-           (list (format nil "PATH=~A" path)
-                 "AUTOLITH_SBCL=/no/such/sbcl")
-           :ignore-error-status t)
-        (let ((diagnostic (concatenate 'string (or output "")
-                                       (or error-output ""))))
-          (test-assert
-           (and (not (zerop status))
-                (search "needs a host SBCL on OpenBSD" diagnostic))
-           "BSD runtime bootstrap requires a host SBCL"))))
-    nil))
+         (table        (merge-pathnames "sbcl-bootstrap.sha256" source-root)))
+    (loop for (name . body)
+            in '(("sbcl" . "echo HOST >> \"$AUTOLITH_TEST_LOG\"")
+                 ("ldd" . "echo \"$AUTOLITH_TEST_LIBC\"")
+                 ("curl" . "while [ \"$1\" != --output ]; do shift; done
+: > \"$2\"
+echo \"URL=$3\" >> \"$AUTOLITH_TEST_LOG\"")
+                 ("sha256sum" . "[ \"$AUTOLITH_TEST_CORRUPT\" = no ] || { echo corrupt; exit 0; }
+grep -- \"${2##*/}\\$\" \"$AUTOLITH_TEST_TABLE\"")
+                 ("tar" . "mkdir -p \"$4/$5/bin\"
+printf '#!/bin/sh\\necho \"COMPILER=$0 $*\" >> \"$AUTOLITH_TEST_LOG\"\\n' > \"$4/$5/bin/sbcl\"
+chmod 755 \"$4/$5/bin/sbcl\""))
+          for pathname = (merge-pathnames name bin)
+          do (test-write-text pathname (format nil "#!/bin/sh~%set -eu~%~A~%" body))
+             (release-script-tests--chmod "755" pathname))
+    (dolist (case '(("Linux" "x86_64" "libc.so.6" "x86_64-linux")
+                    ("Linux" "x86_64" "musl libc" "x86_64-linux-musl")
+                    ("Linux" "aarch64" "libc.so.6" "aarch64-linux")
+                    ("Linux" "aarch64" "musl libc" "aarch64-linux-musl")
+                    ("Darwin" "x86_64" "" "x86_64-darwin")
+                    ("Darwin" "arm64" "" "arm64-darwin")
+                    ("FreeBSD" "amd64" "" "x86_64-freebsd")
+                    ("NetBSD" "x86_64" "" "x86_64-netbsd")
+                    ("OpenBSD" "amd64" "" "x86_64-openbsd")
+                    ("OpenBSD" "amd64" "" "x86_64-openbsd" :corrupt)
+                    ("SunOS" "amd64" "" nil)))
+      (destructuring-bind (os architecture libc platform &optional corrupt) case
+        (release-script-tests--write-uname bin os architecture)
+        (test-write-text log "")
+        (multiple-value-bind (output error-output status)
+            (release-script-tests--run
+             (list (namestring script) (namestring installation))
+             :environment
+             (list (format nil "PATH=~A:~A" (namestring bin) (uiop:getenv "PATH"))
+                   (format nil "AUTOLITH_SBCL=~A" (namestring (merge-pathnames "sbcl" bin)))
+                   (format nil "AUTOLITH_TEST_LOG=~A" (namestring log))
+                   (format nil "AUTOLITH_TEST_TABLE=~A" (namestring table))
+                   (format nil "AUTOLITH_TEST_LIBC=~A" libc)
+                   (format nil "AUTOLITH_TEST_CORRUPT=~:[no~;yes~]" corrupt))
+             :ignore-error-status t)
+          (let ((commands (uiop:read-file-string log)))
+            (test-assert
+             (and (not (search "HOST" commands))
+                  (if (and platform (not corrupt))
+                      (and (zerop status)
+                           (search (format nil "-~A.tar.gz~%" platform) commands)
+                           (search (format nil "-~A/runtime/bin/sbcl --core " platform) commands)
+                           (search "build-release-runtime.lisp" commands))
+                      (and (not (zerop status)) (not (search "COMPILER=" commands)))))
+             (format nil "The bootstrap compiler for ~S: ~A~A~A"
+                     case commands output error-output)))))))
+  nil)
 
 (-> release-script-tests--archive-helpers (pathname) null)
 (defun release-script-tests--archive-helpers (root)
@@ -4468,7 +4360,7 @@ esac
            (old       (format nil "pcre2-10.48 devel/pcre2~%"))
            (transport (format nil "rsync-3.4.1 net/rsync~%"))
            (release   "https://cdn.openbsd.org/pub/OpenBSD/7.9/packages/amd64/")
-           (roots     "bash curl git gmake rust cmake zstd sbcl coreutils gtar-1.35p1 icu4c-78.3v0 cairo-1.18.4 pango-1.57.1 png-1.6.58 jpeg-3.1.4.1v0")
+           (roots     "bash curl git gmake rust cmake zstd coreutils gtar-1.35p1 icu4c-78.3v0 cairo-1.18.4 pango-1.57.1 png-1.6.58 jpeg-3.1.4.1v0")
            (events    (list "pkg_info -A" "pkg_delete -I -X" "pkg_info -A"
                             (format nil "pkg_add ~A rsync-3.4.1" release)
                             "pkg_info -e rsync-3.4.1" "rsync --version"

@@ -1,8 +1,5 @@
 (require :asdf)
 
-(load (merge-pathnames "runtime-requirement.lisp"
-                       (uiop:pathname-directory-pathname *load-truename*)))
-
 (let* ((arguments (uiop:command-line-arguments))
        (source-root
          (and (first arguments)
@@ -24,15 +21,6 @@
              "Read PATHNAME and remove surrounding ASCII whitespace."
              (string-trim '(#\Space #\Tab #\Newline #\Return)
                           (uiop:read-file-string pathname)))
-
-           (sha256-p (value)
-             "Return true when VALUE is a lowercase SHA-256 identity."
-             (and (= (length value) 64)
-                  (every (lambda (character)
-                           (or (digit-char-p character)
-                               (find character "abcdef")))
-                         value)
-                  t))
 
            (run (command &key directory (input ':interactive)
                                   (output ':interactive)
@@ -118,30 +106,11 @@
                        source-root installation temporary-root
                        bootstrap-installation)
             (fail "usage: build-release-runtime.lisp SOURCE INSTALLATION TEMP BOOTSTRAP"))
-          (unless (or (and (string-equal (software-type) "Linux")
-                           (member (string-downcase (machine-type))
-                                   '("x86-64" "x86_64" "amd64"
-                                     "aarch64" "arm64")
-                                   :test #'string=))
-                      (and (string-equal (software-type) "Darwin")
-                           (member (string-downcase (machine-type))
-                                   '("x86-64" "x86_64" "amd64"
-                                     "arm64" "aarch64")
-                                   :test #'string=))
-                      (and (member (software-type)
-                                   '("FreeBSD" "NetBSD" "OpenBSD")
-                                   :test #'string-equal)
-                           (member (string-downcase (machine-type))
-                                   '("x86-64" "x86_64" "amd64")
-                                   :test #'string=)))
-             (fail "release runtimes currently support Linux x86-64, Linux aarch64, macOS x86-64, macOS arm64, FreeBSD x86-64, NetBSD x86-64, and OpenBSD x86-64 only."))
           (let* ((runtime-version
                    (trimmed-file (merge-pathnames "sbcl.version" source-root)))
                  (runtime-sha256
                    (trimmed-file
                     (merge-pathnames "sbcl-source.sha256" source-root)))
-                 (bootstrap-command
-                   (merge-pathnames "bin/sbcl" bootstrap-installation))
                  (runtime-archive
                    (merge-pathnames
                     (format nil "sbcl-~A-source.tar.bz2" runtime-version)
@@ -149,22 +118,6 @@
                  (runtime-source
                    (merge-pathnames (format nil "sbcl-~A/" runtime-version)
                                     temporary-root)))
-            (unless (autolith-version-components runtime-version)
-              (fail "sbcl.version is malformed."))
-            (unless (sha256-p runtime-sha256)
-              (fail "sbcl-source.sha256 is malformed."))
-            (let* ((bootstrap-version (runtime-version bootstrap-command))
-                   (host-bootstrap-p
-                     (equal (uiop:getenv "AUTOLITH_HOST_BOOTSTRAP") "1"))
-                   (host-minimum
-                     (or (uiop:getenv "AUTOLITH_HOST_BOOTSTRAP_MINIMUM")
-                         "2.0.0")))
-              (if host-bootstrap-p
-                  (unless (autolith-version-at-least-p bootstrap-version host-minimum)
-                    (fail "the host bootstrap compiler ~A does not satisfy SBCL ~A or newer."
-                          bootstrap-version host-minimum))
-                  (unless (string= bootstrap-version "2.4.0")
-                    (fail "the bootstrap compiler does not report version 2.4.0."))))
             (format t "~&Building the pinned SBCL ~A release runtime.~%"
                     runtime-version)
             (finish-output)
@@ -190,11 +143,13 @@
                           :if-does-not-exist ':error)
                 (format stream "~%LINKFLAGS += -Wl,-z,nobtcfi~%")))
             (run
-             (list "sh" "make.sh"
+             (list "env" "-u" "SBCL_HOME" "sh" "make.sh"
                    "--with-sb-thread"
                    (format nil "--prefix=~A" (namestring installation))
-                   (format nil "--xc-host=~A --no-userinit --no-sysinit"
-                           (namestring bootstrap-command)))
+                   (format nil "--xc-host=~A --core ~A --no-userinit --no-sysinit"
+                           (namestring (merge-pathnames "bin/sbcl" bootstrap-installation))
+                           (namestring (merge-pathnames "lib/sbcl/sbcl.core"
+                                                        bootstrap-installation))))
              :directory runtime-source)
             (run
              (list "env" "-u" "SBCL_HOME" "sh" "install.sh"

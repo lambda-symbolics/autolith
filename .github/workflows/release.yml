@@ -67,7 +67,7 @@ jobs:
           apt-get update
           DEBIAN_FRONTEND=noninteractive apt-get install --yes \
             binutils bubblewrap build-essential ca-certificates cmake curl file git \
-            libicu-dev libssl-dev libz-dev libzstd-dev pkg-config sbcl patchelf \
+            libicu-dev libssl-dev libz-dev libzstd-dev pkg-config patchelf \
             libfontconfig1-dev libpango1.0-dev libx11-dev libxext-dev libxft-dev \
             libxinerama-dev libxcursor-dev libxfixes-dev libxrender-dev \
             libpng-dev libjpeg-dev
@@ -126,7 +126,7 @@ jobs:
           apt-get update
           DEBIAN_FRONTEND=noninteractive apt-get install --yes \
             binutils bubblewrap build-essential ca-certificates cmake curl file git \
-            libicu-dev libssl-dev libz-dev libzstd-dev pkg-config sbcl patchelf \
+            libicu-dev libssl-dev libz-dev libzstd-dev pkg-config patchelf \
             libfontconfig1-dev libpango1.0-dev libx11-dev libxext-dev libxft-dev \
             libxinerama-dev libxcursor-dev libxfixes-dev libxrender-dev \
             libpng-dev libjpeg-dev
@@ -153,8 +153,6 @@ jobs:
           echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
 
       - name: Package Linux release
-        env:
-          AUTOLITH_HOST_BOOTSTRAP: "1"
         run: ./script/ci-package-release dist/
 
       - name: Validate Linux release
@@ -192,7 +190,7 @@ jobs:
               set -eu
               apk add --no-cache bash binutils build-base bubblewrap ca-certificates cmake \
                 coreutils curl file git grep icu-dev linux-headers openssl-dev \
-                openssl-libs-static pkgconfig sbcl tar zlib-dev zlib-static zstd-dev zstd-static \
+                openssl-libs-static pkgconfig tar zlib-dev zlib-static zstd-dev zstd-static \
                 cairo-dev fontconfig-dev pango-dev libpng-dev libjpeg-turbo-dev spdx-licenses-text \
                 libx11-dev libxcursor-dev libxext-dev libxfixes-dev libxft-dev libxinerama-dev libxrender-dev
               curl --fail --location --show-error --retry 3 --proto "=https" --tlsv1.2 \
@@ -203,7 +201,7 @@ jobs:
               # Old tagged bootstrap scripts also need a shared parinfer library.
               export RUSTFLAGS="-C target-feature=-crt-static"
               git config --global --add safe.directory "*"
-              AUTOLITH_HOST_BOOTSTRAP=1 AUTOLITH_PACKAGE_AUI=1 ./script/ci-package-release dist/
+              AUTOLITH_PACKAGE_AUI=1 ./script/ci-package-release dist/
               ./script/validate-linux-release-artifact \
                 dist/autolith-"$GITHUB_REF_NAME"-x86_64-linux-musl.tar.gz \
                 x86_64-linux-musl x86_64 static
@@ -238,7 +236,7 @@ jobs:
               set -eu
               apk add --no-cache bash binutils build-base bubblewrap ca-certificates cmake \
                 coreutils curl file git grep icu-dev linux-headers openssl-dev \
-                openssl-libs-static pkgconfig sbcl tar zlib-dev zlib-static zstd-dev zstd-static \
+                openssl-libs-static pkgconfig tar zlib-dev zlib-static zstd-dev zstd-static \
                 cairo-dev fontconfig-dev pango-dev libpng-dev libjpeg-turbo-dev spdx-licenses-text \
                 libx11-dev libxcursor-dev libxext-dev libxfixes-dev libxft-dev libxinerama-dev libxrender-dev
               curl --fail --location --show-error --retry 3 --proto "=https" --tlsv1.2 \
@@ -249,7 +247,7 @@ jobs:
               # Old tagged bootstrap scripts also need a shared parinfer library.
               export RUSTFLAGS="-C target-feature=-crt-static"
               git config --global --add safe.directory "*"
-              AUTOLITH_HOST_BOOTSTRAP=1 AUTOLITH_PACKAGE_AUI=1 ./script/ci-package-release dist/
+              AUTOLITH_PACKAGE_AUI=1 ./script/ci-package-release dist/
               ./script/validate-linux-release-artifact \
                 dist/autolith-"$GITHUB_REF_NAME"-aarch64-linux-musl.tar.gz \
                 aarch64-linux-musl aarch64 static
@@ -322,34 +320,12 @@ jobs:
       - name: Prepare build dependencies
         run: |
           # Homebrew upgrades require source builds on the Intel runner.
-          # Use the installed tools and a pinned release runtime as the host compiler.
+          # Use the installed tools.
           for tool in cargo rustc cc make cmake gtar shasum pkg-config; do
             command -v "$tool"
           done
           test -r /usr/local/opt/openssl@3/lib/libssl.dylib
           test -r /usr/local/opt/openssl@3/lib/libcrypto.dylib
-
-          host="$RUNNER_TEMP/autolith-host-sbcl"
-          archive="$RUNNER_TEMP/autolith-host-sbcl.tar.gz"
-          curl --fail --location --show-error --retry 3 --proto '=https' --tlsv1.2 \
-            --output "$archive" \
-            https://github.com/lambda-symbolics/autolith/releases/download/v0.76.0/autolith-v0.76.0-x86_64-darwin.tar.gz
-          printf '%s  %s\n' \
-            7c47ffd30b2f404de04960e1416cef60f138194a65f8dcc69c72217abf526402 \
-            "$archive" | shasum -a 256 --check --status
-          mkdir -p "$host"
-          gtar -xzf "$archive" -C "$host" --strip-components=1 \
-            autolith-v0.76.0-x86_64-darwin/runtime
-          {
-            printf '#!/usr/bin/env bash\nset -euo pipefail\n'
-            printf 'export SBCL_HOME=%q\n' "$host/runtime/lib/sbcl"
-            # These variables are expanded when the compiler runs.
-            # shellcheck disable=SC2016
-            printf 'exec %q --core "$SBCL_HOME/sbcl.core" "$@"\n' "$host/runtime/bin/sbcl"
-          } > "$host/sbcl"
-          chmod +x "$host/sbcl"
-          "$host/sbcl" --version
-          echo "AUTOLITH_SBCL=$host/sbcl" >> "$GITHUB_ENV"
 
       - name: Package macOS release
         run: |
@@ -433,7 +409,7 @@ jobs:
           cache-after-prepare: true
           prepare: |
             set -eu
-            pkg install -y bash curl git gmake rust cmake zstd sbcl pkgconf coreutils gtar icu openssl \
+            pkg install -y bash curl git gmake rust cmake zstd pkgconf coreutils gtar icu openssl \
               cairo fontconfig pango png jpeg-turbo libX11 libXcursor libXext libXfixes libXft libXinerama libXrender
           run: |
             set -eu

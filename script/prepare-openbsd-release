@@ -61,7 +61,7 @@ rsync_package=$(pkg_info -e rsync-3.4.1)
 rsync --version || fail 'The OpenBSD rsync executable is not usable.'
 
 install_status=0
-PKG_PATH=$release_packages pkg_add bash curl git gmake rust cmake zstd sbcl coreutils gtar-1.35p1 \
+PKG_PATH=$release_packages pkg_add bash curl git gmake rust cmake zstd coreutils gtar-1.35p1 \
   icu4c-78.3v0 cairo-1.18.4 pango-1.57.1 png-1.6.58 jpeg-3.1.4.1v0 || install_status=$?
 printf '%s\n' 'OpenBSD installed packages after RELEASE install:'
 installed=$(pkg_info -A)
