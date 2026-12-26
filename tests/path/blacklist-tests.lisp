@@ -223,6 +223,16 @@
      "home-relative configuration protects missing descendants"))
   (with-test-configuration (configuration root)
     (declare (ignore configuration))
+    (let ((protected (merge-pathnames "folder/" root)))
+      (dolist (entry (list protected
+                           (namestring protected)
+                           (uiop:native-namestring protected)
+                           (uiop:native-namestring (merge-pathnames "folder" root))))
+        (let ((*tool-path-blacklist* (list entry)))
+          (test-assert
+           (path-blacklist-tests--denied-p
+            (lambda () (tool-path-blacklist-check (merge-pathnames "folder/child.txt" root))))
+           "A protected directory pathname or namestring denies descendants."))))
     (let* ((base                  (uiop:native-namestring root))
            (*tool-path-blacklist* (list (concatenate 'string base "team-?/key[0-2][!x]")
                                         (concatenate 'string base "projects/**/.priv*/"))))

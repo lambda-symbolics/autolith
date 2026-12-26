@@ -12,15 +12,19 @@ This is a tool argument policy, not confinement of arbitrary Lisp or commands.")
 (-> tool-path-blacklist--directory ((or pathname string)) pathname)
 (defun tool-path-blacklist--directory (entry)
   "Parse ENTRY as a native directory without interpreting Lisp pathname wildcards."
-  (let ((text (if (pathnamep entry) (uiop:native-namestring entry) entry)))
-    (cond
-      ((and (stringp entry) (string= entry "~"))
-       (user-homedir-pathname))
-      ((and (stringp entry) (uiop:string-prefix-p "~/" entry))
-       (uiop:parse-native-namestring
-        (concatenate 'string (uiop:native-namestring (user-homedir-pathname)) (subseq entry 2) "/")))
-      (t
-       (uiop:parse-native-namestring (concatenate 'string text "/"))))))
+  (let* ((text (cond
+                 ((and (stringp entry) (string= entry "~"))
+                  (uiop:native-namestring (user-homedir-pathname)))
+                 ((and (stringp entry) (uiop:string-prefix-p "~/" entry))
+                  (concatenate 'string (uiop:native-namestring (user-homedir-pathname)) (subseq entry 2)))
+                 ((pathnamep entry)
+                  (uiop:native-namestring entry))
+                 (t
+                  entry)))
+         (path (uiop:parse-native-namestring text)))
+    (if (uiop:directory-pathname-p path)
+        path
+        (uiop:parse-native-namestring (concatenate 'string text "/")))))
 
 (-> tool-path-blacklist--roots () list)
 (defun tool-path-blacklist--roots ()
