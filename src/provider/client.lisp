@@ -1013,21 +1013,26 @@ are request-scoped and included in transport and result redaction."))
   "Call ATTEMPT-FUNCTION with bounded authentication and persistent transport recovery.
 
 ATTEMPT-FUNCTION receives the credential refresh flag and the event callback
-each attempt must stream through. Report exhaustion without replacing the
-original condition or weakening the streaming safety limit."
+each attempt must stream through. The usage of a failed attempt is added to the
+request costs, and an attempt does not start if the cost limit is reached.
+Report exhaustion without replacing the original condition or weakening the
+streaming safety limit."
   (let ((last-failure       nil)
         (retryable-failures 0)
         (maximum-retries    *provider-maximum-transient-retries*))
     (labels ((observe (event)
-               "Retain the current request's last failure before forwarding EVENT."
+               "Retain the last failure and record the cost before forwarding EVENT."
                (when (typep event 'provider-attempt-failed-event)
                  (setf last-failure event)
+                 (when (provider-attempt-failed-event-usage event)
+                   (provider-cost-record provider (provider-attempt-failed-event-usage event)))
                  (when (provider-attempt-failed-event-retryable-p event)
                    (incf retryable-failures)))
                (funcall event-callback event))
 
              (attempt-with-authentication (event-callback)
-               "Run one logical request with bounded credential recovery."
+               "Check the cost limit, then run one logical request with bounded credential recovery."
+               (provider-cost-check provider)
                (let* ((manager       (provider-credential-manager provider))
                       (refreshable-p (credential-manager-refreshable-p manager)))
                  (call-with-credential-refresh

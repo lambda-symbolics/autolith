@@ -31,11 +31,11 @@ return NIL for tiered prices. Configured model prices take precedence."))
          (limit         (and configuration (config :cost-limit configuration))))
     (cost-ledger-check-limit *provider-cost-ledger* (and limit (plusp limit) limit))))
 
-(-> provider-cost-record (t provider-result) list)
-(defun provider-cost-record (provider result)
-  "Record RESULT's cost in the process ledger and return the ledger entry."
+(-> provider-cost-record (t t) list)
+(defun provider-cost-record (provider usage)
+  "Record the cost of a request with USAGE in the process ledger and return the ledger entry."
   (let ((configuration (provider--cost-configuration provider))
-        (usage         (provider-usage-normalize (provider-result-usage result))))
+        (usage         (provider-usage-normalize usage)))
     (cost-ledger-record *provider-cost-ledger* usage
                         :price (and configuration
                                     (provider-model-price provider configuration :usage usage))

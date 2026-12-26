@@ -510,7 +510,33 @@ a Responses function-call output has."
                        t))
                    "requests past the cost limit are refused")
       (test-assert (= (cost-ledger-total *provider-cost-ledger*) 21/10)
-                   "a refused request records nothing")))
+                   "a refused request records nothing")
+      (let ((*provider-cost-ledger*         (make-cost-ledger))
+            (*bounded-retry-sleep-function* #'identity)
+            (attempts                       0)
+            (failing                        (make-instance
+                                             'cost-test-provider
+                                             :configuration      configuration
+                                             :credential-manager (mistral-credential-manager-create configuration))))
+        (setf (config :cost-limit configuration) 4)
+        (test-assert (handler-case
+                         (provider--call-with-bounded-retries
+                          failing
+                          (lambda (refresh callback)
+                            (declare (ignore refresh))
+                            (incf attempts)
+                            (funcall callback
+                                     (make-instance 'provider-response-metadata-event
+                                                    :metadata (make-instance 'provider-response-metadata
+                                                                             :usage (cost-test-provider-usage provider))))
+                            (error 'provider-retryable-error :message "truncated" :generation-started-p t))
+                          #'identity)
+                       (cost-limit-reached ()
+                         t))
+                     "the cost of failed attempts stops the retries at the limit")
+        (test-assert (and (= attempts 2)
+                          (= (cost-ledger-total *provider-cost-ledger*) 42/10))
+                     "each failed attempt is priced exactly once"))))
   nil)
 
 (-> test-provider-request-tool-filtering () null)

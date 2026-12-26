@@ -64,7 +64,7 @@
   (let* ((destination (llm-usage--destination))
          (started     (get-internal-real-time))
          (results     (multiple-value-list (call-next-method))))
-    (provider-cost-record provider (first results))
+    (provider-cost-record provider (provider-result-usage (first results)))
     (when destination
       (llm-usage--export
        conversation (first results) :destination destination

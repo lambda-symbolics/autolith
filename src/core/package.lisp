@@ -450,6 +450,8 @@
                 #:provider-attempt-failed-event-elapsed-seconds
                 #:provider-attempt-failed-event-output-received-p
                 #:provider-attempt-failed-event-retryable-p
+                #:provider-attempt-failed-event-usage
+                #:provider-jittered-retry-delay
                 #:provider-stream-abandoned
                 #:provider-stream-abandoned-attempts
                 #:sse-read-line-within-inactivity-deadline
