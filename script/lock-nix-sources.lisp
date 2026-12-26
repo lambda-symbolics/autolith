@@ -4,7 +4,7 @@
 ;;;
 ;;; Run from any directory after ./script/bootstrap changes qlfile.lock:
 ;;;
-;;;   sbcl --script script/lock-nix-sources.lisp
+;;;   ./bin/autolith-runtime --script script/lock-nix-sources.lisp
 ;;;
 ;;; The graph comes from the qlot dists in .qlot, which ./script/bootstrap
 ;;; installs from qlfile.lock. Each dist records its releases and the

@@ -59,7 +59,7 @@ and the GitHub CLI, and authenticate =gh= on =github.com= with write access to
 From the source checkout, preview the changes:
 
 #+BEGIN_SRC sh
-sbcl --script .github/backfill-releases.lisp
+./bin/autolith-runtime --script .github/backfill-releases.lisp
 #+END_SRC
 
 The command reads all pages of the remote releases and tags. It skips existing
@@ -68,7 +68,7 @@ a query fails or an inventory is empty. After reviewing the preview, rerun it
 with =--apply= to create the missing metadata releases:
 
 #+BEGIN_SRC sh
-sbcl --script .github/backfill-releases.lisp --apply
+./bin/autolith-runtime --script .github/backfill-releases.lisp --apply
 #+END_SRC
 
 The apply run fetches fresh inventories. Each creation verifies the remote tag,
@@ -79,7 +79,7 @@ created, run the preview again before retrying. It does not create archives.
 To run the isolated preview and fake-creation tests, use:
 
 #+BEGIN_SRC sh
-sbcl --script .github/backfill-releases-tests.lisp
+./bin/autolith-runtime --script .github/backfill-releases-tests.lisp
 #+END_SRC
 
 * Release server

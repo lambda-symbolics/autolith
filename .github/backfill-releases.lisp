@@ -66,7 +66,7 @@ it replaces the discovered release notes. Return the candidate tag names."
                        ((equal arguments '("--apply"))
                         t)
                        (t
-                        (backfill--fail "Usage: sbcl --script .github/backfill-releases.lisp [--apply]")))))
+                        (backfill--fail "Usage: ./bin/autolith-runtime --script .github/backfill-releases.lisp [--apply]")))))
     (let ((notes-directory (merge-pathnames "docs/releases/" root)))
       (unless (probe-file notes-directory)
         (backfill--fail "Release notes directory is missing: ~A" notes-directory))

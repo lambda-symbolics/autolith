@@ -431,7 +431,7 @@ let
 
 in
 assert lib.assertMsg lispSourcesCurrent
-  "nix/sources.nix does not match qlfile.lock; run sbcl --script script/lock-nix-sources.lisp.";
+  "nix/sources.nix does not match qlfile.lock; run ./bin/autolith-runtime --script script/lock-nix-sources.lisp.";
 assert with pkgs.stdenv.hostPlatform;
   (isLinux && (isx86_64 || isAarch64)) || (isDarwin && isAarch64);
 assert sbcl.version == sbclVersion;
