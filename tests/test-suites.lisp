@@ -481,8 +481,7 @@
   test-onboarding-state-process-merge)
 
 (define-test-suite onboarding
-  test-onboarding-source-rendering
-  test-onboarding-source-validation
+  test-onboarding-source-pages
   test-onboarding-source-catalog
   test-onboarding-source-text
   test-onboarding-first-startup

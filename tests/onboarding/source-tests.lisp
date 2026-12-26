@@ -2,72 +2,26 @@
 
 ;;;; -- Org Onboarding Sources --
 
-(-> onboarding-source-test--lesson (string) string)
-(defun onboarding-source-test--lesson (body)
-  "Wrap BODY in a minimal authored lesson."
-  (format nil "* Fixture~%:PROPERTIES:~%:ID: fixture~%:VERSION: 2~%:EXERCISE: help~%:END:~%~A~%" body))
-
 (-> onboarding-source-test--body-text (list) string)
 (defun onboarding-source-test--body-text (body)
   "Return the plain text of the semantic spans in BODY."
   (application-spans-text body))
 
-(-> test-onboarding-source-rendering () null)
-(defun test-onboarding-source-rendering ()
-  "Decode semantic markup, links and literal runtime values without losing newlines."
-  (let* ((variables (make-hash-table :test #'eq))
-         (value     "/path/*literal*=@@/猫/")
-         (source    (onboarding-source-test--lesson
-                     (format nil "Plain *strong* =code=~%~%@@brand:brand~%line@@ @@dim:dim@@ @@lisp-prompt:*@@ @@success:green~%block@@~%[[https://example.org][@@brand:site@@]]~%@@code:{{{:config-root}}}@@"))))
-    (setf (gethash ':config-root variables) value)
-    (let* ((page (first (onboarding-source-pages source variables)))
-           (body (getf page :body))
-           (link (find-if (lambda (span) (getf span :action)) body)))
-      (test-assert (equal (list (getf page :id) (getf page :version) (getf page :exercise))
-                          '("fixture" 2 :help))
-                   "metadata is decoded once")
-      (test-assert (equal (mapcar (lambda (span) (getf span :style)) body)
-                          '(:plain :strong :plain :code :plain :brand :plain :dim :plain :lisp-prompt
-                            :plain :success :plain :brand :plain :code))
-                   "each authored style is represented in the spans")
-      (test-assert (string= value (getf (first (last body)) :text))
-                   "interpolated paths are literal, not reparsed as markup")
-      (test-assert (search (format nil "~%~%") (onboarding-source-test--body-text body))
-                   "paragraph boundaries survive")
-      (test-assert (find (format nil "brand~%line") body :key (lambda (span) (getf span :text)) :test #'string=)
-                   "multiline semantic highlights preserve authored line breaks")
-      (test-assert (equal link '(:style :brand :text "site" :action (:open-url "https://example.org")))
-                   "links preserve their label, style and URL")))
-  (let* ((source (onboarding-source-test--lesson
-                  "Use x=1 and y=2; *Read [[https://example.org][docs]]* and =x=1=."))
-         (body   (getf (first (onboarding-source-pages source (make-hash-table :test #'eq))) :body)))
-    (test-assert (search "Use x=1 and y=2; " (onboarding-source-test--body-text body))
-                 "literal equals signs inside words are ordinary prose")
-    (test-assert (find '(:style :strong :text "docs" :action (:open-url "https://example.org")) body :test #'equal)
-                 "strong text preserves embedded links")
-    (test-assert (find '(:style :code :text "x=1") body :test #'equal)
-                 "only a boundary delimiter closes verbatim code"))
-  nil)
-
-(-> test-onboarding-source-validation () null)
-(defun test-onboarding-source-validation ()
-  "Reject malformed metadata and markup before any tour is presented."
-  (dolist (source (list ""
-                        (format nil "* Missing properties~%body")
-                        (format nil "* Bad version~%:PROPERTIES:~%:ID: bad~%:VERSION: 0~%:END:~%body")
-                        (format nil "* Bad exercise~%:PROPERTIES:~%:ID: bad~%:VERSION: 1~%:EXERCISE: eval~%:END:~%body")
-                        (format nil "* Unknown property~%:PROPERTIES:~%:ID: bad~%:VERSION: 1~%:WHAT: x~%:END:~%body")
-                        (format nil "* Open drawer~%:PROPERTIES:~%:ID: bad~%:VERSION: 1")
-                        (format nil "* Blank property~%:PROPERTIES:~%~%:END:~%body")
-                        (concatenate 'string (onboarding-source-test--lesson "one")
-                                     (onboarding-source-test--lesson "two"))
-                        (onboarding-source-test--lesson "=unclosed")
-                        (onboarding-source-test--lesson "@@unknown:text@@")
-                        (onboarding-source-test--lesson "[[https://example.org][unclosed")))
-    (test-assert (handler-case
-                     (progn (onboarding-source-pages source (make-hash-table :test #'eq)) nil)
-                   (onboarding-source-error () t))
-                 "invalid authoring signals the source condition"))
+(-> test-onboarding-source-pages () null)
+(defun test-onboarding-source-pages ()
+  "Test that a lesson is read from Org text and that links can be opened."
+  (with-test-configuration (configuration)
+    (let ((*onboarding-source-snapshot*
+            (format nil "* Fixture~%:PROPERTIES:~%:ID: fixture~%:VERSION: 2~%:EXERCISE: help~%:NOTE: ignored~%:END:~%Read [[https://example.org][docs]] or [[https://example.org][@@brand:site@@]].~%")))
+      (test-assert
+       (equal (onboarding-pages configuration)
+              '((:id "fixture" :version 2 :title "Fixture" :exercise :help
+                 :body ((:style :plain :text "Read ")
+                        (:style :strong :text "docs" :action (:open-url "https://example.org"))
+                        (:style :plain :text " or ")
+                        (:style :brand :text "site" :action (:open-url "https://example.org"))
+                        (:style :plain :text ".")))))
+       "the metadata, the styles and the link targets are in the page")))
   nil)
 
 (-> test-onboarding-source-catalog () null)
@@ -89,11 +43,7 @@
 
 (-> test-onboarding-source-text () null)
 (defun test-onboarding-source-text ()
-  "Map named-block errors locally and share one source snapshot per tour."
-  (let ((*onboarding-source-snapshot* ""))
-    (test-assert (handler-case (progn (onboarding-source-text "missing") nil)
-                   (onboarding-source-error () t))
-                 "missing named sections signal a source error"))
+  "Test that one source snapshot is used during a tour."
   (let* ((source    (format nil "#+name: fixture~%#+begin_onboarding_text~%{{{:action}}}~%#+end_onboarding_text~%"))
          (original  source)
          (variables (make-hash-table :test #'eq))

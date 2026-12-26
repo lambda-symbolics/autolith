@@ -10,7 +10,7 @@ Use *strong*, =code=, [[https://example.org][link text]], and semantic spans
 Use @@lambda-logo-1:text@@ through @@lambda-logo-6:text@@ for the centered green logo.
 Authored newlines and spaces are preserved, including aligned example columns.
 The org-templater slots {{{:config-root}}} and {{{:state-root}}} use runtime paths.
-Markup is decoded before interpolation, so paths remain literal text.
+Markup is parsed before the slots are filled in, so paths are literal text.
 Edits are read on the next tour; an open tour keeps its current snapshot.
 
 Named text blocks below contain interface labels and practice instructions.

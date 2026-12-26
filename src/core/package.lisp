@@ -211,7 +211,7 @@
                 #:instantiate-pattern
                 #:pattern-display)
   (:import-from #:alexandria
-    #:clamp #:ensure-gethash #:if-let #:lastcar #:proper-list-p #:when-let
+    #:clamp #:ensure-gethash #:if-let #:lastcar #:make-keyword #:proper-list-p #:when-let
     #:parse-ordinary-lambda-list #:read-file-into-byte-vector #:write-string-into-file)
   (:import-from #:cl-resources
                 #:resource
