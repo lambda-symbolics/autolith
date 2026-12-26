@@ -4,7 +4,7 @@
 
 (-> test-lode-boot-activates-enabled-set () null)
 (defun test-lode-boot-activates-enabled-set ()
-  "Boot activates the enabled set in activation-dependency order."
+  "Test that startup activates the enabled lodes in activation dependency order."
   (let ((*lode-manager*        (make-instance 'autolith-manager:manager))
         (*lode-runs*           (make-hash-table :test #'equal))
         (*lode-installations*  (make-hash-table :test #'eq))
@@ -26,7 +26,7 @@
             (setf (lode-state configuration "lode-dependent") :enabled)
             (setf (lode-state configuration "lode-basic") :enabled)
             (multiple-value-bind (runs failures)
-                (lode-boot configuration)
+                (lode-startup configuration)
               (test-assert (null failures)
                            "the boot reports no failures")
               (test-assert (= (length runs) 2)
@@ -37,7 +37,7 @@
               (test-assert
                (eq (autolith-manager:run-status (lode-run-for "lode-dependent")) ':active)
                "the dependent lode is active"))
-            (dolist (run (lode-active-runs))
+            (dolist (run (lode-activation-tests--active-runs))
               (lode-deactivate run)))))))))
 
 (-> test-lode-startup-installs-and-activates-declared () null)
@@ -59,7 +59,9 @@
               (progn
                 (test-assert (null (application--load-extension-configuration configuration))
                              "startup resolves and activates the two lodes")
-                (test-assert (equal (lode-enabled-set configuration) '("lode-basic" "lode-dependent"))
+                (test-assert (every (lambda (name)
+                                      (eq (lode-state configuration name) ':enabled))
+                                    '("lode-basic" "lode-dependent"))
                              "startup enables both new lodes")
                 (test-assert (lode--active-run-p (lode-run-for "lode-dependent"))
                              "the dependent lode starts with its required lode active"))
@@ -89,7 +91,7 @@
                            (namestring
                             (lode-activation-tests--fixture-directory "lode-basic"))))
             (application--load-extension-configuration configuration :pristine-p t)
-            (test-assert (null (lode-enabled-set configuration))
+            (test-assert (null (lode-state-entries configuration))
                          "pristine startup does not install declared lodes")
             (setf (lode-state configuration "lode-basic") :enabled)
             (application--load-extension-configuration configuration :pristine-p t)
@@ -122,12 +124,9 @@
                            "disabled startup reports no failures")
               (test-assert (null runs)
                            "startup does not activate a disabled lode")
-              (test-assert (null (lode-enabled-set configuration))
-                           "startup does not enable a disabled declaration")
               (test-assert (null (lode-run-for "lode-basic"))
                            "disabled lode remains inactive")
-              (test-assert (equal (lode-disabled-set configuration)
-                                  (list "lode-basic"))
+              (test-assert (eq (lode-state configuration "lode-basic") ':disabled)
                            "disabled state persists after startup")))))))))
 
 (-> test-lode-startup-reports-declaration-failure () null)
@@ -171,7 +170,7 @@
                   (test-assert (and (eq (lode-state configuration "lode-basic") ':enabled)
                                     (lode--active-run-p (lode-run-for "lode-basic")))
                                "startup activates and enables the other lode"))
-             (dolist (run (lode-active-runs))
+             (dolist (run (lode-activation-tests--active-runs))
                (lode-deactivate run)))))))))
 
 (-> test-lode-startup-failure-document () null)
@@ -204,47 +203,3 @@
          (lode-declaration-error (condition)
            (eq (lode-declaration-error-field condition) :systems)))
        (format nil "invalid lode state rejects: ~A" (car case))))))
-
-(-> test-lode-rebuild-reports-missing-system () null)
-(defun test-lode-rebuild-reports-missing-system ()
-  "Test that a mutation needing a missing system fails the rebuild."
-  (with-test-configuration (configuration)
-    (let* ((identifier (make-identifier))
-           (directory  (image-commit--directory configuration identifier))
-           (script     (merge-pathnames "reconstruct.lisp" directory))
-           (manifest   (merge-pathnames "manifest.sexp" directory))
-           (entries    (list (list :kind   :set
-                                   :id     "missing-system"
-                                   :target "lode-rebuild-test"
-                                   :source "(asdf:load-system \"autolith-missing-system\")"))))
-      (ensure-directories-exist directory)
-      (image-commit-write-script script
-                                 :identifier identifier
-                                 :title      "missing system"
-                                 :entries    entries)
-      (image-commit--write-form-atomically
-       manifest
-       (image-commit--manifest-form
-        :identifier                    identifier
-        :parent-identifier             nil
-        :title                         "missing system"
-        :source-commit                 nil
-        :script-pathname               script
-        :entries                       entries
-        :consumed-mutation-identifiers nil
-        :journal-position              0
-        :created-at                    (get-universal-time)))
-      (image-commit--write-form-atomically
-       (configuration-current-image-commit-path configuration)
-       (list :current-image-commit
-             :version 1
-             :id             identifier
-             :manifest       (namestring manifest)
-             :history-commit nil))
-      (multiple-value-bind (runs failures)
-          (lode-rebuild configuration)
-        (declare (ignore runs))
-        (test-assert (= (length failures) 1)
-                     "the rebuild reports one failure")
-        (test-assert (search "autolith-missing-system" (rest (first failures)))
-                     "the report names the missing system")))))

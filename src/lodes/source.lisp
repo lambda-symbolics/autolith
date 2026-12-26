@@ -110,13 +110,6 @@ kind-specific rules belong to a later phase."
   (lode--source-spec-copy specification)
   specification)
 
-(-> lode-source-spec-p (t) boolean)
-(defun lode-source-spec-p (value)
-  "Return true when VALUE is a valid generic lode source specification."
-  (handler-case
-      (progn (lode-source-spec-check value) t)
-    (lode-declaration-error () nil)))
-
 (-> lode-source-kind (list) keyword)
 (defun lode-source-kind (specification)
   "Return the source-kind keyword of SPECIFICATION."

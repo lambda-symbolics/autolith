@@ -81,11 +81,6 @@ duplicate declarations, resolve a source, load a system, or grant permission."))
 (defvar *lode-declaration-lock* (make-lock "Autolith lode declarations")
   "The lock protecting the recorded lode declarations.")
 
-(-> lode-declaration-p (t) boolean)
-(defun lode-declaration-p (value)
-  "Return true when VALUE is a lode declaration."
-  (typep value 'lode-declaration))
-
 (-> declare-lode
     (&key (:system t) (:source t) (:config t))
     lode-declaration)

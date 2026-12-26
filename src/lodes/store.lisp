@@ -78,16 +78,6 @@ This only computes the path. It does not create the directory."
   (:documentation
    "The explicit identity of one materialized checkout: source specification, full commit, and directory."))
 
-(-> lode-checkout-p (t) boolean)
-(defun lode-checkout-p (value)
-  "Return true when VALUE is a materialized lode checkout."
-  (typep value 'lode-checkout))
-
-(-> lode-checkout-revision (lode-checkout) string)
-(defun lode-checkout-revision (checkout)
-  "Return the full commit CHECKOUT materializes."
-  (lode-identity-commit (lode-checkout-identity checkout)))
-
 (define-condition lode-checkout-error (autolith-error)
   ((pathname
     :initarg       :pathname

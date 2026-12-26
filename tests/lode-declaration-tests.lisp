@@ -42,8 +42,6 @@
                 :digest "sha256:abc"))
         (file '(:file "/absolute/path")))
     (dolist (specification (list git http file))
-      (test-assert (lode-source-spec-p specification)
-                   "a tagged source specification with a location is valid")
       (test-assert (equal specification (lode-source-spec-check specification))
                    "checking a valid specification returns it unchanged"))
     (test-assert (and (eq (lode-source-kind git) ':git)
@@ -72,7 +70,6 @@
             (list "a function option value is not portable data"
                   (list :git "location" :config (lambda () nil)))))
     (destructuring-bind (description specification) case
-      (test-assert (not (lode-source-spec-p specification)) description)
       (test-assert
        (handler-case
            (progn (lode-source-spec-check specification) nil)
@@ -102,7 +99,7 @@
                                      :config 'identity))
                (third  (declare-lode :system "autolith-local"
                                      :source '(:file "/absolute/path"))))
-          (test-assert (lode-declaration-p first)
+          (test-assert (typep first 'lode-declaration)
                        "declare-lode returns a lode declaration")
           (test-assert (and (string= (lode-declaration-system first)
                                      "autolith-planning")

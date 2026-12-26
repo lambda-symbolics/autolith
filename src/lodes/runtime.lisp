@@ -375,10 +375,3 @@ rejected."
       (asdf:clear-system name))
     (remhash name *lode-runs*)
     nil))
-
-(-> lode-active-runs () list)
-(defun lode-active-runs ()
-  "Return the manager's active lode runs."
-  (remove-if-not (lambda (run)
-                   (eq (autolith-manager:run-status run) ':active))
-                 (autolith-manager:manager-runs *lode-manager*)))

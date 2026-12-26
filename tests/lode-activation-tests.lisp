@@ -16,6 +16,18 @@
            :test #'equal)
   name)
 
+(-> lode-activation-tests--installed-skill (string) (option lode-installed-skill))
+(defun lode-activation-tests--installed-skill (name)
+  "Return the skill NAME that was installed by a lode, or NIL."
+  (values (gethash name *lode-skill-registry*)))
+
+(-> lode-activation-tests--active-runs () list)
+(defun lode-activation-tests--active-runs ()
+  "Return the active runs of the lode manager."
+  (remove ':active (autolith-manager:manager-runs *lode-manager*)
+          :key      #'autolith-manager:run-status
+          :test-not #'eq))
+
 (-> lode-activation-tests--fixture-symbol (string string) symbol)
 (defun lode-activation-tests--fixture-symbol (package-name name)
   "Return the symbol NAME in the loaded fixture PACKAGE-NAME."
@@ -57,7 +69,7 @@
                    "the runtime records the run by system name")
       (test-assert (tool-registry-find registry "lode-basic" "echo")
                    "activation installs the lode tool")
-      (test-assert (lode-find-installed-skill "lode-basic.greeting")
+      (test-assert (lode-activation-tests--installed-skill "lode-basic.greeting")
                    "activation installs the lode skill")
       (let ((late (make-instance 'tool-registry)))
         (lode-apply-installations late)
@@ -68,7 +80,7 @@
                    "deactivation finishes the run")
       (test-assert (null (tool-registry-find registry "lode-basic" "echo"))
                    "deactivation removes the lode tool")
-      (test-assert (null (lode-find-installed-skill "lode-basic.greeting"))
+      (test-assert (null (lode-activation-tests--installed-skill "lode-basic.greeting"))
                    "deactivation removes the lode skill")
       (test-assert (zerop (hash-table-count *lode-installations*))
                    "deactivation leaves no installation behind")
@@ -93,7 +105,7 @@
                    "a failed run has no cleanup handle")
       (test-assert (null (tool-registry-find registry "lode-broken" "explode"))
                    "a failed activation installs no tool")
-      (test-assert (null (lode-find-installed-skill "lode-broken.greeting"))
+      (test-assert (null (lode-activation-tests--installed-skill "lode-broken.greeting"))
                    "a failed activation installs no skill")
       (test-assert (zerop (hash-table-count *lode-installations*))
                    "a failed activation leaves no installation behind")
@@ -121,7 +133,7 @@
                    "deactivation finishes the run")
       (test-assert (null (tool-registry-find registry "lode-basic" "echo"))
                    "deactivation removes the lode tool")
-      (test-assert (null (lode-find-installed-skill "lode-basic.greeting"))
+      (test-assert (null (lode-activation-tests--installed-skill "lode-basic.greeting"))
                    "deactivation removes the lode skill")
       (test-assert (zerop (hash-table-count *lode-installations*))
                    "deactivation leaves no installation behind"))))

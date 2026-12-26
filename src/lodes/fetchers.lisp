@@ -4,8 +4,8 @@
 ;;;
 ;;; One protocol fetches one lode source. The :git fetcher lives with the git
 ;;; commands, the :file fetcher reads a local lode in place, and the :http
-;;; fetcher downloads and unpacks one archive. A live kind reads its location
-;;; on each use, so its preflight warns and a missing live location is skipped.
+;;; fetcher downloads and unpacks one archive. Live kinds read their location
+;;; on each use.
 
 ;;;; -- Source Records --
 
@@ -64,24 +64,11 @@ uses. A later fetch reports a different digest when the content changes."))
 
 CONFIGURATION supplies the store that a materialized fetcher writes to."))
 
-(defgeneric lode-fetcher-preflight (kind specification)
-  (:documentation
-   "Return whether SPECIFICATION can be fetched and an optional warning.
-
-The first value is true when the source can be fetched. The second value names
-a warning that a live or unusual source deserves, or NIL."))
-
-(defmethod lode-fetcher-preflight (kind specification)
-  "Return true and no warning for a pinned source of KIND."
-  (declare (ignore kind specification))
-  (values t nil))
-
 (defmacro define-lode-fetcher (kind &body clauses)
   "Define the fetcher methods of KIND.
 
 Each clause is (:check (specification) BODY...), (:versions (specification)
-BODY...), (:fetch (specification revision &key configuration) BODY...), or
-(:preflight (specification) BODY...)."
+BODY...), or (:fetch (specification revision &key configuration) BODY...)."
   `(progn
      ,@(loop for clause in clauses
              for (operation lambda-list . body) = clause
@@ -89,8 +76,7 @@ BODY...), (:fetch (specification revision &key configuration) BODY...), or
              `(defmethod ,(ecase operation
                             (:check 'lode-fetcher-check)
                             (:versions 'lode-fetcher-versions)
-                            (:fetch 'lode-fetcher-fetch)
-                            (:preflight 'lode-fetcher-preflight))
+                            (:fetch 'lode-fetcher-fetch))
                   ((kind (eql ,kind)) ,@lambda-list)
                 ,@body))))
 
@@ -195,21 +181,7 @@ BODY...), (:fetch (specification revision &key configuration) BODY...), or
                      :location location
                      :pathname pathname
                      :digest   (lode-source-digest pathname)
-                     :live-p   t)))
-  (:preflight (specification)
-    (let* ((checked  (lode-fetcher-check ':file specification))
-           (location (lode-source-location checked))
-           (pathname (lode-source-pathname location)))
-      (cond
-        ((or (uiop:file-exists-p pathname)
-             (uiop:directory-exists-p pathname))
-         (values t
-                 (format nil "The :file source ~A is live: each use reads its manifest in place."
-                         location)))
-        (t
-         (values nil
-                 (format nil "The live :file source ~A does not exist and is skipped."
-                         location)))))))
+                     :live-p   t))))
 
 
 ;;;; -- HTTP Archive Sources --
@@ -332,16 +304,6 @@ BODY...), (:fetch (specification revision &key configuration) BODY...), or
 
 
 ;;;; -- Fetching --
-
-(-> lode-source-preflight (list) (values boolean (option string)))
-(defun lode-source-preflight (specification)
-  "Return whether SPECIFICATION can be fetched and an optional warning.
-
-A live kind warns that its content is read in place. A live location that does
-not exist is skipped: the first value is then false."
-  (let* ((checked (lode-source-spec-check specification))
-         (kind    (lode-source-kind checked)))
-    (lode-fetcher-preflight kind checked)))
 
 (-> lode-source-fetch
     (list &key (:configuration (option configuration)))

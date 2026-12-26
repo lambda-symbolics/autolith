@@ -42,17 +42,4 @@
         (let ((updated (lode-source-fetch specification)))
           (test-assert (not (string= (lode-source-record-digest source)
                                      (lode-source-record-digest updated)))
-                       "changed manifest content changes the live digest")))
-      (multiple-value-bind (available-p warning)
-          (lode-source-preflight (list :file (namestring directory)))
-        (test-assert available-p
-                     "preflight accepts an existing live location")
-        (test-assert (and warning (search "live" (string-downcase warning)))
-                     "preflight warns that a :file source is live"))
-      (multiple-value-bind (available-p warning)
-          (lode-source-preflight
-           (list :file (namestring (merge-pathnames "absent/" root))))
-        (test-assert (not available-p)
-                     "preflight skips a missing live location")
-        (test-assert (and warning (search "skipped" (string-downcase warning)))
-                     "preflight reports the skipped live location")))))
+                       "changed manifest content changes the live digest"))))))

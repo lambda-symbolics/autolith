@@ -230,11 +230,6 @@ Use LODE-APPLY-INSTALLATIONS to install the recorded tools in a future registry.
 
 ;;;; -- Queries --
 
-(-> lode-find-installed-skill (string) (option lode-installed-skill))
-(defun lode-find-installed-skill (name)
-  "Return the skill named NAME that an active lode installed, or NIL."
-  (values (gethash name *lode-skill-registry*)))
-
 (-> lode-installed-skills () list)
 (defun lode-installed-skills ()
   "Return the installed lode skills in lexical name order."

@@ -136,20 +136,6 @@
     (lode-state--write configuration remaining)
     state))
 
-(-> lode-enabled-set (configuration) list)
-(defun lode-enabled-set (configuration)
-  "Return the enabled lode system names."
-  (loop for (system . state) in (lode-state-entries configuration)
-        when (eq state :enabled)
-          collect system))
-
-(-> lode-disabled-set (configuration) list)
-(defun lode-disabled-set (configuration)
-  "Return the explicitly disabled lode system names."
-  (loop for (system . state) in (lode-state-entries configuration)
-        when (eq state :disabled)
-          collect system))
-
 (-> lode-declaration-find (string) (option lode-declaration))
 (defun lode-declaration-find (system)
   "Return the declaration of SYSTEM, or NIL."
@@ -229,12 +215,6 @@ Each entry pairs a system name with its persisted state, or NIL for a new lode."
       (map nil #'visit entries))
     (values (nreverse runs) (nreverse failures))))
 
-(-> lode-boot (configuration &key (:registry (option tool-registry)))
-    (values list list))
-(defun lode-boot (configuration &key registry)
-  "Activate the enabled lodes and return the new runs and failures."
-  (lode--boot configuration (lode-state-entries configuration) :registry registry))
-
 (-> lode-startup (configuration &key (:registry (option tool-registry)))
     (values list list))
 (defun lode-startup (configuration &key registry)
@@ -245,17 +225,3 @@ Each entry pairs a system name with its persisted state, or NIL for a new lode."
         (unless (assoc system entries :test #'equal)
           (push (cons system nil) entries))))
     (lode--boot configuration (nreverse entries) :registry registry)))
-
-(-> lode-rebuild (configuration &key (:registry (option tool-registry)))
-    (values list list))
-(defun lode-rebuild (configuration &key registry)
-  "Rebuild the image lineage with the lode definitions present.
-Return the boot runs and the replay failures. A mutation that needs a system
-the environment does not hold fails the build; the caller then boots the
-pristine image."
-  (let ((failures (image-state-load configuration)))
-    (if failures
-        (values nil failures)
-        (multiple-value-bind (runs boot-failures)
-            (lode-boot configuration :registry registry)
-          (values runs boot-failures)))))

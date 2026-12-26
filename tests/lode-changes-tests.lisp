@@ -179,7 +179,7 @@
                (value (and tool (funcall (lode-tool-handler tool) (make-hash-table)))))
           (test-assert (and value (string= "lode-basic echo" value))
                        (format nil "activation installs the fixture tool (tool ~S value ~S)" tool value)))
-        (test-assert (lode-find-installed-skill "lode-basic.greeting")
+        (test-assert (lode-activation-tests--installed-skill "lode-basic.greeting")
                      "activation installs the fixture skill")
         (let ((before (autolith-asdf:lode-definitions lode)))
           (lode-reload "lode-basic"
@@ -198,7 +198,7 @@
                          "reload records fresh definition objects")))
         (test-assert (string= "lode-basic echo" (lode-changes-tests--echo registry))
                      "the reloaded fixture tool still runs")
-        (test-assert (lode-find-installed-skill "lode-basic.greeting")
+        (test-assert (lode-activation-tests--installed-skill "lode-basic.greeting")
                      "reload keeps the fixture skill installed")))))
 
 (-> test-lode-change-tools-register () null)
