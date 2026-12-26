@@ -2383,16 +2383,6 @@ translating a condition signaled by the record visitor."
                    :sequence (when (typep condition 'sexp-store:segment-error)
                                (sexp-store:segment-error-sequence condition))))))))
 
-(-> conversation--map-records
-    (pathname function &key (:start-position (integer 0)))
-    (values integer boolean integer))
-(defun conversation--map-records (pathname function &key (start-position 0))
-  "Visit complete records, returning byte position, incomplete-tail flag and count."
-  (conversation--call-with-record-mapper
-   function
-   (lambda (visit)
-     (log-map visit pathname :start-position start-position))))
-
 (-> conversation--segment-options
     (pathname &key (:on-header (option function))) list)
 (defun conversation--segment-options (identity &key on-header)

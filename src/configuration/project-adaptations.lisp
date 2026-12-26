@@ -11,9 +11,6 @@
 (defparameter *project-adaptation-substantial-seconds* (* 60 60)
   "The activity span making one conversation substantial.")
 
-(defparameter *project-adaptation-fallback-user-turns* 12
-  "The substantial-conversation fallback when durable times are unavailable.")
-
 (defparameter *project-adaptation-notes-template*
   "#+title: Autolith project adaptations
 
@@ -265,34 +262,19 @@ discarded or obsolete candidates.
         (when (and header
                    (equal project-key
                           (project-adaptation--metadata-project-key (list :directory directory))))
-          (let ((last-activity-at nil)
-                (user-turns       0))
+          (let ((last-activity-at nil))
             (block scan
-              (flet ((visit (record)
-                       "Collect the old duration and turn-count evidence."
-                       (let ((time (getf (rest record) :time)))
-                         (when (typep time 'timestamp)
-                           (setf last-activity-at (max (or last-activity-at 0) time))
-                           (when (and (typep created-at 'timestamp)
-                                      (>= (- time created-at) *project-adaptation-substantial-seconds*))
-                             (return-from scan nil))))
-                       (when (and (eq (first record) ':message)
-                                  (eq (getf (rest record) :role) ':user))
-                         (incf user-turns))))
-                ;; The old unsegmented format allowed a missing creation time.
-                ;; Count its turns with the legacy reader rather than rejecting it.
-                (if (and (eql (getf properties :version) 1)
-                         (not (typep created-at 'timestamp)))
-                    (conversation--map-records
-                     pathname (lambda (record)
-                                (when (consp record)
-                                  (unless (eq (first record) ':conversation)
-                                    (visit record)))))
-                    (conversation--map-storage-records-reverse pathname #'visit))))
+              (conversation--map-storage-records-reverse
+               pathname
+               (lambda (record)
+                 (let ((time (getf (rest record) :time)))
+                   (when (typep time 'timestamp)
+                     (setf last-activity-at (max (or last-activity-at 0) time))
+                     (when (>= (- time created-at) *project-adaptation-substantial-seconds*)
+                       (return-from scan nil)))))))
             (list :directory        directory
                   :created-at       created-at
-                  :last-activity-at last-activity-at
-                  :user-turns       user-turns))))
+                  :last-activity-at last-activity-at))))
     (error ()
       nil)))
 
@@ -301,22 +283,15 @@ discarded or obsolete candidates.
   "Return exact activity metadata already projected into CONVERSATION."
   (list :directory        (conversation-origin-directory conversation)
         :created-at       (conversation-created-at conversation)
-        :last-activity-at (conversation-last-activity-at conversation)
-        :user-turns       (conversation-user-turn-count conversation)))
+        :last-activity-at (conversation-last-activity-at conversation)))
 
 (-> project-adaptation--substantial-conversation-p ((option list)) boolean)
 (defun project-adaptation--substantial-conversation-p (metadata)
   "Return true when METADATA describes at least one hour of session activity."
-  (let ((created-at (and metadata (getf metadata :created-at)))
-        (last-activity-at
-          (and metadata (getf metadata :last-activity-at))))
-    (if (and (typep created-at 'timestamp)
-             (typep last-activity-at 'timestamp)
-             (>= last-activity-at created-at))
-        (>= (- last-activity-at created-at)
-            *project-adaptation-substantial-seconds*)
-        (>= (or (and metadata (getf metadata :user-turns)) 0)
-            *project-adaptation-fallback-user-turns*))))
+  (let ((created-at       (getf metadata :created-at))
+        (last-activity-at (getf metadata :last-activity-at)))
+    (and created-at last-activity-at
+         (>= (- last-activity-at created-at) *project-adaptation-substantial-seconds*))))
 
 (-> project-adaptation--metadata-project-key ((option list)) (option string))
 (defun project-adaptation--metadata-project-key (metadata)

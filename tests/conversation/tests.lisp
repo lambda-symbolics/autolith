@@ -1633,13 +1633,13 @@ process without releasing the lease, exercising kernel cleanup."
                  (conversation-pathname conversation)))
                "conversation picker enumeration remains read-only while leased")
               (let ((records-seen 0))
-                (conversation--map-records
-                 (conversation-log-pathname conversation)
+                (conversation--map-storage-records-reverse
+                 (conversation-pathname conversation)
                  (lambda (record)
                    (declare (ignore record))
                    (incf records-seen)))
                 (test-assert
-                 (= records-seen 2)
+                 (= records-seen 1)
                  "history enumeration remains read-only while leased"))))
            (let ((lease
                    (conversation-lease-acquire configuration identifier)))

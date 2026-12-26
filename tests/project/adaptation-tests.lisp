@@ -295,36 +295,6 @@
                   (project-adaptation--conversation-metadata
                     (conversation-pathname touched) (project-adaptation--project-key project-root))))
                 "filesystem timestamps do not masquerade as recorded activity"))
-             (let ((legacy-pathname
-                     (merge-pathnames
-                      "legacy-incomplete.sexp"
-                      (configuration-conversation-root configuration))))
-               (with-open-file (stream legacy-pathname
-                                       :direction         ':output
-                                       :if-exists         ':supersede
-                                       :if-does-not-exist ':create
-                                       :external-format   ':utf-8)
-                 (write (list :conversation
-                              :version 1
-                              :id         "legacy-incomplete"
-                              :created-at nil
-                              :directory  (namestring nested))
-                        :stream   stream
-                        :readably t)
-                 (terpri stream)
-                 (dotimes (index *project-adaptation-fallback-user-turns*)
-                   (write (list :message
-                                :seq (1+ index)
-                                :role    ':user
-                                :content "legacy turn")
-                          :stream   stream
-                          :readably t)
-                   (terpri stream))
-                 (write-char #\( stream))
-               (test-assert
-                (project-adaptation--substantial-conversation-p
-                  (project-adaptation--conversation-metadata legacy-pathname (project-adaptation--project-key project-root)))
-                "legacy fallback tolerates an incomplete final form"))
              (let* ((other-repository
                       (merge-pathnames "other-project/" temporary-root))
                     (other-configuration nil)
@@ -344,23 +314,14 @@
              (test-assert
               (project-adaptation--substantial-conversation-p
                (list :created-at       100
-                     :last-activity-at 3700
-                     :user-turns       1))
+                     :last-activity-at 3700))
               "a recorded one-hour activity span is substantial")
              (test-assert
               (not
                (project-adaptation--substantial-conversation-p
                 (list :created-at       100
-                      :last-activity-at 3699
-                      :user-turns       20)))
-              "recorded duration takes precedence over the legacy turn fallback")
-             (test-assert
-              (project-adaptation--substantial-conversation-p
-               (list :created-at       nil
-                     :last-activity-at nil
-                     :user-turns
-                     *project-adaptation-fallback-user-turns*))
-              "twelve user turns qualify records without usable times")
+                      :last-activity-at 3699)))
+              "a shorter activity span is not substantial")
              (project-adaptation-tests--offers
               configuration
               (project-adaptation-tests--substantial-conversation configuration "offered-resume")
