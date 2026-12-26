@@ -104,12 +104,12 @@ pending Lisp execution for IDENTIFIER."
           (setf (getf metadata :visible-p) t)))))
   nil)
 
-(-> application-client--settle-undelivered-prompt (application (or string user-message-input)) null)
-(defun application-client--settle-undelivered-prompt (application input)
-  "Settle the cancelled submission for INPUT after removal from the inbox."
+(-> application-client--settle-prompt (application (or string user-message-input) keyword) null)
+(defun application-client--settle-prompt (application input outcome)
+  "Settle the submission for INPUT with OUTCOME without a turn."
   (when-let ((identifier (getf (user-message-input-submission input) :id)))
     (application-client-note-prompt-admission application input :status ':admitted)
-    (application-client--settle-submission application identifier ':cancelled))
+    (application-client--settle-submission application identifier outcome))
   nil)
 
 (-> application-client-note-prompt-admission
@@ -209,8 +209,6 @@ pending Lisp execution for IDENTIFIER."
         (world-mux-reject ':invalid-arguments "Lisp input does not accept uploads."))
       (return-from application-client-submit
         (application-client--admit-source application text :provenance (if (eq source ':queue) ':queue ':prompt))))
-    (unless (application-world-agent-present-p application)
-      (world-mux-reject ':unsupported "This channel has no agent to answer a prompt."))
     (let ((controller (application-client--controller application)))
       (unless (application-input-controller--prompt-storage-ready-p controller)
         (world-mux-reject ':busy "The channel is not ready to accept a prompt."))

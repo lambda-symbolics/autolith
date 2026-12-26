@@ -14,5 +14,5 @@
   "The dim hint shown on the prompt row while input is empty.")
 
 (defparameter *terminal-inbox-placeholder*
-  "You receive messages here. No agent reads your inbox. Use (tell) to send a message to a channel."
+  "You receive messages here. Mention an agent, such as @researcher, to send it a message."
   "The dim hint shown on the prompt row in the inbox while input is empty.")

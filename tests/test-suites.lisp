@@ -757,7 +757,7 @@
  test-world-server-close-without-search-rebuild
  test-world-server-launch-options test-world-server-close-unattached
  test-world-server-annealing-progress
- test-world-server-person-unread test-world-server-open-receipt-after-disconnect
+ test-world-server-home-message test-world-server-person-unread test-world-server-open-receipt-after-disconnect
   test-world-client-startup-reuses-world test-world-client-switch-navigates
   test-world-client-refusal-ends-start
   test-world-client-switch-wait

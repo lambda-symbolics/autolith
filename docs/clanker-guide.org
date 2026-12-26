@@ -1082,7 +1082,8 @@ root.
 A channel has its own history and workspace. Each agent resides in one channel
 and can subscribe to others. You reside in =:/inbox=, also shown as *home* in the
 sidebar. Viewing or controlling another channel does not move you there.
-Typing ordinary text in the inbox starts no agent turn.
+No agent resides in the inbox. Text that you type there is recorded in the inbox
+and sent to the agents that you mention, such as =@researcher=.
 
 #+BEGIN_SRC lisp
 (open "inbox")

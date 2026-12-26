@@ -2296,6 +2296,63 @@ the version the client says it is, when it says one."
             (world-mux-unsubscribe route)))))))
   nil)
 
+(-> test-world-server-home-message () null)
+(defun test-world-server-home-message ()
+  "Test that a message in the home channel is recorded there and sent to the mentioned agents only."
+  (world-server-tests--call
+   (lambda (server configuration root)
+     (declare (ignore root))
+     (world-tests--persisted-conversation configuration "bfirst1" 1000)
+     (world-tests--persisted-conversation configuration "bsecnd2" 2000)
+     (let ((agent (nth-value 1 (world-tests--agents configuration))))
+       (test-call-with-function-replacements
+        (list (list 'world-message-notify (constantly nil)))
+        (lambda ()
+          (world-server-tests--call-with-mux
+           server
+           (lambda (connection)
+             (let* ((home     (world-client-open connection :inbox-p t))
+                    (lock     (make-lock "home events"))
+                    (texts    nil)
+                    (finished nil)
+                    (messages (list "Remember the milk." (format nil "@~A check the build" (participant-name agent))))
+                    (route    (world-mux-subscribe
+                               connection :channel-id home :topics '(:state :transcript :work-finished)
+                               :event-function
+                               (lambda (event)
+                                 (let ((data (getf (rest event) :data)))
+                                   (with-lock-held (lock)
+                                     (case (getf (rest event) :topic)
+                                       (:transcript
+                                        (dolist (record (getf data :records))
+                                          (when (eq (getf record :kind) ':message)
+                                            (push (getf (getf record :data) :text) texts))))
+                                       (:work-finished
+                                        (push (getf data :outcome) finished)))))))))
+               (dolist (message messages)
+                 (test-assert (eq ':admitted
+                                  (getf (world-mux-call connection ':submit :route route :channel-id home
+                                                        :fields (list :text message))
+                                        :status))
+                              "The home channel accepts the message."))
+               (test-assert (task-tests--wait-until
+                             (lambda ()
+                               (with-lock-held (lock)
+                                 (and (equal (reverse texts) messages) (equal finished '(:done :done)))))
+                             10)
+                            "Both messages appear in the home channel and are finished without a turn.")
+               (let ((deliveries (world-inbox-deliveries configuration "bfirst1")))
+                 (test-assert (and (= (length deliveries) 1)
+                                   (eq (world-delivery-kind (first deliveries)) ':mention)
+                                   (equal (world-delivery-text (first deliveries)) (second messages))
+                                   (equal (world-delivery-source (first deliveries)) home)
+                                   (null (world-inbox-deliveries configuration "bsecnd2")))
+                              "Only the mentioned agent receives a copy."))
+               (test-assert (zerop (world-person-unread configuration))
+                            "Messages of the person are not unread.")
+               (world-mux-unsubscribe route)))))))))
+  nil)
+
 (-> test-world-server-person-unread () null)
 (defun test-world-server-person-unread ()
   "Test that only an interactive visit to the inbox clears unread notices in all channels."

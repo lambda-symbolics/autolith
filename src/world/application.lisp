@@ -436,6 +436,16 @@ cannot be read counts as present: the world never blocks a session."
              (setf (application-world-human application)
                    (participant-identifier person))))))
 
+(-> application-world--record-home-message (application (or string user-message-input)) null)
+(defun application-world--record-home-message (application input)
+  "Record INPUT as a message of the person in the home channel and settle the submission."
+  (let ((receipt (make-identifier)))
+    (application-client-note-prompt-receipt application input receipt)
+    (conversation-append-user-message (application-conversation application) input
+                                      :pending-input-identifier receipt))
+  (application-client--settle-prompt application input ':done)
+  nil)
+
 (-> application-world-send
     (application &key (:channel (option string)) (:text (option string)) (:mentions list)
                  (:input (or null string user-message-input)) (:prefer-steering-p boolean) (:deliver-p boolean))
@@ -443,7 +453,9 @@ cannot be read counts as present: the world never blocks a session."
 (defun application-world-send (application &key channel text input mentions (prefer-steering-p t) (deliver-p t))
   "Send INPUT or TEXT to CHANNEL, defaulting to the local channel.
 
-With DELIVER-P NIL, commit the send and leave delivery and admission to the caller."
+With DELIVER-P NIL, commit the send and leave delivery and admission to the caller.
+A message in the home channel is always delivered to the mentioned agents and
+recorded there, because no agent resides in the home channel."
   (let ((configuration (application-configuration application)))
     (unless (or channel (application-world--served-channel application))
       (let ((conversation (application-conversation application)))
@@ -455,7 +467,9 @@ With DELIVER-P NIL, commit the send and leave delivery and admission to the call
                    :model            (conversation-model conversation)
                    :model-provider   (conversation-model-provider conversation)
                    :reasoning-effort (conversation-reasoning-effort conversation)))))))
-    (let ((served (application-world--served-channel application)))
+    (let* ((served (application-world--served-channel application))
+           (home-p (and (application-world-inbox-p application)
+                        (or (null channel) (equal channel served)))))
       (unless channel
         (setf (participant-state-identity (application-participant-state application))
               (world-register-conversation configuration (application-conversation application))))
@@ -465,6 +479,8 @@ With DELIVER-P NIL, commit the send and leave delivery and admission to the call
                                                     :source            served
                                                     :prefer-steering-p prefer-steering-p
                                                     :local-channel     served
-                                                    :deliver-p         deliver-p)
+                                                    :deliver-p         (or deliver-p home-p))
+        (when home-p
+          (application-world--record-home-message application (or input text)))
         (when (and served deliver-p)
           (application-world-deliver application))))))

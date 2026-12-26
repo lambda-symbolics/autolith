@@ -1043,19 +1043,6 @@ creating and queuing the job. Return two NIL values if the endpoint is closed."
        (deque-push-back work queued-work)
        ':queued))))
 
-(-> application-input-controller--agentless-refusal (application) list)
-(defun application-input-controller--agentless-refusal (application)
-  "Return the notice that refuses a prompt in the channel of APPLICATION, where no agent resides."
-  (document-line
-   (if (application-world-inbox-p application)
-       (list "no agent responds to your inbox; try "
-             (document-span ':command "(tell \"OTHER-CHANNEL\" \"TEXT\")")
-             " or "
-             (document-span ':command "(open \"ID\")"))
-       (list "this channel has no agent; try "
-             (document-span ':command "(open \"ID\")")))
-   :level ':error))
-
 (-> application-input-controller--has-message-receipt-p
     (application-input-controller non-empty-string) boolean)
 (defun application-input-controller--has-message-receipt-p (controller identifier)
@@ -1093,7 +1080,7 @@ cannot be restored from a stale inbox delivery. PENDING-P rejects settled delive
       ;; Hold the publication lock from the cancellation check through acknowledgement.
       (when (application-client--prompt-cancellation-requested-p application input)
         (funcall acknowledge-function)
-        (application-client--settle-undelivered-prompt application input)
+        (application-client--settle-prompt application input ':cancelled)
         (return-from application-input-controller-admit-world-message t))
       (unless (conversation-pending-input-identifier-p (application-conversation application) identifier)
         (let ((publication nil))
@@ -1133,22 +1120,19 @@ cannot be restored from a stale inbox delivery. PENDING-P rejects settled delive
 (-> application-input-controller-submit-primary-prompt
     (application-input-controller (or string user-message-input)
      &key (:prefer-steering-p boolean))
-    (values boolean (member :queued :rejected :steering :no-agent)))
+    (values boolean (member :queued :rejected :steering)))
 (defun application-input-controller-submit-primary-prompt
     (controller input &key (prefer-steering-p t))
   "Send INPUT as a human channel message and report acceptance and delivery intent."
   (unless (application-input-controller--prompt-storage-ready-p controller)
     (return-from application-input-controller-submit-primary-prompt (values nil ':rejected)))
-  (let ((application (application-input-controller-application controller)))
-    (unless (application-world-agent-present-p application)
-      (application-present-document application (application-input-controller--agentless-refusal application))
-      (return-from application-input-controller-submit-primary-prompt (values nil ':no-agent)))
-    (application-world-send application :input input :prefer-steering-p prefer-steering-p)
-    (with-lock-held ((application-input-controller-lock controller))
-      (values t (if (and prefer-steering-p
-                         (or (eq (application-input-controller-active-work-kind controller) ':message)
-                             (application-input-controller-primary-steering-p controller)))
-                    ':steering ':queued)))))
+  (application-world-send (application-input-controller-application controller)
+                          :input input :prefer-steering-p prefer-steering-p)
+  (with-lock-held ((application-input-controller-lock controller))
+    (values t (if (and prefer-steering-p
+                       (or (eq (application-input-controller-active-work-kind controller) ':message)
+                           (application-input-controller-primary-steering-p controller)))
+                  ':steering ':queued))))
 
 (-> application-input-controller--take-steering
     (application-input-controller)
