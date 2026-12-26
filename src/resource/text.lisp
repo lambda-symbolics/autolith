@@ -313,6 +313,27 @@ An edit may produce an overlong line; its successful publication is still report
                      base-revision uri)
              :details (resource-tool--stale-edit-details base-revision)))))))
 
+(defmethod resource-edited-lines ((resource text-resource) (context tool-context) (arguments hash-table))
+  "Resolve the operations against the observed revision that they edit."
+  (let ((conversation (tool-context-conversation context))
+        (revision     (tool-argument arguments "base-revision"))
+        (operations   (tool-argument arguments "operations")))
+    (when revision
+      (with-recursive-lock-held ((conversation-resource-observation-lock conversation))
+        (let* ((state       (text-resource-edit-state resource conversation revision))
+               (observation (resource-observation-state-observation state))
+               (lines       (text-resource-observation-lines observation))
+               (edits       (nth-value 1 (text-resource--edit-text
+                                          (resource-observation-content observation)
+                                          (map 'list #'text-resource--json-operation operations)
+                                          (text-resource-observation-state-visible-ranges state)))))
+          (loop for edit in (sort (copy-list edits) #'< :key (lambda (edit) (getf edit :input-index)))
+                for start = (getf edit :start)
+                collect (list :start       start
+                              :lines       (when (member (getf edit :kind) '(:replace :delete))
+                                             (coerce (subseq lines (1- start) (getf edit :end)) 'list))
+                              :added-start (getf edit :added-start))))))))
+
 
 ;;;; -- Line Operation Mechanics --
 
@@ -403,7 +424,8 @@ An edit may produce an overlong line; its successful publication is still report
       (cl-hashline:edit-text content operations
                             :visible-lines         visible-ranges
                             :split-lines           #'text--split-lines
-                            :anchor-maximum-offset *workspace-file-resource-anchor-maximum-offset*)
+                            :anchor-maximum-offset *workspace-file-resource-anchor-maximum-offset*
+                            :include-coordinates-p t)
     (cl-hashline:invalid-operation (condition)
       (error 'tool-error
              :message (format nil "~A Read docs/agent-reference/tools.org under the source root for operation signatures."

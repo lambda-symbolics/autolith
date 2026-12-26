@@ -1980,11 +1980,15 @@ longer named."
 (-> conversation-append-provider-item
     (conversation json-object
      &key (:persistence tool-conversation-persistence)
-          (:tool-label (option string)))
+          (:tool-label (option string))
+          (:edited-lines list))
     json-object)
 (defun conversation-append-provider-item
-    (conversation item &key (persistence ':durable) tool-label)
+    (conversation item &key (persistence ':durable) tool-label edited-lines)
   "Append one authoritative provider ITEM with the requested PERSISTENCE.
+
+TOOL-LABEL is the readable name of the called tool. EDITED-LINES is the list of
+the lines that the call replaces. Both are stored for display only.
 
 A durable call identifier names exactly one call.  Repeating it, even with the
 same name and arguments, would execute the call again and append a second
@@ -1994,7 +1998,9 @@ output for one identifier, so it fails instead of poisoning replay."
      (conversation--validate-provider-item conversation item)
      (conversation--append-ephemeral-input-item conversation item))
     (:durable
-     (let ((record (list :provider-item :wire-json (json-encode item) :tool-label tool-label)))
+     (let ((record (append (list :provider-item :wire-json (json-encode item) :tool-label tool-label)
+                           (when edited-lines
+                             (list :edited-lines edited-lines)))))
        (with-recursive-lock-held ((conversation-append-lock conversation))
          (let ((call-id (json-get item "call_id")))
            (flet ((record-item ()

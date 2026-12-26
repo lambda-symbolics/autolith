@@ -753,7 +753,7 @@ part of the record is visible.
 | =:input=, =:output= | =:text= and =:format= |
 | =:thought=, =:compaction= | =:text= |
 | =:notice= | =:format :plain=, =:text=, =:level= and optional =:ranges= and =:links= |
-| =:tool-call= | =:name=, =:arguments= and =:call-id= |
+| =:tool-call= | =:name=, =:arguments=, =:call-id= and optional =:edited-lines= for edits of text files |
 | =:tool-result= | =:call-id= of the matching call, =:status= and =:text= |
 
 User messages can include an ordered list of image descriptors in =:images=.
@@ -862,6 +862,20 @@ without an input record. Display the command heading from the first notice.
 Display cache-miss notices from the plain text and semantic notice fields.
 For tool results, read =:details= in =:data= as a property list. Display
 =:text= if the field is missing or you do not recognize the format.
+
+A =resource.edit= call for a text file has =:edited-lines= in =:data=. The
+list has one entry for each operation in =:arguments=:
+
+#+begin_src lisp
+(:edited-lines ((:start 12 :lines ("old line" "next old line") :added-start 14)))
+#+end_src
+
+- =:start= is the number of the first replaced line in the old file.
+- =:lines= contains the replaced lines. It is =nil= for insertions.
+- =:added-start= is the number of the first added line in the new file. It is
+  =nil= for deletions.
+
+The field is missing if the server cannot resolve the edit.
 
 Examples of =:details=:
 

@@ -751,6 +751,7 @@ Record usage even if an item is refused. Mark successful ordinary responses for 
                 item
                 :tool-label     (when (getf plan :tool)
                                   (tool-display-name (getf plan :tool)))
+                :edited-lines   (agent--call-edited-lines agent plan)
                 :persistence    (if plan (getf plan :persistence) ':durable)
                 :request-number request-number)))
            (setf completed-p t))
@@ -784,14 +785,31 @@ Record usage even if an item is refused. Mark successful ordinary responses for 
                (and context (list :reasoning-context context))))))
   nil)
 
+(-> agent--call-edited-lines (agent list) list)
+(defun agent--call-edited-lines (agent plan)
+  "Return the lines that the tool call in PLAN replaces, or NIL if the lines are unknown."
+  (when-let ((tool (getf plan :tool)))
+    ;; Execution reports the reason if the edit is invalid.
+    (handler-case
+        (tool-call-edited-lines tool
+                                (make-instance 'tool-context
+                                               :configuration (agent-configuration agent)
+                                               :worker        (agent-worker agent)
+                                               :conversation  (agent-conversation agent)
+                                               :registry      (agent-tool-registry agent))
+                                (json-decode (json-get (getf plan :call) "arguments")))
+      (error ()
+        nil))))
+
 (-> agent--append-provider-item
     (agent json-object
      &key (:tool-label (option string))
+          (:edited-lines list)
           (:persistence tool-conversation-persistence)
           (:request-number (option integer)))
     json-object)
 (defun agent--append-provider-item
-    (agent item &key tool-label (persistence ':durable) request-number)
+    (agent item &key tool-label edited-lines (persistence ':durable) request-number)
   "Append ITEM and report a refused item as an agent-loop-error.
 
 A transcript invariant the store refuses ends this turn.  Translating here keeps
@@ -801,8 +819,9 @@ knowledge of which store invariant a response broke."
     (handler-case
         (conversation-append-provider-item
          conversation item
-         :tool-label  tool-label
-         :persistence persistence)
+         :tool-label   tool-label
+         :edited-lines edited-lines
+         :persistence  persistence)
       (conversation-error (condition)
         (error 'agent-loop-error
                :message         (princ-to-string condition)

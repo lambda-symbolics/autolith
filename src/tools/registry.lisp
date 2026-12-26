@@ -876,6 +876,31 @@ signal a TOOL-ERROR for an empty string."
   (:documentation
    "Edit RESOURCE for the model through TOOL under CONTEXT and ARGUMENTS."))
 
+(defgeneric resource-edited-lines (resource context arguments)
+  (:documentation
+   "Return the lines of RESOURCE that the edit operations in ARGUMENTS replace, or NIL.
+
+The list has one plist for each operation. :START is the number of the first
+replaced line, :LINES is the list of the replaced lines, and :ADDED-START is the
+number of the first added line in the result. :LINES is NIL for insertions.
+:ADDED-START is NIL for deletions."))
+
+(defmethod resource-edited-lines ((resource resource) (context tool-context) (arguments hash-table))
+  "Return NIL for a resource that is not edited by lines."
+  (declare (ignore resource context arguments))
+  nil)
+
+(defgeneric tool-call-edited-lines (tool context arguments)
+  (:documentation
+   "Return the lines that a call of TOOL with ARGUMENTS replaces, or NIL.
+
+The list has the format returned by RESOURCE-EDITED-LINES."))
+
+(defmethod tool-call-edited-lines ((tool tool) (context tool-context) (arguments hash-table))
+  "Return NIL for a tool that does not edit resources."
+  (declare (ignore tool context arguments))
+  nil)
+
 (-> resource-tool--ensure-capability (resource tool-context keyword) null)
 (defun resource-tool--ensure-capability (resource context operation)
   "Require RESOURCE to advertise OPERATION under CONTEXT."
@@ -1035,6 +1060,10 @@ so direct adapter calls never accumulate notes in the global value.")
     (let ((result (resource-tool-edit (resource-tool--resolve tool context arguments)
                                       tool context arguments)))
       (tool-result-append-notes result (reverse *resource-tool-notes*)))))
+
+(defmethod tool-call-edited-lines ((tool resource-edit-tool) (context tool-context) (arguments hash-table))
+  "Return the lines that the edit replaces in the resource identified by ARGUMENTS."
+  (resource-edited-lines (resource-tool--resolve tool context arguments) context arguments))
 
 
 ;;;; -- Registry and Dispatch --

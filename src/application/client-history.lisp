@@ -153,9 +153,12 @@ Tool namespaces have the display names of APPLICATION if given."
                          (if (equal type "web_search_call")
                              (application-transcript--text ':plain (web-search-call-detail item)
                                                            :name "web_search" :call-id call-id :arguments (json-object))
-                             (list :call-id   call-id
-                                   :name      (or (function-call-canonical-name item) "tool")
-                                   :arguments (application-transcript--arguments (json-get item "arguments")))))))))
+                             (append
+                              (list :call-id   call-id
+                                    :name      (or (function-call-canonical-name item) "tool")
+                                    :arguments (application-transcript--arguments (json-get item "arguments")))
+                              (when-let ((lines (getf properties :edited-lines)))
+                                (list :edited-lines lines)))))))))
           ((equal type "tool_search_output")
            (when-let ((names (if application
                                  (application--tool-search-display-names application item)
