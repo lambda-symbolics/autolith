@@ -15,6 +15,12 @@
                                (json-object "id" "fixture-agent" "tool_call" t
                                             "modalities" (json-object "output" #("text"))
                                             "limit" (json-object "context" 65432))))
+     "mistral"
+     (json-object "models"
+                  (json-object "mistral-next"
+                               (json-object "id" "mistral-next" "tool_call" t "reasoning" t
+                                            "modalities" (json-object "output" #("text"))
+                                            "limit" (json-object "context" 65432))))
     "openrouter"
     (json-object
      "models"
@@ -59,6 +65,9 @@
                                  (eq (provider-registration-authenticator registration)
                                      (provider-registration-authenticator original)))
                             "Public metadata preserves the account transport and authentication."))
+             (provider-refresh-models configuration :provider-name "mistral")
+             (test-assert (equal (provider-model-reasoning-efforts (provider-model-for "mistral-next")) '("none"))
+                          "A Mistral model without listed efforts offers no unsupported effort.")
              (test-assert (null (provider-refresh-models configuration :provider-name "opencode-go"))
                           "An unrelated public ID with spaces cannot block OpenCode Go discovery.")
              (test-call-with-function-replacements

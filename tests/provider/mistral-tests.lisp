@@ -50,10 +50,13 @@
       (platform-delete-directory-tree *platform* root :validate t :if-does-not-exist ':ignore)))
   nil)
 
-(-> mistral-provider-test--model-entry (string &rest t) json-object)
-(defun mistral-provider-test--model-entry (name &rest capabilities)
-  "Return the entry for the model NAME, which supports CAPABILITIES, in a model list."
-  (json-object "id" name "max_context_length" 32000
+(-> mistral-provider-test--model-entry ((or string list) &rest t) json-object)
+(defun mistral-provider-test--model-entry (names &rest capabilities)
+  "Return the entry for a model that supports CAPABILITIES in a model list.
+
+NAMES is the identifier of the model or a list of the identifier and the aliases."
+  (json-object "id" (first (uiop:ensure-list names)) "aliases" (coerce (rest (uiop:ensure-list names)) 'vector)
+               "max_context_length" 32000
                "capabilities" (loop with object = (json-object "vision" (json-false))
                                     for capability in capabilities
                                     do (setf (gethash capability object) t)
@@ -230,7 +233,12 @@
                         "data"
                         (json-array
                          (mistral-provider-test--model-entry
-                          "mistral-small-latest" "completion_chat" "function_calling" "reasoning")
+                          '("mistral-small-latest" "mistral-small-2603")
+                          "completion_chat" "function_calling" "reasoning")
+                         (mistral-provider-test--model-entry
+                          "mistral-large-4-0" "completion_chat" "function_calling" "reasoning")
+                         (mistral-provider-test--model-entry
+                          "mistral-future" "completion_chat" "function_calling" "reasoning")
                          (mistral-provider-test--model-entry
                           "mistral-tools" "completion_chat" "function_calling")
                          (mistral-provider-test--model-entry "mistral-chat" "completion_chat")
@@ -241,9 +249,11 @@
             (lambda ()
                 (test-assert
                  (equal (mistral--fetch-models configuration)
-                        '((:name "mistral-small-latest" :context-window 32000)
+                        '((:name "mistral-small-latest" :context-window 32000 :reasoning-efforts ("none" "high"))
+                          (:name "mistral-large-4-0" :context-window 32000 :reasoning-efforts ("low" "medium" "high"))
+                          (:name "mistral-future" :context-window 32000 :reasoning-efforts ("none"))
                           (:name "mistral-tools" :context-window 32000 :reasoning-efforts ("none"))))
-                 "Mistral fetches the models that support chat and function calls")
+                 "Mistral fetches the models that support chat and function calls with their known efforts")
              (mistral-validate-api-key "mistral-validation-key")))
            (test-assert
             (and (= (length observed) 2)

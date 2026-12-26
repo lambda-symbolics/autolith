@@ -119,14 +119,39 @@ in an earlier prompt."
          (json-true-p (json-get capabilities "completion_chat"))
          (json-true-p (json-get capabilities "function_calling")))))
 
+(defparameter *mistral-reasoning-efforts*
+  '(("mistral-5-flash"     "low" "high" "max")
+    ("mistral-5-0-flash"   "low" "high" "max")
+    ("mistral-5-nano"      "low" "high" "max")
+    ("mistral-5-0-nano"    "low" "high" "max")
+    ("mistral-large-4"     "low" "medium" "high")
+    ("mistral-medium-3-5"  "none" "high")
+    ("mistral-medium-2604" "none" "high")
+    ("mistral-small-4"     "none" "high")
+    ("mistral-small-2603"  "none" "high")
+    ("magistral-medium"    "none" "high")
+    ("deepseek-v4-1-flash" "none" "low" "high" "max")
+    ("zai-glm-5-3"         "low" "high" "max")
+    ("zai-glm-5-4"         "low" "high" "max"))
+  "A list of model name prefixes, each followed by the reasoning efforts that these models accept.")
+
 (-> mistral--model-properties (json-object) list)
 (defun mistral--model-properties (entry)
-  "Return the effort none for the Mistral model in ENTRY if the model does not reason.
+  "Return the reasoning efforts of the Mistral model in ENTRY as registry properties.
 
-Mistral does not list the efforts of reasoning models. NIL is returned for these
-models."
-  (unless (json-true-p (json-get (json-get entry "capabilities") "reasoning"))
-    (list :reasoning-efforts (list "none"))))
+The response of the Mistral model endpoint does not contain the efforts. The
+effort none is returned for unknown reasoning models. No effort is then sent, and
+the default of the model applies."
+  (let* ((aliases (json-get entry "aliases"))
+         (names   (list* (json-get entry "id") (json-get entry "name")
+                         (when (vectorp aliases) (coerce aliases 'list))))
+         (efforts (when (json-true-p (json-get (json-get entry "capabilities") "reasoning"))
+                    (rest (find-if (lambda (prefix)
+                                     (some (lambda (name) (and (stringp name) (uiop:string-prefix-p prefix name)))
+                                           names))
+                                   *mistral-reasoning-efforts*
+                                   :key #'first)))))
+    (list :reasoning-efforts (or (copy-list efforts) (list "none")))))
 
 (-> mistral--fetch-models (configuration) list)
 (defun mistral--fetch-models (configuration)

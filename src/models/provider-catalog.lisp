@@ -9,8 +9,9 @@
     ("opencode-go" "opencode-go" "opencode/")
     ("opencode-zen" "opencode" "opencode-zen/")
     ("openrouter" "openrouter" "openrouter/")
-    ("mistral" "mistral" ""))
+    ("mistral" "mistral" "" ("none")))
   "Built-in transport names, public catalog keys and user-visible model prefixes.
+An optional list contains the efforts for reasoning models without listed efforts.
 Account-specific Copilot routing and providers absent from models.dev retain discovery.")
 
 (defclass provider-catalog-context ()
@@ -37,9 +38,9 @@ Account-specific Copilot routing and providers absent from models.dev retain dis
                           (provider-registration-model-discovery-endpoint registration)))))
     (assoc (provider-registration-name registration) *provider-catalog-sources* :test #'string=)))
 
-(-> provider-catalog--efforts (hash-table) list)
-(defun provider-catalog--efforts (record)
-  "Return advertised effort choices, or the protocol default for reasoning models."
+(-> provider-catalog--efforts (hash-table &key (:default list)) list)
+(defun provider-catalog--efforts (record &key (default *supported-reasoning-efforts*))
+  "Return the efforts in RECORD, or DEFAULT for reasoning models without listed efforts."
   (let ((options (json-get record "reasoning_options")))
     (or (when (vectorp options)
           (loop for option across options
@@ -50,14 +51,14 @@ Account-specific Copilot routing and providers absent from models.dev retain dis
                              (model-catalog--reject "invalid reasoning efforts"))
                            (coerce values 'list))))
         (if (json-true-p (json-get record "reasoning"))
-            (copy-list *supported-reasoning-efforts*)
+            (copy-list default)
             (list "none")))))
 
 (-> provider-catalog--models
     (model-catalog list &key (:allowed-models (option list)) (:subscription-p boolean)) list)
 (defun provider-catalog--models (catalog source &key allowed-models subscription-p)
   "Project tool-capable text models to registry metadata, keeping exact wire IDs."
-  (destructuring-bind (name key prefix) source
+  (destructuring-bind (name key prefix &optional (efforts *supported-reasoning-efforts*)) source
     (declare (ignore name))
     (let* ((providers (model-catalog-providers catalog))
            (provider  (and providers (gethash key providers)))
@@ -82,7 +83,8 @@ Account-specific Copilot routing and providers absent from models.dev retain dis
                            :description       description
                            :context-window    window
                            :output-limit      (when (typep limit '(integer 1)) limit)
-                           :reasoning-efforts (unless subscription-p (provider-catalog--efforts record)))
+                           :reasoning-efforts (unless subscription-p
+                                                (provider-catalog--efforts record :default efforts)))
                      result)))))
        models)
       (unless (or result subscription-p) (model-catalog--reject "no usable provider models"))
