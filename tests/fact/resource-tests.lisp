@@ -526,7 +526,7 @@
                   "fact observation retention expires the oldest fact alias")
                  (test-assert
                   (and (typep (fifo-cache-get states workspace-alias)
-                              'workspace-file-observation-state)
+                              'text-resource-observation-state)
                        (typep (fifo-cache-get states agenda-alias)
                               'agenda-observation-state))
                   "fact observation expiry preserves workspace and agenda states")))

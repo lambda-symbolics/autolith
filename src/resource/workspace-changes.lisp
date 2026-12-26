@@ -103,7 +103,7 @@
                 (text-resource--edit-text
                  (resource-observation-content base)
                  (mapcar #'text-resource--json-operation operations)
-                 (workspace-file-observation-state-visible-ranges state)))))
+                 (text-resource-observation-state-visible-ranges state)))))
       (when (and (null content)
                  (not (eq (workspace-file-observation-kind base) ':file)))
         (error 'resource-operation-unsupported

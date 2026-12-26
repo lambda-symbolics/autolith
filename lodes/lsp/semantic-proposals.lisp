@@ -36,7 +36,7 @@
                    :documentation "Serializes semantic operations independently of the server pool lock."))
   (:documentation "The proposals and action choices retained for each conversation."))
 
-(defclass lsp-semantic-observation-state (workspace-file-observation-state)
+(defclass lsp-semantic-observation-state (text-resource-observation-state)
   ((stamp :initarg :stamp :reader lsp-semantic-observation-stamp
           :documentation "Opaque library freshness stamp for this addressed URI."))
   (:documentation "An owned host baseline with text-free synchronized-document identity."))

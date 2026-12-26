@@ -53,32 +53,6 @@
   "Return the number of UTF-8 bytes retained by OBSERVATION's exact snapshot."
   (utf8-string-length (resource-observation-content observation)))
 
-(defclass workspace-file-observation-state (text-resource-observation-state)
-  ()
-  (:documentation "A concrete file observation state for existing file consumers."))
-
-(defgeneric workspace-file-observation-state-visible-ranges (state)
-  (:documentation "Return the fully visible ranges of a file observation state."))
-
-(defmethod workspace-file-observation-state-visible-ranges ((state workspace-file-observation-state))
-  "Adapt the file API to shared text visibility."
-  (text-resource-observation-state-visible-ranges state))
-
-(defgeneric (setf workspace-file-observation-state-visible-ranges) (value state)
-  (:documentation "Replace a file observation state's fully visible ranges."))
-
-(defmethod (setf workspace-file-observation-state-visible-ranges) (value (state workspace-file-observation-state))
-  "Adapt file visibility updates to shared text state."
-  (setf (text-resource-observation-state-visible-ranges state) value))
-
-(defmethod resource-observation-state-family-and-key
-    ((observation workspace-file-observation))
-  "Return the workspace-file state family and exact content snapshot key."
-  (values 'workspace-file-observation-state
-          (list (resource-observation-uri observation)
-                (resource-observation-revision observation)
-                (resource-observation-content observation))))
-
 
 ;;;; -- URI Resolution --
 
@@ -361,11 +335,10 @@ Directories and missing files keep their ordinary observation."
 
 (-> workspace-file--find-observation-state
     (conversation non-empty-string non-empty-string)
-    workspace-file-observation-state)
+    text-resource-observation-state)
 (defun workspace-file--find-observation-state (conversation uri alias)
   "Return CONVERSATION's exact URI observation ALIAS or signal stale revision."
-  (text-resource--find-state conversation uri alias :family   'workspace-file-observation-state
-                                                   :overrides *workspace-file-proposal-observations*))
+  (text-resource--find-state conversation uri alias :overrides *workspace-file-proposal-observations*))
 
 
 ;;;; -- Bounded Observation Rendering --
@@ -545,7 +518,7 @@ would print as a drive prefix, and NTFS reads NAME:REST as a named stream."
                             :code     ':already-exists))))
     (let* ((conversation                           (tool-context-conversation context))
            (base                                   (workspace-file--make-observation resource ':missing ""))
-           (state                                  (make-instance 'workspace-file-observation-state
+           (state                                  (make-instance 'text-resource-observation-state
                                                                   :alias (format nil "C~A" (daemon-random-token))
                                                                   :observation base :visible-ranges nil))
            (*workspace-file-proposal-observations* (make-hash-table :test #'equal)))

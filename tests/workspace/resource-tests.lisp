@@ -462,11 +462,11 @@
                             (tool-result-success-p second-result)
                             (string= alias second-alias)
                             (and (structlisp:integer-interval-set-contains-p
-                                  (workspace-file-observation-state-visible-ranges state) 1)
+                                  (text-resource-observation-state-visible-ranges state) 1)
                                  (structlisp:integer-interval-set-contains-p
-                                  (workspace-file-observation-state-visible-ranges state) 3)
+                                  (text-resource-observation-state-visible-ranges state) 3)
                                  (not (structlisp:integer-interval-set-contains-p
-                                       (workspace-file-observation-state-visible-ranges state) 2))))
+                                       (text-resource-observation-state-visible-ranges state) 2))))
                        "equivalent workspace reads reuse state and merge visible ranges")))))
               (let ((*workspace-file-resource-maximum-observations* 2))
                 (dolist (name '("reused-a.txt" "reused-b.txt" "reused-c.txt"))
@@ -533,7 +533,7 @@
                        (test-assert
                         (and (= (fifo-cache-count states) 2)
                              (typep (fifo-cache-get states revision)
-                                    'workspace-file-observation-state))
+                                    'text-resource-observation-state))
                         "workspace and other resource observation states coexist")))
                    (test-assert
                     (handler-case

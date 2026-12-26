@@ -168,12 +168,13 @@
       (text--split-lines (resource-observation-content observation))))
 
 (-> text-resource--find-state
-    (conversation non-empty-string non-empty-string &key (:family symbol) (:overrides (option hash-table)))
+    (conversation non-empty-string non-empty-string &key (:overrides (option hash-table)))
     text-resource-observation-state)
-(defun text-resource--find-state (conversation uri revision &key (family 'text-resource-observation-state) overrides)
+(defun text-resource--find-state (conversation uri revision &key overrides)
   "Find a revision of URI, optionally using one guarded proposal's baselines."
   (let ((state (or (and overrides (gethash (list conversation uri revision) overrides))
-                   (resource-observation-state-find (conversation-resource-observations conversation) revision family))))
+                   (resource-observation-state-find (conversation-resource-observations conversation) revision
+                                                    'text-resource-observation-state))))
     (unless (and state (string= uri (resource-observation-uri (resource-observation-state-observation state))))
       (error 'resource-revision-stale :uri uri :expected-revision revision :actual-revision nil))
     state))
