@@ -42,7 +42,7 @@ git clifff https://github.com/lambda-symbolics/clifff.git :ref fea60b5bd5ed1bbfa
 git colorlisp https://github.com/lambda-symbolics/colorlisp.git :ref f4420173bd1ac4c2810a9c0dd4ac8ec3c62f224e
 git colordiff https://github.com/lambda-symbolics/colordiff.git :ref 5c6eeb484488d5ce5fa195839281f5a9c23414c4
 git parenchek https://github.com/lambda-symbolics/parenchek.git :ref 78a0bd83bbbb85e41a9a99875f224b8dd2255dae
-git org-templater https://github.com/lambda-symbolics/org-templater.git :ref 8238c31cf08153c77b2983b5176400cccb34a5cc
+git org-templater https://github.com/lambda-symbolics/org-templater.git :ref 24cb11f48db19102c3e7e939d0ac95d6f5a6b5f4
 git image-daemon https://github.com/lambda-symbolics/image-daemon.git :ref b9a93e1018b530c77aa08a422c0626fc7f609e4e
 git lisp-em https://github.com/lambda-symbolics/lisp-em.git :ref 8ab7b2720bc0f58263c8668dcb0e4ba971b70738
 git lisp-layout https://github.com/lambda-symbolics/lisp-layout.git :ref b84839768ac1dfe96fc0ab26bde7f11380a47beb

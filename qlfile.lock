@@ -176,8 +176,8 @@
   :version "git-78a0bd83bbbb85e41a9a99875f224b8dd2255dae"))
 ("org-templater" .
  (:class qlot/source/git:source-git
-  :initargs (:remote-url "https://github.com/lambda-symbolics/org-templater.git" :ref "8238c31cf08153c77b2983b5176400cccb34a5cc")
-  :version "git-8238c31cf08153c77b2983b5176400cccb34a5cc"))
+  :initargs (:remote-url "https://github.com/lambda-symbolics/org-templater.git" :ref "24cb11f48db19102c3e7e939d0ac95d6f5a6b5f4")
+  :version "git-24cb11f48db19102c3e7e939d0ac95d6f5a6b5f4"))
 ("image-daemon" .
  (:class qlot/source/git:source-git
   :initargs (:remote-url "https://github.com/lambda-symbolics/image-daemon.git" :ref "b9a93e1018b530c77aa08a422c0626fc7f609e4e")
