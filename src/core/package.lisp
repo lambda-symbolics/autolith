@@ -898,7 +898,6 @@
                 #:mcp-manager-runtime
                 #:mcp-manager--connect-runtimes
                 #:mcp-server-runtime-connect
-                #:mcp-manager-tool-revisions
                 #:mcp-server-runtime-name
                 #:*mcp-maximum-retained-input-schema-bytes*
                 #:mcp-server-runtime-client

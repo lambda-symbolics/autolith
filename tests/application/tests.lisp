@@ -3736,6 +3736,7 @@ For each interaction, call SELECT with the offered choices and answer by label."
             :conversation  first-conversation
             :provider      provider
             :tool-registry old-registry
+            :mcp-pool      (mcp-manager-pool-create)
             :worker        nil
             :agent
             (agent-create :configuration configuration
@@ -3761,7 +3762,7 @@ For each interaction, call SELECT with the offered choices and answer by label."
             (list
              (list
               'application--create-tool-registry
-              (lambda (configuration &key mcp-pool)
+              (lambda (configuration mcp-pool)
                 (declare (ignore configuration mcp-pool))
                 workspace-registry))
              (list
@@ -3817,7 +3818,7 @@ For each interaction, call SELECT with the offered choices and answer by label."
                 (list
                  (list
                   'application--create-tool-registry
-                  (lambda (configuration &key mcp-pool)
+                  (lambda (configuration mcp-pool)
                     (declare (ignore configuration mcp-pool))
                     (error
                      'mcp-server-startup-error
@@ -3912,6 +3913,7 @@ For each interaction, call SELECT with the offered choices and answer by label."
               :conversation  old-conversation
               :provider      provider
               :tool-registry old-registry
+              :mcp-pool      (mcp-manager-pool-create)
               :worker        nil
               :agent         old-agent))
            (old-orchestrator
@@ -3931,7 +3933,7 @@ For each interaction, call SELECT with the offered choices and answer by label."
             (list
              (list
               'application--create-tool-registry
-              (lambda (replacement-configuration &key mcp-pool)
+              (lambda (replacement-configuration mcp-pool)
                 (declare (ignore replacement-configuration mcp-pool))
                 new-registry))
              (list

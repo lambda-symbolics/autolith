@@ -189,18 +189,24 @@ transport policy or decoding literal credentials."
           (mcp-configuration--error "Duplicate MCP server name." :server-name name))
         (setf (gethash name names) t)
         (register-mcp-server server :source ':runtime)))
-    (application--create-tool-registry configuration)))
+    (application--create-tool-registry configuration (mcp-manager-pool-create))))
 
 (-> acp-mcp-release-credentials ((option mcp-manager)) null)
 (defun acp-mcp-release-credentials (manager)
-  "Forget literal client values after MANAGER's resources have closed successfully."
+  "Clear the literal client values of MANAGER after the released connections are closed."
   (when manager
-    (dolist (runtime (mcp-manager-runtimes manager))
-      (let ((transport
-             (mcp-server-configuration-transport
-              (mcp-server-runtime-configuration runtime))))
-        (when (typep transport 'acp-mcp-stdio-transport-configuration)
-          (setf (acp-mcp-environment-values transport) nil))
-        (when (typep transport 'acp-mcp-http-transport-configuration)
-          (setf (acp-mcp-header-values transport) nil)))))
+    (when-let ((transports
+                (loop for runtime in (mcp-manager-runtimes manager)
+                      for transport = (mcp-server-configuration-transport
+                                       (mcp-server-runtime-configuration runtime))
+                      when (typep transport '(or acp-mcp-stdio-transport-configuration
+                                                 acp-mcp-http-transport-configuration))
+                        collect transport)))
+      (mcp-manager-pool-drain (mcp-discovery-pool (mcp-manager-discovery manager)))
+      (dolist (transport transports)
+        (etypecase transport
+          (acp-mcp-stdio-transport-configuration
+           (setf (acp-mcp-environment-values transport) nil))
+          (acp-mcp-http-transport-configuration
+           (setf (acp-mcp-header-values transport) nil))))))
   nil)

@@ -14,9 +14,9 @@
 (defvar *lisp-machine-test-activity* nil
   "Local activity captured from inside one explicit active-image evaluation.")
 
-(-> lisp-machine-tests--debugger-session () application-debugger-session)
-(defun lisp-machine-tests--debugger-session ()
-  "Capture a detached diagnosis session through the live debugger adapter."
+(-> lisp-machine-tests--debugger-session (configuration) application-debugger-session)
+(defun lisp-machine-tests--debugger-session (configuration)
+  "Capture a detached diagnosis session for an application on CONFIGURATION."
   (let (session)
     (application-lisp-call-with-debugger
      (lambda () (error "test failure"))
@@ -26,7 +26,12 @@
      (lambda (condition restarts)
        (declare (ignore condition restarts))
        (setf session (make-instance 'application-debugger-session
-                                    :snapshot *application-debugger-snapshot*))
+                                    :snapshot    *application-debugger-snapshot*
+                                    :application (make-instance 'application
+                                                                :configuration configuration
+                                                                :provider      nil
+                                                                :worker        nil
+                                                                :mcp-pool      (mcp-manager-pool-create))))
        (values nil nil)))
     session))
 
@@ -164,7 +169,7 @@
 (defun test-application-debugger-diagnosis ()
   "Test a real debugger diagnosis thread with a scripted agent response."
   (with-test-configuration (configuration)
-    (let ((session           (lisp-machine-tests--debugger-session))
+    (let ((session           (lisp-machine-tests--debugger-session configuration))
           (diagnosis-context nil))
       (test-call-with-function-replacements
        (list

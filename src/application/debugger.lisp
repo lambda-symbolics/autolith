@@ -17,7 +17,7 @@
   ((snapshot :initarg       :snapshot
              :reader        application-debugger-portable-snapshot
              :documentation "Detached library diagnostic data, with no live objects.")
-   (application :initarg :application :initform nil
+   (application :initarg       :application
                 :reader        application-debugger-application
                 :documentation "The application requesting model diagnosis.")
    (lock :initform      (make-lock "Autolith application debugger")
@@ -168,8 +168,7 @@
                         (let* ((application
                                  (application-debugger-application session))
                                (provider
-                                 (if (and application
-                                          (application-provider application))
+                                 (if (application-provider application)
                                      (provider-with-configuration
                                       (application-provider application)
                                       configuration)
@@ -192,7 +191,9 @@
                                    (with-lock-held (text-lock)
                                      (push delta chunks))))))
                           (setf registry
-                                (application--create-tool-registry configuration))
+                                (application--create-tool-registry
+                                 configuration
+                                 (application-mcp-pool application)))
                           (tool-registry-register
                            registry
                            (application-debugger--proposal-tool session))

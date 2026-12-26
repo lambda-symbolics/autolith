@@ -44,9 +44,7 @@
    (dolist (tool (tool-registry-tools parent-registry))
      (unless (typep tool 'mcp-provider-tool) (tool-registry-register registry tool)))
    (when manager
-     (mcp-tool-registry-bind-manager registry manager)
-     (mcp-tool-registry-refresh registry :only-dirty-p t)
-     (mcp-tool-registry-activate-discovered-tools registry))
+     (mcp-tool-registry-bind-manager registry manager))
    registry))
 
 (defparameter *task-default-reasoning-effort*

@@ -80,10 +80,9 @@
     :documentation "The reconnectable model provider.")
    (mcp-pool
     :initarg       :mcp-pool
-    :initform      nil
     :reader        application-mcp-pool
-    :type          (option mcp-manager-pool)
-    :documentation "The world-scoped pool of compatible MCP connections, or NIL in a direct session.")
+    :type          mcp-manager-pool
+    :documentation "The pool of MCP connections that is shared by the channels of the world server.")
    (worker
     :initarg       :worker
     :accessor      application-worker
@@ -509,9 +508,9 @@ An explicit model selection for this launch overrides the recorded selection."
   (application--wake-input-controller application)
   nil)
 
-(-> application--create-tool-registry (configuration &key (:mcp-pool (option mcp-manager-pool))) tool-registry)
-(defun application--create-tool-registry (configuration &key mcp-pool)
-  "Create a registry, using MCP-POOL for background discovery in hosted channels."
+(-> application--create-tool-registry (configuration mcp-manager-pool) tool-registry)
+(defun application--create-tool-registry (configuration mcp-pool)
+  "Create the tool registry of CONFIGURATION and share MCP connections in MCP-POOL."
   (let ((registry nil) (completed-p nil))
     (unwind-protect
          (progn
@@ -520,10 +519,8 @@ An explicit model selection for this launch overrides the recorded selection."
                                              (config :immutable-p configuration)
                                              :configuration configuration))
            (setf registry (task-augment-tool-registry registry))
-           (setf registry    (mcp-tool-registry-augment registry configuration
-                                                        :mcp-pool         mcp-pool
-                                                        :defer-optional-p (not (null mcp-pool)))
-                 completed-p t)
+           (mcp-tool-registry-augment registry configuration mcp-pool)
+           (setf completed-p t)
            registry)
       (unless completed-p
         (when registry
@@ -754,7 +751,7 @@ the conversation. A warning follows if the previous runtime was not fully restor
                                (application-reasoning-traces-p application))
                               new-registry
                               (application--create-tool-registry
-                               configuration :mcp-pool (application-mcp-pool application)))
+                               configuration (application-mcp-pool application)))
                         (multiple-value-setq (added-tools removed-tools)
                           (tool-registry-capability-diff old-registry new-registry))
                         (setf new-agent
@@ -988,7 +985,7 @@ Return NIL for the provider if no model is selected."
           (:permission-mode (member :ask :auto :sandboxed :full-access))
           (:pristine-p boolean) (:installation-provenance installation-provenance)
           (:update-availability (option update-availability))
-          (:agent (option agent)) (:mcp-pool (option mcp-manager-pool)))
+          (:agent (option agent)) (:mcp-pool mcp-manager-pool))
     application)
 (defun application--make-connected-application
     (&key configuration conversation conversation-lease provider tool-registry worker
@@ -1034,7 +1031,7 @@ AGENT, when supplied, retains its participant state and execution resources."
                         (:lode-startup-failures list)
                         (:mark function)
                         (:tool-registry-function (option function))
-                        (:mcp-pool (option mcp-manager-pool)))
+                        (:mcp-pool mcp-manager-pool))
     application)
 (defun application--build
     (configuration &key conversation-id (permission-mode ':ask) pristine-p
@@ -1046,8 +1043,7 @@ Load CONVERSATION-ID if supplied; otherwise create a fresh conversation.
 Call MARK with a keyword after each startup milestone.
 MUTATION-REPLAY-FAILURES are the private image replay diagnostics to report.
 LODE-STARTUP-FAILURES are the lode startup failures to report.
-CLIENT-PANE is a plist of the :ROWS and :COLUMNS of the client a hosted
-channel opens for. Without it, use this process's terminal setup.
+MCP-POOL is the pool used to share MCP connections.
 TOOL-REGISTRY-FUNCTION receives the conversation configuration and target conversation.
 It builds the registry instead of the ordinary factory, as for an editor's own
 MCP servers. Release acquired resources if construction fails."
@@ -1080,8 +1076,7 @@ MCP servers. Release acquired resources if construction fails."
                (funcall mark :provider-ready-at)
                (setf registry (if tool-registry-function
                                    (funcall tool-registry-function configuration conversation)
-                                   (application--create-tool-registry
-                                    configuration :mcp-pool mcp-pool))
+                                   (application--create-tool-registry configuration mcp-pool))
                      worker   (lisp-worker-pool-create configuration)
                      application
                      (application--make-connected-application
@@ -1347,7 +1342,7 @@ commitment; later failures do not roll back the move."
                        (application--validate-provider-registration
                         previous-provider configuration)
                        (setf provider (application--provider configuration :previous-provider previous-provider)
-                             registry (application--create-tool-registry configuration :mcp-pool (application-mcp-pool application))
+                             registry (application--create-tool-registry configuration (application-mcp-pool application))
                              agent    (agent-create :participant-state (application-participant-state application)
                                                     :configuration     configuration
                                                     :provider          provider

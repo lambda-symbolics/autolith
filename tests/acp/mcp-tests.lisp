@@ -130,6 +130,7 @@
          (unwind-protect
               (progn
                 (setf registry (acp-mcp-create-tool-registry configuration declarations))
+                (mcp-tool-registry-refresh registry)
                 (let* ((manager      (mcp-tool-registry-manager registry))
                        (runtimes     (mcp-manager-runtimes manager))
                        (conversation (conversation-create configuration))

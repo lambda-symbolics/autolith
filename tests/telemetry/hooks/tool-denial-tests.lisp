@@ -185,7 +185,7 @@
            (manager  (test-mcp--manager configuration :approval ':deny)))
        (unwind-protect
             (progn
-              (mcp-tool-registry-register-manager registry manager)
+              (test-mcp--lease registry manager)
               (let* ((target
                        (find "mutate" (mcp-tool-registry-discovered-tools registry)
                              :test #'string=
