@@ -6,7 +6,7 @@
   ()
   (:documentation "A tool for recording a user-visible report about an Autolith problem."))
 
-(defclass papercut-report-tool (papercut-report-presentation papercut-tool)
+(defclass papercut-report-tool (papercut-tool)
   ()
   (:documentation "Record one new papercut report."))
 

@@ -30,10 +30,10 @@
                                       :validate t :if-does-not-exist ':ignore)))
   nil)
 
-(-> async-lisp-tests--entry (application keyword list) list)
-(defun async-lisp-tests--entry (application kind data)
+(-> async-lisp-tests--entry (keyword list) list)
+(defun async-lisp-tests--entry (kind data)
   "Return the TUI entry of one local record of KIND with DATA."
-  (terminal-channel-records-lisp-entry application (list :kind kind :data data) (or (getf data :text) "")))
+  (terminal-channel-records-lisp-entry (make-instance 'transcript-presenter) (list :kind kind :data data) (or (getf data :text) "")))
 
 (-> async-lisp-tests--last-job (application) tool-execution-job)
 (defun async-lisp-tests--last-job (application)
@@ -153,7 +153,7 @@
        (test-call-with-function-replacements
         (list (list 'application-transcript-local
                     (lambda (owner &rest arguments &key kind data)
-                      (push (async-lisp-tests--entry owner kind data) entries)
+                      (push (async-lisp-tests--entry kind data) entries)
                       (apply present owner arguments))))
         (lambda ()
           (application-run-async-lisp-input
@@ -295,7 +295,7 @@
                      (apply execute arguments))))
          (list 'application-async-lisp--present
                (lambda (application conversation &key kind data)
-                 (push (async-lisp-tests--entry application kind data) entries)
+                 (push (async-lisp-tests--entry kind data) entries)
                  (funcall present application conversation :kind kind :data data))))
         (lambda ()
           (dolist (plain '(nil t))

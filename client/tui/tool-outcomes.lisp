@@ -2,13 +2,11 @@
 
 ;;;; -- Fullscreen Tool Outcomes --
 
-(-> application--tool-outcome-key (transcript-presenter keyword t) (option list))
-(defun application--tool-outcome-key (application kind identifier)
-  "Scope IDENTIFIER to its conversation. Channel call identifiers already include their scope."
+(-> application--tool-outcome-key (keyword t) (option list))
+(defun application--tool-outcome-key (kind identifier)
+  "Return the key of the call or job IDENTIFIER, or NIL if IDENTIFIER is missing."
   (when (or (non-empty-string-p identifier) (consp identifier))
-    (list kind (when (typep application 'application)
-                 (conversation-identifier (application-conversation application)))
-          identifier)))
+    (list kind identifier)))
 
 (-> application--entry-body (list) list)
 (defun application--entry-body (entry)
@@ -22,12 +20,11 @@
         append (cons (terminal-span ':plain (string #\Newline))
                      (application--tool-row-spans application row))))
 
-(-> application--tool-result-outcome (transcript-presenter list list) (option list))
-(defun application--tool-result-outcome (application record entry)
+(-> application--tool-result-outcome (list list) (option list))
+(defun application--tool-result-outcome (record entry)
   "Describe the outcome of tool result RECORD, which has the styled ENTRY."
   (let* ((properties (rest record))
-         (call-key   (application--tool-outcome-key
-                      application ':call (getf properties :call-id)))
+         (call-key   (application--tool-outcome-key ':call (getf properties :call-id)))
          (handoff    (application--tool-execution-handoff record))
          (job        (getf (rest handoff) :job))
          (state      (cond
@@ -40,7 +37,7 @@
     (when call-key
       (list :kind                   ':result
             :call-key               call-key
-            :job-key                (application--tool-outcome-key application ':job (getf job :id))
+            :job-key                (application--tool-outcome-key ':job (getf job :id))
             :state                  state
             :retain-output-p        (not (null entry))
             :shell-command-denial-p (and (eq state ':failure)
@@ -54,8 +51,7 @@
             :body                   (unless handoff
                                       (cond
                                         ((and (eq state ':success) entry
-                                              (typep (application--find-tool application (getf properties :tool))
-                                                     'papercut-report-presentation))
+                                              (eq (tool-layout (getf properties :tool) ':layout) ':papercut-report))
                                          ;; Prominent notices, such as papercut reports, retain their heading.
                                          (cons (terminal-span ':plain (string #\Newline)) entry))
                                         (t
@@ -65,8 +61,7 @@
 (defun application--job-completion-outcome (application completion entry)
   "Associate the job notice COMPLETION, which has the styled ENTRY, with its invocation."
   (let* ((outcome (getf completion :outcome))
-         (job-key (application--tool-outcome-key
-                   application ':job (getf completion :job-id)))
+         (job-key (application--tool-outcome-key ':job (getf completion :job-id)))
          (state   (case outcome
                     (:success
                      ':success)
@@ -96,18 +91,17 @@
     (:tool-call
      (let* ((call     (rest record))
             (name     (getf call :name))
-            (call-key (application--tool-outcome-key application ':call (getf call :call-id))))
+            (call-key (application--tool-outcome-key ':call (getf call :call-id))))
        (when (and call-key (not (equal name "web_search")))
-         (let* ((tool     (application--find-tool application name))
-                (source-p (typep tool 'lisp-source-input)))
+         (let ((source-argument (tool-layout name ':source-argument)))
            (append
-            (list :kind ':call :call-key call-key :state ':pending :expandable-input-p source-p)
-            (when source-p
+            (list :kind ':call :call-key call-key :state ':pending :expandable-input-p (not (null source-argument)))
+            (when source-argument
               (let ((*application-tool-call-invocation* (application--tool-call-invocation call)))
                 (list :source-input
-                      (application--lisp-input-description application call (tool-source-argument tool))))))))))
+                      (application--lisp-input-description application call source-argument)))))))))
     (:tool-result
-     (application--tool-result-outcome application record entry))
+     (application--tool-result-outcome record entry))
     (:job-completion
      (application--job-completion-outcome application (rest record) entry))))
 

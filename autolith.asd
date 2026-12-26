@@ -434,7 +434,6 @@
                                           (:file "change-viewer")
                                           (:file "tool-presentation")
                                           (:file "tool-outcomes")
-                                          (:file "change-presentation")
                                           (:file "keybinds")
                                           (:file "settings")
                                           (:file "protocol")

@@ -163,8 +163,7 @@ Collapse LF after a previous raw CR."
   nil)
 
 (defstruct (terminal-channel-records (:constructor terminal-channel-records-create
-                                          (ui &key (presenter (make-instance 'terminal-transcript-presenter
-                                                                             :ui ui :tool-registry nil)))))
+                                          (ui &key (presenter (make-instance 'terminal-transcript-presenter :ui ui)))))
   "The transcript rendering state for one channel on a fullscreen UI.
 
 Callers hold the lock of UI while they read or update this state. Older pages
@@ -572,7 +571,7 @@ Commit parser offsets after successful replacement."
                                          (format nil "  ~A" (sanitize-text (document-text data) :single-line-p t))))))
          (list id entry
                (list :kind                       ':annotation
-                     :call-key                   (application--tool-outcome-key application ':call (getf data :call-id))
+                     :call-key                   (application--tool-outcome-key ':call (getf data :call-id))
                      :annotations entry :permission-denial-p (getf data :permission-denial-p)
                      :retained-source-characters (terminal-channel-records--source-characters block)))))
       (source
@@ -1035,13 +1034,12 @@ unknown or the event cannot continue a tracked stream."
 (-> terminal-channel-records--earlier-jobs (terminal-channel-records terminal-channel-records) list)
 (defun terminal-channel-records--earlier-jobs (renderer prefix)
   "Return the notices in RENDERER whose calls are on the earlier page PREFIX."
-  (let ((index       (terminal-ui-presentation-records (terminal-channel-records-ui prefix)))
-        (application (terminal-channel-records-presenter prefix)))
+  (let ((index (terminal-ui-presentation-records (terminal-channel-records-ui prefix))))
     (loop for block being the hash-values of (terminal-channel-records-resident renderer)
           for record = (terminal-channel-block-record block)
           for data = (getf record :data)
           when (and (eq (getf record :kind) ':notice) (equal (getf data :name) "job-completion")
-                    (gethash (application--tool-outcome-key application ':job (getf data :job-id)) index))
+                    (gethash (application--tool-outcome-key ':job (getf data :job-id)) index))
             collect record into notices
           finally (return (sort notices #'terminal-channel-records--earlier-p)))))
 

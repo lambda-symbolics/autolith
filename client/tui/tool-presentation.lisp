@@ -570,27 +570,22 @@ structural discriminator as a readable heading instead."
    :rows   (application--generic-argument-rows application arguments)))
 
 (defmethod application-tool-call-entry :around
-    ((tool t) (application transcript-presenter) (call list))
+    ((layout t) (application transcript-presenter) (call list))
   "Use Lisp keyword labels for CALL's argument fields, without changing results."
-  (declare (ignore tool application))
+  (declare (ignore layout application))
   (let ((*application-provider-call-presentation* call))
     (call-next-method)))
 
-(defmethod application-tool-call-entry ((tool mcp-provider-tool) (application transcript-presenter) (call list))
-  "Show the server and operation names without changing the dispatch identity."
-  (application--generic-tool-call-entry
-   application call :name (or *application-tool-presentation-label* (tool-display-name tool))))
-
 (defmethod application-tool-call-entry
-    ((tool t) (application transcript-presenter) (call list))
+    ((layout t) (application transcript-presenter) (call list))
   "Present CALL using the generic readable argument layout."
-  (declare (ignore tool))
+  (declare (ignore layout))
   (application--generic-tool-call-entry application call))
 
 (defmethod application-tool-call-entry
-    ((tool papercut-report-presentation) (application transcript-presenter) (call list))
+    ((layout (eql ':papercut-report)) (application transcript-presenter) (call list))
   "Present papercut.report's title without duplicating its complete body."
-  (declare (ignore tool))
+  (declare (ignore layout))
   (let* ((arguments (getf call :arguments))
          (title     (and arguments (json-get arguments "title"))))
     (application--tool-entry
@@ -620,16 +615,9 @@ structural discriminator as a readable heading instead."
            :detail    "procedure"))))))
 
 (defmethod application-tool-call-entry
-    ((tool procedure-run-presentation) (application transcript-presenter) (call list))
+    ((layout (eql ':procedure-run)) (application transcript-presenter) (call list))
   "Present CALL as the procedure name and direct keyword arguments."
   (or (application--procedure-call-entry application call) (call-next-method)))
-
-(defmethod application-tool-call-entry
-    ((tool null) (application transcript-presenter) (call list))
-  "Present recorded procedure calls even if the procedure tool is unavailable."
-  (or (and (equal (getf call :name) "procedure.run")
-           (application--procedure-call-entry application call))
-      (call-next-method)))
 
 (-> application--lisp-input-description (transcript-presenter list string) list)
 (defun application--lisp-input-description (application call argument-name)
@@ -648,7 +636,7 @@ structural discriminator as a readable heading instead."
               :fields         (when arguments
                                 (application--argument-fields arguments :excluded-keys (list argument-name "restart-value")))
               :restart-value  (and (stringp restart-value) restart-value)
-              :input-key      (application--tool-outcome-key application ':call (getf call :call-id))
+              :input-key      (application--tool-outcome-key ':call (getf call :call-id))
               :invocation     *application-tool-call-invocation*
               :detail         (application--turn-timestamp-text application nil)
               :line-limit     *application-tool-call-lines*
@@ -895,9 +883,9 @@ structural discriminator as a readable heading instead."
             rows)))))
 
 (defmethod application-tool-call-entry
-    ((tool plan-update-presentation) (application transcript-presenter) (call list))
+    ((layout (eql ':plan-update)) (application transcript-presenter) (call list))
   "Present plan.update as a wrapped checklist."
-  (declare (ignore tool))
+  (declare (ignore layout))
   (let ((rows (application--plan-update-rows application (getf call :arguments))))
     (application--tool-entry
      application
@@ -954,9 +942,9 @@ structural discriminator as a readable heading instead."
              (format nil "invalid task request: ~A" condition))))))
 
 (defmethod application-tool-call-entry
-    ((tool child-spawn-presentation) (application transcript-presenter) (call list))
+    ((layout (eql ':child-spawn)) (application transcript-presenter) (call list))
   "Present child.spawn children as structured assignment previews."
-  (declare (ignore tool))
+  (declare (ignore layout))
   (let ((arguments (getf call :arguments)))
     (application--tool-entry
      application
@@ -1076,162 +1064,73 @@ structural discriminator as a readable heading instead."
             nil)))))
   nil)
 
-(-> application--workspace-resource-observed-text
-    (transcript-presenter string string &key (:start-line integer) (:end-line integer))
-    (option string))
-(defun application--workspace-resource-observed-text
-    (application uri revision &key start-line end-line)
-  "Return observed workspace lines for URI and REVISION, or NIL.
+(-> application--text-operation-change-rows (json-object &key (:path string) (:edit list)) (option list))
+(defun application--text-operation-change-rows (operation &key path edit)
+  "Return the source change rows for the text edit OPERATION on the file PATH.
 
-Use only the exact transient observation and ranges already shown to the model.
-Never read the current file as a revision-gated preimage."
-  (when (and (plusp start-line) (<= start-line end-line))
-    (nth-value 0
-      (application--call-with-observation-state
-       application uri revision
-       :state-class       'text-resource-observation-state
-       :observation-class 'text-resource-observation
-       :function          (lambda (state observation)
-                            (let ((lines (text-resource-observation-lines observation)))
-                              (when (and (<= end-line (length lines))
-                                         (structlisp:integer-interval-set-covers-p
-                                          (text-resource-observation-state-visible-ranges state)
-                                          start-line (1+ end-line)))
-                                (let ((selected-lines
-                                        (loop for line from start-line to end-line
-                                              collect (aref lines (1- line)))))
-                                  (format nil "~{~A~^~%~}~:[~;~%~]"
-                                          selected-lines
-                                          (zerop (length (lastcar selected-lines))))))))))))
-
-(-> application--workspace-resource-edit-plan
-    (transcript-presenter vector &key (:uri string) (:revision string))
-    (option vector))
-(defun application--workspace-resource-edit-plan (application operations &key uri revision)
-  "Return normalized operations in input order for the exact observed workspace file."
-  (nth-value 0
-    (application--call-with-observation-state
-     application uri revision
-     :state-class       'text-resource-observation-state
-     :observation-class 'text-resource-observation
-     :function          (lambda (state observation)
-                          (handler-case
-                              (let ((normalized
-                                      (nth-value 1
-                                        (cl-hashline:edit-text
-                                         (resource-observation-content observation)
-                                         (map 'list #'text-resource--json-operation operations)
-                                         :visible-lines         (text-resource-observation-state-visible-ranges state)
-                                         :split-lines           #'text--split-lines
-                                         :anchor-maximum-offset *workspace-file-resource-anchor-maximum-offset*
-                                         :include-coordinates-p t)))
-                                    (plan (make-array (length operations))))
-                                (dolist (entry normalized plan)
-                                  (setf (aref plan (getf entry :input-index)) entry)))
-                            (error ()
-                              nil))))))
-
-(-> application--workspace-resource-operation-change-rows
-    (transcript-presenter json-object
-                 &key (:uri string) (:revision string) (:path string)
-                       (:normalized list))
-    (option list))
-(defun application--workspace-resource-operation-change-rows
-    (application operation &key uri revision path normalized)
-  "Return source-change rows for one workspace resource edit OPERATION.
-
-Use resolved coordinates from NORMALIZED. If NORMALIZED is NIL, use the
-declared operation coordinates."
-  (let* ((kind    (resource-edit-kind (json-get operation "op")))
-         (start   (if normalized (getf normalized :start) (json-get operation "start-line")))
-         (end     (if normalized (getf normalized :end) (json-get operation "end-line")))
-         (line    (json-get operation "line"))
-         (content (json-get operation "content"))
-         (new-start-line
-           (if normalized
-               (getf normalized :added-start)
-               (cond
-                 ((and (eq kind ':insert-after)
-                       (integerp line))
-                  (1+ line))
-                 ((integerp line)
-                  line)
-                 ((integerp start)
-                  start)
-                 (t
-                  nil)))))
+EDIT contains the replaced lines and the resolved line numbers. If EDIT is NIL,
+use the line numbers in OPERATION."
+  (let* ((kind        (resource-edit-kind (json-get operation "op")))
+         (start       (json-get operation "start-line"))
+         (end         (json-get operation "end-line"))
+         (line        (json-get operation "line"))
+         (content     (json-get operation "content"))
+         (old-lines   (getf edit :lines))
+         (added-start (cond
+                        (edit
+                         (getf edit :added-start))
+                        ((and (eq kind ':insert-after) (integerp line))
+                         (1+ line))
+                        ((integerp line)
+                         line)
+                        ((integerp start)
+                         start))))
     (cond
+      (old-lines
+       (change-viewer-render
+        ;; A final newline keeps an empty last line.
+        :removed-content    (format nil "~{~A~^~%~}~:[~;~%~]" old-lines (string= (lastcar old-lines) ""))
+        :added-content      (or content "")
+        :removed-start-line (getf edit :start)
+        :added-start-line   added-start
+        :source-path        path))
       ((and (member kind '(:replace-lines :delete-lines))
             (integerp start)
             (integerp end)
             (plusp start)
             (<= start end)
             (or (eq kind ':delete-lines) (stringp content)))
-       (let* ((old-text
-                (application--workspace-resource-observed-text
-                 application uri revision :start-line start :end-line end))
-              (new-text (if (eq kind ':replace-lines) content "")))
-         (if old-text
-             (change-viewer-render
-              :removed-content    old-text
-              :added-content      new-text
-              :removed-start-line start
-              :added-start-line   new-start-line
-              :source-path        path)
-             (let* ((added-start (or new-start-line 1))
-                    ;; A final LF terminates the last line without adding another line.
-                    (added-end   (+ added-start
-                                    (count #\Newline new-text :end (max 0 (1- (length new-text))))))
-                    (width       (length (princ-to-string (max end added-end))))
-                    (message
-                      (format nil "observed line~P ~D~:[~;-~D~] unavailable"
-                              (1+ (- end start)) start (< start end) end)))
-               (append
-                (list
-                 (render-line-row
-                  ':removed
-                  message
-                  start
-                  :width         width
-                  :content-spans (list (terminal-span ':dim message))
-                  :span-function #'syntax--terminal-span))
-                (when (eq kind ':replace-lines)
-                  (change-viewer-render
-                   :added-content      new-text
-                   ;; The absent side contributes the last removed line to the gutter width.
-                   :removed-start-line end
-                   :added-start-line   added-start
-                   :source-path        path)))))))
+       (let* ((new-text    (if (eq kind ':replace-lines) content ""))
+              (added-start (or added-start 1))
+              ;; A final LF terminates the last line without adding another line.
+              (added-end   (+ added-start
+                              (count #\Newline new-text :end (max 0 (1- (length new-text))))))
+              (width       (length (princ-to-string (max end added-end))))
+              (message
+                (format nil "observed line~P ~D~:[~;-~D~] unavailable"
+                        (1+ (- end start)) start (< start end) end)))
+         (append
+          (list
+           (render-line-row
+            ':removed
+            message
+            start
+            :width         width
+            :content-spans (list (terminal-span ':dim message))
+            :span-function #'syntax--terminal-span))
+          (when (eq kind ':replace-lines)
+            (change-viewer-render
+             :added-content      new-text
+             ;; The absent side contributes the last removed line to the gutter width.
+             :removed-start-line end
+             :added-start-line   added-start
+             :source-path        path)))))
       ((and (member kind '(:insert-before :insert-after :replace-empty))
             (stringp content))
        (change-viewer-render
         :added-content    content
-        :added-start-line new-start-line
-        :source-path      path))
-      (t
-       nil))))
-
-(-> application--workspace-resource-operation-rows
-    (transcript-presenter t &key (:uri string) (:revision string) (:path string))
-    list)
-(defun application--workspace-resource-operation-rows
-    (application operations &key uri revision path)
-  "Return syntax-highlighted line changes for workspace resource OPERATIONS."
-  (let ((plan (and (vectorp operations)
-                   (not (stringp operations))
-                   (plusp (length operations))
-                   (application--workspace-resource-edit-plan
-                    application operations :uri uri :revision revision))))
-    (application--resource-operation-rows
-     application operations
-     :change-rows-function
-     (lambda (operation index)
-       (application--workspace-resource-operation-change-rows
-        application operation
-        :uri        uri
-        :revision   revision
-        :path       path
-        :normalized (and plan (aref plan index)))))))
+        :added-start-line added-start
+        :source-path      path)))))
 
 (-> application--resource-operation-rows
     (transcript-presenter t &key (:change-rows-function (option function)))
@@ -1278,9 +1177,33 @@ declared operation coordinates."
                        (format nil "… +~D more operation~:P" omitted))))))))))
 
 (defmethod application-tool-call-entry
-    ((tool shell-run-presentation) (application transcript-presenter) (call list))
+    ((layout (eql ':resource-edit)) (application transcript-presenter) (call list))
+  "Present the edit operations. Show the changed lines of text files."
+  (declare (ignore layout))
+  (let* ((arguments    (getf call :arguments))
+         (uri          (and arguments (json-get arguments "uri")))
+         (path         (and (stringp uri) (application--file-resource-path (resource-tool-identity uri))))
+         (edited-lines (getf call :edited-lines)))
+    (application--tool-entry
+     application
+     :style  ':tool
+     :header "▸ resource.edit"
+     :rows   (append
+              (application--generic-argument-rows
+               application arguments :excluded-keys '("operations"))
+              (list nil)
+              (application--resource-operation-rows
+               application (and arguments (json-get arguments "operations"))
+               :change-rows-function
+               (when path
+                 (lambda (operation index)
+                   (application--text-operation-change-rows
+                    operation :path path :edit (nth index edited-lines)))))))))
+
+(defmethod application-tool-call-entry
+    ((layout (eql ':shell-run)) (application transcript-presenter) (call list))
   "Present shell.run arguments immediately above the shell source rail."
-  (declare (ignore tool))
+  (declare (ignore layout))
   (let* ((arguments (getf call :arguments))
          (command   (or (and arguments (json-get arguments "command")) "")))
     (application--tool-entry
@@ -1295,14 +1218,14 @@ declared operation coordinates."
                                                 :prompt   "$ ")))))
 
 (defmethod application-tool-call-entry
-    ((tool lisp-source-input) (application transcript-presenter) (call list))
+    ((layout (eql ':lisp-input)) (application transcript-presenter) (call list))
   "Present the call's Lisp source as bounded, highlighted source and its other arguments above it."
-  (application--lisp-call-entry application call (tool-source-argument tool)))
+  (application--lisp-call-entry application call (tool-layout (getf call :name) ':source-argument)))
 
 (defmethod application-tool-call-entry
-    ((tool self-set-presentation) (application transcript-presenter) (call list))
+    ((layout (eql ':self-set)) (application transcript-presenter) (call list))
   "Present a self.set binding and syntax-highlighted value form."
-  (declare (ignore tool))
+  (declare (ignore layout))
   (let* ((arguments (getf call :arguments))
          (value
            (application--presentation-value
@@ -1344,8 +1267,7 @@ declared operation coordinates."
 (defun application--tool-result-entry
     (application record &key detail rows (success-p (application--tool-result-success-p record)))
   "Return RECORD's status header with optional DETAIL and styled ROWS."
-  (let* ((tool-name (application--tool-display-name
-                     application (getf (rest record) :tool)))
+  (let* ((tool-name (application--tool-display-name (getf (rest record) :tool)))
          (timing    (application--tool-result-timing record))
          (complete-detail
            (cond
@@ -1707,9 +1629,10 @@ lists, independently of the producer's transport limits."
                                   "job.cancel" "job.send" "job.continuity")
                                 :test #'equal)))))))
 
-(-> application--procedure-result-entry (transcript-presenter list) list)
-(defun application--procedure-result-entry (application record)
+(defmethod application-tool-result-entry
+    ((layout (eql ':procedure-run)) (application transcript-presenter) record)
   "Show procedure output and values without nested tool metadata."
+  (declare (ignore layout))
   (let ((output (or (getf (rest record) :output) "")))
     (application--tool-result-entry
      application record
@@ -1783,41 +1706,23 @@ the call itself."
      (application--tool-entry
       application
       :style  (if (eq (getf job :state) ':failed) ':failure ':notice)
-      :header (format nil "↪ ~A" (application--tool-display-name application tool-name))
+      :header (format nil "↪ ~A" (application--tool-display-name tool-name))
       :detail (application--tool-execution-handoff-status handoff))
      (getf job :id))))
 
 (defmethod application-tool-result-entry :around
-    (tool (application transcript-presenter) record)
+    (layout (application transcript-presenter) record)
   "Present native background handoffs before any tool-specific output renderer."
-  (declare (ignore tool))
-  (let ((handoff (application--tool-execution-handoff record))
-        (name    (getf (rest record) :tool)))
-    (cond
-      (handoff
-       (application--tool-execution-handoff-entry application name handoff))
-      ((equal name "shell.run")
-       (application--shell-result-entry application record))
-      ((equal name "procedure.run")
-       (application--procedure-result-entry application record))
-      (t
-       (call-next-method)))))
+  (declare (ignore layout))
+  (if-let ((handoff (application--tool-execution-handoff record)))
+      (application--tool-execution-handoff-entry application (getf (rest record) :tool) handoff)
+      (call-next-method)))
 
 (defmethod application-tool-result-entry
-    ((tool t) (application transcript-presenter) record)
+    ((layout t) (application transcript-presenter) record)
   "Present RECORD using the generic readable result layout."
-  (declare (ignore tool))
+  (declare (ignore layout))
   (application--generic-tool-result-entry application record))
-
-(-> application--papercut-result-identifier (string) (option string))
-(defun application--papercut-result-identifier (output)
-  "Return the papercut identifier encoded in successful tool OUTPUT."
-  (let ((line (first (application--display-lines output))))
-    (when (and line (uiop:string-prefix-p "papercut-id: " line))
-      (let ((identifier (string-trim
-                         '(#\Space #\Tab)
-                         (subseq line (length "papercut-id: ")))))
-        (and (non-empty-string-p identifier) identifier)))))
 
 (-> application--papercut-result-duplicate-p (string) boolean)
 (defun application--papercut-result-duplicate-p (output)
@@ -1827,53 +1732,18 @@ the call itself."
         (application--display-lines output)))
 
 (defmethod application-tool-result-entry
-    ((tool papercut-report-presentation) (application transcript-presenter) record)
+    ((layout (eql ':papercut-report)) (application transcript-presenter) record)
   "Show successful papercut reports as prominent persistent alerts.
 
 Mark reports that repeat an active papercut as already reported."
   (if (application--tool-result-success-p record)
-      (let* ((output     (or (getf (rest record) :output) ""))
-             (identifier (application--papercut-result-identifier output))
-             (papercut
-               (and identifier (typep application 'application) (slot-boundp application 'configuration)
-                    (papercut-find
-                     (application-configuration application)
-                     identifier)))
-             (rows
-               (if papercut
-                   (append
-                    (list (list
-                           (terminal-span
-                            ':strong
-                            (sanitize-text (papercut-title papercut)
-                                           :single-line-p t))))
-                    (application--preview-rows
-                     (papercut-content papercut)
-                     ':plain
-                     *application-tool-output-lines*
-                     :gutter "│ ")
-                    (list (list
-                            (terminal-span
-                             ':hint
-                             (format nil "read full: ~A"
-                                     (papercut-call-source papercut))))))
-                   (application--preview-rows
-                    output
-                    ':plain
-                    *application-tool-output-lines*
-                    :gutter "│ "))))
+      (let* ((output      (or (getf (rest record) :output) ""))
+             (duplicate-p (application--papercut-result-duplicate-p output)))
         (application--tool-entry
          application
-         :style  (if (application--papercut-result-duplicate-p output)
-                     ':notice
-                     ':failure)
-         :header (if (application--papercut-result-duplicate-p output)
-                     "! PAPERCUT ALREADY REPORTED"
-                     "! PAPERCUT RECORDED")
-         :detail (and papercut
-                      (format nil "id ~A"
-                              (papercut-short-identifier papercut)))
-         :rows   rows))
+         :style  (if duplicate-p ':notice ':failure)
+         :header (if duplicate-p "! PAPERCUT ALREADY REPORTED" "! PAPERCUT RECORDED")
+         :rows   (application--preview-rows output ':plain *application-tool-output-lines* :gutter "│ ")))
       (call-next-method)))
 
 (-> application--shell-result-rows (list) list)
@@ -1905,9 +1775,10 @@ Mark reports that repeat an active papercut as already reported."
                                      :head   (json-get section "head")
                                      :tail   (json-get section "tail")))))))))
 
-(-> application--shell-result-entry (transcript-presenter list) list)
-(defun application--shell-result-entry (application record)
+(defmethod application-tool-result-entry
+    ((layout (eql ':shell-run)) (application transcript-presenter) record)
   "Show shell output, or a refusal or invocation diagnostic."
+  (declare (ignore layout))
   (let* ((properties (rest record))
          (details    (getf properties :details)))
     (cond
@@ -1934,7 +1805,7 @@ Mark reports that repeat an active papercut as already reported."
   (string-right-trim "." (or (first (application--display-lines output)) "")))
 
 (defmethod application-tool-result-entry
-    ((tool resource-edit-presentation) (application transcript-presenter) record)
+    ((layout (eql ':resource-edit)) (application transcript-presenter) record)
   "Present the edit outcome without repeating the model's successor observation."
   (let* ((details  (getf (getf (rest record) :details) :resource-edit))
          (summary  (getf details :summary))
@@ -1955,7 +1826,7 @@ Mark reports that repeat an active papercut as already reported."
        (call-next-method)))))
 
 (defmethod application-tool-result-entry
-    ((tool lisp-paren-check-presentation) (application transcript-presenter) record)
+    ((layout (eql ':lisp-paren-check)) (application transcript-presenter) record)
   "Show the number of balanced files on success and the report on failure."
   (if (application--tool-result-success-p record)
       (let* ((properties (rest record))
@@ -1971,7 +1842,7 @@ Mark reports that repeat an active papercut as already reported."
       (call-next-method)))
 
 (defmethod application-tool-result-entry
-    ((tool lisp-source-presentation) (application transcript-presenter) record)
+    ((layout (eql ':lisp-source)) (application transcript-presenter) record)
   "Present matching source as a bounded Lisp code area."
   (if (application--tool-result-success-p record)
       (application--tool-result-entry
@@ -1985,7 +1856,7 @@ Mark reports that repeat an active papercut as already reported."
       (call-next-method)))
 
 (defmethod application-tool-result-entry
-    ((tool self-diff-presentation) (application transcript-presenter) record)
+    ((layout (eql ':self-diff)) (application transcript-presenter) record)
   "Present pending active-image mutations as bounded Lisp source."
   (if (application--tool-result-success-p record)
       (application--tool-result-entry
@@ -2061,7 +1932,7 @@ Mark reports that repeat an active papercut as already reported."
             (subseq cause 0 (search "; resource.edit can create it" cause :from-end t)))))))
 
 (defmethod application-tool-result-entry
-    ((tool resource-read-presentation) (application transcript-presenter) record)
+    ((layout (eql ':resource-read)) (application transcript-presenter) record)
   "Present the retained source window or a structured failure cause."
   (let* ((details (getf (getf (rest record) :details) :resource-read))
          (rows    (and (application--tool-result-success-p record)
@@ -2126,7 +1997,7 @@ Mark reports that repeat an active papercut as already reported."
                 (list (list (terminal-span ':dim "… more search results"))))))))
 
 (defmethod application-tool-result-entry
-    ((tool search-content-presentation) (application transcript-presenter) record)
+    ((layout (eql ':search-content)) (application transcript-presenter) record)
   "Present source matches with path-derived token styles and original annotations."
   (if-let ((rows (and (application--tool-result-success-p record)
                       (application--search-source-rows

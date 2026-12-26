@@ -90,7 +90,7 @@ names such as release-prod or config.toml keep their inner punctuation.")
 
 (-> fact--record (fact) list)
 (defun fact--record (fact)
-  "Return the complete portable value of FACT for snapshots and guarded writes."
+  "Return the complete portable value of FACT."
   (list :fact                :id (node-identifier fact)
         :created-at (fact-created-at fact) :updated-at (fact-updated-at fact)
         :scope (fact-scope fact) :workspace (fact-workspace fact) :owner (fact-owner fact)
@@ -99,22 +99,6 @@ names such as release-prod or config.toml keep their inner punctuation.")
         :source-conversation (fact-source-conversation fact)
         :sources (copy-tree (fact-sources fact)) :premises (copy-tree (fact-premises fact))
         :supports            (copy-tree (fact-supports fact))))
-
-(-> fact--record->fact (list) fact)
-(defun fact--record->fact (record)
-  "Decode the complete portable fact RECORD used by snapshots and guarded writes."
-  (unless (and (eq (first record) ':fact)
-               (plist-schema-p (rest record))
-               (non-empty-string-p (getf (rest record) :id))
-               (typep (getf (rest record) :scope) 'fact-scope))
-    (knowledge--fail ':invalid-fact record "The fact snapshot is malformed."))
-  (let ((properties (rest record)))
-    (apply #'make-instance 'fact
-           :identifier (getf properties :id)
-           (loop for key in '(:created-at :updated-at :scope :workspace :owner :title
-                              :content :tags :proposition :source-conversation
-                              :sources :premises :supports)
-                 append (list key (copy-tree (getf properties key)))))))
 
 
 ;;;; -- Selection and Mutation --

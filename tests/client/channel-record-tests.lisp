@@ -241,8 +241,7 @@
                                              "presentation" screen :read-only-p t))
               (ui       (channel-view-ui view))
               (renderer (channel-view-records view))
-              (key      (application--tool-outcome-key
-                         (terminal-channel-records-presenter renderer) ':call "lisp")))
+              (key      (application--tool-outcome-key ':call "lisp")))
          (terminal-channel-records-reset renderer (list shell lisp edit later) nil)
          (test-assert (some (lambda (text) (and (search "41" text) (search "(defun answer" text)))
                             (channel-record-test--contents ui))

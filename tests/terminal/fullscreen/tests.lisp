@@ -956,7 +956,7 @@
   (with-test-configuration (configuration)
     (let* ((terminal     (make-instance 'recording-terminal :columns 32 :rows 12))
            (ui           (fullscreen-test--ui terminal))
-           (application  (make-instance 'terminal-transcript-presenter :ui ui :tool-registry nil))
+           (application  (make-instance 'terminal-transcript-presenter :ui ui))
            (source       (format nil "~{~A ~}~%~%Intentional first line~%Intentional second line~%~%- first list item with several words to wrap~%- second item~%~%```lisp~%(print :first)~%(print :second)~%```~%~%| Name | Description |~%| --- | --- |~%| alpha | a sufficiently long table cell to wrap |"
                                  (loop repeat 12 append '("alpha" "beta" "gamma" "delta"))))
            (presentation (fullscreen-test--markdown-presentation
@@ -1106,7 +1106,7 @@
     (let* ((*fullscreen-transcript-character-limit* 50000)
            (terminal                                (make-instance 'recording-terminal :columns 120 :rows 24))
            (ui                                      (fullscreen-test--ui terminal))
-           (application                             (make-instance 'terminal-transcript-presenter :ui ui :tool-registry (make-default-tool-registry)))
+           (application                             (make-instance 'terminal-transcript-presenter :ui ui))
            (forms                                   (coerce (loop for index below 12
                                                                  collect (format nil "(let ((value ~D))~%  (list :value value :last-source ~D))"
                                                                                  index index))
@@ -1115,7 +1115,7 @@
                                                           :arguments (json-object "forms" forms)))
            (result                                  (list :tool-result :seq 2 :call-id "decoded-source" :tool "lisp.eval"
                                                           :status ':ok :output "(:body-source (list :value 42))"))
-           (key                                     (application--tool-outcome-key application ':call "decoded-source"))
+           (key                                     (application--tool-outcome-key ':call "decoded-source"))
            (render                                  #'render-source)
            (renders                                 0))
       (with-terminal-ui (active ui)
@@ -1192,7 +1192,7 @@
     (declare (ignore configuration))
     (let* ((terminal    (make-instance 'recording-terminal :columns 120 :rows 16))
            (ui          (fullscreen-test--ui terminal))
-           (application (make-instance 'terminal-transcript-presenter :ui ui :tool-registry nil))
+           (application (make-instance 'terminal-transcript-presenter :ui ui))
            (call        (list :tool-call :call-id "source-call" :name "test.echo"
                               :arguments (json-decode "{\"value\":\"alpha beta gamma delta epsilon zeta eta theta\"}")))
            (result      (list :tool-result :seq 2 :call-id "source-call" :tool "test.echo"
@@ -1268,7 +1268,7 @@
     (declare (ignore configuration))
     (let* ((terminal    (make-instance 'recording-terminal :columns 100 :rows 48))
            (ui          (fullscreen-test--ui terminal))
-           (application (make-instance 'terminal-transcript-presenter :ui ui :tool-registry (make-default-tool-registry)))
+           (application (make-instance 'terminal-transcript-presenter :ui ui))
            (forms       (concatenate 'vector
                                      (vector "(let ((x 1) (longer-name (+ 1 2))) (list x longer-name))"
                                              (format nil "(let ((short-name 20)~%      (longer-multiline-name 200)) (list short-name longer-multiline-name))"))
@@ -1284,7 +1284,7 @@
         (fullscreen-test--present active (list (application--record-presentation application call 1)))
         (let* ((viewport (terminal-ui-viewport active))
                (tag      (clinedi:transcript-viewport-last-tag viewport))
-               (key      (application--tool-outcome-key application ':call "expand-call"))
+               (key      (application--tool-outcome-key ':call "expand-call"))
                (preview  (clinedi:transcript-viewport-chunk-text viewport 0)))
           (labels ((toggle-input ()
                      (terminal-ui-process-event active ':scroll-top)

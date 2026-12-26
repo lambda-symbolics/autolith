@@ -11,7 +11,7 @@
   ()
   (:documentation "Attach one local image to the model for visual inspection."))
 
-(defclass shell-run-tool (shell-run-presentation workspace-tool)
+(defclass shell-run-tool (workspace-tool)
   ((session-pool :initarg :session-pool :initform nil :reader shell-run-session-pool
                  :documentation "Optional registry-owned reusable shell pool."))
   (:documentation "Run one external command in an authorized directory."))

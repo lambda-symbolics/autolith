@@ -28,7 +28,7 @@
   ()
   (:documentation "Filter indexed workspace file paths by one literal glob."))
 
-(defclass search-content-tool (search-content-presentation search-tool)
+(defclass search-content-tool (search-tool)
   ()
   (:documentation "Search indexed workspace file contents."))
 

@@ -235,11 +235,10 @@ letters in order. Without a TOKEN, offer active participants by name."
                        :key #'participant-kind)))
       (and agent (participant-name agent)))))
 
-(-> application-agent-name (transcript-presenter) string)
+(-> application-agent-name (application) string)
 (defun application-agent-name (application)
-  "Return the resident agent name for transcript headers or the default name."
-  (or (and (typep application 'application) (application-resident-agent-name application))
-      *world-agent-name*))
+  "Return the name of the resident agent of APPLICATION, or the default name if there is none."
+  (or (application-resident-agent-name application) *world-agent-name*))
 
 (-> application-world-attached (application) null)
 (defun application-world-attached (application)

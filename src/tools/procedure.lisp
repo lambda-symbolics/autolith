@@ -2,18 +2,13 @@
 
 ;;;; -- Procedure Tools --
 
-(defclass procedure-define-tool (lisp-source-input tool)
+(defclass procedure-define-tool (tool)
   ()
   (:documentation "A tool for defining procedures."))
 
-(defclass procedure-run-tool (procedure-run-presentation tool)
+(defclass procedure-run-tool (tool)
   ()
   (:documentation "A tool for running procedures."))
-
-(defmethod tool-source-argument ((tool procedure-define-tool))
-  "Name the Lisp source that defines a procedure."
-  (declare (ignore tool))
-  "source")
 
 (defmethod tool-execution-policy ((tool procedure-run-tool))
   "Return the exclusive execution policy for procedure calls."

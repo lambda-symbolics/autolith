@@ -4278,16 +4278,16 @@
                                             "call_id" "readable-mcp"
                                             "arguments" "{}"))
                   (wire-json   (json-encode call)))
-             (setf (application-tool-registry application) registry)
              (dolist (entry
                       (list
                        (conversation-record-entry
                         application
-                        (list :tool-call :name (tool-canonical-name tool) :arguments (json-object)))
+                        (list :tool-call :name (tool-canonical-name tool) :label (tool-display-name tool)
+                                         :arguments (json-object)))
                        (conversation-record-entry
                         application
-                        (list :tool-result :tool (tool-canonical-name tool)
-                              :status ':error :output "unavailable"))))
+                        (list :tool-result :tool (tool-canonical-name tool) :tool-label (tool-display-name tool)
+                                           :status ':error :output "unavailable"))))
                (let ((text (terminal--spans-text entry)))
                  (test-assert (search "Test Server.read/file" text)
                              "MCP calls and failures show the exact readable identity")
@@ -4302,16 +4302,14 @@
                                              (json-object
                                               "type" "tool_search_output"
                                               "tools" (vector (json-object "type" "namespace"
-                                                                           "name" (tool-namespace tool))))))))))
+                                                                           "name" (tool-namespace tool))))))
+                       :tool-registry registry))))
                (test-assert (search "Test Server" text)
                             "schema discovery displays the configured MCP server")
                (test-assert (not (search (tool-namespace tool) text))
                             "schema discovery omits the encoded MCP namespace"))
              (test-assert (string= wire-json (json-encode call))
-                          "display conversion does not mutate the provider call")
-             (test-assert (eq tool (application--find-tool
-                                    application (tool-canonical-name tool)))
-                          "provider dispatch resolves the encoded identity"))
+                          "display conversion does not mutate the provider call"))
         (mcp-manager-close manager))))
   nil)
 
@@ -4327,7 +4325,6 @@
                   (context      (test-mcp--context configuration conversation registry))
                   (application  (application-tests--presenter :columns 120)))
              (test-mcp--lease registry manager)
-             (setf (application-tool-registry application) registry)
              (dolist (raw-name '("read file" "read/file" "mutate"))
                (let* ((tool   (test-mcp--tool-with-raw-name registry raw-name))
                       (record (list :tool-result :tool (tool-canonical-name tool)
@@ -4424,7 +4421,6 @@
                                     :tool-restriction-p t
                                     :tool-allowlist     (list (tool-canonical-name tool)))
                (mcp-manager-close manager)
-               (setf (application-tool-registry application) (make-instance 'tool-registry))
                (let* ((loaded        (conversation-load (conversation-pathname conversation)))
                       (records       (let ((records nil))
                                        (conversation--map-storage-records (conversation-pathname loaded)

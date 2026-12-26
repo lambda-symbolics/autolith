@@ -258,24 +258,21 @@
                         (application-operation-tool-call-form
                          "test-operation.echo" (json-decode "{\"text\":\"hello\",\"enabled\":false}")))
                "invocations spell simple arguments as a person would type them")
-  (multiple-value-bind (application root) (application-operation-tests--application)
-    (unwind-protect
-         (let ((terminal (make-instance 'recording-terminal :columns 100 :rows 12)))
-           (with-terminal-ui (ui (terminal-ui-create :terminal terminal :prompt "> "))
-             (terminal-ui-connect-transcript-actions ui)
-             (terminal-ui-append-finalized
-              ui ':call
-              (conversation-record-entry
-                  (make-instance 'terminal-transcript-presenter :ui ui :tool-registry (application-tool-registry application))
-               (list :tool-call :call-id "invocation-call" :name "test-operation.echo"
-                     :arguments (json-decode "{\"text\":\"hello\",\"enabled\":false}"))))
-             (terminal-ui-set-input ui "Why did ")
-             (terminal-ui-process-event ui '(:click 4 1))
-             (terminal-ui-process-event ui '(:release 4 1))
-             (test-assert (string= "Why did (test-operation.echo :text \"hello\" :enabled nil)"
-                                   (line-editor-text (terminal-ui-editor ui)))
-                          "clicking a call's header inserts its invocation at the cursor")))
-      (platform-delete-directory-tree *platform* root :validate t :if-does-not-exist ':ignore)))
+  (let ((terminal (make-instance 'recording-terminal :columns 100 :rows 12)))
+    (with-terminal-ui (ui (terminal-ui-create :terminal terminal :prompt "> "))
+      (terminal-ui-connect-transcript-actions ui)
+      (terminal-ui-append-finalized
+       ui ':call
+       (conversation-record-entry
+        (make-instance 'terminal-transcript-presenter :ui ui)
+        (list :tool-call :call-id "invocation-call" :name "test-operation.echo"
+              :arguments (json-decode "{\"text\":\"hello\",\"enabled\":false}"))))
+      (terminal-ui-set-input ui "Why did ")
+      (terminal-ui-process-event ui '(:click 4 1))
+      (terminal-ui-process-event ui '(:release 4 1))
+      (test-assert (string= "Why did (test-operation.echo :text \"hello\" :enabled nil)"
+                            (line-editor-text (terminal-ui-editor ui)))
+                   "clicking a call's header inserts its invocation at the cursor")))
   nil)
 
 (-> test-application-operation-binding-conflicts () null)
@@ -651,7 +648,7 @@
                               :namespace "lisp" :name "paren-check"
                               :arguments (list "path" #("operation-check.lisp" "operation checks/"))))
                    (entry    (application-tool-result-entry
-                              (tool-registry-find registry "lisp" "paren-check") (make-instance 'transcript-presenter :tool-registry registry)
+                              ':lisp-paren-check (make-instance 'transcript-presenter)
                               (list :tool-result :tool "lisp.paren-check" :status ':ok
                                     :output  (tool-result-content result)
                                     :details (tool-result-details result)))))
@@ -1010,7 +1007,7 @@
                                     "(progn (format t \"captured~%\") (values (test-operation.echo :text \"native\") \"(:looks :like :lisp)\"))"
                                     :application application))
                              (values               (application-lisp-evaluation-values evaluation))
-                             (text                 (terminal--spans-text (application-lisp--result-entry application evaluation))))
+                             (text                 (terminal--spans-text (application-lisp--result-entry (make-instance 'transcript-presenter) evaluation))))
                             (test-assert (eq ':ok (application-lisp-evaluation-status evaluation))
                                          "Native rendering preserves successful execution.")
                             (test-assert (equal native (read-from-string (first values)))
@@ -1183,7 +1180,7 @@
                        (application-lisp-evaluate
                         "(values (test-operation.echo :text \"report\") \"ordinary string\")"
                         :application application))
-                     (entry (application-lisp--result-entry application evaluation)))
+                     (entry (application-lisp--result-entry (make-instance 'transcript-presenter) evaluation)))
                 (test-assert (eq ':ok (application-lisp-evaluation-status evaluation))
                              "Tool report rendering preserves successful evaluation.")
                 (test-assert (equal (list report "\"ordinary string\"")
@@ -1241,7 +1238,7 @@
               (let* ((evaluation (application-lisp-evaluate
                                   "(test-operation.echo :text \"background\")"
                                   :application application))
-                     (entry      (application-lisp--result-entry application evaluation))
+                     (entry      (application-lisp--result-entry (make-instance 'transcript-presenter) evaluation))
                      (widgets    (remove-if-not #'termdown:widget-p entry))
                      (text       (terminal--spans-text entry)))
                 (test-assert (equal '(:handoff) (application-lisp-evaluation-value-kinds evaluation))

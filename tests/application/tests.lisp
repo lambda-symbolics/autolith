@@ -6,14 +6,16 @@
 (defun application-tests--presenter (&key (columns 40))
   "Return a presenter with a recording terminal of the specified width."
   (make-instance 'terminal-transcript-presenter
-                 :tool-registry (make-default-tool-registry)
-                 :ui            (terminal-ui-create :terminal (make-instance 'recording-terminal :columns columns))))
+                 :ui (terminal-ui-create :terminal (make-instance 'recording-terminal :columns columns))))
 
-(-> application-tests--client-entry (transcript-presenter list) (option list))
-(defun application-tests--client-entry (application record)
-  "Return the transcript entry that a client of APPLICATION shows for journal RECORD, if there is one."
+(-> application-tests--client-entry
+    (transcript-presenter list &key (:tool-registry (option tool-registry))) (option list))
+(defun application-tests--client-entry (application record &key tool-registry)
+  "Return the transcript entry that the client presenter APPLICATION shows for the journal RECORD, or NIL.
+
+TOOL-REGISTRY contains the tools of the server."
   (when-let ((wire (application-transcript--durable
-                    "scope" record (make-instance 'application :tool-registry (application-tool-registry application)))))
+                    "scope" record (make-instance 'application :tool-registry tool-registry))))
     (conversation-record-entry application (if (eq (getf wire :kind) ':notice)
                                                (terminal-channel-records--notice application wire)
                                                (terminal-channel-records--tool wire)))))
@@ -21,8 +23,7 @@
 (-> application-tests--render-tool-result (transcript-presenter list) list)
 (defun application-tests--render-tool-result (application record)
   "Exercise formatting independently of whether RECORD receives a transcript row."
-  (application-tool-result-entry
-   (application--find-tool application (getf (rest record) :tool)) application record))
+  (application-tool-result-entry (tool-layout (getf (rest record) :tool) ':layout) application record))
 
 (defclass gated-provider (scripted-provider)
   ((gate-lock
@@ -941,7 +942,6 @@ For each interaction, call SELECT with the offered choices and answer by label."
                                (application-input-controller--request-active-turn-cancellation controller)
                                (application-input-controller--deliver-turn-cancellation controller)
                                (setf tool-state ':completed))))))
-      (application-tool-call-entry tool (make-instance 'transcript-presenter :tool-registry registry) '(:name "gate"))
       (tool-registry-register registry tool)
       (test-call-with-function-replacements
        (list
@@ -1172,24 +1172,21 @@ For each interaction, call SELECT with the offered choices and answer by label."
                           :arguments (json-object "forms" (vector "(list (list 1))"))))))
         (test-assert (find ':syntax-parenthesis-2 entry :key #'terminal-span-style)
                      "Lisp evaluation tool inputs receive nesting colors.")))
-    (dolist (registry (list nil (application-tool-registry application)))
-      (let* ((presenter (application-tests--presenter :columns 100))
-             (source    (format nil "(lambda (&key text)~%  ~S~%  (list :text text))" "Return TEXT."))
-             (call      (list :name "procedure.define" :call-id "procedure-source"
-                              :arguments (json-object "id" "sample" "source" source))))
-        (setf (application-tool-registry presenter) registry)
-        (let* ((entry   (conversation-record-entry presenter (cons ':tool-call call)))
-               (outcome (application--record-tool-outcome-basic presenter (cons ':tool-call call) entry)))
-          (test-assert
-           (and (find ':syntax-parenthesis-2 entry :key #'terminal-span-style)
-                (find ':syntax-string entry :key #'terminal-span-style)
-                (search "\"Return TEXT.\"" (test-terminal-row-text entry)))
-           (format nil "procedure definitions display decoded Lisp with source token styles: ~S"
-                   (test-terminal-row-text entry)))
-          (test-assert
-           (and (getf outcome :expandable-input-p)
-                (equal (getf (getf outcome :source-input) :sources) (list source)))
-           "live and recorded procedure definitions retain expandable source input"))))
+    (let* ((source  (format nil "(lambda (&key text)~%  ~S~%  (list :text text))" "Return TEXT."))
+           (call    (list :name "procedure.define" :call-id "procedure-source"
+                          :arguments (json-object "id" "sample" "source" source)))
+           (entry   (conversation-record-entry application (cons ':tool-call call)))
+           (outcome (application--record-tool-outcome-basic application (cons ':tool-call call) entry)))
+      (test-assert
+       (and (find ':syntax-parenthesis-2 entry :key #'terminal-span-style)
+            (find ':syntax-string entry :key #'terminal-span-style)
+            (search "\"Return TEXT.\"" (test-terminal-row-text entry)))
+       (format nil "procedure definitions display decoded Lisp with source token styles: ~S"
+               (test-terminal-row-text entry)))
+      (test-assert
+       (and (getf outcome :expandable-input-p)
+            (equal (getf (getf outcome :source-input) :sources) (list source)))
+       "procedure definitions have expandable source input"))
     (dolist (name '("lisp.eval" "self.eval" "lisp.describe" "lisp.source" "self.diff"))
       (let* ((source-p (member name '("lisp.source" "self.diff") :test #'equal))
              (entry    (application-tests--render-tool-result
@@ -1637,21 +1634,6 @@ For each interaction, call SELECT with the offered choices and answer by label."
                 (position-if (lambda (line) (search "first content" line)) lines)
                 (every (lambda (line) (< (text-cell-width line) columns)) lines))
            "resource operations retain argument names, multiline previews and cell bounds"))))
-    (let* ((fact        (make-instance 'fact :identifier "Exact-Case" :scope ':workspace
-                                       :workspace "/workspace/" :created-at 1 :updated-at 1
-                                       :content "Observed prose" :tags '("old-tag")
-                                       :proposition '("sample.present" "item" :true)))
-           (observation (make-instance 'fact-observation :uri "fact:id/Exact-Case" :revision "Rfixture"
-                                      :identifier "Exact-Case" :content ""
-                                      :metadata '(:kind :item) :snapshot (list :record (fact--record fact)))))
-      (multiple-value-bind (before after old-line new-line available-p)
-          (application--fact-resource-operation-change-documents
-           (json-object "op" "fact-replace" "content" "Replacement prose") observation)
-        (test-assert (and available-p (= old-line new-line 1)
-                          (search "Observed prose" before) (search "Replacement prose" after)
-                          (search "sample.present" before) (search "sample.present" after)
-                          (search "old-tag" after))
-                     "the fact preview compares observed prose and preserves omitted proposition and tags")))
     (let* ((source (format nil "~{form-line-~D~^~%~}"
                            (loop for index from 1 to 10 collect index)))
            (entry  (conversation-record-entry
@@ -1852,16 +1834,12 @@ For each interaction, call SELECT with the offered choices and answer by label."
       (dolist (details-p '(nil t))
         (let* ((application (application-tests--presenter :columns 100))
                (cause       (format nil "No file exists at ~A" uri))
-               (registry    (make-instance 'tool-registry))
-               (entry       (progn
-                              (tool-registry-register registry (conversation-resource-tests--read-tool))
-                              (setf (application-tool-registry application) registry)
-                              (conversation-record-entry
-                               application
-                               (list :tool-result :tool "resource.read" :status ':error
-                                     :details (when details-p (list :resource-read (list :cause cause)))
-                                     :output  (format nil "resource.read failed: ~A; resource.edit can create it at the revision below.~%URI: ~A~%Revision: R1~%Kind: missing~%Elided: none~%Content:~%"
-                                                      cause uri)))))
+               (entry       (conversation-record-entry
+                             application
+                             (list :tool-result :tool "resource.read" :status ':error
+                                   :details (when details-p (list :resource-read (list :cause cause)))
+                                   :output  (format nil "resource.read failed: ~A; resource.edit can create it at the revision below.~%URI: ~A~%Revision: R1~%Kind: missing~%Elided: none~%Content:~%"
+                                                    cause uri))))
                (body        (application--entry-body entry)))
           (test-assert
            (equal (string-trim '(#\Space #\Newline) (test-terminal-row-text body))
@@ -4059,7 +4037,7 @@ For each interaction, call SELECT with the offered choices and answer by label."
          (registry      (task-augment-tool-registry (make-default-tool-registry)))
          (run-tool      (tool-registry-find registry "child" "spawn"))
          (orchestrator  (task-orchestrator-tool-orchestrator run-tool))
-         (presenter     (make-instance 'transcript-presenter :tool-registry registry))
+         (presenter     (make-instance 'transcript-presenter))
          (application
           (make-instance 'application :configuration configuration :conversation
                           conversation :tool-registry registry)))
@@ -5120,7 +5098,7 @@ For each interaction, call SELECT with the offered choices and answer by label."
                      "a closing fence renders a widget copying its source"))
       (test-assert (find-if #'termdown:widget-p
                             (application--markdown-body
-                             (make-instance 'terminal-transcript-presenter :ui ui :tool-registry nil)
+                             (make-instance 'terminal-transcript-presenter :ui ui)
                              (format nil "intro~%```sh~%ls~%```~%outro")))
                    "finalized markdown bodies carry copy widgets")))
   nil)
@@ -5165,7 +5143,7 @@ For each interaction, call SELECT with the offered choices and answer by label."
                        "the model receives the generated text")
           (test-assert (and record (getf (rest record) :automatic-p))
                        "the request is stored as an automatic message with its metadata")
-          (let ((shown (terminal--spans-text (application-tests--client-entry (make-instance 'terminal-transcript-presenter :ui ui :tool-registry registry) record))))
+          (let ((shown (terminal--spans-text (application-tests--client-entry (make-instance 'terminal-transcript-presenter :ui ui) record))))
             (test-assert (and (search "▸ fix-skipped-definitions" shown)
                               (not (search text shown)))
                          "a rendered transcript shows the same notice"))))

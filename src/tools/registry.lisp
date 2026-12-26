@@ -3,9 +3,9 @@
 (defvar *shell-log-publications* nil
   "Internal live publication scopes inherited by tool execution threads.")
 
-;;;; -- Tool Presentation Metadata --
+;;;; -- Tool Metadata --
 
-(defclass tool-presentation ()
+(defclass tool ()
   ((namespace
     :initarg       :namespace
     :reader        tool-namespace
@@ -16,67 +16,7 @@
     :reader        tool-name
     :type          non-empty-string
     :documentation "The function name inside the namespace.")
-   (compact-result-visible-p
-    :initarg       :compact-result-visible-p
-    :initform      nil
-    :reader        tool-presentation-compact-result-visible-p
-    :type          boolean
-    :documentation "Whether successful recorded results are visible in compact mode."))
-  (:documentation "The namespace and name used to present a tool call or result."))
-
-(defclass shell-run-presentation (tool-presentation)
-  ()
-  (:documentation "Presentation metadata for external commands."))
-
-(defclass papercut-report-presentation (tool-presentation)
-  ()
-  (:documentation "Presentation metadata for papercut reports."))
-
-(defclass procedure-run-presentation (tool-presentation)
-  ()
-  (:documentation "Presentation metadata for procedure invocations."))
-
-(defclass plan-update-presentation (tool-presentation)
-  ()
-  (:documentation "Presentation metadata for plan updates."))
-
-(defclass child-spawn-presentation (tool-presentation)
-  ()
-  (:documentation "Presentation metadata for child assignments."))
-
-(defclass self-set-presentation (tool-presentation)
-  ()
-  (:documentation "Presentation metadata for active-image bindings."))
-
-(defclass resource-read-presentation (tool-presentation)
-  ()
-  (:documentation "Presentation metadata for retained resource source."))
-
-(defclass resource-edit-presentation (tool-presentation)
-  ()
-  (:documentation "Presentation metadata for resource mutations."))
-
-(defclass lisp-paren-check-presentation (tool-presentation)
-  ()
-  (:documentation "Presentation metadata for delimiter checks."))
-
-(defclass lisp-source-presentation (tool-presentation)
-  ()
-  (:documentation "Presentation metadata for Lisp source results."))
-
-(defclass self-diff-presentation (tool-presentation)
-  ()
-  (:documentation "Presentation metadata for active-image differences."))
-
-(defclass search-content-presentation (tool-presentation)
-  ()
-  (:documentation "Presentation metadata for retained search snippets."))
-
-
-;;;; -- Tool Metadata --
-
-(defclass tool (tool-presentation)
-  ((description
+   (description
     :initarg       :description
     :reader        tool-description
     :type          non-empty-string
@@ -99,11 +39,11 @@
     :documentation "The exact per-agent resolver registry owning this tool."))
   (:documentation "A model-facing tool resolving resources in one agent registry."))
 
-(defclass resource-read-tool (resource-read-presentation resource-tool)
+(defclass resource-read-tool (resource-tool)
   ()
   (:documentation "Read one resource through its model-facing CLOS protocol."))
 
-(defclass resource-edit-tool (resource-edit-presentation resource-tool)
+(defclass resource-edit-tool (resource-tool)
   ()
   (:documentation "Edit one resource through its model-facing CLOS protocol."))
 
@@ -123,29 +63,9 @@
   ()
   (:documentation "A self tool omitted when Autolith runs in immutable mode."))
 
-(defclass lisp-source-input ()
-  ()
-  (:documentation "A tool whose call carries Common Lisp source the transcript lays out and expands."))
-
-(defgeneric tool-source-argument (tool)
-  (:documentation "Return the name of the argument that holds TOOL's Common Lisp source."))
-
-(defclass lisp-input-presentation (lisp-source-input tool-presentation)
-  ((source-argument
-    :initarg       :source-argument
-    :reader        tool-source-argument
-    :type          string
-    :documentation "The argument containing the recorded Lisp source."))
-  (:documentation "Presentation metadata for expandable Lisp inputs."))
-
-(defclass lisp-eval-tool (lisp-source-input lisp-tool)
+(defclass lisp-eval-tool (lisp-tool)
   ()
   (:documentation "Evaluate a sequence of Common Lisp forms in the worker."))
-
-(defmethod tool-source-argument ((tool lisp-eval-tool))
-  "Name the forms a worker evaluation runs."
-  (declare (ignore tool))
-  "forms")
 
 (defclass lisp-system-tool (lisp-tool)
   ()
@@ -155,7 +75,7 @@
   ()
   (:documentation "Describe one Lisp object or symbol in the worker."))
 
-(defclass lisp-source-tool (lisp-source-presentation lisp-tool)
+(defclass lisp-source-tool (lisp-tool)
   ()
   (:documentation "Read exact matching source for one worker definition."))
 
@@ -187,25 +107,15 @@
   ()
   (:documentation "Save one named REPL as an immutable worker image."))
 
-(defclass self-eval-tool (lisp-source-input mutable-self-tool)
+(defclass self-eval-tool (mutable-self-tool)
   ()
   (:documentation "Evaluate one exploratory form in the active image."))
 
-(defmethod tool-source-argument ((tool self-eval-tool))
-  "Name the forms an active-image evaluation runs."
-  (declare (ignore tool))
-  "forms")
-
-(defclass self-define-tool (lisp-source-input mutable-self-tool)
+(defclass self-define-tool (mutable-self-tool)
   ()
   (:documentation "Compile and install a new or replacement top-level definition."))
 
-(defmethod tool-source-argument ((tool self-define-tool))
-  "Name the definition an exploratory installation compiles."
-  (declare (ignore tool))
-  "definition")
-
-(defclass self-set-tool (self-set-presentation mutable-self-tool)
+(defclass self-set-tool (mutable-self-tool)
   ()
   (:documentation "Set one active global binding to an evaluated value."))
 
@@ -217,16 +127,11 @@
   ()
   (:documentation "Restore and discard one effective exploratory mutation."))
 
-(defclass self-exercise-tool (lisp-source-input mutable-self-tool)
+(defclass self-exercise-tool (mutable-self-tool)
   ()
   (:documentation "Run and journal one focused live-mutation exercise."))
 
-(defmethod tool-source-argument ((tool self-exercise-tool))
-  "Name the form a live-mutation exercise runs."
-  (declare (ignore tool))
-  "form")
-
-(defclass self-diff-tool (self-diff-presentation self-tool)
+(defclass self-diff-tool (self-tool)
   ()
   (:documentation "Show uncommitted reconstructible active-image mutations."))
 
@@ -239,7 +144,7 @@
   "Return TOOL's name as the keyword a tool serving several operations dispatches on."
   (values (intern (string-upcase (tool-name tool)) '#:keyword)))
 
-(-> tool-canonical-name (tool-presentation) string)
+(-> tool-canonical-name (tool) string)
 (defun tool-canonical-name (tool)
   "Return TOOL's dotted dispatch identity."
   (format nil "~A.~A" (tool-namespace tool) (tool-name tool)))
@@ -255,14 +160,14 @@
 (defgeneric tool-display-namespace (tool)
   (:documentation "Return TOOL's namespace label for user interfaces."))
 
-(defmethod tool-display-namespace ((tool tool-presentation))
+(defmethod tool-display-namespace ((tool tool))
   "Use the dispatch namespace for ordinary tools."
   (tool-namespace tool))
 
 (defgeneric tool-display-name (tool)
   (:documentation "Return TOOL's complete readable identity for user interfaces."))
 
-(defmethod tool-display-name ((tool tool-presentation))
+(defmethod tool-display-name ((tool tool))
   "Use the dotted dispatch identity for ordinary tools."
   (tool-canonical-name tool))
 

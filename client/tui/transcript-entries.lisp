@@ -1,5 +1,12 @@
 (in-package #:autolith)
 
+;;;; -- Transcript Presenter --
+
+(defclass transcript-presenter ()
+  ()
+  (:documentation "The context for the layout of transcript entries."))
+
+
 ;;;; -- Transcript Rendering State --
 
 (defparameter *application-transcript-layout-columns* nil
@@ -29,39 +36,6 @@ Clicking the rendered call's header inserts it into the composer.")
   "True after SIGWINCH until the active UI recomputes its dimensions.")
 
 
-;;;; -- Compact Results --
-
-(defgeneric tool-compact-result-visible-p (tool)
-  (:documentation
-   "Return true when TOOL's successful result remains visible in compact mode."))
-
-(defmethod tool-compact-result-visible-p ((tool tool-presentation))
-  "Return the recorded compact-result visibility policy."
-  (tool-presentation-compact-result-visible-p tool))
-
-(defmethod tool-compact-result-visible-p ((tool resource-edit-presentation))
-  "Keep successful resource mutations visible in compact presentation."
-  (declare (ignore tool))
-  t)
-
-(defmethod tool-compact-result-visible-p ((tool lisp-paren-check-presentation))
-  "Keep successful explicit source checks visible in compact presentation."
-  (declare (ignore tool))
-  t)
-
-(defmethod tool-compact-result-visible-p ((tool papercut-report-presentation))
-  "Keep every successful papercut report visible in compact presentation."
-  t)
-
-(defmethod tool-compact-result-visible-p ((tool lisp-scratchpad-run-tool))
-  "Keep arbitrary scratchpad execution visible in compact presentation."
-  t)
-
-(defmethod tool-compact-result-visible-p ((tool mcp-provider-tool))
-  "Collapse successful MCP answers independently of authorization annotations."
-  nil)
-
-
 ;;;; -- Transcript Projection --
 
 (-> application--transcript-width (transcript-presenter) integer)
@@ -80,10 +54,6 @@ Clicking the rendered call's header inserts it into the composer.")
 
 (defgeneric transcript-presenter-directory (presenter)
   (:documentation "Return the base directory for relative links in the transcript."))
-
-(defmethod transcript-presenter-directory ((presenter application))
-  "Resolve links relative to the working directory of the application."
-  (config :working-directory (application-configuration presenter)))
 
 (-> application--markdown-body (transcript-presenter string) list)
 (defun application--markdown-body (application text)
@@ -106,10 +76,6 @@ MENTIONS are the bindings of the mentions in TEXT."
 (defgeneric transcript-presenter-turn-timestamps-p (presenter)
   (:documentation "Return true if turn headers include a timestamp."))
 
-(defmethod transcript-presenter-turn-timestamps-p ((presenter application))
-  "Use the configured turn timestamp setting of the application."
-  (application-turn-timestamps-p presenter))
-
 (-> application--turn-timestamp-text
     (transcript-presenter (option timestamp))
     (option string))
@@ -124,14 +90,7 @@ MENTIONS are the bindings of the mentions in TEXT."
                              (:author (option string))) list)
 (defun application--message-header (application &key role timestamp author)
   "Return the participant header for ROLE. Use AUTHOR if the channel supplied a name."
-  (let ((name (or author
-                  (if (eq role ':user)
-                      (or (when (and (typep application 'application) (slot-boundp application 'configuration))
-                            (when-let ((person (world-human-participant
-                                                (application--durable-presentation-world application))))
-                              (participant-name person)))
-                          "user")
-                      (application-agent-name application)))))
+  (let ((name (or author (if (eq role ':user) "user" *world-agent-name*))))
     (append (application--transcript-entry
              application
              :style     (if (eq role ':user) ':user ':brand)
@@ -176,81 +135,46 @@ MENTIONS are the bindings of the mentions in TEXT."
 
 ;;;; -- Tool Transcript Protocol --
 
-(defgeneric application-tool-call-entry (tool application call)
-  (:documentation "Return the styled transcript entry for one function CALL."))
+(defgeneric application-tool-call-entry (layout application call)
+  (:documentation "Return the styled transcript entry for the tool CALL in LAYOUT."))
 
-(defgeneric application-tool-result-entry (tool application record)
-  (:documentation "Return the styled transcript entry for one tool result RECORD."))
+(defgeneric application-tool-result-entry (layout application record)
+  (:documentation "Return the styled transcript entry for the tool result RECORD in LAYOUT."))
 
-(defparameter *application-tool-presentations*
-  '(("shell.run" shell-run-presentation)
-    ("papercut.report" papercut-report-presentation)
-    ("procedure.run" procedure-run-presentation)
-    ("procedure.define" lisp-input-presentation :source-argument "source")
-    ("plan.update" plan-update-presentation)
-    ("child.spawn" child-spawn-presentation)
-    ("resource.read" resource-read-presentation)
-    ("resource.edit" resource-edit-presentation)
-    ("search.content" search-content-presentation)
-    ("lisp.paren-check" lisp-paren-check-presentation)
-    ("lisp.source" lisp-source-presentation)
-    ("lisp.scratchpad-run" tool-presentation :compact-result-visible-p t)
-    ("self.diff" self-diff-presentation)
-    ("self.set" self-set-presentation)
-    ("lisp.eval" lisp-input-presentation :source-argument "forms" :compact-result-visible-p t)
-    ("self.eval" lisp-input-presentation :source-argument "forms" :compact-result-visible-p t)
-    ("self.define" lisp-input-presentation :source-argument "definition")
-    ("self.exercise" lisp-input-presentation :source-argument "form"))
-  "Presentation classes and source fields for tools with specialized transcript layouts.")
+(defparameter *tool-layouts*
+  '(("shell.run"           :layout :shell-run :compact-visible-p t)
+    ("papercut.report"     :layout :papercut-report :compact-visible-p t)
+    ("procedure.run"       :layout :procedure-run)
+    ("procedure.define"    :layout :lisp-input :source-argument "source")
+    ("plan.update"         :layout :plan-update)
+    ("child.spawn"         :layout :child-spawn)
+    ("resource.read"       :layout :resource-read)
+    ("resource.edit"       :layout :resource-edit :compact-visible-p t)
+    ("search.content"      :layout :search-content)
+    ("lisp.paren-check"    :layout :lisp-paren-check :compact-visible-p t)
+    ("lisp.source"         :layout :lisp-source)
+    ("lisp.scratchpad-run" :compact-visible-p t)
+    ("lisp.eval"           :layout :lisp-input :source-argument "forms" :compact-visible-p t)
+    ("self.eval"           :layout :lisp-input :source-argument "forms" :compact-visible-p t)
+    ("self.define"         :layout :lisp-input :source-argument "definition")
+    ("self.exercise"       :layout :lisp-input :source-argument "form")
+    ("self.set"            :layout :self-set)
+    ("self.diff"           :layout :self-diff))
+  "The transcript layouts of tools by canonical name.
 
-(-> application--find-tool (transcript-presenter string) (option tool-presentation))
-(defun application--find-tool (application canonical-name)
-  "Return a live registered tool or read-only presentation metadata for CANONICAL-NAME."
-  (let ((separator (position #\. canonical-name))
-        (registry  (and (slot-boundp application 'tool-registry)
-                        (application-tool-registry application))))
-    (when separator
-      (if registry
-          (tool-registry-find registry
-                              (subseq canonical-name 0 separator)
-                              (subseq canonical-name (1+ separator)))
-          (when-let ((specification (assoc canonical-name *application-tool-presentations* :test #'string=)))
-            (apply #'make-instance (second specification)
-                   :namespace (subseq canonical-name 0 separator)
-                   :name      (subseq canonical-name (1+ separator))
-                   (rest (rest specification))))))))
+:LAYOUT selects the methods for calls and results. :SOURCE-ARGUMENT is the name
+of the argument that contains Lisp source. If :COMPACT-VISIBLE-P is true,
+successful results are visible. Other tools have the generic layout.")
 
-(-> application--tool-display-name (transcript-presenter string) string)
-(defun application--tool-display-name (application canonical-name)
-  "Return a readable tool label, falling back to an unavailable dispatch identity."
-  (let ((tool (application--find-tool application canonical-name)))
-    (or *application-tool-presentation-label*
-        (if tool
-            (tool-display-name tool)
-            canonical-name))))
+(-> tool-layout ((option string) keyword) t)
+(defun tool-layout (canonical-name property)
+  "Return PROPERTY of the layout for the tool CANONICAL-NAME, or NIL."
+  (getf (rest (assoc canonical-name *tool-layouts* :test #'equal)) property))
 
-(defmethod tool-compact-result-visible-p ((tool shell-run-presentation))
-  "Keep successful external commands visible in compact presentation."
-  t)
-
-(defmethod tool-compact-result-visible-p ((tool lisp-eval-tool))
-  "Keep successful Lisp evaluation visible in compact presentation."
-  t)
-
-(defmethod tool-compact-result-visible-p ((tool self-eval-tool))
-  "Keep successful active-image evaluation visible in compact presentation."
-  t)
-
-(-> application--compact-tool-result-visible-p
-    (transcript-presenter (option string))
-    boolean)
-(defun application--compact-tool-result-visible-p
-    (application canonical-name)
-  "Return true when CANONICAL-NAME remains visible in compact presentation."
-  (let ((tool (and (stringp canonical-name)
-                   (application--find-tool application canonical-name))))
-    (and tool
-         (tool-compact-result-visible-p tool))))
+(-> application--tool-display-name (string) string)
+(defun application--tool-display-name (canonical-name)
+  "Return the recorded tool label, or CANONICAL-NAME if there is no label."
+  (or *application-tool-presentation-label* canonical-name))
 
 (defparameter *application-reasoning-preview-row-limit* 5
   "The maximum rows shown for one unfinished reasoning summary.")
@@ -373,7 +297,7 @@ MENTIONS are the bindings of the mentions in TEXT."
                                                   :detail (getf call :text))
         (let ((*application-tool-presentation-label* label)
               (*application-tool-call-invocation*    (application--tool-call-invocation call)))
-          (application-tool-call-entry (application--find-tool application name) application call)))))
+          (application-tool-call-entry (tool-layout name ':layout) application call)))))
 
 (-> application--operation-request-entry (transcript-presenter list t) list)
 (defun application--operation-request-entry (application request timestamp)
@@ -456,7 +380,7 @@ The optional :REASON string of COMPLETION is shown below the notice."
          (application--transcript-entry
           application
           :style     ':brand
-          :header    (format nil "● ~A" (or (getf (rest record) :author) (application-agent-name application)))
+          :header    (format nil "● ~A" (or (getf (rest record) :author) *world-agent-name*))
           :detail    (cond
                        ((and (typep jobs '(integer 1)) (typep agents '(integer 1)))
                         (format nil "yielded (waiting for ~D agent~:P and ~D job~:P)" agents jobs))
@@ -468,21 +392,18 @@ The optional :REASON string of COMPLETION is shown below the notice."
     (:tool-call
      (application--call-entry application (rest record) (getf (rest record) :label)))
     (:tool-result
-     (let* ((*application-tool-presentation-label* (getf (rest record) :tool-label))
-            (canonical-name                        (getf (rest record) :tool))
-            (tool                                  (application--find-tool application canonical-name)))
-       (when (application--tool-result-visible-p application record)
-         (application-tool-result-entry tool application record))))
+     (let ((*application-tool-presentation-label* (getf (rest record) :tool-label)))
+       (when (application--tool-result-visible-p record)
+         (application-tool-result-entry (tool-layout (getf (rest record) :tool) ':layout) application record))))
     (otherwise
      nil)))
 
-(-> application--tool-result-visible-p (transcript-presenter list) boolean)
-(defun application--tool-result-visible-p (application record)
+(-> application--tool-result-visible-p (list) boolean)
+(defun application--tool-result-visible-p (record)
   "Return true when tool RECORD has a visible standalone result."
   (or (not (eq (getf (rest record) :status) ':ok))
       (not (null (application--tool-execution-handoff record)))
-      (application--compact-tool-result-visible-p
-       application (getf (rest record) :tool))))
+      (tool-layout (getf (rest record) :tool) ':compact-visible-p)))
 
 (-> application--record-entry-semantics (list list) list)
 (defun application--record-entry-semantics (record entry)

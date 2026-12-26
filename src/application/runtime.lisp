@@ -9,16 +9,13 @@
 (defvar *application-operation-registry-restore* nil
   "The application and tool registry to validate together with a restored command snapshot.")
 
-(defclass transcript-presenter ()
+(defclass application ()
   ((tool-registry
     :initarg       :tool-registry
     :accessor      application-tool-registry
     :type          (option tool-registry)
-    :documentation "An optional live registry for customized tool presentation."))
-  (:documentation "The tool registry used to describe transcript entries."))
-
-(defclass application (transcript-presenter)
-  ((configuration
+    :documentation "The tools of the agent and of local Lisp calls, or NIL.")
+   (configuration
     :initarg       :configuration
     :accessor      application-configuration
     :type          configuration

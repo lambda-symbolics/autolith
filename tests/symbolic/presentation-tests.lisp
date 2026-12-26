@@ -21,8 +21,8 @@
             (test-call-with-function-replacements
              (list (list 'application-present-document
                          (lambda (owner document &key transcript-p)
-                           (declare (ignore transcript-p))
-                           (setf presented (terminal-document-entry owner document))
+                           (declare (ignore owner transcript-p))
+                           (setf presented (terminal-document-entry (make-instance 'transcript-presenter) document))
                            t)))
              (lambda ()
                (agent-observer-status (application-agent-observer application) status details)))

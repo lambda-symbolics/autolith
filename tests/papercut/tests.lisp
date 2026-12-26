@@ -154,7 +154,7 @@
                                        :registry      registry))
          (terminal      (make-instance 'recording-terminal :columns 80))
          (ui            (terminal-ui-create :terminal terminal))
-         (presenter     (make-instance 'terminal-transcript-presenter :ui ui :tool-registry registry))
+         (presenter     (make-instance 'terminal-transcript-presenter :ui ui))
          (application   (make-instance 'application
                                        :configuration configuration
                                        :conversation  conversation
@@ -314,11 +314,8 @@
                                (not (search (papercut-content report)
                                             (tool-result-content result))))
                           "papercut.report acknowledges with an identifier without echoing the body")
-             (test-assert (and tool
-                               (eq (tool-conversation-persistence tool)
-                                   ':durable)
-                               (tool-compact-result-visible-p tool))
-                          "papercut reports stay in the conversation and remain visible in compact mode")
+             (test-assert (and tool (eq (tool-conversation-persistence tool) ':durable))
+                          "papercut reports are stored in the conversation")
              (let ((repeat
                      (papercut-tests--call
                       registry
@@ -341,7 +338,7 @@
                               :status ':ok
                               :output (tool-result-content repeat)))
                       (text (terminal--spans-text
-                             (application-tool-result-entry tool presenter record))))
+                             (conversation-record-entry presenter record))))
                  (test-assert (and (search "! PAPERCUT ALREADY REPORTED" text)
                                    (not (search "! PAPERCUT RECORDED" text)))
                               "repeated reports are presented as already reported")))
@@ -350,17 +347,11 @@
                             :tool "papercut.report"
                             :status ':ok
                             :output (tool-result-content result)))
-                    (entry (application-tool-result-entry tool application record))
-                    (text  (terminal--spans-text entry)))
+                    (text (terminal--spans-text (conversation-record-entry presenter record))))
                (test-assert
                 (and (search "! PAPERCUT RECORDED" text)
-                     (search "Provider limit" text)
-                     (search "The provider returned a rate limit twice." text)
-                     (search (papercut-call-source report) text))
-                "successful papercut reports render as prominent complete cards")
-               (test-assert
-                (conversation-record-entry presenter record)
-                "compact transcript filtering retains papercut result cards")))
+                     (search (papercut-identifier report) text))
+                "successful papercut reports are visible cards that contain the identifier")))
            (terminal-ui-start ui)
            (test-assert (eq ':ok (application-lisp-evaluation-status
                                   (application-lisp-evaluate "(papercuts)" :application application)))

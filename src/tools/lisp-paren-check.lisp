@@ -2,7 +2,7 @@
 
 ;;;; -- Lisp Parenthesis Check Tool --
 
-(defclass lisp-paren-check-tool (lisp-paren-check-presentation workspace-tool)
+(defclass lisp-paren-check-tool (workspace-tool)
   ()
   (:documentation
    "Check workspace Lisp-family files for unmatched or mismatched delimiters."))

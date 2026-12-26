@@ -342,8 +342,7 @@
   (with-help-tests-application (application terminal)
     (let* ((document  (application-operation-help application))
            (presenter (make-instance 'terminal-transcript-presenter
-                                     :ui            (terminal-ui-create :terminal terminal)
-                                     :tool-registry (application-tool-registry application)))
+                                     :ui (terminal-ui-create :terminal terminal)))
            (items     (application--markdown-body presenter document))
            (styles    (mapcar #'terminal-span-style (remove-if #'termdown:widget-p items))))
       (test-assert (and (member ':brand styles) (member ':code styles)
