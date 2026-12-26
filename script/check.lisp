@@ -270,43 +270,61 @@ inherited XDG or HOME entry would silently defeat an override placed first."
   (uiop:native-namestring
    (uiop:symbol-call '#:colorlisp '#:native-library-path)))
 
-(defun check--build-active-core (source-root temporary-root)
-  "Build this run's active image from the checked source and return its core.
+(defun check--ensure-core (name source-root &key inputs build)
+  "Return the cached core NAME of SOURCE-ROOT.
+
+INPUTS is a function that returns the source files of the core. BUILD is called
+with the core pathname if the cached core does not match those files or this
+runtime. Cores are cached beside the FASL files, so runtimes do not share them."
+  (let ((core (asdf:apply-output-translations
+               (merge-pathnames (format nil "check-images/~A/~:*~A.core" name) source-root))))
+    (unless (uiop:symbol-call '#:sbcl-generations '#:image-current-core core source-root
+                              :inputs inputs)
+      (format t "~&Building the ~A image.~%" name)
+      (finish-output)
+      (funcall build core))
+    core))
+
+(defun check--active-core (source-root)
+  "Return a core of the active image that matches SOURCE-ROOT.
 
 Cases that start a fresh Autolith, such as pristine Lisp workers, boot this core
 instead of loading every FASL. A fresh process saves it, so it holds nothing
 from this runner's heap."
-  (let ((core (merge-pathnames "active/autolith-active.core" temporary-root)))
-    (format t "~&Building this run's active image.~%")
-    (finish-output)
-    (uiop:symbol-call '#:autolith '#:active-image-install source-root core
-                      :saver ':fresh-process)
-    core))
+  (check--ensure-core
+   "active" source-root
+   :inputs (symbol-function (find-symbol "ACTIVE-IMAGE-SOURCE-PATHS" '#:autolith))
+   :build  (lambda (core)
+             (uiop:symbol-call '#:autolith '#:active-image-install source-root core
+                               :saver ':fresh-process))))
 
-(defun check--build-worker-core (source-root temporary-root)
-  "Build and probe one source-matched test image before admitting worker processes."
-  (let* ((script                      (merge-pathnames "script/test-worker.lisp" source-root))
-         (core                        (merge-pathnames "test-worker/autolith-tests.core" temporary-root))
-         (*check-script-library-mode* t))
+(defun check--worker-core (source-root)
+  "Return a core of the test image that matches SOURCE-ROOT."
+  (let ((script                      (merge-pathnames "script/test-worker.lisp" source-root))
+        (*check-script-library-mode* t))
     (load script)
-    (format t "~&Building this run's preloaded test image.~%")
-    (finish-output)
-    (uiop:symbol-call
-     '#:sbcl-generations '#:image-install source-root core
-     :inputs         (symbol-function 'test-worker-source-paths)
-     :toplevel       (symbol-function 'test-worker--toplevel)
-     :prepare        (lambda ()
-                       (uiop:symbol-call '#:autolith '#:active-image--prepare-saver))
-     :saver          ':fresh-process
-     :fresh-process-command
-     (lambda (temporary)
-       (append (check--runtime-command source-root)
-               (list (uiop:native-namestring script) "--save-core"
-                     (uiop:native-namestring temporary))))
-     :probe-runner   (uiop:symbol-call
-                      '#:sbcl-generations '#:make-sbcl-core-probe-runner
-                      :command (uiop:native-namestring sb-ext:*runtime-pathname*))
-     :probe-argument (symbol-value (find-symbol "*TEST-WORKER-PROBE-ARGUMENT*" '#:cl-user)))))
+    (check--ensure-core
+     "test-worker" source-root
+     :inputs (symbol-function 'test-worker-source-paths)
+     :build
+     (lambda (core)
+       (uiop:symbol-call
+        '#:sbcl-generations '#:image-install source-root core
+        :inputs         (symbol-function 'test-worker-source-paths)
+        :toplevel       (symbol-function 'test-worker--toplevel)
+        :prepare        (lambda ()
+                          (uiop:symbol-call '#:autolith '#:active-image--prepare-saver))
+        :saver          ':fresh-process
+        :fresh-process-command
+        (lambda (temporary)
+          (append (check--runtime-command source-root)
+                  (list (uiop:native-namestring script) "--save-core"
+                        (uiop:native-namestring temporary))))
+        :probe-runner   (uiop:symbol-call
+                         '#:sbcl-generations '#:make-sbcl-core-probe-runner
+                         :command (uiop:native-namestring sb-ext:*runtime-pathname*))
+        :probe-argument (symbol-value
+                         (find-symbol "*TEST-WORKER-PROBE-ARGUMENT*" '#:cl-user)))))))
 
 (defun check--worker-command (&key source-root worker-core request result)
   "Return a preloaded worker command, or the raw-script command used by CLI fixtures."
@@ -635,9 +653,8 @@ the test system."
                                    cases
                                    :source-root    source-root
                                    :temporary-root temporary-root
-                                   :active-core    (check--build-active-core source-root
-                                                                            temporary-root)
-                                   :worker-core    (check--build-worker-core source-root temporary-root)
+                                   :active-core    (check--active-core source-root)
+                                   :worker-core    (check--worker-core source-root)
                                    :jobs           jobs))))
                (when (and complete-p (not source-only-p))
                  (check--run-recovery :source-root     source-root
