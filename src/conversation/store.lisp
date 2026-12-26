@@ -804,8 +804,7 @@ person's inbox says it is one."
          :working-seconds (conversation-working-seconds conversation) :user-turn-count
          (conversation-user-turn-count conversation) :last-activity-at
          (conversation-last-activity-at conversation)
-         ;; Releases through 0.79.1 refuse a chunk header without this count.
-         :picker-search-message-count 0 :picker-preview
+         :picker-preview
          (let ((preview (conversation-picker-preview conversation)))
            (and preview (copy-seq preview)))
          :pending-input-identifiers
