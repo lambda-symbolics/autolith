@@ -81,8 +81,7 @@ The parent waits only its own cleanup budget; this execution remains running."
         (*tool-execution-current-job* job))
     (unless operation
       (error 'tool-error
-             :message   "The asynchronous tool operation is no longer available."
-             :tool-name (tool-execution-job-tool-name job)))
+             :message "The asynchronous tool operation is no longer available."))
     (funcall operation)))
 
 (-> tool-execution-job--terminal-record
@@ -291,5 +290,4 @@ condition report, and terminal state, as TOOL-EXECUTION-JOB--TERMINAL-RECORD doe
                           "The tool execution runtime admits at most ~D live jobs."
                           *tool-execution-maximum-live-jobs*))
                  (t
-                  "The session job runtime is shutting down."))
-               :tool-name tool-name)))))
+                  "The session job runtime is shutting down.")))))))

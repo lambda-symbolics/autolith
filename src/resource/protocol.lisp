@@ -196,9 +196,8 @@ consumer in errors."))
     (when (and (stringp content)
                (> (utf8-string-length content) maximum-bytes))
       (error 'tool-error
-             :message   (format nil "Resource ~A exceeds the ~:D-byte whole-text limit for ~A."
-                                (resource-uri resource) maximum-bytes tool-name)
-             :tool-name tool-name))
+             :message (format nil "Resource ~A exceeds the ~:D-byte whole-text limit for ~A."
+                              (resource-uri resource) maximum-bytes tool-name)))
     content))
 
 (defgeneric resource-context-child-agent-p (context)
@@ -257,9 +256,8 @@ The contributions are read-only. Return NIL for both values for a read-only sche
                            (unless (and (not (string= name "op"))
                                         (json-value-equal-p previous schema))
                              (error 'tool-error
-                                    :tool-name "resource.edit"
-                                    :message   (format nil "Conflicting resource.edit property ~S from scheme ~S."
-                                                       name scheme)))
+                                    :message (format nil "Conflicting resource.edit property ~S from scheme ~S."
+                                                     name scheme)))
                            (setf (gethash name properties) schema))))))))
     (setf (gethash "op" properties)
           (if names

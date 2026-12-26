@@ -306,8 +306,7 @@ registration regardless of parentage."
 (defun fact-resource--fail (control &rest arguments)
   "Signal a corrective fact resource edit failure."
   (error 'tool-error
-         :message   (apply #'format nil control arguments)
-         :tool-name "resource.edit"))
+         :message (apply #'format nil control arguments)))
 
 (-> fact-resource--array-p (t) boolean)
 (defun fact-resource--array-p (value)

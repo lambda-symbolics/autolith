@@ -220,7 +220,7 @@
                                                       "async" t)))
                    (job    (task-orchestrator-find-visible-job
                             orchestrator (getf (getf (rest (tool-result-details result)) :job) :id)
-                            :viewer parent :tool-name "job.get")))
+                            :viewer parent)))
               (test-assert (task-tests--wait-until
                             (lambda ()
                               (let ((session (shell-session--find context "cancelled")))

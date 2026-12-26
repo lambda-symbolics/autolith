@@ -61,10 +61,8 @@
   "Resolve RELATIVE-PATH beneath CONTEXT's scratchpad or signal TOOL-ERROR."
   (unless (non-empty-string-p relative-path)
     (error 'tool-error
-           :message   "A scratchpad path must be a non-empty relative pathname."
-           :tool-name "scratchpad"))
-  (let ((root (tool-path-blacklist-check (lisp-scratchpad-root context)
-                                         :tool-name "scratchpad")))
+           :message "A scratchpad path must be a non-empty relative pathname."))
+  (let ((root (tool-path-blacklist-check (lisp-scratchpad-root context))))
     (when (string= relative-path ".")
       (return-from lisp-scratchpad-path root))
     (let* ((relative  (uiop:parse-native-namestring relative-path))
@@ -75,16 +73,13 @@
                         (member component '(:up :back :wild :wild-inferiors)))
                       directory))
         (error 'tool-error
-               :message   "Scratchpad paths must stay inside the conversation folder."
-               :tool-name "scratchpad"))
+               :message "Scratchpad paths must stay inside the conversation folder."))
       (let ((resolved
-              (tool-path-blacklist-check (merge-pathnames relative root)
-                                         :tool-name "scratchpad")))
+              (tool-path-blacklist-check (merge-pathnames relative root))))
         (unless (or (uiop:pathname-equal resolved root)
                     (uiop:subpathp resolved root))
           (error 'tool-error
-                 :message   "Scratchpad paths must stay inside the conversation folder."
-                 :tool-name "scratchpad"))
+                 :message "Scratchpad paths must stay inside the conversation folder."))
         resolved))))
 
 (-> scratchpad-resource--canonical-uri (pathname pathname) string)
@@ -207,22 +202,18 @@
   "Delete RESOURCE after exact BASE-REVISION validation and return its new state."
   (unless (= (length operations) 1)
     (error 'tool-error
-           :message   "Operation scratchpad-delete must be the only resource edit operation."
-           :tool-name "resource.edit"))
+           :message "Operation scratchpad-delete must be the only resource edit operation."))
   (let ((operation (first operations)))
     (unless (json-object-p operation)
       (error 'tool-error
-             :message   "Every resource edit operation must be a JSON object."
-             :tool-name "resource.edit"))
+             :message "Every resource edit operation must be a JSON object."))
     (unless (scratchpad-resource--delete-operation-p operation)
       (error 'tool-error
-             :message   "Expected scratchpad-delete operation."
-             :tool-name "resource.edit"))
+             :message "Expected scratchpad-delete operation."))
     (when (loop for key being the hash-keys of operation
                 thereis (not (equal key "op")))
       (error 'tool-error
-             :message   "Use only the op field for scratchpad-delete."
-             :tool-name "resource.edit")))
+             :message "Use only the op field for scratchpad-delete.")))
   (let ((conversation (tool-context-conversation context)))
     (with-recursive-lock-held (*workspace-file-mutation-lock*)
       (with-recursive-lock-held
@@ -241,8 +232,7 @@
                      (search "[directory listing truncated]"
                              (resource-observation-content base-observation)))
             (error 'tool-error
-                   :message   "Refusing scratchpad directory deletion because its bounded observation was truncated. Read or delete smaller child resources first."
-                   :tool-name "resource.edit"))
+                   :message "Refusing scratchpad directory deletion because its bounded observation was truncated. Read or delete smaller child resources first."))
           (case (workspace-file-observation-kind base-observation)
             (:file
              (delete-file path))
@@ -252,13 +242,11 @@
                                              :if-does-not-exist ':error))
             (:missing
              (error 'tool-error
-                    :message   "Cannot delete a scratchpad resource observed as missing."
-                    :tool-name "resource.edit")))
+                    :message "Cannot delete a scratchpad resource observed as missing.")))
           (let ((published (workspace-file--observe-path resource context)))
             (unless (eq (workspace-file-observation-kind published) ':missing)
               (error 'tool-error
-                     :message   "Scratchpad deletion did not leave the resource missing."
-                     :tool-name "resource.edit"))
+                     :message "Scratchpad deletion did not leave the resource missing."))
             (values
              published
              (list (list :kind  ':scratchpad-delete
@@ -279,8 +267,7 @@
       ((plusp delete-count)
        (unless (and (= delete-count 1) (= (length operations) 1))
          (error 'tool-error
-                :message   "Operation scratchpad-delete must be the only resource edit operation."
-                :tool-name "resource.edit"))
+                :message "Operation scratchpad-delete must be the only resource edit operation."))
        (scratchpad-resource--delete resource context
                                     :base-revision base-revision
                                     :operations    operations))
@@ -290,8 +277,7 @@
                 resource context base-revision)))
          (when (eq (workspace-file-observation-kind base-observation) ':directory)
            (error 'tool-error
-                  :message   "Scratchpad directories accept only scratchpad-delete."
-                  :tool-name "resource.edit"))
+                  :message "Scratchpad directories accept only scratchpad-delete."))
          (when (and (scratchpad-resource--root-p resource)
                     (eq (workspace-file-observation-kind base-observation) ':missing)
                     (some (lambda (operation)
@@ -300,8 +286,7 @@
                                           "replace-empty")))
                           operations))
            (error 'tool-error
-                  :message   "The scratchpad root cannot be created as a file. Edit a child scratchpad URI instead."
-                  :tool-name "resource.edit"))
+                  :message "The scratchpad root cannot be created as a file. Edit a child scratchpad URI instead."))
          (call-next-method))))))
 
 

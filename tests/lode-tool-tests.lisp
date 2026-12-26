@@ -634,8 +634,6 @@
                             (json-object "system" "missing-lode"))
               (test-assert nil "lode.status rejects an undeclared system"))
           (tool-error (condition)
-            (test-assert (string= (tool-error-tool-name condition) "lode.status")
-                         "the tool error names the dotted tool")
             (test-assert (eq (tool-error-code condition) ':unknown-lode)
                          "the tool error carries the operation code")
             (test-assert (not (typep condition 'lode-operation-error))

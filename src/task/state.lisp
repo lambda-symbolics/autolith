@@ -214,8 +214,8 @@
 
 (defmethod tool-decode-arguments ((tool task-job-tool) source)
   "Decode job tool values without conflating JSON false and null."
-  (task-json-decode source :tool-name (tool-canonical-name tool)))
+  (task-json-decode source))
 
 (defmethod tool-decode-native-arguments ((tool task-job-tool) arguments)
   "Detach job values with their textual decoder's marker policy."
-  (task-json-normalize arguments :tool-name (tool-canonical-name tool)))
+  (task-json-normalize arguments))

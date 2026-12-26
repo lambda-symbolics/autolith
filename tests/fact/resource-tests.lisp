@@ -1384,7 +1384,7 @@
                                (lambda (requested)
                                  (test-assert (equal requested url) "the retriever receives the exact URL")
                                  (when fail-p
-                                   (error 'tool-error :tool-name "web_extra.gist" :message "Unavailable."))
+                                   (error 'tool-error :message "Unavailable."))
                                  text))))
                   (lambda ()
                     (let* ((fetch-context (make-instance 'tool-context

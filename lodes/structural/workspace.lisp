@@ -37,7 +37,7 @@
 (-> structural--fail (keyword string) null)
 (defun structural--fail (code message)
   "Signal a typed adapter failure without source text or process output."
-  (error 'structural-workspace-error :tool-name "structural" :code code :message message))
+  (error 'structural-workspace-error :code code :message message))
 
 (-> structural--snapshot (tool-context string string)
     (values workspace-file-resource clasted:snapshot workspace-file-observation))

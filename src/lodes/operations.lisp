@@ -112,11 +112,6 @@
                                :description description
                                :required-p  (and required-p t))))
 
-(-> lode-operation-tool-name (lode-operation) string)
-(defun lode-operation-tool-name (operation)
-  "Return the canonical dotted tool name of OPERATION."
-  (format nil "lode.~A" (lode-operation-name operation)))
-
 (-> lode-operation-tool-parameters (lode-operation) json-object)
 (defun lode-operation-tool-parameters (operation)
   "Return the JSON Schema of OPERATION's declared parameters."

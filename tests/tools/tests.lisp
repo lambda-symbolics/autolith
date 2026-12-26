@@ -98,8 +98,8 @@
                    (setf received arguments)
                    (tool-success "executed")))
            (list 'task-json-normalize
-                 (lambda (arguments &key tool-name)
-                  (when (and (eq arguments job-input) (equal tool-name "job.list"))
+                 (lambda (arguments)
+                  (when (eq arguments job-input)
                      (json-object "limit" 2)))))
      (lambda ()
         (let* ((arguments (json-object "label" "input" "corrects_previous" t))

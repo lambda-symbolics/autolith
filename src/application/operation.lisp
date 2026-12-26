@@ -158,8 +158,8 @@ result is true if at least one invocation of OPERATION can be admitted."))
               while (plusp size)
               do (incf count size)
                  (when (> count *world-message-text-limit*)
-                   (error 'tool-error :tool-name "read-file"
-                          :message               "The file exceeds the channel message text limit."))
+                   (error 'tool-error
+                          :message "The file exceeds the channel message text limit."))
                  (write-string buffer output :end size))))))
 
 (defmacro eval-now (&body body)
@@ -895,14 +895,12 @@ Signal TOOL-ERROR if the call fails. Return the tool result."
         (funcall *procedure-shell-result-function* result))
       (unless (tool-result-success-p result)
         (error 'shell-command-error
-               :message   (tool-result-content result)
-               :code      (tool-result-error-code result)
-               :tool-name (tool-canonical-name tool)
-               :result    result)))
+               :message (tool-result-content result)
+               :code    (tool-result-error-code result)
+               :result  result)))
     (unless (tool-result-success-p result)
       (error 'tool-error
-             :message   (tool-failure-summary tool (tool-result-content result))
-             :tool-name (tool-canonical-name tool)))
+             :message (tool-failure-summary tool (tool-result-content result))))
     result))
 
 (defmethod application-operation-invoke
@@ -974,7 +972,7 @@ Otherwise it calls the operation NAME of the active local application."
       (*tool-lisp-context*
        (let ((tool (tool-registry-resolve (tool-context-registry *tool-lisp-context*) name)))
          (unless tool
-           (error 'tool-error :message (format nil "No tool is named ~A." name) :tool-name name))
+           (error 'tool-error :message (format nil "No tool is named ~A." name)))
          (let ((result (application-operation--call-tool *tool-lisp-context* tool arguments)))
            (if (and (typep tool 'shell-run-tool) (tool-result-handed-off-p result))
                (tool-result-details result)

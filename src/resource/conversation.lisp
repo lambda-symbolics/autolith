@@ -48,9 +48,8 @@ to a readable context object rather than truncated.")
   (when (or (nth-value 1 (gethash "start-line" arguments))
             (nth-value 1 (gethash "line-count" arguments)))
     (error 'tool-error
-           :message   "Channel history pages by start-sequence and record-count, not line windows."
-           :code      ':line-windows-unsupported
-           :tool-name "resource.read"))
+           :message "Channel history pages by start-sequence and record-count, not line windows."
+           :code    ':line-windows-unsupported))
   (let ((query          (tool-argument arguments "query"))
         (maximum        (conversation-resource--integer-argument
                          arguments "max-results"
@@ -67,16 +66,14 @@ to a readable context object rather than truncated.")
        (let ((terms (and (stringp query) (conversation-search-terms query))))
          (unless terms
            (error 'tool-error
-                  :message   "Conversation resource query must contain at least one term."
-                  :tool-name "resource.read"))
+                  :message "Conversation resource query must contain at least one term."))
          (tool-success
           (conversation-resource--render-search
            resource terms
            (or maximum *conversation-resource-default-results*)))))
       (maximum
        (error 'tool-error
-              :message   "Conversation resource max-results applies only with query."
-              :tool-name "resource.read"))
+              :message "Conversation resource max-results applies only with query."))
       (t
        (tool-success
         (conversation-resource--render-window
@@ -102,11 +99,10 @@ and signal a TOOL-ERROR naming TOOL-NAME rather than return partial history."
              (incf bytes (utf8-string-length text))
              (when (> bytes maximum-bytes)
                (error 'tool-error
-                      :message   (format nil "Conversation ~A exceeds the ~:D-byte whole-history limit for ~A. Read it in windows with resource.read instead."
-                                         (conversation-resource--label resource)
-                                         maximum-bytes
-                                         tool-name)
-                      :tool-name tool-name))
+                      :message (format nil "Conversation ~A exceeds the ~:D-byte whole-history limit for ~A. Read it in windows with resource.read instead."
+                                       (conversation-resource--label resource)
+                                       maximum-bytes
+                                       tool-name)))
              (write-string text stream)))
       (with-output-to-string (stream)
         (write-part (format nil "Conversation ~A, complete history. ~A~%"
@@ -139,9 +135,8 @@ and signal a TOOL-ERROR naming TOOL-NAME rather than return partial history."
        value)
       (t
        (error 'tool-error
-              :message   (format nil "~A must be an integer between 1 and ~D."
-                                 name maximum)
-              :tool-name "resource.read")))))
+              :message (format nil "~A must be an integer between 1 and ~D."
+                               name maximum))))))
 
 (-> conversation-resource--label (conversation-resource) string)
 (defun conversation-resource--label (resource)

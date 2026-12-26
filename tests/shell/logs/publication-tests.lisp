@@ -269,7 +269,7 @@
                                   "async" t)))
             (job    (task-orchestrator-find-visible-job
                      orchestrator (getf (getf (rest (tool-result-details result)) :job) :id)
-                     :viewer parent :tool-name "job.get")))
+                     :viewer parent)))
        (multiple-value-bind (snapshot terminal-p) (session-job-await job 10)
          (declare (ignore snapshot))
          (test-assert terminal-p "The admitted detached result has durable terminal evidence"))

@@ -68,9 +68,8 @@
                                                          :test #'string=)))
     (t
      (error 'tool-error
-            :message   (format nil "Unknown definition kind ~S. Choose one of ~{~(~A~)~^, ~}."
-                               value *definition-kinds*)
-            :tool-name "lisp.apropos"))))
+            :message (format nil "Unknown definition kind ~S. Choose one of ~{~(~A~)~^, ~}."
+                             value *definition-kinds*)))))
 
 (-> lisp-apropos--limit-argument (hash-table) (integer 1))
 (defun lisp-apropos--limit-argument (arguments)
@@ -87,8 +86,7 @@
   (let ((query (tool-argument arguments "query" :required t)))
     (unless (non-empty-string-p query)
       (error 'tool-error
-             :message   "lisp.apropos requires a non-empty query string."
-             :tool-name "lisp.apropos"))
+             :message "lisp.apropos requires a non-empty query string."))
     (let* ((package (self-resolve-package (tool-argument arguments "package")))
            (kind    (lisp-apropos--kind-argument (tool-argument arguments "kind")))
            (limit   (lisp-apropos--limit-argument arguments))

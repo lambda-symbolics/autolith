@@ -39,8 +39,8 @@
 (defun project-adaptation-tests--offers (configuration conversation project-root)
   "Test that an interactive user can answer offers for PROJECT-ROOT in CONVERSATION."
   (let* ((application (make-instance 'application :configuration configuration
-                                                 :conversation  conversation
-                                                 :world-server  (test-world-server configuration)))
+                                                 :conversation   conversation
+                                                 :world-server   (test-world-server configuration)))
          (controller  (make-instance 'application-input-controller :application application))
          (hub         (application-client-hub application))
          (connection  (make-world-mux-connection :capabilities '(:approvals)))

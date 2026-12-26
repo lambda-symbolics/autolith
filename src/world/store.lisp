@@ -1243,9 +1243,9 @@ names the caller in refusals."
   "Refuse creation when PARENT already has its maximum number of children."
   (let ((count (count-if-not #'channel-inbox-p (world-channel-children world parent))))
     (when (>= count *task-children-maximum*)
-      (error 'task-error :tool-name "child.spawn"
-                         :message   (format nil "This channel already has ~D children. Send to an existing child or remove one before spawning another."
-                                            *task-children-maximum*))))
+      (error 'task-error
+                         :message (format nil "This channel already has ~D children. Send to an existing child or remove one before spawning another."
+                                          *task-children-maximum*))))
   nil)
 
 (-> world-channel-register

@@ -96,9 +96,8 @@
        value)
       (t
        (error 'tool-error
-              :message   (format nil "~A must be an integer between 1 and ~D."
-                                 name maximum)
-              :tool-name "resource.read")))))
+              :message (format nil "~A must be an integer between 1 and ~D."
+                               name maximum))))))
 
 (-> rlm--window-render
     (list &key (:start (integer 0)) (:end (integer 0)) (:total (integer 0)))

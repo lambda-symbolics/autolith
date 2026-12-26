@@ -286,7 +286,7 @@
                     (job-id (getf (getf record :job) :id))
                     (job    (and job-id
                                  (task-orchestrator-find-visible-job
-                                  orchestrator job-id :viewer primary :tool-name "shell.run"))))
+                                  orchestrator job-id :viewer primary))))
                (test-assert (and job-id job)
                             "asynchronous shell.run returns an inspectable job")
                (when job
@@ -306,8 +306,7 @@
                     (record     (getf (rest (tool-result-details result)) :job))
                     (identifier (getf record :id))
                     (job        (task-orchestrator-find-visible-job orchestrator identifier
-                                                                    :viewer    primary
-                                                                    :tool-name "shell.run")))
+                                                                    :viewer    primary)))
                (test-assert (task-tests--wait-until (lambda () (probe-file started)) 10)
                             "sandboxed command starts before cancellation")
                (tool-execute (tool-registry-find registry "job" "cancel") context

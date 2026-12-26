@@ -312,8 +312,7 @@
                                           (test-assert
                                            (conversation-lease-busy-p configuration
                                                                       "bmaintkid")
-                                           "maintenance holds the child's lease"))
-                                        :tool-name "child.update")
+                                           "maintenance holds the child's lease")))
            (test-assert called "compaction can operate on a visited child"))
          (let* ((host        (visit))
                 (application (world-host-application host))
@@ -420,8 +419,8 @@
                                   "The idle call completes with the setting installed."))
                    (send "hold")
                    (unless (and (sb-thread:wait-on-semaphore entered :timeout 10) (null failure))
-                     (error 'task-error :tool-name "child.update"
-                                        :message   (format nil "Fixture turn did not start: ~A" failure)))
+                     (error 'task-error
+                                        :message (format nil "Fixture turn did not start: ~A" failure)))
                    (send "next")
                    (dolist (options '(("permissions" "full-access") ("model" "unknown-fixture-model")
                                       ("effort" "unknown-fixture-effort") ("compact" t)))
@@ -466,7 +465,7 @@
                              "Hold another real turn before admitting one update."
                              (send "hold")
                              (unless (and (sb-thread:wait-on-semaphore entered :timeout 10) (null failure))
-                               (error 'task-error :tool-name "child.update" :message "Fixture turn did not start.")))
+                               (error 'task-error :message "Fixture turn did not start.")))
 
                             (update-job (permissions)
                               "Return the parent job for an update that requests all settings."

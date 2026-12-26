@@ -510,12 +510,7 @@ treats it like any other refused item."))
   (:documentation "Persistent papercut data is invalid or cannot be updated."))
 
 (define-condition tool-error (autolith-error)
-  ((tool-name
-    :initarg       :tool-name
-    :reader        tool-error-tool-name
-    :type          string
-    :documentation "The canonical dotted tool name.")
-   (code
+  ((code
     :initarg       :code
     :initform      nil
     :reader        tool-error-code
@@ -529,7 +524,6 @@ treats it like any other refused item."))
 
 (define-condition client-evaluation-error (tool-error)
   ()
-  (:default-initargs :tool-name "self.eval")
   (:documentation "No client evaluated the forms sent to it.
 
 The code is :NO-CLIENT, :FAILED, :CLIENT-LEFT, :TIMEOUT or :CANCELLED."))

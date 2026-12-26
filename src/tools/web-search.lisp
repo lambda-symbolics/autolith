@@ -35,8 +35,8 @@
   (declare (ignore tool))
   (let ((endpoint (config :searxng-endpoint (tool-context-configuration context))))
     (unless endpoint
-      (error 'tool-error :tool-name "web_extra.search"
-             :message               "Configure searxng-endpoint in (settings) before searching."))
+      (error 'tool-error
+             :message "Configure searxng-endpoint in (settings) before searching."))
     (let ((url (web-search--request-url endpoint arguments)))
       (handler-case
           (multiple-value-bind (body status)
@@ -49,15 +49,15 @@
               (unless (and (json-object-p document)
                            (vectorp (json-get document "results"))
                            (not (stringp (json-get document "results"))))
-                (error 'tool-error :tool-name "web_extra.search"
-                       :message               "SearXNG returned no JSON results array. Enable the json search format on the instance."))
+                (error 'tool-error
+                       :message "SearXNG returned no JSON results array. Enable the json search format on the instance."))
               (tool-success (json-encode document))))
         (tool-error (condition) (error condition))
         (http-request-failed (condition)
           (web-search--http-error (response-status condition)))
         (error ()
-          (error 'tool-error :tool-name "web_extra.search"
-                 :message               "SearXNG could not be reached or returned invalid JSON. Enable the json search format on the instance."))))))
+          (error 'tool-error
+                 :message "SearXNG could not be reached or returned invalid JSON. Enable the json search format on the instance."))))))
 
 (-> web-search-parameters () json-object)
 (defun web-search-parameters ()
@@ -100,8 +100,8 @@
                  (or (null language) (non-empty-string-p language))
                  (or (null time-range)
                      (member time-range '("day" "month" "year") :test #'equal)))
-      (error 'tool-error :tool-name "web_extra.search"
-             :message               "Supply a nonempty query, a positive page number, an optional language code and a time-range of day, month or year."))
+      (error 'tool-error
+             :message "Supply a nonempty query, a positive page number, an optional language code and a time-range of day, month or year."))
     (let ((uri (quri:uri endpoint)))
       (setf (quri:uri-query uri)
             (url-encode-params
@@ -114,9 +114,9 @@
 (-> web-search--http-error (t) nil)
 (defun web-search--http-error (status)
   "Signal a named search failure for HTTP STATUS."
-  (error 'tool-error :tool-name "web_extra.search"
-         :message               (format nil "SearXNG returned HTTP ~A. Check the endpoint and enable the json search format on the instance."
-                                        status)))
+  (error 'tool-error
+         :message (format nil "SearXNG returned HTTP ~A. Check the endpoint and enable the json search format on the instance."
+                          status)))
 
 (define-setting :searxng-endpoint (searxng-endpoint-setting)
   :label                          "SearXNG endpoint"

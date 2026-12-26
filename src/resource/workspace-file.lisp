@@ -180,10 +180,9 @@
            ':other)))
     (platform-error (condition)
       (error 'tool-error
-             :message   (format nil "Could not inspect workspace resource ~A: ~A"
-                                path condition)
-             :code      (tool-failure-code condition)
-             :tool-name "resource.read"))))
+             :message (format nil "Could not inspect workspace resource ~A: ~A"
+                              path condition)
+             :code    (tool-failure-code condition)))))
 
 (-> workspace-file--read-content
     (pathname
@@ -206,8 +205,7 @@
    :validation-function
    (and context
         (lambda ()
-          (workspace-tool-confined-path context (uiop:native-namestring path)
-                                        :tool-name "resource.read")))))
+          (workspace-tool-confined-path context (uiop:native-namestring path))))))
 
 (-> workspace-file--directory-entry-row (pathname string) (option string))
 (defun workspace-file--directory-entry-row (directory name)
@@ -233,10 +231,9 @@ Return NIL when NAME disappears during enumeration."
                 (format nil "o           ~A" name)))))
     (platform-error (condition)
       (error 'tool-error
-             :message   (format nil "Could not inspect directory entry ~A beneath ~A: ~A"
-                                name directory condition)
-             :code      (tool-failure-code condition)
-             :tool-name "resource.read"))))
+             :message (format nil "Could not inspect directory entry ~A beneath ~A: ~A"
+                              name directory condition)
+             :code    (tool-failure-code condition)))))
 
 (-> workspace-file--directory-content (pathname) string)
 (defun workspace-file--directory-content (path)
@@ -250,10 +247,9 @@ Return NIL when NAME disappears during enumeration."
              :limit *workspace-file-resource-maximum-directory-entries*)
           (platform-error (condition)
             (error 'tool-error
-                   :message   (format nil "Could not list workspace directory ~A: ~A"
-                                      path condition)
-                   :code      (tool-failure-code condition)
-                   :tool-name "resource.read")))
+                   :message (format nil "Could not list workspace directory ~A: ~A"
+                                    path condition)
+                   :code    (tool-failure-code condition))))
       (setf truncated-p more-p)
       (dolist (name names)
         (when-let ((row (workspace-file--directory-entry-row path name)))
@@ -332,9 +328,8 @@ Return NIL when NAME disappears during enumeration."
          (kind (workspace-file--path-kind path)))
     (when (eq kind ':other)
       (error 'tool-error
-             :message   (format nil "Resource ~A is not a regular file or directory."
-                                (resource-uri resource))
-             :tool-name "resource.read"))
+             :message (format nil "Resource ~A is not a regular file or directory."
+                              (resource-uri resource))))
     (let ((content
             (case kind
               (:file
@@ -411,8 +406,7 @@ would print as a drive prefix, and NTFS reads NAME:REST as a named stream."
              :message
              (format nil "Prospective workspace resource replacement is ~:D UTF-8 bytes; resource.edit permits at most ~:D bytes."
                      (length octets)
-                     *workspace-file-resource-maximum-bytes*)
-             :tool-name "resource.edit"))
+                     *workspace-file-resource-maximum-bytes*)))
     octets))
 
 (-> workspace-file--rename-overwriting-target (pathname pathname) null)
@@ -531,8 +525,7 @@ would print as a drive prefix, and NTFS reads NAME:REST as a named stream."
         (workspace-file--signal-stale
          resource base-observation (cl-hashline:stale-revision-actual condition)))
       (cl-hashline:hashline-error (condition)
-        (error 'tool-error :message   (princ-to-string condition)
-                           :tool-name "resource.edit")))))
+        (error 'tool-error :message (princ-to-string condition))))))
 
 (defmethod resource-apply-operations
     ((resource workspace-file-resource) (context tool-context) &key base-revision operations)
@@ -548,16 +541,16 @@ would print as a drive prefix, and NTFS reads NAME:REST as a named stream."
     (let* ((path      (workspace-file-resource-pathname resource))
            (requested (or (workspace-file-resource-requested-pathname resource) path)))
       (when (uiop:directory-pathname-p requested)
-        (error 'tool-error :message "Create-new requires a file pathname, not a directory pathname." :tool-name "resource.edit"))
+        (error 'tool-error :message "Create-new requires a file pathname, not a directory pathname."))
       (when (platform-path-status *platform* requested :follow-links-p nil)
         (error 'tool-error :message (format nil "Cannot create ~A because the path already exists." (resource-uri resource))
-                          :code ':already-exists :tool-name "resource.edit"))
-      (let* ((parent (tool-path-blacklist-check (uiop:pathname-directory-pathname requested) :tool-name "resource.edit"))
+                          :code     ':already-exists))
+      (let* ((parent (tool-path-blacklist-check (uiop:pathname-directory-pathname requested)))
              (entry  (make-pathname :name (pathname-name requested) :type (pathname-type requested)
                                    :version (pathname-version requested) :defaults parent)))
         (unless (uiop:pathname-equal path entry)
           (error 'tool-error :message "The creation pathname changed during resolution. Retry creation."
-                            :code ':already-exists :tool-name "resource.edit"))))
+                            :code     ':already-exists))))
     (let* ((conversation                           (tool-context-conversation context))
            (base                                   (workspace-file--make-observation resource ':missing ""))
            (state                                  (make-instance 'workspace-file-observation-state
@@ -582,7 +575,7 @@ would print as a drive prefix, and NTFS reads NAME:REST as a named stream."
     (unless (workspace-file--same-observation-p current base)
       (workspace-file--signal-stale resource base current)))
   (when (eq (workspace-file-observation-kind base) ':directory)
-    (error 'tool-error :message "Workspace directories are read-only resources." :tool-name "resource.edit")))
+    (error 'tool-error :message "Workspace directories are read-only resources.")))
 
 (defmethod text-resource-commit
     ((resource workspace-file-resource) (context tool-context) &key base content)
@@ -642,7 +635,7 @@ Release the lock before asking for approval."
                       (:edit
                        "resource.edit"))))
     (flet ((allowed-p ()
-             (tool-path-blacklist-check path :tool-name tool-name)
+             (tool-path-blacklist-check path)
              (workspace-tool--read-path-allowed-p path roots)))
       (if (if serialize-probes-p
               (with-recursive-lock-held (*workspace-file-mutation-lock*)
@@ -652,10 +645,9 @@ Release the lock before asking for approval."
           (progn
             (unless (workspace-tool-authorize-outside-path context path tool-name)
               (error 'tool-error
-                     :message   (format nil "~A requires full-access approval for path ~A outside the workspace and source roots."
-                                        tool-name path)
-                     :code      ':permission-denied
-                     :tool-name tool-name))
+                     :message (format nil "~A requires full-access approval for path ~A outside the workspace and source roots."
+                                      tool-name path)
+                     :code    ':permission-denied))
             (let ((*workspace-tool-readable-roots* (cons path roots)))
               (funcall function)))))))
 

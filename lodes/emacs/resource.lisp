@@ -203,7 +203,7 @@ evaluates without interleaving the person's commands.")
 
 (defmethod resource-observe ((resource emacs-current-resource) (context tool-context))
   "Observe the person's visible windows, region and file buffers as text."
-  (let* ((snapshot (emacs-resource--call context "resource.read" *emacs-current-elisp*
+  (let* ((snapshot (emacs-resource--call context *emacs-current-elisp*
                                          (princ-to-string *emacs-current-region-characters*)
                                          (princ-to-string *emacs-current-maximum-buffers*)))
          (allowed  (make-hash-table :test #'equal)))
@@ -226,7 +226,7 @@ evaluates without interleaving the person's commands.")
     (when-let ((selected (find-if (lambda (entry) (eq (json-get entry "selected") t))
                                   (coerce (json-get snapshot "windows") 'list))))
       (setf (gethash "region" snapshot)
-            (emacs-resource--call context "resource.read" *emacs-current-region-elisp*
+            (emacs-resource--call context *emacs-current-region-elisp*
                                   (json-get selected "buffer")
                                   (or (emacs-current--file selected) "")
                                   (princ-to-string *emacs-current-region-characters*))))
@@ -240,23 +240,20 @@ evaluates without interleaving the person's commands.")
   "Authorize the buffer's current identity before retrieving its text."
   (let* ((name     (emacs-buffer-resource-name resource))
          (metadata (emacs-resource--call
-                    context "resource.read"
+                    context
                     *emacs-buffer-metadata-elisp*
                     name))
          (file     (emacs-current--file metadata)))
     (when (equal (json-get metadata "status") "missing")
-      (error 'tool-error :message  "The requested Emacs buffer does not exist."
-                        :tool-name "resource.read"))
+      (error 'tool-error :message "The requested Emacs buffer does not exist."))
     (unless (emacs-buffer--authorized-p context name :file file :tool-name "resource.read")
-      (error 'tool-error :message  "Reading this Emacs buffer requires full-access approval."
-                        :code      ':permission-denied
-                        :tool-name "resource.read"))
+      (error 'tool-error :message "Reading this Emacs buffer requires full-access approval."
+                        :code     ':permission-denied))
     (emacs-buffer--observation
      resource
-     (emacs-resource--call context "resource.read"
+     (emacs-resource--call context
                            (format nil *emacs-buffer-read-elisp* (emacs-buffer--snapshot-elisp))
-                           name (or file ""))
-     "resource.read")))
+                           name (or file "")))))
 
 (defmethod text-resource-check-edit-base
     ((resource emacs-buffer-resource) (context tool-context) (base emacs-buffer-observation))
@@ -298,8 +295,7 @@ evaluates without interleaving the person's commands.")
   (when (or (nth-value 1 (gethash "start-line" arguments))
             (nth-value 1 (gethash "line-count" arguments)))
     (error 'tool-error
-           :message   "emacs:current is always read in full and does not accept line windows."
-           :tool-name "resource.read"))
+           :message "emacs:current is always read in full and does not accept line windows."))
   (let ((observation (resource-observe resource context)))
     (tool-success (format nil "URI: ~A~%Content:~%~A"
                           (resource-uri resource)
@@ -317,13 +313,13 @@ evaluates without interleaving the person's commands.")
 
 ;;;; -- Private Functions --
 
-(-> emacs-resource--call (tool-context non-empty-string string &rest string) json-object)
-(defun emacs-resource--call (context tool-name body &rest arguments)
-  "Evaluate elisp BODY with ARGUMENTS in CONTEXT's Emacs, reporting errors under TOOL-NAME."
+(-> emacs-resource--call (tool-context string &rest string) json-object)
+(defun emacs-resource--call (context body &rest arguments)
+  "Evaluate elisp BODY with ARGUMENTS in the Emacs of CONTEXT. Signal a TOOL-ERROR if Emacs reports an error."
   (handler-case
       (apply #'emacs-server-call (tool-context-configuration context) body arguments)
     (emacs-server-error (condition)
-      (error 'tool-error :message (autolith-error-message condition) :tool-name tool-name))))
+      (error 'tool-error :message (autolith-error-message condition)))))
 
 (-> emacs-buffer--uri-safe-octet-p ((unsigned-byte 8)) boolean)
 (defun emacs-buffer--uri-safe-octet-p (octet)
@@ -336,10 +332,10 @@ evaluates without interleaving the person's commands.")
   (format nil *emacs-buffer-snapshot-elisp* *emacs-buffer-maximum-characters*))
 
 (-> emacs-buffer--observation
-    (emacs-buffer-resource json-object non-empty-string)
+    (emacs-buffer-resource json-object)
     (values emacs-buffer-observation &optional))
-(defun emacs-buffer--observation (resource snapshot tool-name)
-  "Return RESOURCE's observation from the Emacs SNAPSHOT reply, reporting errors under TOOL-NAME."
+(defun emacs-buffer--observation (resource snapshot)
+  "Return the observation of RESOURCE from the Emacs reply SNAPSHOT. Signal an error for an unusable reply."
   (let ((status (json-get snapshot "status"))
         (name   (emacs-buffer-resource-name resource)))
     (cond
@@ -348,14 +344,12 @@ evaluates without interleaving the person's commands.")
                                       :expected-revision nil :actual-revision nil))
       ((equal status "missing")
        (error 'tool-error
-              :message   (format nil "Emacs has no buffer named ~S; read emacs:current for the open buffers."
-                                 name)
-              :tool-name tool-name))
+              :message (format nil "Emacs has no buffer named ~S; read emacs:current for the open buffers."
+                               name)))
       ((equal status "too-large")
        (error 'tool-error
-              :message   (format nil "Buffer ~S holds ~:D characters; emacs: reads at most ~:D."
-                                 name (json-get snapshot "size") *emacs-buffer-maximum-characters*)
-              :tool-name tool-name)))
+              :message (format nil "Buffer ~S holds ~:D characters; emacs: reads at most ~:D."
+                               name (json-get snapshot "size") *emacs-buffer-maximum-characters*))))
     (let ((text (json-get snapshot "text"))
           (file (json-get snapshot "file")))
       (make-instance 'emacs-buffer-observation
@@ -398,8 +392,7 @@ evaluates without interleaving the person's commands.")
            :file      (let ((file (emacs-buffer-observation-file observation)))
                         (and file (uiop:native-namestring file)))
            :tool-name tool-name)
-    (error 'tool-authority-denied :message "Access to this Emacs buffer requires full-access approval."
-                      :tool-name           tool-name))
+    (error 'tool-authority-denied :message "Access to this Emacs buffer requires full-access approval."))
   nil)
 
 (-> emacs-buffer--replace
@@ -410,10 +403,9 @@ evaluates without interleaving the person's commands.")
   "Replace RESOURCE's text with CONTENT in Emacs while it still equals BASE's text."
   (when (> (length content) *emacs-buffer-maximum-characters*)
     (error 'tool-error
-           :message   (format nil "The edited buffer would hold ~:D characters; emacs: writes at most ~:D."
-                              (length content) *emacs-buffer-maximum-characters*)
-           :tool-name "resource.edit"))
-  (let* ((reply  (emacs-resource--call context "resource.edit"
+           :message (format nil "The edited buffer would hold ~:D characters; emacs: writes at most ~:D."
+                            (length content) *emacs-buffer-maximum-characters*)))
+  (let* ((reply  (emacs-resource--call context
                                        (format nil *emacs-buffer-replace-elisp*
                                                (emacs-buffer--snapshot-elisp))
                                        (emacs-buffer-resource-name resource)
@@ -429,11 +421,10 @@ evaluates without interleaving the person's commands.")
               :actual-revision   nil))
       ((equal status "read-only")
        (error 'tool-error
-              :message   (format nil "Buffer ~S is read-only in Emacs."
-                                 (emacs-buffer-resource-name resource))
-              :tool-name "resource.edit"))
+              :message (format nil "Buffer ~S is read-only in Emacs."
+                               (emacs-buffer-resource-name resource))))
       (t
-       (emacs-buffer--observation resource reply "resource.edit")))))
+       (emacs-buffer--observation resource reply)))))
 
 (-> emacs-current--render (json-object) string)
 (defun emacs-current--render (snapshot)

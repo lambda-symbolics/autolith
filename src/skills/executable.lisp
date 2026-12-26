@@ -19,7 +19,7 @@
 (-> executable-skill--fail (keyword string) nil)
 (defun executable-skill--fail (code message)
   "Reject admission without loading executable definitions."
-  (error 'executable-skill-error :code code :message message :tool-name "skill.invoke"))
+  (error 'executable-skill-error :code code :message message))
 
 (-> executable-skill-discover (configuration string)
     (values cl-skills:skill-executable skill-metadata))

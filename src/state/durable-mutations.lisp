@@ -39,9 +39,8 @@ SOURCE-MUTATION-ERROR. A nonlocal exit from REDUCER closes the input stream."
           (log-map reducer pathname)
         (store-error (condition)
           (error 'source-mutation-error
-                 :message   (format nil "Malformed mutation journal: ~A" condition)
-                 :tool-name "self.status"
-                 :pathname  pathname)))))
+                 :message  (format nil "Malformed mutation journal: ~A" condition)
+                 :pathname pathname)))))
   nil)
 
 (-> mutation-identifier-allocate (configuration &key (:occupied-p (option function))) string)
@@ -78,6 +77,5 @@ SOURCE-MUTATION-ERROR. A nonlocal exit from REDUCER closes the input stream."
                (null (find #\Newline title))
                (null (find #\Return title)))
     (error 'tool-error
-           :message   "A commit title must be one non-empty line under 72 characters."
-           :tool-name "self.commit"))
+           :message "A commit title must be one non-empty line under 72 characters."))
   title)

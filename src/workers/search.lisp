@@ -37,7 +37,7 @@ which may no longer exist."
     string)
 (defun search-worker-request (worker configuration &key operation arguments)
   "Execute one isolated clifff request for CONFIGURATION."
-  (tool-path-blacklist-check (config :working-directory configuration) :tool-name "search")
+  (tool-path-blacklist-check (config :working-directory configuration))
   ;; Channel construction does not require the installation. Existing helpers
   ;; can also serve requests after the script has been removed.
   (unless (worker-process worker)
@@ -94,8 +94,7 @@ which may no longer exist."
     (when (find #\Newline query)
       (let ((tool-name (tool-canonical-name tool)))
         (error 'tool-error
-               :message   (format nil "~A ~A must fit on one line." tool-name argument-name)
-               :tool-name tool-name)))
+               :message (format nil "~A ~A must fit on one line." tool-name argument-name))))
     (tool-success
      (search-worker-request
       (search-tool-engine tool)
@@ -128,8 +127,7 @@ which may no longer exist."
          (patterns-p     (not (null patterns-value))))
     (unless (not (eq query-p patterns-p))
       (error 'tool-error
-             :message   "search.content requires exactly one of query or patterns."
-             :tool-name "search.content"))
+             :message "search.content requires exactly one of query or patterns."))
     (if patterns-p
         (let* ((patterns (and (vectorp patterns-value)
                               (coerce patterns-value 'list)))
@@ -137,13 +135,11 @@ which may no longer exist."
                  (search-tool--string-argument tool arguments "constraints")))
           (when (nth-value 1 (gethash "mode" arguments))
             (error 'tool-error
-                   :message   "search.content mode applies only to a single query."
-                   :tool-name "search.content"))
+                   :message "search.content mode applies only to a single query."))
           (setf patterns
                 (handler-case (clifff:validate-literal-patterns patterns)
                   (clifff:clifff-error (condition)
-                    (error 'tool-error :message  (princ-to-string condition)
-                                      :tool-name "search.content"))))
+                    (error 'tool-error :message (princ-to-string condition)))))
           (tool-success
            (search-worker-request
             (search-tool-engine tool)
@@ -167,8 +163,7 @@ which may no longer exist."
                             (t
                              (error 'tool-error
                                     :message
-                                    "search.content mode must be plain, regex, or fuzzy."
-                                    :tool-name "search.content")))))
+                                    "search.content mode must be plain, regex, or fuzzy.")))))
           (tool-success
            (search-worker-request
             (search-tool-engine tool)

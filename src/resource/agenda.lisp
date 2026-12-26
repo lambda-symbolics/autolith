@@ -226,15 +226,13 @@
       (gethash "status" arguments)
     (when (and required (not present-p))
       (error 'tool-error
-             :message   "An agenda status is required."
-             :tool-name "resource.edit"))
+             :message "An agenda status is required."))
     (cond
       ((not present-p)
        nil)
       ((not (stringp value))
        (error 'tool-error
-              :message   "Agenda status must be a string."
-              :tool-name "resource.edit"))
+              :message "Agenda status must be a string."))
       ((string-equal value "todo")
        ':todo)
       ((string-equal value "doing")
@@ -247,8 +245,7 @@
        ':note)
       (t
        (error 'tool-error
-              :message   "Agenda status must be todo, doing, blocked, done, or note."
-              :tool-name "resource.edit")))))
+              :message "Agenda status must be todo, doing, blocked, done, or note.")))))
 
 (-> agenda-resource--text (json-object &key (:required boolean)) (option string))
 (defun agenda-resource--text (operation &key required)
@@ -266,19 +263,17 @@
       (gethash name arguments)
     (when (and required (not present-p))
       (error 'tool-error
-             :message   (format nil "~A requires ~A." tool-name name)
-             :tool-name tool-name))
+             :message (format nil "~A requires ~A." tool-name name)))
     (when (and present-p (not (non-empty-string-p value)))
       (error 'tool-error
-             :message   (format nil "~A must be a non-empty string." name)
-             :tool-name tool-name))
+             :message (format nil "~A must be a non-empty string." name)))
     value))
 
 (-> agenda-resource--fact-identifiers
-    (json-object string)
+    (json-object)
     (values list boolean))
-(defun agenda-resource--fact-identifiers (arguments tool-name)
-  "Return fact-ids as a list and indicate whether the argument was supplied to TOOL-NAME."
+(defun agenda-resource--fact-identifiers (arguments)
+  "Return fact-ids as a list, and true if the argument was given."
   (multiple-value-bind (value present-p)
       (gethash "fact-ids" arguments)
     (cond
@@ -289,8 +284,7 @@
        (values (coerce value 'list) t))
       (t
        (error 'tool-error
-              :message   "fact-ids must be an array of non-empty strings."
-              :tool-name tool-name)))))
+              :message "fact-ids must be an array of non-empty strings.")))))
 
 
 ;;;; -- Agenda Operations --
@@ -300,13 +294,11 @@
   "Return one validated normalized agenda resource OPERATION."
   (unless (hash-table-p operation)
     (error 'tool-error
-           :message   "Agenda resource operations must be JSON objects."
-           :tool-name "resource.edit"))
+           :message "Agenda resource operations must be JSON objects."))
   (let ((name (tool-argument operation "op" :required t)))
     (unless (stringp name)
       (error 'tool-error
-             :message   "Agenda resource operation op must be a string."
-             :tool-name "resource.edit"))
+             :message "Agenda resource operation op must be a string."))
     (cond
       ((string= name "agenda-add")
        (resource-item-validate-operation-fields
@@ -315,7 +307,7 @@
         :allowed  '("op" "text" "status" "fact-ids")
         :required '("op" "text"))
        (multiple-value-bind (fact-identifiers fact-identifiers-supplied-p)
-           (agenda-resource--fact-identifiers operation "resource.edit")
+           (agenda-resource--fact-identifiers operation)
          (declare (ignore fact-identifiers-supplied-p))
          (list :kind             ':add
                :text             (agenda-resource--text operation :required t)
@@ -333,11 +325,10 @@
              (text   (agenda-resource--text operation))
              (status (agenda-resource--status operation)))
          (multiple-value-bind (fact-identifiers fact-identifiers-supplied-p)
-             (agenda-resource--fact-identifiers operation "resource.edit")
+             (agenda-resource--fact-identifiers operation)
            (unless (or text status fact-identifiers-supplied-p)
              (error 'tool-error
-                    :message   "agenda-update requires text, status, or fact-ids."
-                    :tool-name "resource.edit"))
+                    :message "agenda-update requires text, status, or fact-ids."))
            (list :kind             ':update
                  :identifier       identifier
                  :text             text
@@ -358,8 +349,7 @@
       (t
        (error 'tool-error
               :message
-              "Agenda resource operation op must be agenda-add, agenda-update, or agenda-remove."
-              :tool-name "resource.edit")))))
+              "Agenda resource operation op must be agenda-add, agenda-update, or agenda-remove.")))))
 
 (-> agenda-resource--apply-operation
     (configuration agenda-state list)
@@ -393,14 +383,12 @@
      (let ((identifier (getf operation :identifier)))
        (unless (agenda-remove configuration state identifier)
          (error 'tool-error
-                :message   (format nil "Agenda item ~A does not exist here."
-                                   identifier)
-                :tool-name "resource.edit"))
+                :message (format nil "Agenda item ~A does not exist here."
+                                 identifier)))
        (format nil "Removed agenda item ~A." identifier)))
     (otherwise
      (error 'tool-error
-            :message   "The normalized agenda resource operation is unsupported."
-            :tool-name "resource.edit"))))
+            :message "The normalized agenda resource operation is unsupported."))))
 
 (defmethod resource-apply-operations
     ((resource agenda-resource) (context tool-context)
@@ -408,8 +396,7 @@
   "Apply exactly one revision-gated operation to the current workspace agenda."
   (unless (and (listp operations) (= (length operations) 1))
     (error 'tool-error
-           :message   "agenda:current requires exactly one operation per resource.edit call."
-           :tool-name "resource.edit"))
+           :message "agenda:current requires exactly one operation per resource.edit call."))
   (let ((conversation (tool-context-conversation context)))
     (with-recursive-lock-held (*agenda-lock*)
       (with-recursive-lock-held
@@ -453,8 +440,7 @@
   (when (or (nth-value 1 (gethash "start-line" arguments))
             (nth-value 1 (gethash "line-count" arguments)))
     (error 'tool-error
-           :message   "agenda:current is always read in full and does not accept line windows."
-           :tool-name "resource.read"))
+           :message "agenda:current is always read in full and does not accept line windows."))
   (with-recursive-lock-held (*agenda-lock*)
     (let* ((observation (resource-observe resource context))
            (state

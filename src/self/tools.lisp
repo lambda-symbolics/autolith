@@ -18,10 +18,9 @@ NAME is accepted as written or upcased, so lowercase names resolve too."
                      (find-package '#:autolith))))
     (unless package
       (error 'source-mutation-error
-             :message   (format nil "No active Common Lisp package is named ~S."
-                                name)
-             :tool-name "self.define"
-             :pathname  nil))
+             :message  (format nil "No active Common Lisp package is named ~S."
+                               name)
+             :pathname nil))
     package))
 
 (-> self-read-form
@@ -94,8 +93,7 @@ symbol itself."
              (format nil "~S has no function, variable, class, or type definition in the active image.~A Find the exact name with lisp.apropos or search.content instead of guessing."
                      symbol
                      (self-symbol-suggestion-text (symbol-name symbol)
-                                                  :package package))
-             :tool-name "lisp.describe"))
+                                                  :package package))))
     (tool-success (self-inspect-symbol symbol))))
 
 
@@ -143,16 +141,15 @@ symbol itself."
     context))
 
 (-> self-repair--choice
-    (tool hash-table string &key (:context tool-context) (:catalog list) (:message string))
+    (hash-table string &key (:context tool-context) (:catalog list) (:message string))
     (option keyword))
-(defun self-repair--choice (tool arguments name &key context catalog message)
+(defun self-repair--choice (arguments name &key context catalog message)
   "Return the CATALOG keyword ARGUMENTS' NAME spells, NIL when absent, refusing an unknown one with MESSAGE."
   (when-let ((value (tool-argument arguments name)))
     (or (telemetry--enum value catalog)
         (error 'source-mutation-error
-               :message   message
-               :tool-name (tool-canonical-name tool)
-               :pathname  (configuration-journal-path (tool-context-configuration context))))))
+               :message  message
+               :pathname (configuration-journal-path (tool-context-configuration context))))))
 
 (defmethod tool-execute :around ((tool mutable-self-tool)
                                  (context tool-context)
@@ -160,11 +157,11 @@ symbol itself."
   "Validate explicit incident links before any mutable self operation."
   (let* ((configuration (tool-context-configuration context))
          (incident      (tool-argument arguments "incident"))
-         (kind          (self-repair--choice tool arguments "repair-kind"
+         (kind          (self-repair--choice arguments "repair-kind"
                                              :context context
                                              :catalog *telemetry-repair-kinds*
                                              :message "Unknown public repair kind."))
-         (scope         (self-repair--choice tool arguments "verification-scope"
+         (scope         (self-repair--choice arguments "verification-scope"
                                              :context context
                                              :catalog (remove ':none *telemetry-verification-scopes*
                                                               :key #'first)
@@ -176,9 +173,8 @@ symbol itself."
     (when (and linked inherited
                (not (equal (getf linked :incident-id) (getf inherited :incident-id))))
       (error 'source-mutation-error
-             :message   "The explicit incident does not match the selected mutation."
-             :tool-name (tool-canonical-name tool)
-             :pathname  (configuration-journal-path configuration)))
+             :message  "The explicit incident does not match the selected mutation."
+             :pathname (configuration-journal-path configuration)))
     (let ((*self-repair-context*
             (append (list :diagnostic diagnostic)
                     (when kind (list :repair-kind kind))
@@ -198,9 +194,8 @@ symbol itself."
                (not (equal (getf inherited :incident-id)
                            (getf *self-repair-context* :incident-id))))
       (error 'source-mutation-error
-             :message   "The incident does not match the mutation's repair context."
-             :tool-name (or *telemetry-tool-name* "self.exercise")
-             :pathname  (configuration-journal-path configuration)))
+             :message  "The incident does not match the mutation's repair context."
+             :pathname (configuration-journal-path configuration)))
     (unless (getf metadata :attempt-id)
       (let ((identifier (telemetry-new-report-id)))
         (unless identifier
@@ -413,8 +408,7 @@ choices, so the caller may retry with RESTART-NAME and RESTART-VALUE-SOURCE."
       ((equal value "client")
        ':client)
       (t
-       (error 'tool-error :tool-name "self.eval"
-                          :message   "target must be server or client.")))))
+       (error 'tool-error :message "target must be server or client.")))))
 
 (-> self--evaluate-in-active-image
     (configuration list &key (:restart-name (option string))
@@ -453,7 +447,7 @@ choices, so the caller may retry with RESTART-NAME and RESTART-VALUE-SOURCE."
 Only the active image's evaluations are journaled: the client's image is not
 part of the reconstructible state."
   (declare (ignore tool))
-  (let ((sources              (tool-forms-argument arguments "self.eval"))
+  (let ((sources              (tool-forms-argument arguments))
         (restart-name         (tool-argument arguments "restart"))
         (restart-value-source (tool-argument arguments "restart-value")))
     (multiple-value-bind (text evaluation)
@@ -492,9 +486,8 @@ still applies; any other failure becomes a TOOL-ERROR keeping its failure code."
                          :restart-names (self-correctable-error-restart-names condition))))
       (t
        (make-condition 'tool-error
-                       :message   (format nil "~A~A" prefix condition)
-                       :tool-name "self.eval"
-                       :code      (tool-failure-code condition))))))
+                       :message (format nil "~A~A" prefix condition)
+                       :code    (tool-failure-code condition))))))
 
 
 ;;;; -- Definition Installation --
@@ -601,9 +594,8 @@ function and are not skipped merely because its ownership changed."
                                :previous-source previous-source)
     (definition-irreversible (condition)
       (error 'source-mutation-error
-             :message   (surgeon-error-message condition)
-             :tool-name "self.define"
-             :pathname  nil))))
+             :message  (surgeon-error-message condition)
+             :pathname nil))))
 
 (-> self--definition-state-undo-action
     (list (option string) package)
@@ -748,9 +740,8 @@ authoritative; entries without the record are judged by source revision."
            (self-read-form source :read-eval nil :package package)))
     (unless (definition-form-p definition)
       (error 'source-mutation-error
-             :message   "A private image commit contains an invalid definition."
-             :tool-name "self.commit"
-             :pathname  nil))
+             :message  "A private image commit contains an invalid definition."
+             :pathname nil))
     (multiple-value-bind (reason explanation)
         (if (definition-foreign-home-p definition package
                                        :home-package home-package)
@@ -799,9 +790,8 @@ authoritative; entries without the record are judged by source revision."
           (package-name (package-name package)))
       (unless (definition-form-p definition)
         (error 'source-mutation-error
-               :message   "self.define accepts one complete supported definition."
-               :tool-name "self.define"
-               :pathname  nil))
+               :message  "self.define accepts one complete supported definition."
+               :pathname nil))
       (let ((identifier   (make-identifier))
             (home-package (definition-home-package-name definition))
             (key          (definition-key definition))
@@ -1078,14 +1068,12 @@ A failed read is remembered and signaled again for every later lookup."
                  :message
                  (format nil "~S is not a direct Autolith ASDF dependency."
                          requested-name)
-                 :tool-name "lisp.source"
-                 :pathname  nil))
+                 :pathname nil))
         (return nil))
       (or (asdf:find-system name nil)
           (error 'source-mutation-error
-                 :message   (format nil "ASDF cannot locate dependency ~S." name)
-                 :tool-name "lisp.source"
-                 :pathname  nil)))))
+                 :message  (format nil "ASDF cannot locate dependency ~S." name)
+                 :pathname nil)))))
 
 (-> self-source--declared-pathnames (asdf:component) list)
 (defun self-source--declared-pathnames (component)
@@ -1137,10 +1125,9 @@ that family so a missing file signals an error rather than hiding a definition."
     (unless (and relative
                  (not (intersection (pathname-directory relative) '(:up :back))))
       (error 'source-mutation-error
-             :message   (format nil "The ASDF source path ~A is outside the system root ~A."
-                                pathname system-root)
-             :tool-name "lisp.source"
-             :pathname  pathname))
+             :message  (format nil "The ASDF source path ~A is outside the system root ~A."
+                               pathname system-root)
+             :pathname pathname))
     relative))
 
 (-> self-source--withheld-files () list)
@@ -1246,9 +1233,8 @@ optional systems or withheld features."
   "Render complete DEFINITIONS for model inspection of SYMBOL."
   (unless definitions
     (error 'source-mutation-error
-           :message   (format nil "No tracked top-level definition names ~S." symbol)
-           :tool-name "lisp.source"
-           :pathname  nil))
+           :message  (format nil "No tracked top-level definition names ~S." symbol)
+           :pathname nil))
   (with-output-to-string (stream)
     (loop for definition in definitions
           for first-p = t then nil
@@ -1293,8 +1279,7 @@ optional systems or withheld features."
               (format nil "~S has no function, variable, class, or type definition in the active image.~A Find the exact name with lisp.apropos or search.content instead of guessing."
                       symbol
                       (self-symbol-suggestion-text (symbol-name symbol)
-                                                   :package package))
-              :tool-name "lisp.source"))
+                                                   :package package))))
       (t
        (multiple-value-bind (values output)
            (handler-case
@@ -1302,9 +1287,8 @@ optional systems or withheld features."
                               (tool-argument arguments "kind"))
              (worker-error (condition)
                (error 'tool-error
-                      :message   (format nil "~S: ~A"
-                                         symbol
-                                         (autolith-error-message condition))
-                      :tool-name "lisp.source")))
+                      :message (format nil "~S: ~A"
+                                       symbol
+                                       (autolith-error-message condition)))))
          (declare (ignore values))
          (tool-success output))))))

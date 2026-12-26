@@ -72,10 +72,9 @@ AUTOLITH_FFF_LIBRARY overrides the library path; the Nix package uses this overr
        value)
       (t
        (error 'tool-error
-              :message   (format nil "~A requires string argument ~S."
-                                 (tool-canonical-name tool)
-                                 name)
-              :tool-name (tool-canonical-name tool))))))
+              :message (format nil "~A requires string argument ~S."
+                               (tool-canonical-name tool)
+                               name))))))
 
 (-> search-tool--bounded-integer
     (json-object string

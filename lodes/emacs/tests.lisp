@@ -10,8 +10,8 @@
        (unwind-protect
             (test-call-with-function-replacements
              (list (list 'emacs-resource--call
-                         (lambda (context tool-name form &rest arguments)
-                           (declare (ignore context tool-name arguments))
+                         (lambda (context form &rest arguments)
+                           (declare (ignore context arguments))
                            (test-assert (equal form *emacs-buffer-metadata-elisp*)
                                         "Only buffer metadata is fetched before approval.")
                            (incf metadata-calls)

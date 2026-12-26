@@ -23,7 +23,6 @@ can verify the current active state after a discard."
              :message
              (format nil "No effective pending mutation is named ~A."
                      identifier)
-             :tool-name "self.exercise"
              :pathname  (configuration-journal-path configuration)))
     record))
 

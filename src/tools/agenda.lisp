@@ -32,8 +32,7 @@
         ((string-equal operation "view")
          (unless source
            (error 'tool-error
-                  :message   "agenda.transport view requires source-directory."
-                  :tool-name "agenda.transport"))
+                  :message "agenda.transport view requires source-directory."))
          (let* ((directory (agenda-directory-name configuration source))
                 (record    (agenda-find state directory)))
            (if record
@@ -43,10 +42,9 @@
              (string-equal operation "move"))
          (unless source
            (error 'tool-error
-                  :message   (format nil
-                                     "agenda.transport ~A requires source-directory."
-                                     operation)
-                  :tool-name "agenda.transport"))
+                  :message (format nil
+                                   "agenda.transport ~A requires source-directory."
+                                   operation)))
          (let ((record
                  (agenda-transport
                   :configuration    configuration
@@ -61,5 +59,4 @@
                     (length (workspace-agenda-items record))))))
         (t
          (error 'tool-error
-                :message   "agenda.transport operation must be workspaces, view, copy, or move."
-                :tool-name "agenda.transport"))))))
+                :message "agenda.transport operation must be workspaces, view, copy, or move."))))))

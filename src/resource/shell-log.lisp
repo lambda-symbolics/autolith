@@ -37,9 +37,8 @@
     (unless (and (= (length parts) 4) (every #'shell-log--component-p parts)
                  (member (fourth parts) '("output" "error") :test #'string=))
       (error 'tool-error
-             :message   (format nil "Malformed shell-log URI ~A; use shell-log:ROOT/EXECUTION/ARTIFACT/output or .../error exactly as shell.run reported it."
-                                uri)
-             :tool-name "resource.read"))
+             :message (format nil "Malformed shell-log URI ~A; use shell-log:ROOT/EXECUTION/ARTIFACT/output or .../error exactly as shell.run reported it."
+                              uri)))
     (destructuring-bind (root execution artifact stream) parts
       (with-shell-log-lock (configuration)
         (let* ((directory     (merge-pathnames
@@ -97,8 +96,8 @@ Return the octets, current file size and actual next byte position."
   "Require a nonnegative integer; cap values above MAXIMUM and emit a note."
   (let ((value (gethash key arguments default)))
     (unless (and (integerp value) (<= 0 value))
-      (error 'tool-error :tool-name "resource.read"
-             :message               (format nil "~A must be an integer between 0 and ~D." key maximum)))
+      (error 'tool-error
+             :message (format nil "~A must be an integer between 0 and ~D." key maximum)))
     (if (> value maximum)
         (progn
           (resource-tool-note "~A ~D was reduced to the per-read limit of ~D." key value maximum)
@@ -113,8 +112,8 @@ The next offset resumes without skipping matches spanning the scan boundary."
   (let* ((needle (utf8-string-to-octets query))
          (length (length needle)))
     (unless (<= 1 length 256)
-      (error 'tool-error :tool-name "resource.read"
-             :message               "Shell log search query must contain 1 to 256 UTF-8 bytes."))
+      (error 'tool-error
+             :message "Shell log search query must contain 1 to 256 UTF-8 bytes."))
     (multiple-value-bind (bytes size end)
         (shell-log-resource--read-bytes
          configuration path :offset offset
@@ -145,8 +144,8 @@ The next offset resumes without skipping matches spanning the scan boundary."
   (declare (ignore tool))
   (dolist (key '("start-line" "line-count" "start-sequence" "record-count"))
     (when (nth-value 1 (gethash key arguments))
-      (error 'tool-error :tool-name "resource.read"
-             :message               "Shell logs page by byte-offset and byte-count.")))
+      (error 'tool-error
+             :message "Shell logs page by byte-offset and byte-count.")))
   (let* ((metadata      (shell-log-resource-metadata resource))
          (capture       (shell-log-resource--capture resource))
          (configuration (tool-context-configuration context))
@@ -175,8 +174,8 @@ The next offset resumes without skipping matches spanning the scan boundary."
       (if query
           (progn
             (unless (and (stringp query) (plusp maximum))
-              (error 'tool-error :tool-name "resource.read"
-                     :message               "Shell log search needs a nonempty query and positive max-results."))
+              (error 'tool-error
+                     :message "Shell log search needs a nonempty query and positive max-results."))
             (let ((result (shell-log-resource--search configuration path :query query
                                                      :offset offset :maximum maximum)))
               (tool-success

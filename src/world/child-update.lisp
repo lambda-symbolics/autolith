@@ -200,7 +200,7 @@ loses its reply, report the unknown outcome without resubmitting."
          (credential (getf locator :child-update-credential))
          (connection nil))
     (unless (and (non-empty-string-p credential) (or (null server-id) (equal identity server-id)))
-      (error 'task-error :tool-name "child.update" :code ':unavailable
+      (error 'task-error :code    ':unavailable
                          :message "The child update server is unavailable or has changed."))
     (remf locator :child-update-credential)
     (handler-case
@@ -213,12 +213,12 @@ loses its reply, report the unknown outcome without resubmitting."
           (when connection (autolith-protocol:world-mux-begin-close connection)))
       (world-mux-request-error (condition)
         (let ((code (world-mux-request-error-code condition)))
-          (error 'task-error :tool-name "child.update" :code code
+          (error 'task-error :code    code
                              :message (if (member code '(:invalid-arguments :forbidden :not-found :unavailable))
                                           (princ-to-string condition)
                                           "The world refused the child update request."))))
       (error ()
-        (error 'task-error :tool-name "child.update" :code ':unavailable
+        (error 'task-error :code    ':unavailable
                            :message "The child update connection ended without a confirmed result.")))))
 
 (-> world-child-update-await (configuration string string) list)

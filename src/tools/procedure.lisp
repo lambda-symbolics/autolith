@@ -69,8 +69,7 @@ shell.run calls return native handoff records. Get the job ID with
                           :source-conversation (and conversation
                                                     (conversation-identifier conversation)))
       (knowledge-error (condition)
-        (error 'tool-error :message   (autolith-error-message condition)
-                           :tool-name "procedure.define")))
+        (error 'tool-error :message (autolith-error-message condition))))
     (tool-success (format nil "Procedure ~A is defined. Run it with procedure.run." identifier))))
 
 (defmethod tool-execute ((tool procedure-run-tool)
@@ -117,5 +116,4 @@ shell.run calls return native handoff records. Get the job ID with
                             :denied-p (tool-result-denied-p result)
                             :details  (details))))
           (knowledge-error (condition)
-            (error 'tool-error :message   (autolith-error-message condition)
-                               :tool-name "procedure.run")))))))
+            (error 'tool-error :message (autolith-error-message condition))))))))

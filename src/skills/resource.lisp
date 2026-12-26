@@ -30,9 +30,8 @@
                    identifier)))
     (unless metadata
       (error 'tool-error
-             :message   (format nil "No discovered skill has the exact case-sensitive name ~S."
-                                identifier)
-             :tool-name "resource.read"))
+             :message (format nil "No discovered skill has the exact case-sensitive name ~S."
+                              identifier)))
     (make-instance 'skill-resource
                    :uri      (format nil "~A:~A" (resource-resolver-scheme resolver) identifier)
                    :metadata metadata)))
@@ -165,8 +164,8 @@
                      content pathname :file-character-limit
                      (min (* 256 1024) cl-skills:*skill-file-character-limit*))))
           (unless (string= name (skill-source-resource-name resource))
-            (error 'tool-error :tool-name "resource.edit" :message "A global skill name must match its directory.")))
+            (error 'tool-error :message "A global skill name must match its directory.")))
       (cl-skills:skill-validation-error (condition)
-        (error 'tool-error :tool-name "resource.edit"
-                           :message   (format nil "Skill validation failed: ~A" condition)))))
+        (error 'tool-error
+                           :message (format nil "Skill validation failed: ~A" condition)))))
   (call-next-method))

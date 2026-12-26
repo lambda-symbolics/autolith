@@ -992,7 +992,6 @@
                 #:sbcl-worker-cancel-request
                 #:sbcl-worker-error
                 #:sbcl-worker-error-message
-                #:sbcl-worker-error-operation
                 #:sbcl-worker-error-pathname
                 #:sbcl-worker-error-stage
                 #:sbcl-worker-image

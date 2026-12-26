@@ -33,7 +33,7 @@
   (task--validate-tool-arguments arguments '("child" "name") "child.rename")
   (let ((name (tool-argument arguments "name" :required t)))
     (multiple-value-bind (channel agent)
-        (task-child--find context (tool-argument arguments "child" :required t) "child.rename")
+        (task-child--find context (tool-argument arguments "child" :required t))
       (declare (ignore channel))
       (world-participant-rename (tool-context-configuration context)
                                 (participant-identifier agent)
@@ -44,7 +44,7 @@
   "Apply settings at the next safe boundary. Compact only with an idle child."
   (task-child--validate-update arguments nil)
   (multiple-value-bind (channel participant)
-      (task-child--find context (tool-argument arguments "child" :required t) "child.update")
+      (task-child--find context (tool-argument arguments "child" :required t))
     (let ((compact-p  (eq (gethash "compact" arguments) t))
           (settings-p (or (gethash "model" arguments) (gethash "effort" arguments)
                           (gethash "permissions" arguments))))
@@ -68,7 +68,7 @@
                      (setf changed (task-child--apply-update tool context :channel      channel
                                                                            :participant resident
                                                                            :arguments arguments :mode mode))))
-                 :tool-name "child.update" :quiesce-p compact-p)))
+                 :quiesce-p compact-p)))
             (task-child--update-result participant changed))))))
 
 (defmethod tool-execute ((tool child-remove-tool) (context tool-context) arguments)
@@ -79,10 +79,9 @@
          (found       (progn
                         (unless (and designators (every #'non-empty-string-p designators))
                           (error 'task-error
-                                 :message   "child.remove takes children, a list of one or more names or channels."
-                                 :tool-name "child.remove"))
+                                 :message "child.remove takes children, a list of one or more names or channels."))
                         (mapcar (lambda (designator)
-                                  (multiple-value-list (task-child--find context designator "child.remove")))
+                                  (multiple-value-list (task-child--find context designator)))
                                 designators)))
          (removed     (channel-remove (tool-context-configuration context) (mapcar #'first found)))
          (below       (- removed (length found))))
@@ -131,8 +130,8 @@
 
 ;;;; -- Private Functions --
 
-(-> task-child--find (tool-context string string) (values string participant))
-(defun task-child--find (context designator tool-name)
+(-> task-child--find (tool-context string) (values string participant))
+(defun task-child--find (context designator)
   "Return the channel and agent of the caller's child DESIGNATOR names, by name or channel."
   (let* ((world    (world-load (tool-context-configuration context)))
          (parent   (conversation-identifier (tool-context-conversation context)))
@@ -148,9 +147,8 @@
                        (string-equal key (participant-name agent))))
           (return-from task-child--find (values identifier agent)))))
     (error 'task-error
-           :message   (format nil "Could not find a child agent named ~S. Read channel:current to see your child agents. If you just started this agent, wait until its first run finishes, then check again."
-                              designator)
-           :tool-name tool-name)))
+           :message (format nil "Could not find a child agent named ~S. Read channel:current to see your child agents. If you just started this agent, wait until its first run finishes, then check again."
+                            designator))))
 
 (-> task-child--require-direct-resident (configuration string string &key (:participant-id string)) participant)
 (defun task-child--require-direct-resident (configuration parent child &key participant-id)
@@ -159,19 +157,19 @@
          (resident (find ':agent (world-channel-residents world child) :key #'participant-kind)))
     (unless (and (find child (world-channel-children world parent) :key #'channel-identifier :test #'equal)
                  resident (equal (participant-identifier resident) participant-id))
-      (error 'task-error :tool-name "child.update" :code ':authority
+      (error 'task-error :code    ':authority
                          :message "The target is no longer a direct child of the requesting channel."))
     resident))
 
 (-> task-child--call-with-lease
-    (tool-context string function &key (:tool-name string) (:quiesce-p boolean)) null)
-(defun task-child--call-with-lease (context channel function &key tool-name (quiesce-p t))
+    (tool-context string function &key (:quiesce-p boolean)) null)
+(defun task-child--call-with-lease (context channel function &key (quiesce-p t))
   "Call FUNCTION holding the child's lease. Quiesce a hosted child only when requested."
   (when quiesce-p
-    (channel--quiesce (tool-context-configuration context) (list channel) tool-name))
+    (channel--quiesce (tool-context-configuration context) (list channel)))
   (let ((lease
          (handler-case (conversation-lease-acquire (tool-context-configuration context) channel)
-                       (conversation-in-use nil (channel--busy channel tool-name)))))
+                       (conversation-in-use nil (channel--busy channel)))))
     (unwind-protect (funcall function) (conversation-lease-release lease)))
   nil)
 
@@ -208,12 +206,12 @@
     (:completed
      (task-child--update-result participant (getf reply :changes)))
     (:failed
-     (error 'task-error :tool-name "child.update" :message (getf reply :message)))
+     (error 'task-error :message (getf reply :message)))
     (:cancelled
-     (error 'task-error :tool-name "child.update" :code ':cancelled
+     (error 'task-error :code    ':cancelled
                         :message "The hosted child update was cancelled before application."))
     (otherwise
-     (error 'task-error :tool-name "child.update" :code ':unavailable
+     (error 'task-error :code    ':unavailable
                         :message "The world returned an invalid child update result."))))
 
 (-> task-child--request-hosted-update
@@ -266,7 +264,7 @@
                     (setf settled-p t))
                (unless settled-p (cancel))))))
         (:busy
-         (error 'task-error :tool-name "child.update" :code ':unavailable
+         (error 'task-error :code    ':unavailable
                             :message "An inspectable execution context is required for a busy child update."))
         (otherwise
          (task-child--hosted-update-result participant reply))))))
@@ -299,12 +297,12 @@
   (task--validate-tool-arguments arguments
                                  '("child" "compact" "model" "effort" "permissions")
                                  "child.update")
-  (tool-boolean-argument arguments "compact" :tool-name "child.update")
+  (tool-boolean-argument arguments "compact")
   (dolist (key '("model" "effort"))
     (multiple-value-bind (value present-p) (gethash key arguments)
       (when (and present-p (not (non-empty-string-p value)))
-        (error 'task-error :tool-name "child.update"
-                           :message   (format nil "~A must be a non-empty string." key)))))
+        (error 'task-error
+                           :message (format nil "~A must be a non-empty string." key)))))
   (multiple-value-bind (value present-p) (gethash "permissions" arguments)
     (when present-p
       (let* ((modes       '(("ask" . :ask) ("auto" . :auto)
@@ -312,17 +310,17 @@
              (mode        (and (stringp value) (rest (assoc value modes :test #'string=))))
              (parent-mode (when permission-mode-function (funcall permission-mode-function))))
         (unless mode
-          (error 'task-error :tool-name "child.update"
-                             :message   "permissions must be ask, auto, sandboxed or full-access."))
+          (error 'task-error
+                             :message "permissions must be ask, auto, sandboxed or full-access."))
         (unless (or (null permission-mode-function) (eq parent-mode ':full-access)
                     (eq mode parent-mode)
                     (and (eq parent-mode ':auto) (eq mode ':ask)))
-          (error 'task-error :tool-name "child.update" :code ':authority
+          (error 'task-error :code    ':authority
                              :message (format nil "Cannot grant ~A permissions from a parent with ~(~A~) permissions."
                                               value parent-mode)))
         (when (and permission-mode-function (eq mode ':sandboxed)
                    (not (application--command-sandbox-available-p)))
-          (error 'task-error :tool-name "child.update" :code ':authority
+          (error 'task-error :code    ':authority
                              :message (application--command-sandbox-unavailable-message)))
         mode))))
 
@@ -335,8 +333,8 @@
       (multiple-value-bind (identifier registration)
           (provider-resolve-model (gethash "model" arguments))
         (unless registration
-          (error 'task-error :tool-name "child.update"
-                             :message   (format nil "Unknown model ~S." (gethash "model" arguments))))
+          (error 'task-error
+                             :message (format nil "Unknown model ~S." (gethash "model" arguments))))
         (setf model identifier
               provider (provider-registration-name registration))))
     (let* ((efforts (configuration--reasoning-efforts-for model provider))
@@ -346,9 +344,9 @@
                         (find "medium" efforts :test #'string=)
                         (first efforts))))
       (unless (member effort efforts :test #'string=)
-        (error 'task-error :tool-name "child.update"
-                           :message   (format nil "Model ~A supports these efforts: ~{~A~^, ~}."
-                                              model efforts)))
+        (error 'task-error
+                           :message (format nil "Model ~A supports these efforts: ~{~A~^, ~}."
+                                            model efforts)))
       (configuration-copy configuration :model model :model-provider provider
                                         :reasoning-effort effort))))
 
@@ -397,11 +395,11 @@ participant and requested permission mode before changing any setting."
               (application-refresh-context-meter application)
               (application-clients-publish-state application)))
         (error (condition)
-          (error 'task-error :tool-name "child.update"
-                             :message   (format nil "Update of @~A failed~@[ after changing ~{~A~^, ~}~].~@[ ~A~]"
-                                                (participant-name participant) (reverse changed)
-                                                (and (typep condition 'task-error)
-                                                     (autolith-error-message condition))))))
+          (error 'task-error
+                             :message (format nil "Update of @~A failed~@[ after changing ~{~A~^, ~}~].~@[ ~A~]"
+                                              (participant-name participant) (reverse changed)
+                                              (and (typep condition 'task-error)
+                                                   (autolith-error-message condition))))))
       (nreverse changed))))
 
 (-> task-child--apply-update (child-tool tool-context &key (:channel string) (:participant participant) (:arguments json-object) (:mode (option keyword))) list)
@@ -448,7 +446,7 @@ participant and requested permission mode before changing any setting."
             (push "permissions" changed))
           (nreverse changed))
       (error (condition)
-        (error 'task-error :tool-name "child.update"
-                           :message   (format nil "Update of @~A failed~@[ after changing ~{~A~^, ~}~]: ~A"
-                                              (participant-name participant) (reverse changed)
-                                              condition))))))
+        (error 'task-error
+                           :message (format nil "Update of @~A failed~@[ after changing ~{~A~^, ~}~]: ~A"
+                                            (participant-name participant) (reverse changed)
+                                            condition))))))

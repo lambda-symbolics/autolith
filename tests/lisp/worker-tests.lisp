@@ -68,8 +68,8 @@
                    :identifier "pristine"
                    :note       "Reserved image identifier.")
                   nil)
-              (lisp-image-error (condition)
-                (string= (tool-error-tool-name condition) "lisp.images")))
+              (lisp-image-error ()
+                t))
             "the library image failure is translated for the Autolith images tool"))
       (sbcl-worker-pool-stop-all pool)
       (platform-delete-directory-tree *platform* root :validate t :if-does-not-exist ':ignore)))
@@ -419,7 +419,7 @@
                       (identifier (and record (getf record :id))))
                  (and identifier
                       (task-orchestrator-find-visible-job
-                       orchestrator identifier :viewer primary :tool-name "lisp.eval"))))
+                       orchestrator identifier :viewer primary))))
 
              (run-completed-lisp (name &rest arguments)
                "Await lifecycle work even when a cold worker outlives the tool grace."
@@ -765,15 +765,15 @@
                 context
                 (apply #'json-object arguments)))
 
-             (execution-job (result tool-name)
-               "Return RESULT's visible execution job for TOOL-NAME."
+             (execution-job (result)
+               "Return the visible execution job of RESULT."
                (let* ((details    (tool-result-details result))
                       (record     (and (tool-result-handed-off-p result)
                                        (getf (rest details) :job)))
                       (identifier (and record (getf record :id))))
                  (and identifier
                       (task-orchestrator-find-visible-job
-                       orchestrator identifier :viewer primary :tool-name tool-name))))
+                       orchestrator identifier :viewer primary))))
 
              (start-blocker (name)
                "Start and return one marked slow evaluation job for REPL NAME."
@@ -789,7 +789,7 @@
                                   "forms" (vector form)
                                   "repl" name
                                   "async" t))
-                      (job (execution-job result "lisp.eval")))
+                      (job (execution-job result)))
                  (test-assert
                   (and job
                        (task-tests--wait-until
@@ -814,9 +814,7 @@
                                tool-name
                                (append arguments (list "repl" repl-name))))
                       (details                                 (tool-result-details result))
-                      (job
-                        (execution-job
-                         result (format nil "lisp.~A" tool-name))))
+                      (job                                     (execution-job result)))
                  (test-assert
                   (and (typep result 'task-tool-result)
                        (eq (getf (rest details) :handoff-reason)
@@ -868,7 +866,7 @@
                                    "forms" (vector "(+ 20 22)")
                                    "repl" "busy"))
                        (details                                 (tool-result-details result))
-                       (job                                     (execution-job result "lisp.eval")))
+                       (job                                     (execution-job result)))
                   (test-assert
                    (and (typep result 'task-tool-result)
                         (eq (getf (rest details) :handoff-reason)

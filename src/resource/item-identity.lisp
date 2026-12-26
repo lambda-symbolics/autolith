@@ -107,9 +107,8 @@
         (missing (remove-if (lambda (name) (nth-value 1 (gethash name operation))) required)))
     (when (or extra missing)
       (error 'tool-error
-             :message   (format nil "Invalid ~A operation ~A.~@[ Unsupported: ~{~A~^, ~}.~]~@[ Missing: ~{~A~^, ~}.~] Use fields from ~{~A~^, ~}. The required fields are ~{~A~^, ~}."
-                                noun (gethash "op" operation) extra missing allowed required)
-             :tool-name "resource.edit")))
+             :message (format nil "Invalid ~A operation ~A.~@[ Unsupported: ~{~A~^, ~}.~]~@[ Missing: ~{~A~^, ~}.~] Use fields from ~{~A~^, ~}. The required fields are ~{~A~^, ~}."
+                              noun (gethash "op" operation) extra missing allowed required))))
   nil)
 
 (-> resource-item-read-result (resource-observation-state) non-empty-string)

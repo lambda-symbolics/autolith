@@ -43,8 +43,7 @@
   (let ((name (tool-argument arguments "name" :required t)))
     (unless (and (stringp name) (plusp (length name)))
       (error 'tool-error
-             :message   "skill.load name must be a non-empty string."
-             :tool-name "skill.load"))
+             :message "skill.load name must be a non-empty string."))
     name))
 
 (defmethod tool-execute

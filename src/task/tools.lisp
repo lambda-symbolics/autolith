@@ -30,33 +30,28 @@
           do (error 'task-error
                     :message
                     (format nil "Unknown child.spawn field ~S in ~A."
-                            field location)
-                    :tool-name "child.spawn"))
+                            field location)))
   nil)
 
 (-> task--normalize-item (t) list)
 (defun task--normalize-item (object)
   "Validate and normalize one child channel request."
   (unless (json-object-p object)
-    (error 'task-error :message "child.spawn requires an object." :tool-name "child.spawn"))
+    (error 'task-error :message "child.spawn requires an object."))
   (task--validate-json-fields object '("name" "task" "context" "isolation") "child.spawn")
   (let ((task    (task--repair-prose (json-get object "task")))
         (name    (json-get object "name"))
         (context (task--repair-prose (json-get object "context"))))
     (unless (non-empty-string-p task)
-      (error 'task-error :message "Every child requires a non-empty task assignment."
-             :tool-name           "child.spawn"))
+      (error 'task-error :message "Every child requires a non-empty task assignment."))
     (when (and name (not (non-empty-string-p name)))
-      (error 'task-error :message "A supplied task name must be a non-empty string."
-             :tool-name           "child.spawn"))
+      (error 'task-error :message "A supplied task name must be a non-empty string."))
     (when (and name (> (length name) *task-identifier-maximum-characters*))
       (error 'task-error :message
              (format nil "A task name may contain at most ~D characters."
-                     *task-identifier-maximum-characters*)
-             :tool-name "child.spawn"))
+                     *task-identifier-maximum-characters*)))
     (when (and (nth-value 1 (gethash "context" object)) (not (stringp context)))
-      (error 'task-error :message "A supplied task context must be a string." :tool-name
-             "child.spawn"))
+      (error 'task-error :message "A supplied task context must be a string."))
     (list :name      name
           :task      task
           :context   context
@@ -75,8 +70,7 @@
   (unless (and (stringp content)
                (<= (length content) *task-tool-content-limit*))
     (error 'task-error
-           :message   "A task tool produced an oversized native result."
-           :tool-name "child.spawn"))
+           :message "A task tool produced an oversized native result."))
   (make-instance 'task-tool-result
                  :content    content
                  :success-p  (and success-p t)
@@ -90,14 +84,12 @@
   "Require an object with only ALLOWED-FIELDS for TOOL-NAME."
   (unless (json-object-p arguments)
     (error 'task-error
-           :message   (format nil "~A arguments must be a JSON object." tool-name)
-           :tool-name tool-name))
+           :message (format nil "~A arguments must be a JSON object." tool-name)))
   (loop for field being the hash-keys of arguments
         unless (member field allowed-fields :test #'string=)
           do (error 'task-error
                     :message
-                    (format nil "Unknown ~A field ~S." tool-name field)
-                    :tool-name tool-name))
+                    (format nil "Unknown ~A field ~S." tool-name field)))
   nil)
 
 (-> task--validate-job-identifier (t string) non-empty-string)
@@ -108,8 +100,7 @@
     (error 'task-error
            :message
            (format nil "~A requires a non-empty job id of at most ~D characters."
-                   tool-name *task-identifier-maximum-characters*)
-           :tool-name tool-name))
+                   tool-name *task-identifier-maximum-characters*)))
   value)
 
 (-> task-job-identifier-property () hash-table)
@@ -121,9 +112,9 @@
                    (json-object "type" "integer" "minimum" 0))))
 
 (-> task--numbered-job-identifier
-    ((integer 0) &key (:orchestrator task-orchestrator) (:viewer agent) (:tool-name string))
+    ((integer 0) &key (:orchestrator task-orchestrator) (:viewer agent))
     non-empty-string)
-(defun task--numbered-job-identifier (number &key orchestrator viewer tool-name)
+(defun task--numbered-job-identifier (number &key orchestrator viewer)
   "Return the one visible job identifier ending in :NUMBER, such as exec:NUMBER.
 
 A bare number is shorthand only while it is unambiguous: no match or several
@@ -138,18 +129,16 @@ matches signal a TASK-ERROR naming the candidates."
        (first matches))
       ((null matches)
        (error 'task-error
-              :message   (format nil "No visible job is numbered ~D." number)
-              :tool-name tool-name))
+              :message (format nil "No visible job is numbered ~D." number)))
       (t
        (error 'task-error
-              :message   (format nil "Job number ~D is ambiguous among ~{~A~^, ~}; use the full id."
-                                 number (sort matches #'string<))
-              :tool-name tool-name)))))
+              :message (format nil "Job number ~D is ambiguous among ~{~A~^, ~}; use the full id."
+                               number (sort matches #'string<)))))))
 
 (-> task--resolve-numbered-job-argument
-    (hash-table &key (:orchestrator task-orchestrator) (:viewer agent) (:tool-name string))
+    (hash-table &key (:orchestrator task-orchestrator) (:viewer agent))
     hash-table)
-(defun task--resolve-numbered-job-argument (arguments &key orchestrator viewer tool-name)
+(defun task--resolve-numbered-job-argument (arguments &key orchestrator viewer)
   "Return ARGUMENTS with a numeric \"id\" replaced by the job identifier it names."
   (let ((value (gethash "id" arguments)))
     (if (typep value '(integer 0))
@@ -159,8 +148,7 @@ matches signal a TASK-ERROR naming the candidates."
                    arguments)
           (setf (gethash "id" resolved)
                 (task--numbered-job-identifier value :orchestrator orchestrator
-                                                     :viewer       viewer
-                                                     :tool-name    tool-name))
+                                                     :viewer       viewer))
           resolved)
         arguments)))
 
@@ -517,13 +505,12 @@ CACHE, when supplied, belongs to one caller snapshot, including negative reads."
           return (values form content)
         when (eql limit 0)
           do (error 'task-error
-                    :message   "The mandatory job snapshot exceeds its native result bound."
-                    :tool-name "job.get")))
+                    :message "The mandatory job snapshot exceeds its native result bound.")))
 
 (-> task--durable-job-result
-    (agent string string)
+    (agent string)
     (values (option list) (option pathname) (option list) (option keyword)))
-(defun task--durable-job-result (viewer identifier tool-name)
+(defun task--durable-job-result (viewer identifier)
   "Return an owned durable result and its identity and terminal state.
 
 Ambiguous identifiers are refused."
@@ -535,8 +522,7 @@ Ambiguous identifiers are refused."
          (when (and record (or (equal identifier (getf record :job-id))
                                (equal identifier (getf record :execution-id))))
            (when match
-             (error 'task-error :message "Ambiguous durable job; use its execution ID."
-                                :tool-name tool-name :task-id identifier))
+             (error 'task-error :message "Ambiguous durable job; use its execution ID." :task-id identifier))
            (setf match entry)))))
     (unless match
       (return-from task--durable-job-result (values nil nil nil nil)))
@@ -558,15 +544,14 @@ Ambiguous identifiers are refused."
           (error condition))
         (error (condition)
           (error 'task-error :message (format nil "Could not read durable job result ~A: ~A"
-                                              identifier condition)
-                             :tool-name tool-name :task-id identifier))))))
+                                              identifier condition) :task-id identifier))))))
 
 (-> task-query-job
-    (task-orchestrator agent &key (:identifier string) (:tool-name string)
+    (task-orchestrator agent &key (:identifier string)
      (:execution-alias-p boolean))
     (values (option list) (option session-job) (option pathname)))
 (defun task-query-job
-       (orchestrator viewer &key identifier tool-name (execution-alias-p t))
+       (orchestrator viewer &key identifier (execution-alias-p t))
   "Return a canonical snapshot, retained job and durable result pathname.
 
 Live jobs take precedence. Durable lookup requires VIEWER's exact ownership.
@@ -580,7 +565,7 @@ jobs return three NIL values; each frontend owns its error and presentation."
                       #'session-job-identifier :test #'string=))))
     (values (session-job-snapshot job) job nil)
     (multiple-value-bind (result path identity terminal-state)
-        (task--durable-job-result viewer identifier tool-name)
+        (task--durable-job-result viewer identifier)
       (values
        (when result
          (list :job-id (getf identity :job-id) :execution-id (getf identity :execution-id)
@@ -645,8 +630,7 @@ poll a job whose completion will wake it."
   "Run one operation exactly once, returning quickly or handing off its same job."
   (unless (typep parent 'agent)
     (error 'tool-error
-           :message   "Inspectable execution requires an executing agent context."
-           :tool-name tool-name))
+           :message "Inspectable execution requires an executing agent context."))
   (let* ((overflow-function *tool-result-overflow-function*)
          (job
            (task-orchestrator-start-execution-job
@@ -676,11 +660,9 @@ poll a job whose completion will wake it."
                job parent ':grace-expired))))))
 
 (-> task--bounded-page (list integer integer
-                         &key (:tag keyword) (:entry-key keyword) (:project function)
-                         (:tool-name string) (:message string))
+                         &key (:tag keyword) (:entry-key keyword) (:project function) (:message string))
     (values list string))
-(defun task--bounded-page (entries offset limit &key tag entry-key (project #'identity)
-                                                  tool-name message)
+(defun task--bounded-page (entries offset limit &key tag entry-key (project #'identity) message)
   "Return a native page and its text, stopping before the content bound."
   (let* ((total      (length entries))
          (end        (min total (+ offset limit)))
@@ -699,7 +681,7 @@ poll a job whose completion will wake it."
               (setf selected trial)
               (return))))
       (when (and candidates (null selected))
-        (error 'task-error :message message :tool-name tool-name))
+        (error 'task-error :message message))
       (let ((form (page-form selected)))
         (values form (task--write-readable-sexp form :pretty-p t))))))
 
@@ -719,7 +701,6 @@ poll a job whose completion will wake it."
                       :tag       ':job-list
                       :entry-key ':jobs
                       :project   #'task--job-list-summary
-                      :tool-name "job.list"
                       :message   "One job summary exceeds the native result bound."))
 
 (defmethod tool-execute ((tool task-run-tool) (context tool-context) arguments)
@@ -727,7 +708,7 @@ poll a job whose completion will wake it."
   (declare (ignore tool))
   (let ((parent (tool-context-agent context)))
     (unless (typep parent 'agent)
-      (error 'task-error :tool-name "child.spawn" :message "child.spawn requires an executing agent."))
+      (error 'task-error :message "child.spawn requires an executing agent."))
     (let* ((item          (task-normalize-arguments arguments))
            (configuration (agent-configuration parent))
            (origin        (agent-conversation parent))
@@ -788,12 +769,10 @@ poll a job whose completion will wake it."
          (operation    (tool-operation tool)))
     (unless (typep viewer 'agent)
       (error 'task-error
-             :message   "Job tools require an executing agent context."
-             :tool-name (tool-canonical-name tool)))
+             :message "Job tools require an executing agent context."))
     (setf arguments (task--resolve-numbered-job-argument
                      arguments :orchestrator orchestrator
-                               :viewer       viewer
-                               :tool-name    (tool-canonical-name tool)))
+                               :viewer       viewer))
     (case operation
       (:list
        (task--validate-tool-arguments arguments '("offset" "limit")
@@ -803,15 +782,13 @@ poll a job whose completion will wake it."
                          *task-job-page-default*)))
          (unless (and (integerp offset) (<= 0 offset 1000000))
            (error 'task-error
-                  :message   "job.list offset must be an integer from 0 to 1000000."
-                  :tool-name "job.list"))
+                  :message "job.list offset must be an integer from 0 to 1000000."))
          (unless (and (integerp limit)
                       (<= 1 limit *task-job-page-maximum*))
            (error 'task-error
                   :message
                   (format nil "job.list limit must be an integer from 1 to ~D."
-                          *task-job-page-maximum*)
-                  :tool-name "job.list"))
+                          *task-job-page-maximum*)))
          (let* ((jobs
                   (task-orchestrator-list-visible-jobs orchestrator viewer))
                 (snapshots (mapcar #'session-job-snapshot jobs)))
@@ -823,15 +800,14 @@ poll a job whose completion will wake it."
        (let* ((identifier
                 (task--validate-job-identifier
                  (tool-argument arguments "id" :required t)
-                 "job.get"))
-              (tool-name "job.get"))
+                 "job.get")))
           (multiple-value-bind (snapshot job path)
-              (task-query-job orchestrator viewer :identifier identifier :tool-name tool-name)
+              (task-query-job orchestrator viewer :identifier identifier)
             (unless snapshot
               (error 'task-error
                      :message (format nil "No visible job named ~A exists. Jobs from before a restart, and jobs that ended without a result, are listed by job.continuity."
                                       identifier)
-                     :tool-name tool-name :task-id identifier))
+                     :task-id identifier))
             (multiple-value-bind (form content)
                 (task--job-native-form
                  job snapshot viewer
@@ -846,7 +822,7 @@ poll a job whose completion will wake it."
          (let* ((identifier (task--validate-job-identifier
                              (tool-argument arguments "id" :required t) tool-name))
                 (job        (task-orchestrator-find-visible-job
-                             orchestrator identifier :viewer viewer :tool-name tool-name)))
+                             orchestrator identifier :viewer viewer)))
            (multiple-value-bind (accepted-p cancelled-descendants) (session-job-cancel job :user)
              (multiple-value-bind (form content)
                  (task--job-native-form
@@ -858,8 +834,7 @@ poll a job whose completion will wake it."
                (task-tool-result content form))))))
       (t
        (error 'task-error :message
-              (format nil "Unknown job operation ~(~A~)." operation) :tool-name
-              (tool-canonical-name tool))))))
+              (format nil "Unknown job operation ~(~A~)." operation))))))
 
 (-> task-run-parameters-schema () hash-table)
 (defun task-run-parameters-schema ()

@@ -40,9 +40,8 @@
                   operation-arguments))
       (lode-operation-error (condition)
         (error 'tool-error
-               :message   (autolith-error-message condition)
-               :tool-name (lode-operation-tool-name operation)
-               :code      (lode-operation-error-code condition))))))
+               :message (autolith-error-message condition)
+               :code    (lode-operation-error-code condition))))))
 
 
 ;;;; -- Tool Registration --

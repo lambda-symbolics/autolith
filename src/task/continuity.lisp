@@ -12,7 +12,7 @@
 (-> task-continuity--fail (string &key (:code (option keyword))) nil)
 (defun task-continuity--fail (message &key code)
   "Signal a typed continuity refusal with MESSAGE."
-  (error 'task-continuity-error :message message :code code :tool-name "job.continuity"))
+  (error 'task-continuity-error :message message :code code))
 
 (-> task-continuity--read (pathname) list)
 (defun task-continuity--read (path)

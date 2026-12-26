@@ -24,7 +24,7 @@
 (-> task-worktree--error (string &key (:code (option keyword))) nil)
 (defun task-worktree--error (message &key code)
   "Signal a product-specific worktree failure with tool attribution."
-  (error 'task-worktree-error :message message :code code :tool-name "child.worktree"))
+  (error 'task-worktree-error :message message :code code))
 
 (-> task-worktree-normalize-options (t) list)
 (defun task-worktree-normalize-options (object)
@@ -90,7 +90,7 @@
         (unless (member decision '(:sandboxed :full-access))
           (let ((condition (make-condition 'task-worktree-authority-error
                                            :message "Worktree Git command was denied."
-                                           :code ':authority :tool-name "child.worktree")))
+                                           :code    ':authority)))
             (when *task-worktree-authority-denial*
               (setf (first *task-worktree-authority-denial*) condition))
             (error condition)))
@@ -467,8 +467,7 @@ identifies a readable secured artifact."
                               (list :removed (cl-worktree:cleanup-worktree
                                               cleanup-manager handle :owner owner
                                               :discard-dirty                (tool-boolean-argument
-                                                                             arguments "discardDirty"
-                                                                             :tool-name "child.worktree")))))
+                                                                             arguments "discardDirty")))))
                        (conversation-lease-release lease)))))
                 ((member action '("conflicts" "abort") :test #'equal)
                  (let ((target (workspace-tool-path context (tool-argument arguments "target" :required t)
@@ -477,8 +476,7 @@ identifies a readable secured artifact."
                        (list :aborted (cl-worktree:abort-integration manager target))
                        (list :conflicts (cl-worktree:integration-conflicts manager target)))))
                 (t
-                 (let* ((identifier (task-child--find context (tool-argument arguments "id" :required t)
-                                                      "child.worktree"))
+                 (let* ((identifier (task-child--find context (tool-argument arguments "id" :required t)))
                         (answer     nil))
                    (task-child--call-with-lease
                     context identifier
@@ -500,8 +498,7 @@ identifies a readable secured artifact."
                                       :cleanup (task-worktree-cleanup-snapshot :source (getf metadata :source))))
                                ((equal action "cleanup")
                                 (let ((handle        (task-worktree--find-handle manager metadata))
-                                      (discard-dirty (tool-boolean-argument arguments "discardDirty"
-                                                                            :tool-name "child.worktree")))
+                                      (discard-dirty (tool-boolean-argument arguments "discardDirty")))
                                   (setf (getf metadata :discarding) t)
                                   (snapshot-write (pathname (getf metadata :metadata-path)) metadata)
                                   (list :removed
@@ -529,8 +526,7 @@ identifies a readable secured artifact."
                                                (t
                                                 (cl-worktree:apply-commit-range manager target artifact)))))))
                                (t
-                                (task-worktree--error "Unknown child.worktree action."))))))
-                    :tool-name "child.worktree")
+                                (task-worktree--error "Unknown child.worktree action.")))))))
                    answer)))))
         (task-tool-result (bounded-string (task--write-readable-sexp answer :pretty-p t)
                                           :limit *task-tool-content-limit*) answer)))))

@@ -45,15 +45,13 @@
         (tool-success (plan-render plan :view view)))
     (plan-error (condition)
       (error 'tool-error
-             :message   (format nil "~A" condition)
-             :tool-name "plan.list"))))
+             :message (format nil "~A" condition)))))
 
 (-> plan-tool--patterns (t function) list)
 (defun plan-tool--patterns (value schema-function)
   "Return the fact patterns in JSON array VALUE, parsed using their predicates' schemas."
   (unless (vectorp value)
-    (error 'tool-error :message   "requires must be an array of fact patterns."
-                       :tool-name "plan.update"))
+    (error 'tool-error :message "requires must be an array of fact patterns."))
   (map 'list (lambda (pattern)
                (knowledge--pattern-from-input pattern schema-function :negatable t))
        value))
@@ -62,7 +60,7 @@
 (defun plan-tool--step (item schema-function)
   "Return the step plist for JSON ITEM, reading its patterns with SCHEMA-FUNCTION."
   (unless (json-object-p item)
-    (error 'tool-error :message "Each plan step must be an object." :tool-name "plan.update"))
+    (error 'tool-error :message "Each plan step must be an object."))
   (let ((requires (json-get item "requires"))
         (verify   (json-get item "verify")))
     (append (list :text   (or (json-get item "step") (json-get item "text"))
@@ -124,8 +122,7 @@ Later changes to those facts can be reported without rerunning the step."
                (if (vectorp raw-steps)
                    (map 'list (lambda (item) (plan-tool--step item schema-function)) raw-steps)
                    (error 'tool-error
-                          :message   "plan.update requires a steps array."
-                          :tool-name "plan.update")))
+                          :message "plan.update requires a steps array.")))
              (view          (and (some (lambda (step) (or (getf step :requires) (getf step :verify)))
                                        steps)
                                  (knowledge-view-current configuration)))
@@ -143,9 +140,7 @@ Later changes to those facts can be reported without rerunning the step."
         (tool-success (plan-render plan :view view)))
     (plan-error (condition)
       (error 'tool-error
-             :message   (format nil "~A" condition)
-             :tool-name "plan.update"))
+             :message (format nil "~A" condition)))
     (knowledge-error (condition)
       (error 'tool-error
-             :message   (autolith-error-message condition)
-             :tool-name "plan.update"))))
+             :message (autolith-error-message condition)))))

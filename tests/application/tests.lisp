@@ -2754,8 +2754,8 @@ For each interaction, call SELECT with the offered choices and answer by label."
                (let* ((terminal    (make-instance 'waiting-recording-terminal :columns 60))
                       (ui          (terminal-ui-create :terminal terminal))
                       (application (make-instance 'application :configuration configuration
-                                                  :conversation  (conversation-create configuration)
-                                                  :world-server  (test-world-server configuration))))
+                                                  :conversation               (conversation-create configuration)
+                                                  :world-server               (test-world-server configuration))))
                  (with-terminal-ui (active-ui ui)
                    (let ((controller (application-input-controller-create
                                       application :load-pending-p nil)))

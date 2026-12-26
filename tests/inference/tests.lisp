@@ -127,8 +127,7 @@
                            (identifier (getf record :id))
                            (execution  (and identifier
                                             (task-orchestrator-find-visible-job
-                                             orchestrator identifier :viewer child
-                                             :tool-name                      (format nil "rlm.~A" name)))))
+                                             orchestrator identifier :viewer child))))
                       (test-assert (and (tool-result-success-p result) execution)
                                    "a child admits and owns its RLM background job")
                       (multiple-value-bind (snapshot terminal-p)

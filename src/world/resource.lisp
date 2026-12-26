@@ -93,10 +93,9 @@
   (let ((channel (world-channel-find world identifier)))
     (unless channel
       (error 'tool-error
-             :message   (format nil "Channel ~A does not exist. Read channel:list for the channels there are."
-                                (conversation-identifier-display identifier))
-             :code      ':not-found
-             :tool-name "resource.read"))
+             :message (format nil "Channel ~A does not exist. Read channel:list for the channels there are."
+                              (conversation-identifier-display identifier))
+             :code    ':not-found))
     (make-instance 'channel-resource
                    :uri          (channel-resource--uri resolver uri-identifier)
                    :world        world
@@ -128,9 +127,8 @@
                                                     (subseq identifier (length prefix)))
                         (world-error (condition)
                           (error 'tool-error
-                                 :message   (autolith-error-message condition)
-                                 :code      ':not-found
-                                 :tool-name "resource.read"))))))
+                                 :message (autolith-error-message condition)
+                                 :code    ':not-found))))))
          (channel-resource--make resolver
                                  :uri-identifier (concatenate 'string prefix named)
                                  :context        context
@@ -276,13 +274,11 @@ names contain it, ignoring case."
         (maximum (or (tool-argument arguments "max-results") *channel-resource-list-default-results*)))
     (unless (or (null query) (non-empty-string-p query))
       (error 'tool-error
-             :message   "channel:list query must be non-empty text."
-             :tool-name "resource.read"))
+             :message "channel:list query must be non-empty text."))
     (unless (typep maximum `(integer 1 ,*channel-resource-list-maximum-results*))
       (error 'tool-error
-             :message   (format nil "channel:list max-results must be an integer from 1 to ~D."
-                                *channel-resource-list-maximum-results*)
-             :tool-name "resource.read"))
+             :message (format nil "channel:list max-results must be an integer from 1 to ~D."
+                              *channel-resource-list-maximum-results*)))
     (tool-success (channel-resource--list-text
                    (channel-list-resource-world resource)
                    (world-channel-served-identifiers (tool-context-configuration context))
@@ -331,7 +327,7 @@ names contain it, ignoring case."
   "Read the channel history subject to the caller's whole-text byte limit."
   (let ((conversation (channel-resource-conversation resource)))
     (unless conversation
-      (error 'tool-error :tool-name tool-name :message "Channel history is unavailable."))
+      (error 'tool-error :message "Channel history is unavailable."))
     (resource-whole-text (make-instance 'conversation-resource
                                         :uri (resource-uri resource) :conversation conversation)
                          context :maximum-bytes maximum-bytes :tool-name tool-name)))

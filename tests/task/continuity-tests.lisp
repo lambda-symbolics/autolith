@@ -230,7 +230,7 @@
                               (list :state  ':completed
                                     :result (list :status ':success :content "done" :shell-logs logs)))
       (multiple-value-bind (result result-path identity state)
-          (task--durable-job-result viewer "owned-execution" "job.get")
+          (task--durable-job-result viewer "owned-execution")
         (test-assert (and (equal "done" (getf result :content))
                           (equal logs (getf result :shell-logs))
                           (equal owner (getf identity :completion-owner-conversation))
@@ -238,6 +238,6 @@
                      "Owned tool result, state and shell logs survive durable lookup"))
       (setf (getf record :completion-owner-conversation) "foreign-channel")
       (task-continuity--write path record)
-      (test-assert (null (task--durable-job-result viewer "owned-execution" "job.get"))
+      (test-assert (null (task--durable-job-result viewer "owned-execution"))
                    "A foreign recorded owner cannot be read from this channel's storage")))
   nil)

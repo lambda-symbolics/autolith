@@ -23,15 +23,13 @@
        (lisp-paren-check-tool--batch context requested))
       (t
        (error 'tool-error
-              :message   "Supply a non-empty path string or a non-empty array of non-empty path strings."
-              :tool-name "lisp.paren-check")))))
+              :message "Supply a non-empty path string or a non-empty array of non-empty path strings.")))))
 
 (-> lisp-paren-check-tool--check (tool-context string) (values boolean string))
 (defun lisp-paren-check-tool--check (context requested)
   "Return the success flag and report for the authorized REQUESTED path."
   (let* ((path  (tool-path-blacklist-check
-                 (workspace-tool-path context requested :tool-name "lisp.paren-check")
-                 :tool-name "lisp.paren-check" :recursive-p t))
+                 (workspace-tool-path context requested :tool-name "lisp.paren-check") :recursive-p t))
          (roots (workspace-tool-readable-roots context)))
     (lisp-paren-check-path
      path :readable-roots (if (workspace-tool--read-path-allowed-p path roots)

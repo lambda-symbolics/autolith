@@ -374,8 +374,7 @@
         (papercut--validate-text value field limit)
       (papercut-error (condition)
         (error 'tool-error
-               :message   (autolith-error-message condition)
-               :tool-name "resource.edit")))))
+               :message (autolith-error-message condition))))))
 
 (-> papercut-resource--required-verdict
     (json-object)
@@ -394,21 +393,18 @@
        ':too-early)
       (t
        (error 'tool-error
-              :message   "Papercut assessment verdict must be improved, worse, unchanged, or too-early."
-              :tool-name "resource.edit")))))
+              :message "Papercut assessment verdict must be improved, worse, unchanged, or too-early.")))))
 
 (-> papercut-resource--normalize-operation (t) list)
 (defun papercut-resource--normalize-operation (operation)
   "Return one validated normalized papercut resource OPERATION."
   (unless (hash-table-p operation)
     (error 'tool-error
-           :message   "Papercut resource operations must be JSON objects."
-           :tool-name "resource.edit"))
+           :message "Papercut resource operations must be JSON objects."))
   (let ((name (tool-argument operation "op" :required t)))
     (unless (stringp name)
       (error 'tool-error
-             :message   "Papercut resource operation op must be a string."
-             :tool-name "resource.edit"))
+             :message "Papercut resource operation op must be a string."))
     (cond
       ((string= name "papercut-assess")
        (resource-item-validate-operation-fields
@@ -440,8 +436,7 @@
       (t
        (error 'tool-error
               :message
-               "Papercut resource operation op must be papercut-assess or papercut-close."
-              :tool-name "resource.edit")))))
+               "Papercut resource operation op must be papercut-assess or papercut-close.")))))
 
 (-> papercut-resource--closed-observation
     (papercut-item-resource papercut non-empty-string)
@@ -472,8 +467,7 @@
   "Validate the revision and publish one papercut mutation in a single transaction."
   (unless (and (listp operations) (= (length operations) 1))
     (error 'tool-error
-           :message   "papercut: resources require exactly one operation per resource.edit call."
-           :tool-name "resource.edit"))
+           :message "papercut: resources require exactly one operation per resource.edit call."))
   (let ((operation (papercut-resource--normalize-operation (first operations))))
     (let ((conversation  (tool-context-conversation context))
           (configuration (tool-context-configuration context)))
@@ -544,8 +538,7 @@
   (when (or (nth-value 1 (gethash "query" arguments))
             (nth-value 1 (gethash "max-results" arguments)))
     (error 'tool-error
-           :message   "papercut: resources are always read in full and accept no query filters."
-           :tool-name "resource.read"))
+           :message "papercut: resources are always read in full and accept no query filters."))
   (let* ((observation (resource-observe resource context))
          (state
             (resource-observation-state-ensure

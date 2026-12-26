@@ -138,9 +138,8 @@
   "Refuse past-EOF windows unless the backend explicitly permits a fallback."
   (declare (ignore resource line-count))
   (when (and (plusp total-lines) (> start-line total-lines))
-    (error 'tool-error :message  (format nil "Start line ~D is beyond the resource's ~D lines. Request a valid window."
-                                         start-line total-lines)
-                      :tool-name "resource.read"))
+    (error 'tool-error :message (format nil "Start line ~D is beyond the resource's ~D lines. Request a valid window."
+                                        start-line total-lines)))
   start-line)
 
 (defmethod text-resource-edit-state ((resource text-resource) conversation revision)
@@ -208,9 +207,8 @@ An edit may produce an overlong line; its successful publication is still report
                                    :line-anchor-function #'cl-hashline:line-anchor)
       (when (and reading-p (plusp total-lines) (null visible-ranges))
         (error 'tool-error
-               :message   (format nil "Line ~D exceeds the resource.read result limit and was not observed. Use bounded search to inspect it."
-                                  start-line)
-               :tool-name "resource.read"))
+               :message (format nil "Line ~D exceeds the resource.read result limit and was not observed. Use bounded search to inspect it."
+                                start-line)))
       (let ((state (resource-observation-state-ensure
                     (tool-context-conversation context) observation
                     :visible-ranges (append carried visible-ranges))))
@@ -274,14 +272,14 @@ An edit may produce an overlong line; its successful publication is still report
          (base-revision   (tool-argument arguments "base-revision" :required (not create-new)))
          (operation-array (tool-argument arguments "operations" :required t)))
     (unless (or create-new (non-empty-string-p base-revision))
-      (error 'tool-error :message "Resource edit base-revision must be a non-empty string." :tool-name "resource.edit"))
+      (error 'tool-error :message "Resource edit base-revision must be a non-empty string."))
     (unless (and (vectorp operation-array) (plusp (length operation-array)))
-      (error 'tool-error :message "Resource edit operations must be a non-empty JSON array." :tool-name "resource.edit"))
+      (error 'tool-error :message "Resource edit operations must be a non-empty JSON array."))
     (when create-new
       (unless (and (= (length operation-array) 1)
                    (json-object-p (aref operation-array 0))
                    (equal (gethash "op" (aref operation-array 0)) "replace-empty"))
-        (error 'tool-error :message "Send one replace-empty operation with create-new." :tool-name "resource.edit")))
+        (error 'tool-error :message "Send one replace-empty operation with create-new.")))
     (handler-case
         (multiple-value-bind (observation normalized carried)
             (if create-new
@@ -373,7 +371,7 @@ An edit may produce an overlong line; its successful publication is still report
 (defun text-resource--json-operation (operation)
   "Translate JSON operation fields into cl-hashline keyword data."
   (unless (hash-table-p operation)
-    (error 'tool-error :message "Resource edit operations must be JSON objects." :tool-name "resource.edit"))
+    (error 'tool-error :message "Resource edit operations must be JSON objects."))
   (let ((fields '(("op" . :op) ("line" . :line)
                   ("start-line" . :start-line) ("end-line" . :end-line)
                   ("anchor" . :anchor) ("start-anchor" . :start-anchor)
@@ -384,9 +382,8 @@ An edit may produce an overlong line; its successful publication is still report
        (let ((field (assoc key fields :test #'equal)))
            (unless field
              (error 'tool-error
-                    :message   (format nil "Unsupported field ~S in ~S. Read docs/agent-reference/tools.org under the source root for operation signatures."
-                                       key (gethash "op" operation))
-                    :tool-name "resource.edit"))
+                    :message (format nil "Unsupported field ~S in ~S. Read docs/agent-reference/tools.org under the source root for operation signatures."
+                                     key (gethash "op" operation))))
          (when (eq (rest field) ':op)
            ;; Another resource's operation stays as written, for the refusal to quote.
            (setf value
@@ -408,11 +405,10 @@ An edit may produce an overlong line; its successful publication is still report
                             :anchor-maximum-offset *workspace-file-resource-anchor-maximum-offset*)
     (cl-hashline:invalid-operation (condition)
       (error 'tool-error
-             :message   (format nil "~A Read docs/agent-reference/tools.org under the source root for operation signatures."
-                                condition)
-             :tool-name "resource.edit"))
+             :message (format nil "~A Read docs/agent-reference/tools.org under the source root for operation signatures."
+                              condition)))
     (cl-hashline:hashline-error (condition)
-      (error 'tool-error :message (princ-to-string condition) :tool-name "resource.edit"))))
+      (error 'tool-error :message (princ-to-string condition)))))
 
 (-> text-resource--carried-visible-ranges (structlisp:integer-interval-set string string) list)
 (defun text-resource--carried-visible-ranges (ranges old-content new-content)

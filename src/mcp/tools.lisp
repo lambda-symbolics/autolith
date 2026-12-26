@@ -1077,8 +1077,7 @@ Return NIL if the pattern contains an escape that cannot be converted safely."
   "Return server NAME from MANAGER or signal a tool error."
   (or (mcp-manager-runtime manager name)
       (error 'tool-error
-             :message   (format nil "MCP server ~S is not configured." name)
-             :tool-name "mcp")))
+             :message (format nil "MCP server ~S is not configured." name))))
 
 (-> mcp-manager--server-factories (configuration list) list)
 (defun mcp-manager--server-factories (configuration registrations)
@@ -1353,8 +1352,7 @@ Return NIL if the pattern contains an escape that cannot be converted safely."
   "Return JSON array VALUE as a list without accepting Lisp list stand-ins."
   (unless (vectorp value)
     (error 'tool-error
-           :message   "An MCP result contains a value where an array is required."
-           :tool-name "mcp"))
+           :message "An MCP result contains a value where an array is required."))
   (coerce value 'list))
 
 (-> mcp-tools--image-attachment
@@ -1371,15 +1369,13 @@ Return NIL if the pattern contains an escape that cannot be converted safely."
     (error 'tool-error
            :message
            (format nil "MCP image ~D has invalid or oversized base64 data."
-                   index)
-           :tool-name "mcp"))
+                   index)))
   (let ((format (yolokuva:image-format-for-mime-type mime-type)))
     (unless format
       (error 'tool-error
              :message
              (format nil "MCP image ~D uses unsupported media type ~S."
-                     index mime-type)
-             :tool-name "mcp"))
+                     index mime-type)))
     (let* ((root
              (conversation-image-artifact-root
               (tool-context-conversation context)))
@@ -1422,8 +1418,7 @@ Return NIL if the pattern contains an escape that cannot be converted safely."
                (error 'tool-error
                       :message
                       (format nil "Could not prepare MCP image ~D: ~A"
-                              index cause)
-                      :tool-name "mcp")))
+                              index cause))))
         (when (probe-file temporary)
           (delete-file temporary))
         (when (and prepared
@@ -1533,8 +1528,7 @@ Return NIL if the pattern contains an escape that cannot be converted safely."
     (error 'tool-error
            :message
            (format nil "An MCP result exceeds the ~D content-block limit."
-                   *mcp-maximum-content-blocks*)
-           :tool-name "mcp"))
+                   *mcp-maximum-content-blocks*)))
   (let ((sections        nil)
         (attachments     nil)
         (provider-blocks nil)
@@ -1545,8 +1539,7 @@ Return NIL if the pattern contains an escape that cannot be converted safely."
            (dolist (block blocks)
              (unless (hash-table-p block)
                (error 'tool-error
-                      :message   "An MCP content block is not an object."
-                      :tool-name "mcp"))
+                      :message "An MCP content block is not an object."))
              (incf index)
              (multiple-value-bind (section attachment)
                  (mcp-tools--content-block
@@ -1581,8 +1574,7 @@ Return NIL if the pattern contains an escape that cannot be converted safely."
                       :message
                       (format nil
                               "An MCP result exceeds the ~:D-byte text limit; request a narrower result."
-                              *mcp-maximum-result-text-bytes*)
-                      :tool-name "mcp"))
+                              *mcp-maximum-result-text-bytes*)))
              (setf complete-p t)
              (values rendered-text
                      (nreverse attachments)
@@ -1756,8 +1748,7 @@ Return NIL if the pattern contains an escape that cannot be converted safely."
             server-name)))
     (unless (non-empty-string-p uri)
       (error 'tool-error
-             :message   "MCP resource URI must be a non-empty string."
-             :tool-name "mcp.read-resource"))
+             :message "MCP resource URI must be a non-empty string."))
     (handler-case
         (mcp-tools--call-runtime
          runtime
@@ -1814,8 +1805,7 @@ Return NIL if the pattern contains an escape that cannot be converted safely."
              :message
              (format nil
                      "An MCP prompt result has invalid description or more than ~D messages."
-                     *mcp-maximum-content-blocks*)
-             :tool-name "mcp.get-prompt"))
+                     *mcp-maximum-content-blocks*)))
     (let ((sections        nil)
           (provider-blocks nil)
           (attachments     nil)
@@ -1832,16 +1822,14 @@ Return NIL if the pattern contains an escape that cannot be converted safely."
                       (unless (hash-table-p message)
                         (error 'tool-error
                                :message
-                               "An MCP prompt message is not an object."
-                               :tool-name "mcp.get-prompt"))
+                               "An MCP prompt message is not an object."))
                       (let ((role    (json-get message "role"))
                             (content (json-get message "content")))
                         (unless (and (non-empty-string-p role)
                                      (hash-table-p content))
                           (error 'tool-error
                                  :message
-                                 "An MCP prompt message has invalid role or content."
-                                 :tool-name "mcp.get-prompt"))
+                                 "An MCP prompt message has invalid role or content."))
                         (incf index)
                         (multiple-value-bind (section attachment)
                             (mcp-tools--content-block
@@ -1898,8 +1886,7 @@ Return NIL if the pattern contains an escape that cannot be converted safely."
             server-name)))
     (unless (non-empty-string-p name)
       (error 'tool-error
-             :message   "MCP prompt name must be a non-empty string."
-             :tool-name "mcp.get-prompt"))
+             :message "MCP prompt name must be a non-empty string."))
     (when prompt-arguments
       (unless (and
                (json-object-p prompt-arguments)
@@ -1907,8 +1894,7 @@ Return NIL if the pattern contains an escape that cannot be converted safely."
                      always (stringp value)))
         (error 'tool-error
                :message
-               "MCP prompt arguments must be an object of string values."
-               :tool-name "mcp.get-prompt")))
+               "MCP prompt arguments must be an object of string values.")))
     (handler-case
         (mcp-tools--call-runtime
          runtime
@@ -2080,8 +2066,7 @@ Return NIL if the pattern contains an escape that cannot be converted safely."
   (let ((registry (tool-context-registry context)))
     (unless (typep registry 'tool-registry)
       (error 'tool-error
-             :message   "mcp.refresh requires the active tool registry."
-             :tool-name "mcp.refresh"))
+             :message "mcp.refresh requires the active tool registry."))
     (handler-case
         (progn
           (mcp-tool-registry-refresh registry)
@@ -2422,12 +2407,10 @@ Evict the oldest activation first when either activation bound is exceeded."
          (query    (tool-argument arguments "query" :required t)))
     (unless (typep registry 'tool-registry)
       (error 'tool-error
-             :message   "mcp.search requires the active tool registry."
-             :tool-name "mcp.search"))
+             :message "mcp.search requires the active tool registry."))
     (unless (mcp-tool-registry-binding registry)
       (error 'tool-error
-             :message   "mcp.search requires a registry bound to MCP servers."
-             :tool-name "mcp.search"))
+             :message "mcp.search requires a registry bound to MCP servers."))
     (cond
       ((not (and (stringp query)
                  (plusp (length (string-trim '(#\Space) query)))))
@@ -2482,8 +2465,7 @@ Evict the oldest activation first when either activation bound is exceeded."
     (unless (and binding
                  (eq manager (mcp-registry-binding-manager binding)))
       (error 'tool-error
-             :message   "The MCP registry has no matching runtime binding."
-             :tool-name "mcp.refresh"))
+             :message "The MCP registry has no matching runtime binding."))
     (dolist (tool (tool-registry-tools registry))
       (unless (and (typep tool 'mcp-provider-tool)
                    (eq (mcp-managed-tool-manager tool) manager))
@@ -2494,8 +2476,7 @@ Evict the oldest activation first when either activation bound is exceeded."
           (error 'tool-error
                  :message
                  (format nil "Refreshed MCP tool name ~A conflicts with an existing tool."
-                         name)
-                 :tool-name "mcp.refresh"))
+                         name)))
         (setf (gethash name seen) t)))
     ;; Hold the new discovery set and replace active survivors in place, so a
     ;; refresh with the same capabilities in any order leaves the active tool

@@ -99,11 +99,11 @@ A later refusal retains the registration. A registration failure may leave the c
            (when (and thread (not (eq thread (current-thread))))
              (sb-thread:join-thread thread :default nil)))
          (when (world-host-reserved-p host)
-           (channel--busy source "(delete)" :state ':hosted)))
+           (channel--busy source :state ':hosted)))
         (:stale
          (world-mux-reject ':conflict "The subscription is no longer admitted."))
         (otherwise
-         (channel--busy source "(delete)" :state state)))))
+         (channel--busy source :state state)))))
   nil)
 
 (-> application-client-delete-channel (application world-mux-route list) list)
@@ -124,18 +124,19 @@ A later refusal retains the registration. A registration failure may leave the c
         (progn
           (application-client--prepare-fresh-deletion application source :target target :scope scope)
           (channel-remove
-           configuration (list target) :tool-name "(delete)" :expected-scope scope
+           configuration (list target)
+           :expected-scope scope
            :quiesce-function
            (lambda (channels)
              (let ((inbox (when current-p (world-inbox-channel (world-load configuration)))))
                (when (and current-p (not inbox))
                  (world-mux-reject ':conflict "There is no inbox to move to. Nothing was deleted."))
                (setf destination (and inbox (channel-identifier inbox))))
-             (channel--quiesce configuration (remove source channels :test #'equal) "(delete)")
+             (channel--quiesce configuration (remove source channels :test #'equal))
              (application-client--authorize-deletion application route)
              (when current-p
                (application-client--quiesce-deletion-source application route operation)))
-           :on-commit (lambda () (setf committed-p t))))
+           :on-commit      (lambda () (setf committed-p t))))
       (error (condition)
         (cond
           (committed-p

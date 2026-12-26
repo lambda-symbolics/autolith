@@ -53,14 +53,13 @@
 
 (defmethod tool-execute ((tool emacs-tool) (context tool-context) (arguments hash-table))
   "Run TOOL's Emacs request, preserving an exact structured result when available."
-  (let ((name (format nil "emacs.~A" (tool-name tool))))
-    (handler-case
-        (let ((value (emacs-tool--execute tool context arguments)))
-          (tool-success (json-encode value)
-                        :native-value     value
-                        :native-present-p (hash-table-p value)))
-      (emacs-server-error (condition)
-        (error 'tool-error :message (autolith-error-message condition) :tool-name name)))))
+  (handler-case
+      (let ((value (emacs-tool--execute tool context arguments)))
+        (tool-success (json-encode value)
+                      :native-value     value
+                      :native-present-p (hash-table-p value)))
+    (emacs-server-error (condition)
+      (error 'tool-error :message (autolith-error-message condition)))))
 
 (defgeneric emacs-tool--execute (tool context arguments)
   (:documentation "Return TOOL's JSON object result for ARGUMENTS."))
@@ -72,8 +71,7 @@
         (line   (or (tool-argument arguments "line") 1))
         (column (or (tool-argument arguments "column") 0)))
     (unless (and (integerp line) (plusp line) (integerp column) (not (minusp column)))
-      (error 'tool-error :message   "line must be a positive integer and column a non-negative integer."
-                         :tool-name "emacs.visit"))
+      (error 'tool-error :message "line must be a positive integer and column a non-negative integer."))
     (emacs-server-call (tool-context-configuration context) *emacs-visit-elisp*
                        (uiop:native-namestring
                         (workspace-tool-path context path :tool-name "emacs.visit"))
@@ -85,9 +83,9 @@
   (declare (ignore tool))
   (let ((form (tool-argument arguments "form" :required t)))
     (unless (non-empty-string-p form)
-      (error 'tool-error :message "emacs.eval needs a non-empty form." :tool-name "emacs.eval"))
+      (error 'tool-error :message "emacs.eval needs a non-empty form."))
     (unless (emacs-tool--authorized-p context form)
-      (error 'tool-authority-denied :message "emacs.eval was not authorized." :tool-name "emacs.eval"))
+      (error 'tool-authority-denied :message "emacs.eval was not authorized."))
     (emacs-server-call (tool-context-configuration context) *emacs-eval-elisp*
                        form (princ-to-string *emacs-eval-value-limit*))))
 

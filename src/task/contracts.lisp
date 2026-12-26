@@ -36,24 +36,24 @@
   "Project a validated task output contract into provider JSON Schema."
   (cl-llm-provider-api:output-schema->json schema))
 
-(-> task-json-decode (string &key (:tool-name string)) json-value)
-(defun task-json-decode (source &key (tool-name "task"))
+(-> task-json-decode (string) json-value)
+(defun task-json-decode (source)
   "Decode exact JSON arguments and attach canonical tool failure metadata."
   (handler-case
       (cl-llm-provider-api:output-json-decode source)
     (cl-llm-provider-api:output-value-error (condition)
-      (error 'task-error :tool-name tool-name
-             :message               (cl-llm-provider-api:provider-api-error-message condition)))))
+      (error 'task-error
+             :message (cl-llm-provider-api:provider-api-error-message condition)))))
 
-(-> task-json-normalize (t &key (:tool-name string)) json-value)
-(defun task-json-normalize (arguments &key (tool-name "task"))
+(-> task-json-normalize (t) json-value)
+(defun task-json-normalize (arguments)
   "Detach native arguments using the task decoder's output marker policy."
   (handler-case
       (json-normalize arguments :input-false-value (json-false)
                                 :false-value 'yason:false :null-value ':null)
     (error ()
-      (error 'task-error :tool-name tool-name
-                        :message    "Could not decode the JSON value."))))
+      (error 'task-error
+                        :message "Could not decode the JSON value."))))
 
 (-> task--character-strings (t &key (:account (option function))) t)
 (defun task--character-strings (value &key account)
@@ -71,8 +71,8 @@ Repeated subtrees are copied independently; cyclic conses signal TASK-ERROR."
              (make-array (length item) :element-type 'character :initial-contents item)
              item)))
     (portable-value-error ()
-      (error 'task-error :tool-name "child.spawn"
-             :message               "Task result data is cyclic or exceeds its structural bounds."))))
+      (error 'task-error
+             :message "Task result data is cyclic or exceeds its structural bounds."))))
 
 (-> task--write-readable-sexp (t &key (:pretty-p boolean)) string)
 (defun task--write-readable-sexp (value &key pretty-p)

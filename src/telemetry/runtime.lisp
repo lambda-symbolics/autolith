@@ -11,8 +11,8 @@
   (when value
     (unless (and (non-empty-string-p value)
                  (<= (length value) *telemetry-diagnostic-limit*))
-      (error 'tool-error :tool-name "diagnostic"
-                         :message   "Diagnostic must contain between 1 and 8,000 characters."))
+      (error 'tool-error
+                         :message "Diagnostic must contain between 1 and 8,000 characters."))
     value))
 
 (defstruct (telemetry-controller (:include model-catalog)

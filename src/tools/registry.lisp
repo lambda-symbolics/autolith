@@ -418,9 +418,8 @@
                                            ':deny)))
     (unless (member decision '(:deny :sandboxed :full-access))
       (error 'tool-error
-             :message   (format nil "Command authorization returned invalid decision ~S."
-                                decision)
-             :tool-name "shell.run"))
+             :message (format nil "Command authorization returned invalid decision ~S."
+                              decision)))
     decision))
 
 (-> tool-context-authorize-tool
@@ -437,8 +436,7 @@
       (error 'tool-error
              :message
              (format nil "Tool authorization returned invalid decision ~S."
-                     decision)
-             :tool-name (tool-canonical-name tool)))
+                     decision)))
     decision))
 
 (defclass tool-result ()
@@ -743,14 +741,13 @@ ARGUMENTS is a proper alternating key/value list. Preserve caller-owned data."))
       (json-get-present arguments name)
     (when (and required (not present-p))
       (error 'tool-error
-             :message   (format nil "Required tool argument ~S is missing." name)
-             :tool-name "unknown"))
+             :message (format nil "Required tool argument ~S is missing." name)))
     value))
 
 (-> tool-boolean-argument
-    (json-object string &key (:default boolean) (:tool-name (option string)))
+    (json-object string &key (:default boolean))
     boolean)
-(defun tool-boolean-argument (arguments name &key default tool-name)
+(defun tool-boolean-argument (arguments name &key default)
   "Return optional JSON Boolean NAME from ARGUMENTS, defaulting to DEFAULT."
   (multiple-value-bind (value present-p)
       (json-get-present arguments name)
@@ -765,20 +762,18 @@ ARGUMENTS is a proper alternating key/value list. Preserve caller-owned data."))
        nil)
       (t
        (error 'tool-error
-              :message   (format nil "Tool argument ~S must be a boolean." name)
-              :tool-name (or tool-name name))))))
+              :message (format nil "Tool argument ~S must be a boolean." name))))))
 
-(-> tool-forms-argument (json-object string) list)
-(defun tool-forms-argument (arguments tool-name)
-  "Return the required non-empty FORMS source list from ARGUMENTS for TOOL-NAME."
+(-> tool-forms-argument (json-object) list)
+(defun tool-forms-argument (arguments)
+  "Return the required non-empty FORMS source list from ARGUMENTS."
   (let ((forms (tool-argument arguments "forms" :required t)))
     (unless (and (vectorp forms)
                  (not (stringp forms))
                  (plusp (length forms))
                  (every #'stringp forms))
       (error 'tool-error
-             :message   "Tool argument \"forms\" must be a non-empty array of strings, each holding one Common Lisp form."
-             :tool-name tool-name))
+             :message "Tool argument \"forms\" must be a non-empty array of strings, each holding one Common Lisp form."))
     (coerce forms 'list)))
 
 (-> tool-forms-property (string) json-object)
@@ -867,11 +862,11 @@ ARGUMENTS is a proper alternating key/value list. Preserve caller-owned data."))
   (resource-tool--ensure-capability resource context ':edit)
   (multiple-value-bind (create-new supplied-p) (gethash "create-new" arguments)
     (unless (or (not supplied-p) (json-true-p create-new) (json-false-p create-new))
-      (error 'tool-error :message "Resource edit create-new must be a Boolean." :tool-name "resource.edit"))
+      (error 'tool-error :message "Resource edit create-new must be a Boolean."))
     (when (json-true-p create-new)
       (resource-tool--ensure-capability resource context ':create-new)
       (when (nth-value 1 (gethash "base-revision" arguments))
-        (error 'tool-error :message "Omit base-revision with create-new." :tool-name "resource.edit"))))
+        (error 'tool-error :message "Omit base-revision with create-new."))))
   (call-next-method))
 
 (defmethod resource-tool-edit
@@ -903,13 +898,11 @@ ARGUMENTS is a proper alternating key/value list. Preserve caller-owned data."))
          (operation-array (tool-argument arguments "operations" :required t)))
     (unless (non-empty-string-p base-revision)
       (error 'tool-error
-             :message   "Resource edit base-revision must be a non-empty string."
-             :tool-name "resource.edit"))
+             :message "Resource edit base-revision must be a non-empty string."))
     (unless (and (vectorp operation-array) (= (length operation-array) 1))
       (error 'tool-error
-             :message   (format nil "~A: resources require exactly one operation per resource.edit call."
-                                (single-operation-resource-scheme resource))
-             :tool-name "resource.edit"))
+             :message (format nil "~A: resources require exactly one operation per resource.edit call."
+                              (single-operation-resource-scheme resource))))
     (handler-case
         (multiple-value-bind (observation summary exact-uri)
             (resource-apply-operations resource context
@@ -1441,12 +1434,11 @@ Call ABANDON-FUNCTION on failure or cancellation, including cancellation before 
     ((runtime null) parent
      &key tool-name description summary operation-function async-p parent-call-id abandon-function)
   "Run directly when no session execution runtime is available."
-  (declare (ignore runtime parent description summary parent-call-id abandon-function))
+  (declare (ignore runtime parent tool-name description summary parent-call-id abandon-function))
   (when async-p
     (error 'tool-error
            :message
-           "Asynchronous execution requires the active session job runtime."
-           :tool-name tool-name))
+           "Asynchronous execution requires the active session job runtime."))
   (funcall operation-function))
 
 (-> tool-registry-provider-schemas
@@ -1681,8 +1673,7 @@ signals with the candidate canonical names."
        (error 'tool-error
               :message
               (format nil "Ambiguous tool name ~A: use one of ~{~A~^, ~}."
-                      name (mapcar #'tool-canonical-name matches))
-              :tool-name name))
+                      name (mapcar #'tool-canonical-name matches))))
       (t
        (first matches)))))
 
@@ -1701,15 +1692,13 @@ signals with the candidate canonical names."
         (progn
           (unless (non-empty-string-p name)
             (error 'tool-error
-                   :message   "The provider returned a function call without a tool name."
-                   :tool-name canonical-name))
+                   :message "The provider returned a function call without a tool name."))
           (let ((tool (if (non-empty-string-p namespace)
                           (tool-registry-find registry namespace name)
                           (tool-registry--only-named registry name))))
             (unless tool
               (error 'tool-error
-                     :message   (format nil "Unknown tool ~A." canonical-name)
-                     :tool-name canonical-name))
+                     :message (format nil "Unknown tool ~A." canonical-name)))
             (when (typep tool 'web-run-tool)
               (web--search-route context))
             (let* ((source
@@ -1722,9 +1711,8 @@ signals with the candidate canonical names."
                                   (tool-decode-arguments tool source))))
               (unless (json-object-p arguments)
                 (error 'tool-error
-                       :message   (format nil "Arguments for ~A are not a JSON object."
-                                          canonical-name)
-                       :tool-name canonical-name))
+                       :message (format nil "Arguments for ~A are not a JSON object."
+                                        canonical-name)))
               (setf arguments (tool--corrected-arguments (tool-parameters tool) arguments))
               (let ((problem (tool--argument-problem tool arguments)))
                 (if problem
@@ -1733,8 +1721,8 @@ signals with the candidate canonical names."
                       (when (tool-correction-metadata-p tool)
                         (multiple-value-bind (value present-p) (gethash "corrects_previous" arguments)
                           (when (and present-p (not (or (json-true-p value) (json-false-p value))))
-                            (error 'tool-error :tool-name canonical-name
-                                              :message    "corrects_previous must be a boolean."))
+                            (error 'tool-error
+                                              :message "corrects_previous must be a boolean."))
                           (when *telemetry-tool-capture-p*
                             (setf *telemetry-tool-corrects-previous-p* (and present-p (json-true-p value))))
                           (remhash "corrects_previous" arguments)))

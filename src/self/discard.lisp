@@ -19,7 +19,6 @@
                  (format nil "No effective pending mutation is named ~A."
                          identifier)
                  "The active image has no effective pending mutation to discard.")
-             :tool-name "self.discard"
              :pathname  (configuration-journal-path configuration)))
     record))
 
@@ -72,7 +71,6 @@
         (error 'source-mutation-error
                :message
                "The exact undo state for this mutation is unavailable in the running image."
-               :tool-name "self.discard"
                :pathname  (configuration-journal-path configuration)))
       (mutation-journal-append
        configuration

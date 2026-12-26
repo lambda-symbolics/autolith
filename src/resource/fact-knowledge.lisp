@@ -382,8 +382,7 @@ the number of definitions. Otherwise return all definitions."
          (proof     (and (getf tree :text) tree)))
     (unless (and (not (getf (knowledge-base-claim base id) :forgotten-at))
                  (or stored evaluated proof))
-      (error 'tool-error :message   (format nil "No accessible fact at ~A." (resource-uri resource))
-                         :tool-name "resource.read"))
+      (error 'tool-error :message (format nil "No accessible fact at ~A." (resource-uri resource))))
     (values
      (with-output-to-string (stream)
        (let ((fact (or stored evaluated)))
@@ -463,7 +462,7 @@ the number of definitions. Otherwise return all definitions."
   "Read a complete fact, a fact collection, or a knowledge view."
   (declare (ignore tool))
   (flet ((fail (message)
-           (error 'tool-error :message message :tool-name "resource.read")))
+           (error 'tool-error :message message)))
     (let ((query   (tool-argument arguments "query"))
           (maximum (tool-argument arguments "max-results")))
       (when (and (or query maximum)
@@ -997,7 +996,7 @@ results after validating the full history to avoid retaining their output."
                                 (format nil "contract.retire -- ~(~A~) ~A v~D: ~S"
                                         scope id (getf entry :contract-version) (getf admission :contract)))
                               (config :working-directory configuration)))
-              (error 'tool-authority-denied :tool-name "resource.edit" :message "Contract retirement was declined.")))
+              (error 'tool-authority-denied :message "Contract retirement was declined.")))
           (setf guard (lambda (current)
                         (unless (knowledge--contract-data-equal-p entry current)
                           (fact-resource--fail "Contract ~A changed before retirement. Try again." id))))))

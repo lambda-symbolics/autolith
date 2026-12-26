@@ -308,7 +308,7 @@
   (let ((manager
           (with-lock-held ((mcp-manager-pool-lock pool))
             (when (mcp-manager-pool-closed-p pool)
-              (error 'tool-error :message "The MCP connection pool is closed." :tool-name "mcp"))
+              (error 'tool-error :message "The MCP connection pool is closed."))
             (let ((manager (gethash key (mcp-manager-pool-managers pool))))
               (unless manager
                 (setf manager

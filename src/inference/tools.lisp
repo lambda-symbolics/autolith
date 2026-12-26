@@ -76,11 +76,11 @@ The root context never enters a prompt, but its environment holds it in memory."
 
 (defmethod tool-decode-arguments ((tool rlm-frame-tool) source)
   "Decode rlm tool arguments exactly, keeping false and null distinct."
-  (task-json-decode source :tool-name (tool-canonical-name tool)))
+  (task-json-decode source))
 
 (defmethod tool-decode-native-arguments ((tool rlm-frame-tool) arguments)
   "Detach RLM values with the textual decoder's false/null marker policy."
-  (task-json-normalize arguments :tool-name (tool-canonical-name tool)))
+  (task-json-normalize arguments))
 
 (-> rlm--views-parameter (string) json-object)
 (defun rlm--views-parameter (description)
@@ -576,7 +576,7 @@ at admission."
    :tool-name          tool-name
    :summary            summary
    :operation-function operation-function
-   :async-p            (tool-boolean-argument arguments "async" :tool-name tool-name)
+   :async-p            (tool-boolean-argument arguments "async")
    :parent-call-id     (tool-context-call-id context)))
 
 (defmethod tool-execute

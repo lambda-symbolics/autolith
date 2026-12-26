@@ -11,7 +11,7 @@
          (maximum-depth (task--environment-integer "AUTOLITH_TASK_MAX_DEPTH"
                                                     *channel-default-maximum-depth* :minimum 1)))
     (unless (< (task-conversation-depth configuration conversation) maximum-depth)
-      (error 'task-error :tool-name "child.spawn" :code ':authority
+      (error 'task-error :code    ':authority
                          :message "The channel depth limit does not permit another child."))
     (world-check-child-capacity (world-load configuration) identifier)))
 
@@ -31,8 +31,8 @@
                                                   (conversation-created-at origin))
                         ':ask)))
     (unless (world-register-conversation (agent-configuration parent) origin)
-      (error 'task-error :tool-name "child.spawn"
-                         :message   "Save the parent conversation before creating a child."))
+      (error 'task-error
+                         :message "Save the parent conversation before creating a child."))
     (let* ((configuration (task-child-configuration configuration nil))
            (conversation  (conversation-create configuration
                                                :identifier        identifier
@@ -43,7 +43,7 @@
       (unwind-protect
            (progn
              (unless (conversation-lease-matches-p held-lease child-id)
-               (error 'task-error :tool-name "child.spawn" :message "The lease does not own this child."))
+               (error 'task-error :message "The lease does not own this child."))
              (conversation-append-record
               conversation
               (list :configuration
@@ -58,7 +58,7 @@
                (conversation-append-inherited-reference
                 conversation parent-id (conversation-inherited-reference-snapshot origin limit)))
              (unless (world-register-conversation configuration conversation :subscribe-parent-p t)
-               (error 'task-error :tool-name "child.spawn" :message "The child could not be registered."))
+               (error 'task-error :message "The child could not be registered."))
              conversation)
         (unless lease (conversation-lease-release held-lease))))))
 
@@ -69,7 +69,7 @@
          (source        (agent-conversation parent))
          (sender        (world-register-conversation configuration source)))
     (unless sender
-      (error 'task-error :tool-name "child.spawn" :message "The parent has no channel participant."))
+      (error 'task-error :message "The parent has no channel participant."))
     (world-message-send configuration :sender  (participant-identifier sender)
                                       :channel (conversation-identifier child)
                                       :text    text

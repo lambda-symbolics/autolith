@@ -19,7 +19,7 @@
     (if (typep input 'user-message-input)
         (progn
             (when (nth-value 0 (get-properties arguments '(:images)))
-             (error 'tool-error :tool-name (tool-canonical-name tool) :message
+             (error 'tool-error :message
                     "Rich content already supplies its images."))
           (let ((normalized (copy-list arguments)))
             (setf (getf normalized :text) (user-message-input-text input)
@@ -32,9 +32,9 @@
   (declare (ignore tool))
   ':parallel)
 
-(-> channel-tool--sender (tool-context string) participant)
-(defun channel-tool--sender (context tool-name)
-  "Return the participant acting for CONTEXT's conversation, or signal for TOOL-NAME."
+(-> channel-tool--sender (tool-context) participant)
+(defun channel-tool--sender (context)
+  "Return the participant that acts for the conversation of CONTEXT. Signal a TOOL-ERROR if there is none."
   (declare (special *application-local-user-evaluation-p*))
   (let ((configuration (tool-context-configuration context)))
     (or (if *application-local-user-evaluation-p*
@@ -43,8 +43,7 @@
               (world-human-participant (world-load configuration)))
             (world-register-conversation configuration (tool-context-conversation context)))
         (error 'tool-error
-               :message   "This conversation has no participant yet; it gets one with its first durable message."
-               :tool-name tool-name))))
+               :message "This conversation has no participant yet; it gets one with its first durable message."))))
 
 (defparameter *channel-tool-channel-description*
   "Use @name or a bare agent name, inbox for the person's inbox, or an exact channel path such as :/parent/child. The form parent/child also works. You can also use a full ID or a unique ID fragment."
@@ -116,7 +115,7 @@
   (let* ((operation     (tool-operation tool))
          (tool-name     (tool-canonical-name tool))
          (configuration (tool-context-configuration context))
-         (sender        (channel-tool--sender context tool-name))
+         (sender        (channel-tool--sender context))
          (channel       (progn
                           (task--validate-tool-arguments
                            arguments
@@ -152,8 +151,7 @@
        (tool-success (format nil "Unsubscribed from channel ~A." display)))
       (t
        (error 'tool-error
-              :message   (format nil "Unknown channel operation ~(~A~)." operation)
-              :tool-name tool-name)))))
+              :message (format nil "Unknown channel operation ~(~A~)." operation))))))
 
 (-> channel-register-tools (tool-registry) tool-registry)
 (defun channel-register-tools (registry)

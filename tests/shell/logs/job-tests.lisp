@@ -47,8 +47,7 @@
                       (task-orchestrator-find-visible-job
                        orchestrator
                        (getf (getf (rest (tool-result-details result)) :job) :id)
-                       :viewer    parent
-                       :tool-name "job.get")
+                       :viewer    parent)
                       (first (last (task-orchestrator-list-visible-jobs
                                     orchestrator parent))))))
            (test-assert job "shell invocation has a supervised execution identity")
@@ -121,8 +120,7 @@
             (job (task-orchestrator-find-visible-job
                   orchestrator
                   (getf (getf (rest (tool-result-details result)) :job) :id)
-                  :viewer    parent
-                  :tool-name "job.get")))
+                  :viewer    parent)))
        (test-assert
         (task-tests--wait-until
          (lambda ()

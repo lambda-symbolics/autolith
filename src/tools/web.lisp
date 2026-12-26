@@ -392,8 +392,7 @@ commit ba42e6866cef4baed7ad92c73e6be8cd42e49d8b."
          (endpoint      (and provider (provider-standalone-web-search-endpoint provider))))
     (unless endpoint
       (error 'tool-error
-             :message   "Standalone web search is unavailable for the selected provider and search mode."
-             :tool-name "web.run"))
+             :message "Standalone web search is unavailable for the selected provider and search mode."))
     (values provider endpoint)))
 
 (defmethod tool-execute ((tool web-run-tool) (context tool-context) (arguments hash-table))
@@ -409,11 +408,9 @@ commit ba42e6866cef4baed7ad92c73e6be8cd42e49d8b."
           (declare (ignore headers))
           (unless (= status 200)
             (error 'tool-error
-                   :message   (format nil "Provider web search returned HTTP ~D." status)
-                   :tool-name "web.run"))
+                   :message (format nil "Provider web search returned HTTP ~D." status)))
           (let ((output (json-get (json-decode body) "output")))
             (unless (non-empty-string-p output)
               (error 'tool-error
-                     :message   "Provider web search returned no text output."
-                     :tool-name "web.run"))
+                     :message "Provider web search returned no text output."))
             (tool-success output)))))))

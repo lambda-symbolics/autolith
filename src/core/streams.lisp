@@ -20,8 +20,7 @@ TOOL-NAME and DESCRIPTION."
   (let ((native-path (uiop:native-namestring path)))
     (flet ((fail (control &rest arguments)
              (error 'tool-error
-                    :message   (apply #'format nil control arguments)
-                    :tool-name tool-name)))
+                    :message (apply #'format nil control arguments))))
       (handler-case
           (read-file-text path
                           :maximum-octets      maximum-bytes
@@ -45,10 +44,9 @@ TOOL-NAME and DESCRIPTION."
               (fail "~A ~A is not a regular file." description native-path)))
         (file-error (condition)
           (error 'tool-error
-                 :message   (format nil "Could not read ~A ~A as an exact regular file: ~A"
-                                    description native-path condition)
-                 :tool-name tool-name
-                 :code      (tool-failure-code condition)))))))
+                 :message (format nil "Could not read ~A ~A as an exact regular file: ~A"
+                                  description native-path condition)
+                 :code    (tool-failure-code condition)))))))
 
 
 ;;;; -- Bounded Text Windows --

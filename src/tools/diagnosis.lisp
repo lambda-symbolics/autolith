@@ -64,5 +64,4 @@
          (knowledge-diagnosis-report (knowledge-diagnosis-run context diagnosis
                                                               :bindings bindings))))
     (knowledge-error (condition)
-      (error 'tool-error :message   (autolith-error-message condition)
-                         :tool-name "diagnosis.run"))))
+      (error 'tool-error :message (autolith-error-message condition)))))

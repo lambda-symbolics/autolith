@@ -47,7 +47,7 @@
 (-> debug--fail (keyword string) null)
 (defun debug--fail (code message)
   "Signal a structured product error without adapter stderr or secrets."
-  (error 'debug-session-error :tool-name "debug" :code code :message message))
+  (error 'debug-session-error :code code :message message))
 
 (-> debug--bounded-json (t) string)
 (defun debug--bounded-json (value)

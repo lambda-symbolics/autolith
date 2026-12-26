@@ -64,8 +64,7 @@ Offsets refer to execution-ID order in the current inventory, not a snapshot."
     (when (typep identifier '(integer 0))
       (setf identifier (task--numbered-job-identifier identifier
                                                       :orchestrator orchestrator
-                                                      :viewer       viewer
-                                                      :tool-name    "job.continuity")))
+                                                      :viewer       viewer)))
     (unless (or (equal action "list") (non-empty-string-p identifier))
       (task-continuity--fail "This action requires a job or execution ID."))
     (when (equal action "revive")

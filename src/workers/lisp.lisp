@@ -14,24 +14,8 @@
            :message
            (format nil
                    "Invalid Lisp REPL name ~S. Use 1 to 80 letters, digits, hyphens, underscores, or periods."
-                   name)
-           :tool-name "lisp.repls"))
+                   name)))
   name)
-
-(-> lisp-worker--tool-name ((or string keyword null)) string)
-(defun lisp-worker--tool-name (operation)
-  "Return Autolith's dotted tool name for library OPERATION."
-  (case operation
-    (:change-working-directory
-     "lisp.cwd")
-    (:workers
-     "lisp.repls")
-    (:save-image
-     "lisp.save-image")
-    ((nil)
-     "lisp.worker")
-    (otherwise
-     (format nil "lisp.~(~A~)" operation))))
 
 (-> lisp-worker--call (function) t)
 (defun lisp-worker--call (function)
@@ -42,16 +26,11 @@
       (sbcl-worker-image-error (condition)
         (error 'lisp-image-error
                :message  (sbcl-worker-error-message condition)
-               :tool-name
-               (lisp-worker--tool-name (sbcl-worker-error-operation condition))
                :pathname (sbcl-worker-error-pathname condition)
                :stage    (or (sbcl-worker-error-stage condition) ':manifest)))
       (sbcl-worker-error (condition)
         (error 'worker-error
-               :message (sbcl-worker-error-message condition)
-               :tool-name
-               (lisp-worker--tool-name
-                (sbcl-worker-error-operation condition)))))))
+               :message (sbcl-worker-error-message condition))))))
 
 (-> lisp-worker-create
     (configuration &key (:name string) (:image-identifier string))
@@ -257,17 +236,15 @@ An empty :VALUES string denotes zero values; a returned NIL is printed as NIL."
   (when-let ((requested (tool-argument arguments "asd")))
     (unless (non-empty-string-p requested)
       (error 'tool-error
-             :message   (format nil
-                                "The ~A asd argument must be a non-empty string."
-                                tool-name)
-             :tool-name tool-name))
+             :message (format nil
+                              "The ~A asd argument must be a non-empty string."
+                              tool-name)))
     (let ((path (workspace-tool-path context requested :tool-name tool-name)))
       (unless (uiop:file-exists-p path)
         (error 'tool-error
-               :message   (format nil
-                                  "The ~A asd argument does not name an existing file: ~A"
-                                  tool-name path)
-               :tool-name tool-name))
+               :message (format nil
+                                "The ~A asd argument does not name an existing file: ~A"
+                                tool-name path)))
       path)))
 
 (-> lisp-tool-invoke-managed-execution
@@ -285,7 +262,7 @@ An empty :VALUES string denotes zero values; a returned NIL is printed as NIL."
    :tool-name          tool-name
    :summary            summary
    :operation-function (worker-host--bound-function operation-function :context context)
-   :async-p            (tool-boolean-argument arguments "async" :tool-name tool-name)
+   :async-p            (tool-boolean-argument arguments "async")
    :parent-call-id     (tool-context-call-id context)))
 
 (-> lisp-tool-invoke-execution
@@ -316,9 +293,9 @@ that worker, while cancellation after a completed request leaves the REPL intact
                          (arguments hash-table))
   "Evaluate or compile and execute the required forms in order through CONTEXT's worker."
   (declare (ignore tool))
-  (let ((forms (tool-forms-argument arguments "lisp.eval"))
+  (let ((forms (tool-forms-argument arguments))
         (compile-p
-          (tool-boolean-argument arguments "compile" :tool-name "lisp.eval")))
+          (tool-boolean-argument arguments "compile")))
     (multiple-value-bind (tools enabled-p) (worker-host--allowlist context arguments)
       (lisp-tool-invoke-execution
        context arguments
@@ -370,8 +347,7 @@ that worker, while cancellation after a completed request leaves the REPL intact
        t)
       (t
        (error 'tool-error
-              :message   (format nil "~A target must be worker or self." tool-name)
-              :tool-name tool-name)))))
+              :message (format nil "~A target must be worker or self." tool-name))))))
 
 (defgeneric lisp-describe-active-image (context arguments)
   (:documentation "Describe one active-image symbol selected by ARGUMENTS."))

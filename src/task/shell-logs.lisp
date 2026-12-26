@@ -57,7 +57,7 @@
 (-> shell-log--fail (string &optional t) nil)
 (defun shell-log--fail (message &optional path)
   "Signal a typed refusal before an unsafe filesystem operation."
-  (error 'shell-log-error :message message :path path :tool-name "shell.run"))
+  (error 'shell-log-error :message message :path path))
 
 (-> shell-log--component-p (t) boolean)
 (defun shell-log--component-p (value)

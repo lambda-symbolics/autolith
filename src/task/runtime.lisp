@@ -193,13 +193,13 @@ Exclusive marker creation arbitrates concurrent allocators across processes."
   "Refresh the worker pool. Only explicit resume may reopen it."
   (with-lock-held ((task-orchestrator-lock orchestrator))
     (when (and (task-orchestrator-closed-p orchestrator) (not reopen-p))
-      (error 'task-error :message "The session job runtime is closed." :tool-name "job.list"))
+      (error 'task-error :message "The session job runtime is closed."))
     (let ((pool (task-orchestrator-execution-pool orchestrator)))
       (task-orchestrator--apply-execution-limits-locked orchestrator)
       (job-pool-add-listener pool #'task--pool-event-listener)
       (handler-case (job-pool-refresh pool)
         (job-pool-closed ()
-          (error 'task-error :message "The session job runtime is still shutting down." :tool-name "job.list"))))
+          (error 'task-error :message "The session job runtime is still shutting down."))))
     (when reopen-p (setf (task-orchestrator-closed-p orchestrator) nil)))
   orchestrator)
 
@@ -226,8 +226,7 @@ Exclusive marker creation arbitrates concurrent allocators across processes."
   (unless (task-orchestrator-close
            (task-orchestrator-tool-orchestrator tool))
     (error 'task-error
-           :message   "Task workers did not stop before the shutdown deadline."
-           :tool-name (tool-canonical-name tool)))
+           :message "Task workers did not stop before the shutdown deadline."))
   nil)
 
 (defmethod tool-runtime-close-priority ((tool task-orchestrator-tool))
@@ -409,19 +408,18 @@ child.spawn reports both identifiers, and models pass either one."
            (task-orchestrator-list-visible-jobs orchestrator viewer)))
 
 (-> task-orchestrator-find-visible-job
-    (task-orchestrator string &key (:viewer agent) (:tool-name string))
+    (task-orchestrator string &key (:viewer agent))
     session-job)
 (defun task-orchestrator-find-visible-job
-    (orchestrator identifier &key viewer tool-name)
+    (orchestrator identifier &key viewer)
   "Return VIEWER's visible IDENTIFIER or signal a non-disclosing task error."
   (let ((job (task-orchestrator--find-job orchestrator identifier)))
     (if (and job (session-job-visible-to-agent-p job viewer))
         job
         (error 'task-error
-               :message   (format nil "No visible job named ~A exists."
-                                  identifier)
-               :tool-name tool-name
-               :task-id   identifier))))
+               :message (format nil "No visible job named ~A exists."
+                                identifier)
+               :task-id identifier))))
 
 (defgeneric session-job-cancel (job reason)
   (:documentation

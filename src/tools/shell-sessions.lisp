@@ -103,7 +103,7 @@
 (-> shell-session--fail (string) nil)
 (defun shell-session--fail (message)
   "Signal a typed reusable shell lifecycle or scope failure."
-  (error 'tool-error :tool-name "shell.run" :message message))
+  (error 'tool-error :message message))
 
 (-> shell-session--require-capability () null)
 (defun shell-session--require-capability ()
@@ -297,8 +297,7 @@
          (session            (shell-session--find context name))
          (explicit-directory (tool-argument arguments "directory"))
          (directory          (if (and session (null explicit-directory))
-                                 (tool-path-blacklist-check (shell-session-directory session)
-                                                            :tool-name "shell.run")
+                                 (tool-path-blacklist-check (shell-session-directory session))
                                  (workspace-tool-resolve-path context explicit-directory)))
          (authorization      (tool-context-authorize-command context command directory)))
     (unless (and (non-empty-string-p name) (non-empty-string-p command))
@@ -306,7 +305,7 @@
     (when (eq authorization ':deny)
       (return-from shell-session-run (shell-command-denial-result)))
     (when (eq authorization ':sandboxed)
-      (workspace-tool-confined-path context (uiop:native-namestring directory) :tool-name "shell.run"))
+      (workspace-tool-confined-path context (uiop:native-namestring directory)))
     (with-lock-held (*shell-session-lock*)
       (setf session
             (values (ensure-gethash (shell-session--key context name) *shell-sessions*
@@ -319,10 +318,10 @@
      :operation-function
      (lambda ()
       (shell-session--execute session context command :directory directory :authorization authorization
-                               :merge-output-p     (not (tool-boolean-argument arguments "separate-output" :tool-name "shell.run"))
+                               :merge-output-p     (not (tool-boolean-argument arguments "separate-output"))
                                :output-limit       *shell-maximum-output-characters*
                                :change-directory-p (not (null explicit-directory))))
-     :async-p (tool-boolean-argument arguments "async" :tool-name "shell.run"))))
+     :async-p (tool-boolean-argument arguments "async"))))
 
 (defmethod tool-execute ((tool shell-session-tool) (context tool-context) (arguments hash-table))
   "Inspect shells or explicitly close/reset one owned shell."

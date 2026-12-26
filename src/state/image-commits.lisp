@@ -91,11 +91,10 @@
   "Return IDENTIFIER's private commit directory beneath CONFIGURATION."
   (unless (image-commit--identifier-p identifier)
     (error 'image-commit-error
-           :message   (format nil "Invalid private image commit identifier ~S."
-                              identifier)
-           :tool-name "self.commit"
-           :pathname  (configuration-image-commit-root configuration)
-           :stage     ':manifest))
+           :message  (format nil "Invalid private image commit identifier ~S."
+                             identifier)
+           :pathname (configuration-image-commit-root configuration)
+           :stage    ':manifest))
   (merge-pathnames (format nil "~A/" identifier)
                    (configuration-image-commit-root configuration)))
 
@@ -185,9 +184,8 @@
                    (format nil
                            "Private mutation history already contains ~A."
                            identifier)
-                   :tool-name "self.commit"
-                   :pathname  directory
-                   :stage     ':history))
+                   :pathname directory
+                   :stage    ':history))
           (ensure-directories-exist history-manifest)
           (uiop:copy-file manifest-pathname history-manifest)
           (uiop:copy-file script-pathname history-script)
@@ -210,22 +208,20 @@
                     '("rev-parse" "HEAD")))))
             (unless (image-history--commit-p commit)
               (error 'image-commit-error
-                     :message   (concatenate 'string
-                                             "Could not retain mutation history: "
-                                             "Git returned an invalid mutation-history commit.")
-                     :tool-name "self.commit"
-                     :pathname  root
-                     :stage     ':history))
+                     :message  (concatenate 'string
+                                            "Could not retain mutation history: "
+                                            "Git returned an invalid mutation-history commit.")
+                     :pathname root
+                     :stage    ':history))
             commit))
       (image-commit-error (condition)
         (error condition))
       (error (condition)
         (error 'image-commit-error
-               :message   (format nil "Could not retain mutation history: ~A"
-                                  condition)
-               :tool-name "self.commit"
-               :pathname  root
-               :stage     ':history)))))
+               :message  (format nil "Could not retain mutation history: ~A"
+                                 condition)
+               :pathname root
+               :stage    ':history)))))
 
 (-> image-history--restore-artifact
     (configuration &key (:history-commit string)
@@ -246,21 +242,19 @@
                history-commit identifier artifact-name))))
     (error (condition)
       (error 'image-commit-error
-             :message   (format nil "Could not restore private image commit: ~A"
-                                condition)
-             :tool-name "self.commit"
-             :pathname  pathname
-             :stage     ':history))))
+             :message  (format nil "Could not restore private image commit: ~A"
+                               condition)
+             :pathname pathname
+             :stage    ':history))))
 
 (-> image-history-restore (configuration string string) null)
 (defun image-history-restore (configuration identifier history-commit)
   "Restore missing canonical artifacts for IDENTIFIER from HISTORY-COMMIT."
   (unless (image-history--commit-p history-commit)
     (error 'image-commit-error
-           :message   "The selected mutation-history Git identity is invalid."
-           :tool-name "self.commit"
-           :pathname  (configuration-current-image-commit-path configuration)
-           :stage     ':selection))
+           :message  "The selected mutation-history Git identity is invalid."
+           :pathname (configuration-current-image-commit-path configuration)
+           :stage    ':selection))
   (let* ((directory         (image-commit--directory configuration identifier))
          (manifest-pathname (merge-pathnames "manifest.sexp" directory))
          (script-pathname   (merge-pathnames "reconstruct.lisp" directory)))
@@ -340,11 +334,10 @@
   (let ((manifest-pathname (merge-pathnames "manifest.sexp" directory)))
     (unless (probe-file manifest-pathname)
       (error 'image-commit-error
-             :message   (format nil "Private image commit ~A has no manifest."
-                                identifier)
-             :tool-name "self.commit"
-             :pathname  manifest-pathname
-             :stage     ':manifest))
+             :message  (format nil "Private image commit ~A has no manifest."
+                               identifier)
+             :pathname manifest-pathname
+             :stage    ':manifest))
     (let* ((form            (read-portable-form manifest-pathname))
            (properties      (and (listp form) (rest form)))
            (script-value    (and properties (getf properties :script)))
@@ -374,11 +367,10 @@
                    (not (minusp (getf properties :journal-position)))
                    (integerp (getf properties :created-at)))
         (error 'image-commit-error
-               :message   (format nil "Invalid private image commit manifest at ~A."
-                                  manifest-pathname)
-               :tool-name "self.commit"
-               :pathname  manifest-pathname
-               :stage     ':manifest))
+               :message  (format nil "Invalid private image commit manifest at ~A."
+                                 manifest-pathname)
+               :pathname manifest-pathname
+               :stage    ':manifest))
       (make-instance 'image-commit
                      :identifier                    identifier
                      :directory                     directory
@@ -412,10 +404,9 @@
                        (or (= version 1)
                            (image-history--commit-p history-commit)))
             (error 'image-commit-error
-                   :message   "The current private image-commit pointer is invalid."
-                   :tool-name "self.commit"
-                   :pathname  pathname
-                   :stage     ':selection))
+                   :message  "The current private image-commit pointer is invalid."
+                   :pathname pathname
+                   :stage    ':selection))
           (values (getf properties :id)
                   (and (= version 2) history-commit))))
       (values nil nil))))
@@ -549,10 +540,9 @@ The next commit leaves them out, so dropping them is a change worth committing."
   (unless (and *image-state-initialized-p*
                (non-empty-string-p *active-image-lineage-identifier*))
     (error 'image-commit-error
-           :message   "The running image has not initialized its mutation lineage."
-           :tool-name "self.commit"
-           :pathname  (configuration-current-image-commit-path configuration)
-           :stage     ':selection))
+           :message  "The running image has not initialized its mutation lineage."
+           :pathname (configuration-current-image-commit-path configuration)
+           :stage    ':selection))
   (let* ((current               (image-commit-current configuration))
          (consumed              (and current
                                      (image-commit-consumed-mutation-identifiers current)))
@@ -827,9 +817,8 @@ Return NIL and true if no tracked definition was found."
            :message
            (format nil "The replayed image is missing core definitions: ~{~(~A~)~^, ~}."
                    missing)
-           :tool-name "self.commit"
-           :pathname  nil
-           :stage     ':surface-battery))
+           :pathname nil
+           :stage    ':surface-battery))
   nil)
 
 (-> image-commit-replay-probe-main (string string) null)
@@ -840,25 +829,22 @@ The manifest beside SCRIPT-NAME supplies the lineage the replay judges stale
 definitions against, so the probe skips exactly what a later boot skips."
   (unless (image-commit--identifier-p identifier)
     (error 'image-commit-error
-           :message   "The clean replay probe received an invalid commit identity."
-           :tool-name "self.commit"
-           :pathname  nil
-           :stage     ':replay-probe))
+           :message  "The clean replay probe received an invalid commit identity."
+           :pathname nil
+           :stage    ':replay-probe))
   (let ((script (pathname script-name)))
     (unless (probe-file script)
       (error 'image-commit-error
-             :message   "The clean replay probe script does not exist."
-             :tool-name "self.commit"
-             :pathname  script
-             :stage     ':replay-probe))
+             :message  "The clean replay probe script does not exist."
+             :pathname script
+             :stage    ':replay-probe))
     (let ((commit (image-commit--load-directory (uiop:pathname-directory-pathname script)
                                                 identifier)))
       (unless (uiop:pathname-equal (image-commit-script-pathname commit) script)
         (error 'image-commit-error
-               :message   "The clean replay probe script is not its commit's script."
-               :tool-name "self.commit"
-               :pathname  script
-               :stage     ':replay-probe))
+               :message  "The clean replay probe script is not its commit's script."
+               :pathname script
+               :stage    ':replay-probe))
       (image-commit-replay (configuration-create :defer-provider-validation-p t)
                            commit)))
   (image-commit-surface-verify)
@@ -908,9 +894,8 @@ excerpt in the error report."
                    :message
                    (format nil "The clean private replay probe could not run: ~A"
                            condition)
-                   :tool-name "self.commit"
-                   :pathname  script
-                   :stage     ':replay-probe)))
+                   :pathname script
+                   :stage    ':replay-probe)))
       (declare (ignore error-output))
       (let ((output (or output "")))
         (unless (and (eql exit-code 0)
@@ -933,9 +918,8 @@ excerpt in the error report."
                          exit-code
                          (image-commit--output-excerpt output 2000)
                          (uiop:pathname-directory-pathname script))
-                 :tool-name "self.commit"
-                 :pathname  script
-                 :stage     ':replay-probe)))))
+                 :pathname script
+                 :stage    ':replay-probe)))))
   nil)
 
 (defparameter *image-commit-replay-probe-function* #'image-commit-replay-probe
@@ -984,11 +968,10 @@ excerpt in the error report."
          (source-commit     (image-commit--base-source-commit parent)))
     (when (probe-file directory)
       (error 'image-commit-error
-             :message   (format nil "Private image commit ~A already exists."
-                                identifier)
-             :tool-name "self.commit"
-             :pathname  directory
-             :stage     ':publish))
+             :message  (format nil "Private image commit ~A already exists."
+                               identifier)
+             :pathname directory
+             :stage    ':publish))
     (handler-case
         (progn
           (image-commit-write-script script-pathname
@@ -1050,11 +1033,10 @@ excerpt in the error report."
                                           :validate          t
                                           :if-does-not-exist ':ignore))
         (error 'image-commit-error
-               :message   (format nil "Could not publish private image commit: ~A"
-                                  condition)
-               :tool-name "self.commit"
-               :pathname  directory
-               :stage     ':publish)))))
+               :message  (format nil "Could not publish private image commit: ~A"
+                                 condition)
+               :pathname directory
+               :stage    ':publish)))))
 
 (-> image-commit-replay (configuration image-commit) null)
 (defun image-commit-replay (configuration commit)
@@ -1131,9 +1113,8 @@ the actual proposed sources instead. PATHNAME only labels failures."
                              "Mutation ~A's proposed definition does not read: ~A"
                              (or identifier "unknown")
                              condition)
-                     :tool-name "self.commit"
-                     :pathname  pathname
-                     :stage     ':validation))))))
+                     :pathname pathname
+                     :stage    ':validation))))))
     (format nil "Read ~D proposed form~:P." forms)))
 
 
@@ -1190,17 +1171,15 @@ commit with nothing pending still drops them."
              (mapcar (lambda (record) (getf (rest record) :id)) records)))
       (unless (or records (plusp dropped))
         (error 'image-commit-error
-               :message   "The active image has no reconstructible mutations to commit."
-               :tool-name "self.commit"
-               :pathname  (configuration-image-commit-root configuration)
-               :stage     ':validation))
+               :message  "The active image has no reconstructible mutations to commit."
+               :pathname (configuration-image-commit-root configuration)
+               :stage    ':validation))
       (unless (or effective (plusp dropped))
         (error 'image-commit-error
                :message
                "The pending mutations produce no effective change; discard them instead of creating an empty private commit."
-               :tool-name "self.commit"
-               :pathname  (configuration-image-commit-root configuration)
-               :stage     ':validation))
+               :pathname (configuration-image-commit-root configuration)
+               :stage    ':validation))
       (mutation-journal-append
        configuration
        (list :mutation

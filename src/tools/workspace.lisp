@@ -45,10 +45,9 @@ outside them.")
       (funcall function)
     (file-operation-failed (condition)
       (error 'tool-error
-             :message   (format nil "Could not resolve workspace path ~A: ~A"
-                                path condition)
-             :code      (tool-failure-code condition)
-             :tool-name "resource"))))
+             :message (format nil "Could not resolve workspace path ~A: ~A"
+                              path condition)
+             :code    (tool-failure-code condition)))))
 
 (-> workspace-tool--canonical-path (pathname) pathname)
 (defun workspace-tool--canonical-path (path)
@@ -112,9 +111,9 @@ with a slash; all separators are slashes, regardless of the host's native syntax
              (tool-context-configuration context)))))
 
 (-> workspace-tool-confined-path
-    (tool-context (option string) &key (:tool-name non-empty-string))
+    (tool-context (option string))
     pathname)
-(defun workspace-tool-confined-path (context path &key (tool-name "resource"))
+(defun workspace-tool-confined-path (context path)
   "Return PATH resolved against CONTEXT's working directory, strictly inside its roots.
 
 When *WORKSPACE-TOOL-READABLE-ROOTS* is NIL, confine access to CONTEXT's
@@ -128,8 +127,7 @@ already authorized the path, use this instead of WORKSPACE-TOOL-PATH."
       (error 'tool-authority-denied
              :message
              (format nil "Path ~A is outside the allowed workspace roots."
-                     canonical)
-             :tool-name tool-name))
+                     canonical)))
     canonical))
 
 (-> workspace-tool-authorize-outside-path (tool-context pathname non-empty-string) boolean)
@@ -167,8 +165,7 @@ Other paths require full access through WORKSPACE-TOOL-AUTHORIZE-OUTSIDE-PATH."
       (error 'tool-authority-denied
              :message
              (format nil "~A requires full-access approval for path ~A outside the workspace and source roots."
-                     tool-name canonical)
-             :tool-name tool-name))
+                     tool-name canonical)))
     canonical))
 
 (-> workspace-tool-integer-argument
@@ -186,8 +183,7 @@ Other paths require full access through WORKSPACE-TOOL-AUTHORIZE-OUTSIDE-PATH."
        (round value))
       (t
        (error 'tool-error
-              :message   (format nil "Tool argument ~S must be an integer." name)
-              :tool-name name)))))
+              :message (format nil "Tool argument ~S must be an integer." name))))))
 
 
 ;;;; -- Tool Executions --
@@ -226,14 +222,13 @@ Other paths require full access through WORKSPACE-TOOL-AUTHORIZE-OUTSIDE-PATH."
          (directory          (workspace-tool-resolve-path context directory-argument))
          (merge-output-p
            (not (tool-boolean-argument
-                 arguments "separate-output" :tool-name "shell.run")))
+                 arguments "separate-output")))
          (async-p
            (tool-boolean-argument
-            arguments "async" :tool-name "shell.run")))
+            arguments "async")))
     (unless (non-empty-string-p command)
       (error 'tool-error
-             :message   "shell.run requires a non-empty command."
-             :tool-name "shell.run"))
+             :message "shell.run requires a non-empty command."))
     (let ((authorization
             (handler-case
                 (tool-context-authorize-command context command directory)
@@ -247,8 +242,7 @@ Other paths require full access through WORKSPACE-TOOL-AUTHORIZE-OUTSIDE-PATH."
           (let ((configuration (tool-context-configuration context))
                 (output-limit  *shell-maximum-output-characters*))
             (when (eq authorization ':sandboxed)
-              (workspace-tool-confined-path context directory-argument
-                                            :tool-name "shell.run"))
+              (workspace-tool-confined-path context directory-argument))
             (tool-execution-invoke
              (tool-context-execution-runtime context)
              (tool-context-agent context)

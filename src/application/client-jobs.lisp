@@ -11,14 +11,14 @@
   (or (application--task-orchestrator application)
       (error 'application-client-unavailable :reason "The task runtime is unavailable.")))
 
-(-> application-client--find-job (application string string)
+(-> application-client--find-job (application string)
     (values (or session-job list) list))
-(defun application-client--find-job (application identifier tool-name)
+(defun application-client--find-job (application identifier)
   "Return the owned live job or a durable result wrapper, followed by the job snapshot."
   (multiple-value-bind (snapshot job)
       (task-query-job (application-client--job-orchestrator application)
                       (application-agent application)
-                      :identifier identifier :tool-name tool-name :execution-alias-p nil)
+                      :identifier identifier :execution-alias-p nil)
     (unless snapshot
       (world-mux-reject ':not-found "No visible job has that identifier."))
     (values (or job (list :durable (getf snapshot :result))) snapshot)))
@@ -78,7 +78,7 @@
 (defun application-client-job (application &key job-id)
   "Return the owned job row selected by JOB-ID."
   (multiple-value-bind (found snapshot)
-      (application-client--find-job application job-id "job")
+      (application-client--find-job application job-id)
     (application-client--job-row snapshot :identifier job-id
                                  :job                 (and (typep found 'session-job) found))))
 
@@ -293,7 +293,7 @@ Reread only overlapping blocks. Stop at the first span rejected by COLLECTOR."
                       (:request-id (option (unsigned-byte 64)))) t)
 (defun application-client-job-transcript (application &key job-id (output ':text) offset before limit request-id)
   "Return a text window, forward record window, or backward cursor page for an owned job."
-  (let ((job (application-client--find-job application job-id "job-transcript")))
+  (let ((job (application-client--find-job application job-id)))
     (case output
       (:structured
        (if offset
@@ -323,7 +323,7 @@ Reread only overlapping blocks. Stop at the first span rejected by COLLECTOR."
 (-> application-client-job-cancel (application &key (:job-id (option string))) list)
 (defun application-client-job-cancel (application &key job-id)
   "Request cancellation of the owned live job and the retained descendants of that job."
-  (let ((job (application-client--find-job application job-id "job-cancel")))
+  (let ((job (application-client--find-job application job-id)))
     (unless (typep job 'session-job)
       (world-mux-reject ':conflict "The job is no longer live."))
     (multiple-value-bind (accepted descendants) (session-job-cancel job ':user)

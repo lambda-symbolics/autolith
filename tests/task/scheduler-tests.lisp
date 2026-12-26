@@ -115,8 +115,8 @@
            (snapshot-write artifact-path '(:status :success :status :failed))
            (test-assert
             (handler-case (progn (execute-get primary-a execution-identifier) nil)
-                          (task-error (condition)
-                           (string= (tool-error-tool-name condition) "job.get")))
+              (task-error ()
+                t))
             "job.get reports malformed durable result records at the task boundary")
            (snapshot-write artifact-path durable-result)
            (let ((*task-result-maximum-octets* 16))
@@ -189,7 +189,7 @@
                    (null (task-orchestrator-list-visible-jobs orchestrator primary-b)))
               "the owning conversation sees its execution job")
              (multiple-value-bind (snapshot job)
-                 (task-query-job orchestrator primary-a :identifier identifier :tool-name "job.get")
+                 (task-query-job orchestrator primary-a :identifier identifier)
                (test-assert
                 (and (eq job execution-job) (eq (getf snapshot :type) ':tool)
                      (eq (getf snapshot :state) ':running)
@@ -305,7 +305,7 @@
                       (identifier (and record (getf record :id))))
                  (and identifier
                       (task-orchestrator-find-visible-job
-                       orchestrator identifier :viewer primary :tool-name "shell.run")))))
+                       orchestrator identifier :viewer primary)))))
       (unwind-protect
            (progn
              (let* ((parameters   (tool-parameters shell-tool))

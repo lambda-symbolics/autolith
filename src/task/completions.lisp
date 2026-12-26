@@ -87,8 +87,8 @@
   "Atomically publish a bounded, portable subscription SNAPSHOT."
   (let ((text (format nil "~A~%" (task--write-readable-sexp snapshot))))
     (when (> (utf8-string-length text) *task-completion-maximum-octets*)
-      (error 'task-completion-error :tool-name "job.get"
-             :message                          "The completion snapshot exceeds its durable storage bound."))
+      (error 'task-completion-error
+             :message "The completion snapshot exceeds its durable storage bound."))
     (ensure-directories-exist path)
     (snapshot-write-text path text)))
 
@@ -177,8 +177,8 @@
          (metadata  (task-completion--metadata record :directory directory :result result
                                                 :state (getf snapshot :state))))
     (unless (equal owner (getf record :completion-owner-conversation))
-      (error 'task-completion-error :tool-name "job.get"
-             :message                          "The durable completion owner does not match the admitted job."))
+      (error 'task-completion-error
+             :message "The durable completion owner does not match the admitted job."))
     (let ((copy (copy-list snapshot)))
       (setf (getf copy :result) (list :summary     (getf metadata :summary)
                                     :artifact-path (getf metadata :artifact-path))
@@ -192,8 +192,8 @@
          (path    (task-continuity-record-job job parent)))
     (unless (equal (session-job-completion-owner-conversation job)
                    (conversation-identifier (agent-conversation parent)))
-      (error 'task-completion-error :tool-name "job.get"
-             :message                          "Only the admitted parent conversation may arm a completion."))
+      (error 'task-completion-error
+             :message "Only the admitted parent conversation may arm a completion."))
     (with-lock-held ((task-orchestrator-artifact-lock (session-job-orchestrator job)))
       (let ((record (task-continuity--read path)))
         (unless (getf record :detached-p)

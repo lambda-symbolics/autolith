@@ -105,7 +105,7 @@
                   nil))))
     (when path
       (handler-case
-          (progn (tool-path-blacklist-check path :tool-name "interpreter-discipline") nil)
+          (progn (tool-path-blacklist-check path) nil)
         (tool-path-blacklisted ()
           t)
         (file-error ()

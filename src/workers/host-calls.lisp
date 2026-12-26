@@ -26,7 +26,7 @@ Only the ordinary agent dispatch boundary establishes this policy.")
 (-> worker-host--reject (keyword string) nil)
 (defun worker-host--reject (code message)
   "Reject one worker host operation with a typed product failure."
-  (error 'worker-host-call-error :code code :message message :tool-name "lisp.host-call"))
+  (error 'worker-host-call-error :code code :message message))
 
 (-> worker-tool-call (string string) list)
 (defun worker-tool-call (name arguments)

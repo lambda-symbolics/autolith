@@ -142,8 +142,8 @@ For recursive requests, accept any prefix of a possible match."
         (cons nil identities))))
 
 (-> tool-path-blacklist-check
-    (pathname &key (:tool-name non-empty-string) (:recursive-p boolean)) pathname)
-(defun tool-path-blacklist-check (path &key (tool-name "resource") recursive-p)
+    (pathname &key (:recursive-p boolean)) pathname)
+(defun tool-path-blacklist-check (path &key recursive-p)
   "Return canonical PATH unless a configured directory forbids it.
 
 Check the requested spelling as well as its current canonical target, including
@@ -153,7 +153,7 @@ requested trees containing a denied root. Resolution failures propagate."
   (let ((roots (tool-path-blacklist--roots)))
     (labels ((deny (root)
                (error 'tool-path-blacklisted
-                      :pathname path :root root :tool-name tool-name
+                      :pathname path :root root
                       :message (format nil "Path ~A is denied by the folder blacklist." path))))
       (let ((rules (mapcar (lambda (root entry)
                              (multiple-value-bind (prefix patterns) (tool-path-blacklist--split root entry)

@@ -275,8 +275,7 @@
                               "async" t)))
                           (record (getf (rest (tool-result-details result)) :job)))
                      (setf shell (task-orchestrator-find-visible-job runtime (getf record :id)
-                                                                     :viewer    parent
-                                                                     :tool-name "job.get")))
+                                                                     :viewer    parent)))
                    (test-assert (and child shell (not (job-terminal-p child)) (not (job-terminal-p shell)))
                                 "both real jobs remain outstanding before compaction")
                    (let ((paths (mapcar (lambda (job) (task-continuity-record-job job parent))
@@ -409,8 +408,7 @@
                             "async" t)))
             (record       (getf (rest (tool-result-details result)) :job))
             (job          (task-orchestrator-find-visible-job runtime (getf record :id)
-                                                              :viewer    parent
-                                                              :tool-name "job.get"))
+                                                              :viewer    parent))
             (identifier   (session-job-execution-identifier job)))
        (unwind-protect
             (progn

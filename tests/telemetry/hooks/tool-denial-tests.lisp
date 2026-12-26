@@ -28,8 +28,7 @@
                     ':full-access)
               (command-authorization-unavailable () nil))
       (error 'tool-authority-denied
-             :message   "emacs.eval was not authorized."
-             :tool-name "emacs.eval"))
+             :message "emacs.eval was not authorized."))
     (tool-success "The Emacs evaluation fixture was not executed.")))
 
 (-> telemetry-test--emacs-registry () tool-registry)

@@ -29,8 +29,7 @@
   (let ((url (tool-argument arguments "url" :required t)))
     (unless (non-empty-string-p url)
       (error 'tool-error
-             :message   "web_extra.gist requires a non-empty string url."
-             :tool-name "web_extra.gist"))
+             :message "web_extra.gist requires a non-empty string url."))
     (handler-case
         (let* ((output            (web-gist--retrieve url))
                (observed-at       (knowledge-now))
@@ -59,6 +58,5 @@
           result)
       (error (condition)
         (error 'tool-error
-               :message   (format nil "web_extra.gist could not retrieve ~A: ~A"
-                                  url condition)
-               :tool-name "web_extra.gist")))))
+               :message (format nil "web_extra.gist could not retrieve ~A: ~A"
+                                url condition))))))

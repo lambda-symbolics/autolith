@@ -52,8 +52,7 @@ existing report instead."
         (content (tool-argument arguments "content" :required t)))
     (unless (and (stringp title) (stringp content))
       (error 'tool-error
-             :message   "papercut.report requires string values for title and content."
-             :tool-name "papercut.report"))
+             :message "papercut.report requires string values for title and content."))
     (multiple-value-bind (papercut duplicate-p)
         (papercut-report
          (tool-context-configuration context)

@@ -14,7 +14,7 @@
                        when (platform-executable-file-p *platform* candidate)
                          do (return-from structural-tests--program (uiop:native-namestring candidate))))
       (error 'structural-workspace-error
-             :tool-name "structural" :code ':unavailable
+             :code    ':unavailable
              :message "Set CLASTED_AST_GREP or put a real ast-grep executable on PATH for structural integration tests.")))
 
 (-> structural-tests--fixture (function) t)
