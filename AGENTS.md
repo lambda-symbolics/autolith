@@ -95,11 +95,11 @@ research material, not as an Autolith dependency. Adapt only what is needed.
   such as `sb-gray`, so stream code moves into portable libraries unchanged.
 - Pin runtime Git dependencies only in `qlfile`. Generate `qlfile.lock` with
   `./script/bootstrap`. Whenever the lock changes, run
-  `sbcl --script script/lock-nix-sources.lisp`. It writes the Lisp dependency
-  graph of the Nix package to `nix/sources.nix` from the qlot dists that
-  bootstrap installs. Never edit a source, a hash or a dependency in Nix by
-  hand. Nix evaluation fails while `nix/sources.nix` does not match the lock.
-  Put only build settings that the graph cannot express, such as native
+  `./bin/autolith-runtime --script script/lock-nix-sources.lisp`. It writes the
+  Lisp dependency graph of the Nix package to `nix/sources.nix` from the qlot
+  dists that bootstrap installs. Never edit a source, a hash or a dependency in
+  Nix by hand. Nix evaluation fails while `nix/sources.nix` does not match the
+  lock. Put only build settings that the graph cannot express, such as native
   libraries, in `releaseOverrides` in `nix/package.nix`.
 - List development-only tools in `checks/qlfile` and
   `checks/autolith-check-tools.asd`. Install them through `./script/check`
