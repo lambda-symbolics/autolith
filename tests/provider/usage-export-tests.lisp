@@ -59,7 +59,9 @@
                                           "cached_input_tokens" 0)
                             (json-object "input_tokens" 7 "output_tokens" -1
                                          "cached_input_tokens" "unknown")
-                            (json-object)))
+                            (json-object)
+                            (json-object "prompt_tokens" 7 "completion_tokens" 3
+                                         "prompt_tokens_details" (json-object "cached_tokens" 2))))
           (provider-stream-turn
            (make-instance 'usage-export-test-provider
                           :result (agent-test-result "usage-result" nil :usage usage))
@@ -67,7 +69,7 @@
       (let* ((events       (usage-export-tests--read *llm-usage-events-file*))
              (first-event  (first events))
              (second-event (second events)))
-        (test-assert (= 3 (length events)) "each completed call has one physical JSONL record")
+        (test-assert (= 4 (length events)) "each completed call has one physical JSONL record")
         (test-assert (string= actor (json-get first-event "actor")) "Unicode and escapes round-trip")
         (test-assert (and (= 1 (json-get first-event "schema_v"))
                           (= 1 (json-get first-event "requests"))
@@ -84,7 +86,11 @@
                           (not (nth-value 1 (gethash "tokens_out" second-event)))
                           (not (nth-value 1 (gethash "cached_tokens" second-event)))
                           (not (nth-value 1 (gethash "tokens_in" (third events)))))
-                     "unavailable and invalid counts are omitted")))
+                     "unavailable and invalid counts are omitted")
+        (test-assert (equal (loop for name in '("tokens_in" "tokens_out" "cached_tokens")
+                                  collect (json-get (fourth events) name))
+                            '(7 3 2))
+                     "Chat Completions usage is exported under the same names")))
     (test-assert (string= "2000-01-02T03:04:05Z"
                           (llm-usage--iso-utc (encode-universal-time 5 4 3 2 1 2000 0)))
                  "timestamps use UTC independently of the host timezone"))
