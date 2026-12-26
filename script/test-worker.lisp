@@ -46,6 +46,7 @@
 
 (defun test-worker--save-core (source-root pathname)
   "Load the test system in this fresh builder, save its image and exit."
+  (check--load-dependencies source-root)
   (check--load-tests source-root)
   (uiop:symbol-call
    '#:sbcl-generations '#:image-save pathname
@@ -115,6 +116,7 @@
                                                      :test #'string-equal))))
             (check--fail "Invalid test worker request."))
           (unless preloaded-p
+            (check--load-dependencies source-root)
             (check--load-tests source-root))
           (let* ((names (getf request :cases))
                  (cases (if preloaded-p

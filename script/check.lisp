@@ -524,8 +524,8 @@ that start fresh Autolith processes. Private XDG roots isolate user preferences.
                       (autolith-script-register-repository-lodes source-root)
                       (asdf:load-system :autolith/repository-tests))))
 
-(defun check--load-tests (source-root &key build-sandbox source-checks-p)
-  "Load the test system and runtime libraries, and cheque with SOURCE-CHECKS-P; return the setup pathname."
+(defun check--load-dependencies (source-root)
+  "Make the locked dependencies of SOURCE-ROOT loadable and return their setup pathname."
   (let ((setup (merge-pathnames ".qlot/setup.lisp" source-root)))
     (let ((required (string-trim '(#\Space #\Tab #\Newline #\Return)
                                  (uiop:read-file-string
@@ -535,14 +535,16 @@ that start fresh Autolith processes. Private XDG roots isolate user preferences.
                      required (lisp-implementation-version))))
     (unless (autolith-script-load-dependencies setup)
       (check--fail "Locked dependencies are missing; run ./script/bootstrap."))
-    (when build-sandbox
-      (load (merge-pathnames "script/build-sandbox.lisp" source-root)))
-    (autolith-script-configure-locked-cffi)
-    (asdf:load-asd (merge-pathnames "autolith.asd" source-root))
-    (check--load-test-system source-root)
-    (when source-checks-p
-      (check--load-source-checks source-root))
+    (asdf:load-system :ls-compat/posix)
     setup))
+
+(defun check--load-tests (source-root &key build-sandbox)
+  "Load the test system of SOURCE-ROOT, and first build the sandbox helpers with BUILD-SANDBOX."
+  (when build-sandbox
+    (load (merge-pathnames "script/build-sandbox.lisp" source-root)))
+  (autolith-script-configure-locked-cffi)
+  (asdf:load-asd (merge-pathnames "autolith.asd" source-root))
+  (check--load-test-system source-root))
 
 (defun check--load-source-checks (source-root)
   "Install the development tools and load cheque, the source checker, into this process.
@@ -598,25 +600,25 @@ bootstrap and release build."
 (defun check--run (options source-root)
   "Run the checks OPTIONS select and return the exit status.
 
-Complete runs and source checks load cheque; selected cases and listings need
-only the runtime test system."
+Complete runs and source checks load cheque. All runs except source checks load
+the test system."
   (let* ((suites          (getf options :suites))
          (tests           (getf options :tests))
          (list-p          (getf options :list))
          (source-only-p   (getf options :source))
          (complete-p      (not (or suites tests)))
-         ;; Compile once before concurrent processes load the same FASL cache.
-         (quicklisp-setup (check--load-tests source-root
-                                             :source-checks-p (and (or complete-p source-only-p)
-                                                                   (not list-p))
-                                             :build-sandbox   (not (or list-p source-only-p))))
-         (cases           (and (not source-only-p)
-                               (check--select-tests suites tests))))
+         (quicklisp-setup (check--load-dependencies source-root))
+         (cases           (unless source-only-p
+                            ;; Compile once before concurrent processes load the same FASL cache.
+                            (check--load-tests source-root :build-sandbox (not list-p))
+                            (check--select-tests suites tests))))
     (unless (or source-only-p cases)
       (check--fail "No test cases matched the selection."))
     (when list-p
       (uiop:symbol-call '#:autolith '#:tests-list :suites suites :tests tests)
       (return-from check--run 0))
+    (when complete-p
+      (check--load-source-checks source-root))
     (let ((temporary-root (merge-pathnames
                            (format nil "autolith-check-~D-~D/" (sb-posix:getpid)
                                    (random most-positive-fixnum))
@@ -656,14 +658,9 @@ only the runtime test system."
         (check--delete-temporary-root temporary-root)))))
 
 (defun check--delete-temporary-root (pathname)
-  "Delete PATHNAME through Autolith's host-specific directory-tree adapter."
-  (let ((platform-symbol (find-symbol "*PLATFORM*" "AUTOLITH"))
-        (delete-symbol   (find-symbol "PLATFORM-DELETE-DIRECTORY-TREE" "AUTOLITH")))
-    (funcall (symbol-function delete-symbol)
-             (symbol-value platform-symbol)
-             pathname
-             :validate          t
-             :if-does-not-exist ':ignore)))
+  "Delete the directory tree at PATHNAME if it exists."
+  (uiop:symbol-call '#:ls-compat.posix '#:delete-directory-tree pathname
+                    :validate t :if-does-not-exist ':ignore))
 
 (defun check-main (arguments source-root)
   "Execute the test CLI and return its exit status."
@@ -674,7 +671,8 @@ only the runtime test system."
            (check--usage)
            0)
           ((getf options :fix)
-           (check--load-tests source-root :source-checks-p t)
+           (check--load-dependencies source-root)
+           (check--load-source-checks source-root)
            (check--run-fix source-root))
           (t
            (check--run options source-root))))
