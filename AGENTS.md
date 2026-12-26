@@ -329,6 +329,32 @@ Document Autolith commands in canonical Common Lisp form, such as `(status)` or
 - Fix checker behavior in cheque, not in this repository. Document deliberate
   Mallet exceptions in place with a suppression and the reason.
 
+## Release Completion
+
+- Record the candidate commit, required gates, explicit waivers, publication steps,
+  and responsible primary agent before release verification. Derive the gates
+  from user instructions and existing repository policy.
+- Publish when those gates pass. Do not silently add blocking requirements. Add a
+  blocker only when the user requests it, evidence demonstrates a candidate
+  defect, or a required gate cannot establish its prescribed claim. Explain the
+  evidence and its effect on publication.
+- A failure in a new diagnostic harness does not by itself establish a product
+  defect. Keep supplementary harness development and reviews outside the release
+  critical path after the required gates pass. Obtain user approval before
+  delaying publication for a broader investigation.
+- Reuse accepted results for the same candidate and relevant inputs. Rerun only
+  the gates that changed inputs invalidate. Documentation-only follow-up work
+  does not require another full release check.
+- The primary agent owns completion. Run independent corrections in parallel.
+  Do not leave authors idle while review findings are consolidated. Send
+  consolidated actionable milestones instead of per-finding review chatter.
+- Complete the version, notes, immutable lightweight tag, and GitHub Release.
+  Trust automated packaging and deployment after publication unless the user
+  requests further verification. Preserve deferred investigations without
+  describing their unperformed checks as passed.
+
+The incident record in `docs/release-0.80.0-incident.org` explains these rules.
+
 ## Commit Policy
 
 - Do not post GitHub issue/PR comments or textual reviews in the user's name
