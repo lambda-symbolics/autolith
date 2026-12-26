@@ -100,11 +100,9 @@
    #:world-mux-interrupted-method
    #:world-mux-interrupted-operation-id
    #:world-mux-interrupted-possibly-executed-p
-   #:world-mux-item
    #:world-mux-item-payload
    #:world-mux-queue-frames
    #:world-mux-queue-head
-   #:world-mux-queue-octets
    #:world-mux-quiesce
    #:world-mux-reject
    #:world-mux-request-error
@@ -121,8 +119,6 @@
    #:world-mux-route-evaluates-p
    #:world-mux-route-fields
    #:world-mux-route-identifier
-   #:world-mux-route-outstanding-frames
-   #:world-mux-route-outstanding-octets
    #:world-mux-route-principal
    #:world-mux-route-publish
    #:world-mux-route-ready-p
@@ -692,8 +688,6 @@
                 #:stream-terminal-output-stream
                 #:terminal-bracketed-paste-enable-sequence
                 #:terminal-bracketed-paste-disable-sequence
-                #:terminal-keyboard-enhancement-enable-sequence
-                #:terminal-keyboard-enhancement-disable-sequence
                 #:*terminal-default-rows*
                 #:*terminal-default-columns*
                 #:*terminal-escape-character*
