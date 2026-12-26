@@ -223,7 +223,6 @@ local-user override."
   (lisp-tool "Permit isolated worker operations during an active turn.")
   (web-run-tool "Permit provider-backed web searches during an active turn.")
   (papercut-tool "Permit papercut reporting during an active turn.")
-  (agenda-tool "Permit workspace-agenda operations during an active turn.")
   (plan-tool "Permit workspace-plan operations during an active turn.")
   (task-orchestrator-tool "Permit lock-protected child and job operations during an active turn.")
   (mcp-managed-tool "Permit non-modal MCP discovery and resource operations during an active turn.")

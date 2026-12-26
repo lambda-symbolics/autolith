@@ -676,10 +676,9 @@
   test-client-site-init-server-arguments)
 
 (define-test-suite agenda
-  test-agenda-persistence-and-transport
+  test-agenda-persistence
   test-agenda-command
-  test-agenda-malformed-state
-  test-agenda-tools)
+  test-agenda-malformed-state)
 
 (define-test-suite world
   test-world-persistence

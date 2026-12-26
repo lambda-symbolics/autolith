@@ -772,8 +772,8 @@ generations, and the original pointer archived as
   eligible for cleanup until that postcondition passes. For =agenda:current=
   it returns the complete readable current agenda,
   retains an exact snapshot including empty state, and applies exactly one
-  revision-gated add, update, or remove under the same recursive lock as legacy
-  agenda tools. Agenda revisions address exact snapshots, so an alias is stale
+  revision-gated add, update, or remove under the agenda lock.
+  Agenda revisions address exact snapshots, so an alias is stale
   while content differs and valid again if the exact snapshot returns. Agenda
   URIs cannot resolve another workspace or the raw state file, task child agents
   cannot resolve them, and aliases cannot cross conversations or workspace
@@ -801,8 +801,8 @@ generations, and the original pointer archived as
   while exact items accept one revision-gated closure with a required complete
   resolution. Closed, missing, and other-workspace items are unavailable, task child
   agents cannot resolve the scheme, and append plus revision validation occur under
-  the process-local papercut lock. Existing =papercut.report= and terminal commands,
-  =agenda.*=, and =memory.*= tools stay available as convenience paths.
+  the process-local papercut lock. The =papercut.report= tool and the terminal commands
+  can also be used.
 - Scope and location: tracked project work in =src/resource/=,
   =src/state/agendas.lisp=, =src/state/memories.lisp=,
   =src/state/papercuts.lisp=, =src/conversation/store.lisp=,

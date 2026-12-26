@@ -36,16 +36,14 @@
                    "interactive help documents agenda")))
   nil)
 
-(-> test-agenda-persistence-and-transport () null)
-(defun test-agenda-persistence-and-transport ()
-  "Test agenda mutation, reload, copy, and moved-repository rekeying."
+(-> test-agenda-persistence () null)
+(defun test-agenda-persistence ()
+  "Test that agenda changes are stored and that they only apply to one workspace."
   (with-test-configuration (configuration root)
-    (let* ((source      (merge-pathnames "source/" root))
-           (copy-target (merge-pathnames "copy-target/" root))
-           (move-target (merge-pathnames "move-target/" root)))
+    (let ((source (merge-pathnames "source/" root))
+          (other  (merge-pathnames "other/" root)))
       (ensure-directories-exist (merge-pathnames "marker" source))
-      (ensure-directories-exist (merge-pathnames "marker" copy-target))
-      (ensure-directories-exist (merge-pathnames "marker" move-target))
+      (ensure-directories-exist (merge-pathnames "marker" other))
       (let* ((source-configuration
                (configuration-copy configuration :working-directory source))
              (state (agenda-load source-configuration))
@@ -74,10 +72,7 @@
                        (agenda-item-identifier item)
                        :status ':doing
                        :now    30)
-        (let* ((loaded (agenda-load source-configuration))
-               (source-name
-                 (workspace-agenda-directory
-                  (agenda-current source-configuration loaded))))
+        (let ((loaded (agenda-load source-configuration)))
           (test-assert
            (equal (mapcar #'agenda-item-status
                           (workspace-agenda-items
@@ -106,43 +101,14 @@
                          (agenda-item-fact-identifiers loaded-item))))
                       "Publish only signed verified release artifacts.")
              "replacing a fact preserves agenda links through its stable id"))
-          (agenda-transport :configuration    source-configuration
-                            :state            loaded
-                            :source-directory source-name
-                            :target-directory copy-target)
-          (let ((copied
-                  (agenda-find
-                   loaded
-                   (agenda-directory-name
-                    source-configuration copy-target
-                    :require-existing-p t))))
-            (test-assert
-             (and (agenda-find loaded source-name)
-                  (= (length (workspace-agenda-items copied)) 2)
-                  (equal (agenda-item-fact-identifiers
-                          (first (workspace-agenda-items copied)))
-                         (list (node-identifier fact))))
-             "copying an agenda preserves its source, items, and fact links"))
-          (platform-delete-directory-tree *platform* source
-                                          :validate          t
-                                          :if-does-not-exist ':ignore)
-          (agenda-transport :configuration    source-configuration
-                            :state            loaded
-                            :source-directory source-name
-                            :target-directory move-target
-                            :move-p           t)
           (test-assert
-           (and (null (agenda-find loaded source-name))
-                (= (length (agenda-state-records loaded)) 2))
-           "moving a missing-path agenda rekeys it without losing copies")
-          (let ((copy-configuration
-                  (configuration-copy
-                   source-configuration :working-directory copy-target)))
-            (test-assert
-             (agenda-remove copy-configuration
-                            loaded
-                            (agenda-item-identifier note))
-             "agenda removal targets the current workspace only")))
+           (null (agenda-remove (configuration-copy source-configuration :working-directory other)
+                                loaded
+                                (agenda-item-identifier note)))
+           "items of other workspaces are not removed")
+          (test-assert
+           (agenda-remove source-configuration loaded (agenda-item-identifier note))
+           "an item of the current workspace is removed"))
         (test-assert (test-fixture-permissions-p
                       *platform*
                       (configuration-agenda-path source-configuration)
@@ -171,76 +137,4 @@
                      "malformed agenda state loads as empty"))
       (test-assert (null *agenda-reader-evaluated-p*)
                    "agenda state disables reader evaluation")))
-  nil)
-
-(-> test-agenda-tools () null)
-(defun test-agenda-tools ()
-  "Test agenda transport dispatch and inspection."
-  (with-test-configuration (configuration root)
-    (let* ((target   (merge-pathnames "transport-target/" root))
-           (registry (make-default-tool-registry))
-           (fact
-             (fact-remember configuration
-                              :title   "Agenda integration"
-                              :content "Keep the agenda integration durable."
-                              :tags    '("agenda"))))
-      (ensure-directories-exist (merge-pathnames "marker" target))
-      (test-assert
-       (and (null (tool-registry-find registry "agenda" "list"))
-            (null (tool-registry-find registry "agenda" "add"))
-            (null (tool-registry-find registry "agenda" "update"))
-            (null (tool-registry-find registry "agenda" "remove"))
-            (typep (tool-registry-find registry "agenda" "transport")
-                   'agenda-transport-tool))
-       "the default registry exposes only nonredundant agenda transport")
-      (with-recursive-lock-held (*agenda-lock*)
-        (let ((state (agenda-load configuration)))
-          (agenda-add
-           :configuration    configuration
-           :state            state
-           :text             "finish agenda integration"
-           :status           ':doing
-           :fact-identifiers (list (node-identifier fact)))))
-      (let ((conversation
-              (conversation-create configuration :identifier "agenda-tools")))
-        (labels ((run (&rest arguments)
-                   "Execute agenda.transport with alternating ARGUMENTS."
-                   (tool-registry-execute-call
-                    registry
-                    (json-object
-                     "namespace" "agenda"
-                     "name" "transport"
-                     "arguments" (json-encode
-                                  (apply #'json-object arguments)))
-                    (make-instance 'tool-context
-                                   :configuration configuration
-                                   :worker        nil
-                                   :conversation  conversation))))
-          (test-assert
-           (tool-result-success-p
-            (run "operation" "copy"
-                 "source-directory"
-                 (namestring
-                  (config :working-directory configuration))
-                 "target-directory" (namestring target)))
-           "agenda.transport copies an agenda to another workspace")
-          (test-assert
-           (search "finish agenda integration"
-                   (tool-result-content
-                    (run "operation" "view"
-                         "source-directory" (namestring target))))
-           "agenda.transport views another workspace's complete agenda")
-          (test-assert
-           (and (search (namestring
-                         (config :working-directory configuration))
-                        (tool-result-content
-                         (run "operation" "workspaces")))
-                (search (namestring target)
-                        (tool-result-content
-                         (run "operation" "workspaces"))))
-           "agenda.transport enumerates every stored workspace key")
-          (test-assert
-           (not (tool-result-success-p
-                 (run "operation" "rename")))
-           "agenda.transport rejects unsupported operations")))))
   nil)

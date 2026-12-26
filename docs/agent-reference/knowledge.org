@@ -136,11 +136,10 @@ hypothesis. If more than one possibility survives, report the uncertainty.
 The =agenda:current= resource maintains the short durable workspace
 agenda.
 
-| Tool             | Use                                                                                            |
-|------------------+------------------------------------------------------------------------------------------------|
-| =resource.read=    | Revision-gated complete view.                                                                  |
-| =resource.edit=    | One guarded add, update, or remove.                                                            |
-| =agenda.transport= | Inspect other workspace agendas, or copy or move an agenda when a repository changes location. |
+| Tool            | Use                                 |
+|-----------------+-------------------------------------|
+| =resource.read= | Revision-gated complete view.       |
+| =resource.edit= | One guarded add, update, or remove. |
 
 Record only commitments, blockers, decisions, and notes that should be
 useful across turns or sessions, dont do it for every step.

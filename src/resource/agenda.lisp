@@ -86,10 +86,7 @@
 (-> agenda-resource--current-directory (tool-context) non-empty-string)
 (defun agenda-resource--current-directory (context)
   "Return the canonical agenda directory for CONTEXT's current workspace."
-  (let ((configuration (tool-context-configuration context)))
-    (agenda-directory-name configuration
-                           (config :working-directory configuration)
-                           :require-existing-p t)))
+  (agenda-directory-name (tool-context-configuration context)))
 
 (defmethod resource-resolver-read-documentation ((resolver agenda-resolver))
   "Document agenda: reads."
@@ -152,19 +149,6 @@
               (mapcar #'agenda-resource--render-item
                       (workspace-agenda-items record)))
       "The workspace agenda is empty."))
-
-(-> agenda-resource--render-workspaces (agenda-state) string)
-(defun agenda-resource--render-workspaces (state)
-  "Return every known agenda directory and item count."
-  (if (agenda-state-records state)
-      (format nil "~{~A~^~%~}"
-              (mapcar
-               (lambda (record)
-                 (format nil "~D item~:P  ~A"
-                         (length (workspace-agenda-items record))
-                         (workspace-agenda-directory record)))
-               (agenda-state-records state)))
-      "No workspace agendas are stored."))
 
 
 ;;;; -- Exact Agenda Observation --
