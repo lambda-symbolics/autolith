@@ -8,57 +8,38 @@
 (defparameter *structural-maximum-bytes* (* 1024 1024)
   "Maximum size, in UTF-8 bytes, of source text or a preview for one structural operation.")
 
-(defparameter *structural-maximum-proposals* 16
-  "Maximum number of rewrite proposals retained per conversation.")
-
 (define-condition structural-workspace-error (tool-error)
   ((code :initarg :code :reader structural-workspace-error-code
          :documentation "Machine-readable adapter failure category."))
   (:documentation "An optional structural operation violates workspace adapter policy."))
-
-(defclass structural-state (edit-proposal-store) ()
-  (:documentation "Registry-owned structural proposal store with an independent retention budget."))
-
-(defclass structural-proposal (edit-proposal)
-  ((resource :initarg :resource :reader structural-proposal-resource
-             :documentation "Authorized ordinary workspace resource.")
-   (plan :initarg :plan :reader structural-proposal-plan
-         :documentation "Immutable library plan against an exact resource revision."))
-  (:documentation "A previewed replacement published only through ordinary staged resources."))
-
-(defmethod edit-proposal-store-limits ((store structural-state))
-  "Preserve the structural entry budget independently of semantic choices."
-  (values *structural-maximum-proposals* most-positive-fixnum most-positive-fixnum))
-
-(defmethod edit-proposal-fail ((store structural-state) code message)
-  "Signal policy failures as typed structural errors."
-  (structural--fail code message))
 
 (-> structural--fail (keyword string) null)
 (defun structural--fail (code message)
   "Signal a typed adapter failure without source text or process output."
   (error 'structural-workspace-error :code code :message message))
 
+(-> structural--check-revision (tool-context workspace-file-resource string) workspace-file-observation)
+(defun structural--check-revision (context resource revision)
+  "Return the current observation of RESOURCE. Signal an error if it differs from REVISION."
+  (workspace-file--call-with-authorized-access
+   resource context ':read
+   :function (lambda () (cl-resources:resource-check-revision resource context revision))))
+
 (-> structural--snapshot (tool-context string string)
-    (values workspace-file-resource clasted:snapshot workspace-file-observation))
+    (values workspace-file-resource clasted:snapshot))
 (defun structural--snapshot (context uri revision)
-  "Return the authorized resource, exact library snapshot and owned baseline observation."
+  "Return the workspace resource URI and the library snapshot of the file at REVISION."
   (unless (uiop:string-prefix-p "workspace:" uri)
     (structural--fail ':unsupported-resource "Structural queries require a workspace: file resource."))
-  (let* ((resource (resource-registry-resolve
-                    (tool-registry-resource-registry (tool-context-registry context)) uri context))
-         (observation
-           (workspace-file--call-with-authorized-access
-            resource context ':read
-            :function
-            (lambda () (cl-resources:resource-check-revision resource context revision)))))
+  (let* ((resource    (resource-registry-resolve
+                       (tool-registry-resource-registry (tool-context-registry context)) uri context))
+         (observation (structural--check-revision context resource revision)))
     (unless (eq (workspace-file-observation-kind observation) ':file)
       (structural--fail ':unsupported-resource "Structural queries require an existing regular text file."))
     (values resource
             (clasted:make-snapshot :file (resource-uri resource) :revision revision
                                    :text          (resource-observation-content observation)
-                                   :maximum-bytes *structural-maximum-bytes*)
-            observation)))
+                                   :maximum-bytes *structural-maximum-bytes*))))
 
 (-> structural--backend
     (tool-context string &key (:cancelled-p (option function))) clasted:ast-grep-backend)
@@ -79,69 +60,42 @@
                    ':full-access)
          (structural--fail ':authorization "Structural backend execution requires full-access command approval."))))))
 
-(-> structural--request (structural-proposal) cl-resources:resource-change)
-(defun structural--request (proposal)
-  "Build a fresh revision-guarded resource request from a retained immutable preview."
-  (let ((plan (structural-proposal-plan proposal)))
-    (cl-resources:make-resource-change
-     (structural-proposal-resource proposal)
-     :base-revision (resource-observation-state-alias
-                     (second (gethash (resource-uri (structural-proposal-resource proposal))
-                                      (edit-proposal-snapshots proposal))))
-     :operations    (list (make-instance 'workspace-content-operation :content (clasted:plan-preview plan))))))
+(-> structural--edit-rows (clasted:edit-plan) vector)
+(defun structural--edit-rows (plan)
+  "Return the edits of PLAN with character offsets in the original text."
+  (map 'vector (lambda (edit)
+                 (json-object "start" (clasted:edit-start edit) "end" (clasted:edit-end edit)
+                              "replacement" (clasted:edit-replacement edit)))
+       (clasted:plan-edits plan)))
 
-(-> structural--present (structural-proposal) json-object)
-(defun structural--present (proposal)
-  "Return the complete bounded preview and the edit list in original coordinates."
-  (let* ((plan     (structural-proposal-plan proposal))
-         (snapshot (clasted:plan-snapshot plan)))
+(-> structural--present (clasted:edit-plan) json-object)
+(defun structural--present (plan)
+  "Return the complete text after the edits of PLAN and the list of the edits."
+  (let ((snapshot (clasted:plan-snapshot plan)))
     (json-object
-     "proposal" (edit-proposal-identifier proposal)
      "uri" (clasted:snapshot-file snapshot) "revision" (clasted:snapshot-revision snapshot)
      "snapshot" (clasted:snapshot-id snapshot) "preview" (clasted:plan-preview plan)
-     "edits" (map 'vector (lambda (edit)
-                             (json-object "start" (clasted:edit-start edit) "end" (clasted:edit-end edit)
-                                          "replacement" (clasted:edit-replacement edit)))
-                   (clasted:plan-edits plan)))))
+     "edits" (structural--edit-rows plan))))
 
-(-> structural--find (structural-state tool-context string) (values structural-proposal &optional))
-(defun structural--find (state context identifier)
-  "Find an unconsumed structural proposal in this conversation."
-  (edit-proposal-find state context identifier))
+(-> structural--publish
+    (tool-context workspace-file-resource clasted:edit-plan &key (:cancelled-p (option function))) (integer 0))
+(defun structural--publish (context resource plan &key cancelled-p)
+  "Write the edits of PLAN to RESOURCE and return the number of written files.
 
-(defmethod edit-proposal-requests ((context tool-context) (proposal structural-proposal))
-  "Return a list containing the replacement request, or NIL if the plan has no edits."
-  (unless (clasted:plan-empty-p (structural-proposal-plan proposal))
-    (list (structural--request proposal))))
-
-(defmethod edit-proposal-access ((proposal structural-proposal))
-  "Use read-only access to validate freshness for an authorized rewrite with no edits."
-  (if (clasted:plan-empty-p (structural-proposal-plan proposal)) ':read ':edit))
-
-(-> structural--prepare
-    (structural-state tool-context &key (:resource workspace-file-resource) (:plan clasted:edit-plan)
-                                       (:observation workspace-file-observation))
-    (values structural-proposal &optional))
-(defun structural--prepare (state context &key resource plan observation)
-  "Take ownership of the exact baseline and stage the preview before retaining the proposal."
-  (let* ((snapshots (make-hash-table :test #'equal))
-         (proposal  (make-instance 'structural-proposal :resource resource :plan plan :snapshots snapshots)))
-    (setf (gethash (resource-uri resource) snapshots)
-          (list resource (make-instance 'workspace-file-observation-state
-                                        :alias (format nil "P~A" (daemon-random-token))
-                                        :observation observation :visible-ranges nil)))
-    (edit-proposal-call-with-observations
-     context proposal
-     (lambda ()
-       (cl-resources:call-with-staged-change-set
-        (list (structural--request proposal)) context #'cl-resources:change-set-abort)))
-    (edit-proposal-retain state context proposal)))
-
-(-> structural--apply
-    (structural-state tool-context structural-proposal &key (:cancelled-p (option function))) list)
-(defun structural--apply (state context proposal &key cancelled-p)
-  "Publish once through the shared lifecycle and ordinary resources."
-  (edit-proposal-apply state context proposal
-                       :before (lambda ()
-                                 (when (and cancelled-p (funcall cancelled-p))
-                                   (structural--fail ':cancelled "Structural publication was cancelled.")))))
+Signal an error if CANCELLED-P returns true or if the file differs from the
+revision of PLAN. A plan without edits writes nothing."
+  (when (and cancelled-p (funcall cancelled-p))
+    (structural--fail ':cancelled "The rewrite was cancelled."))
+  (let ((revision (clasted:snapshot-revision (clasted:plan-snapshot plan))))
+    (cond
+      ((clasted:plan-empty-p plan)
+       (structural--check-revision context resource revision)
+       0)
+      (t
+       (length (workspace-change-set-apply
+                context
+                (list (cl-resources:make-resource-change
+                       resource
+                       :base-revision revision
+                       :operations    (list (make-instance 'workspace-content-operation
+                                                           :content (clasted:plan-preview plan)))))))))))

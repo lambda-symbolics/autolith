@@ -59,12 +59,14 @@
     (resource-observation-state-alias
      (resource-observation-state-ensure (tool-context-conversation context) observation :visible-ranges nil))))
 
-(-> structural-tests--arguments (string &key (:pattern string) (:replacement (option string))) json-object)
-(defun structural-tests--arguments (revision &key (pattern "foo($A)") replacement)
+(-> structural-tests--arguments
+    (string &key (:pattern string) (:replacement (option string)) (:apply-p boolean)) json-object)
+(defun structural-tests--arguments (revision &key (pattern "foo($A)") replacement apply-p)
   "Build a request against a previously observed fixture revision."
   (let ((arguments (json-object "uri" "workspace:source.js" "base-revision" revision
                                 "language" "javascript" "pattern" pattern)))
     (when replacement (setf (gethash "replacement" arguments) replacement))
+    (when apply-p (setf (gethash "apply" arguments) t))
     arguments))
 
 (-> test-structural-runtime-capability () null)
@@ -98,7 +100,7 @@
 
 (-> test-structural-real-query-and-publication () null)
 (defun test-structural-real-query-and-publication ()
-  "Exercise the real ast-grep tool boundary, preview staging and resource publication."
+  "Test queries, previews and applied rewrites with the real ast-grep executable."
   (structural-tests--fixture
    (lambda (configuration registry context commands)
      (declare (ignore registry))
@@ -114,64 +116,57 @@
                          (plusp (length matches))
                          (equal (json-get first "snapshot") (json-get (aref matches 0) "snapshot")))
                     "query rows identify the observed workspace snapshot")
-       (let* ((proposal   (structural-tests--call context "rewrite"
-                                                 (structural-tests--arguments revision :replacement "bar($A)")))
-              (identifier (json-get proposal "proposal")))
+       (let ((preview (structural-tests--call context "rewrite"
+                                              (structural-tests--arguments revision :replacement "bar($A)")))
+             (write   (structural-tests--arguments revision :replacement "bar($A)" :apply-p t)))
          (test-assert (equal "const emoji = '😀'; foo(1); foo(2);" (uiop:read-file-string path))
-                      "preview stages without publication")
-         (test-assert (equal (json-get proposal "preview")
-                             (json-get (structural-tests--call context "inspect" (json-object "proposal" identifier)) "preview"))
-                      "inspect retained preview")
-         (test-assert (= 1 (json-get (structural-tests--call context "apply" (json-object "proposal" identifier)) "resources"))
-                      "publication through staged resources")
+                      "a preview writes nothing")
+         (test-assert (= 2 (length (json-get preview "edits"))) "the preview lists both edits")
+         (let ((result (structural-tests--call context "rewrite" write)))
+           (test-assert (and (= 1 (json-get result "resources"))
+                             (= 2 (length (json-get result "edits"))))
+                        "the result contains the number of written files and the edits"))
          (let ((published (uiop:read-file-string path)))
-           (test-assert (equal "const emoji = '😀'; bar(1); bar(2);" published)
-                        "published changed source")
-           (test-assert (equal (json-get proposal "preview") published)
-                        "published exact preview"))
+           (test-assert (equal "const emoji = '😀'; bar(1); bar(2);" published) "the file contains the rewrite")
+           (test-assert (equal (json-get preview "preview") published) "the file is equal to the preview"))
          (test-assert (test-signals-p '(or tool-error cl-resources:resource-error)
-                       (lambda () (structural--execute
-                                   (tool-registry-find (tool-context-registry context) "structural" "apply")
-                                   context (json-object "proposal" identifier)))) "successful proposal consumed"))
+                       (lambda () (tool-execute (tool-registry-find (tool-context-registry context) "structural" "rewrite")
+                                                context write)))
+                      "the revision is stale after the rewrite"))
        (test-assert (some (lambda (command) (search "--stdin" command)) (funcall commands))
                     "actual backend argv passed through command authorization"))))
   nil)
 
-(-> test-structural-stale-and-proposal-scope () null)
-(defun test-structural-stale-and-proposal-scope ()
-  "Reject stale publication and querying, cross-conversation proposals and bounded-state eviction."
+(-> test-structural-stale-revision () null)
+(defun test-structural-stale-revision ()
+  "Test that a changed file rejects queries and rewrites, including rewrites without matches."
   (structural-tests--fixture
    (lambda (configuration registry context commands)
      (declare (ignore commands))
-     (let* ((path       (test-write-text (merge-pathnames "source.js" (config :working-directory configuration)) "foo(1);"))
-            (revision   (structural-tests--revision context "workspace:source.js"))
-            (proposal   (structural-tests--call context "rewrite" (structural-tests--arguments revision :replacement "bar($A)")))
-            (identifier (json-get proposal "proposal"))
-            (apply-tool (tool-registry-find registry "structural" "apply"))
-            (other      (make-instance 'tool-context :configuration configuration :registry registry :worker nil
-                                       :conversation (conversation-create configuration :identifier "other"))))
-       (test-assert (test-signals-p '(or tool-error cl-resources:resource-error)
-                     (lambda () (tool-execute apply-tool other (json-object "proposal" identifier))))
-                    "proposal scoped to originating conversation")
-       (test-write-text path "changed(1);")
-       (test-assert (test-signals-p '(or tool-error cl-resources:resource-error)
-                     (lambda () (tool-execute apply-tool context (json-object "proposal" identifier)))) "stale apply rejected")
-       (test-assert (equal "changed(1);" (uiop:read-file-string path)) "stale apply publishes nothing")
-       (test-assert (test-signals-p '(or tool-error cl-resources:resource-error)
-                     (lambda () (tool-execute (tool-registry-find registry "structural" "query") context
-                                              (structural-tests--arguments revision)))) "stale query rejected")
-       (test-assert (equal identifier (json-get (structural-tests--call context "inspect" (json-object "proposal" identifier)) "proposal"))
-                    "failed application retains inspection evidence")
-       (let* ((*structural-maximum-proposals* 1)
-              (new-revision                   (structural-tests--revision context "workspace:source.js"))
-              (new                            (structural-tests--call context "rewrite"
-                                                                     (structural-tests--arguments new-revision :pattern "changed($A)" :replacement "next($A)"))))
-         (test-assert (test-signals-p '(or tool-error cl-resources:resource-error)
-                       (lambda () (tool-execute (tool-registry-find registry "structural" "inspect") context
-                                                (json-object "proposal" identifier)))) "oldest proposal evicted")
-         (test-assert (equal (json-get new "proposal")
-                             (json-get (structural-tests--call context "inspect" (json-object "proposal" (json-get new "proposal"))) "proposal"))
-                      "new bounded proposal retained")))))
+     (let ((path (merge-pathnames "source.js" (config :working-directory configuration))))
+       (flet ((rejected-p (operation arguments)
+                "Return true if OPERATION signals an error for ARGUMENTS."
+                (test-signals-p '(or tool-error cl-resources:resource-error)
+                                (lambda ()
+                                  (tool-execute (tool-registry-find registry "structural" operation)
+                                                context arguments)))))
+         (test-write-text path "foo(1);")
+         (let ((revision (structural-tests--revision context "workspace:source.js")))
+           (test-write-text path "changed(1);")
+           (test-assert (rejected-p "query" (structural-tests--arguments revision)) "a stale query is rejected")
+           (test-assert (rejected-p "rewrite" (structural-tests--arguments revision :replacement "bar($A)" :apply-p t))
+                        "a stale rewrite is rejected"))
+         ;; The file changes after the backend has read it.
+         (structural-register-tools registry :program     (structural-tests--program)
+                                             :cancelled-p (lambda () (test-write-text path "changed(1);") nil))
+         (dolist (pattern '("foo($A)" "missing($A)"))
+           (test-write-text path "foo(1);")
+           (let ((revision (structural-tests--revision context "workspace:source.js")))
+             (test-assert (rejected-p "rewrite" (structural-tests--arguments
+                                                 revision :pattern pattern :replacement "bar($A)" :apply-p t))
+                          "a change during the rewrite is rejected")
+             (test-assert (equal "changed(1);" (uiop:read-file-string path))
+                          "a rejected rewrite writes nothing")))))))
   nil)
 
 (-> test-structural-authorization-cancellation-errors () null)
@@ -203,7 +198,7 @@
         (handler-case
             (progn (tool-execute (tool-registry-find registry "structural" "rewrite") context arguments) nil)
           (structural-workspace-error (condition)
-            (eq ':cancelled (structural-workspace-error-code condition)))) "cancelled backend retains no proposal")
+            (eq ':cancelled (structural-workspace-error-code condition)))) "a cancelled backend call has a typed error")
        (structural-register-tools registry :program (structural-tests--program))
        (let ((*structural-maximum-bytes* 2))
          (test-assert (test-signals-p '(or tool-error cl-resources:resource-error) (lambda () (tool-execute query context arguments))) "bounded source snapshot"))
@@ -215,30 +210,25 @@
 
 (-> test-structural-no-match-and-apply-cancellation () null)
 (defun test-structural-no-match-and-apply-cancellation ()
-  "Verify no-match plans and cancellation before the ordinary publication boundary."
+  "Test that rewrites without matches and cancelled rewrites write nothing."
   (structural-tests--fixture
    (lambda (configuration registry context commands)
-     (declare (ignore commands))
-     (let* ((path       (test-write-text (merge-pathnames "source.js" (config :working-directory configuration)) "foo(1);"))
-            (revision   (structural-tests--revision context "workspace:source.js"))
-            (proposal   (structural-tests--call context "rewrite"
-                                                 (structural-tests--arguments revision :pattern "missing($A)" :replacement "bar($A)")))
-            (identifier (json-get proposal "proposal"))
-            (apply-tool (tool-registry-find registry "structural" "apply"))
-            (entry      (structural--find (structural-tool-state apply-tool) context identifier)))
-       (test-assert (test-signals-p '(or tool-error cl-resources:resource-error)
-                     (lambda () (structural--apply (structural-tool-state apply-tool) context entry :cancelled-p (lambda () t))))
-                    "publication cancellation rejected before staging")
-       (test-assert (equal "foo(1);" (uiop:read-file-string path)) "cancelled apply writes nothing")
-       (test-assert (= 0 (json-get (structural-tests--call context "apply" (json-object "proposal" identifier)) "resources"))
-                    "no-match apply validates and consumes without publishing")
-       (let* ((new    (structural-tests--call context "rewrite"
-                                             (structural-tests--arguments revision :pattern "missing($A)" :replacement "bar($A)")))
-              (new-id (json-get new "proposal")))
-         (test-write-text path "changed(1);")
-         (test-assert (test-signals-p '(or tool-error cl-resources:resource-error)
-                       (lambda () (tool-execute apply-tool context (json-object "proposal" new-id))))
-                      "no-match apply checks stale original too")))))
+     (declare (ignore registry commands))
+     (let* ((path     (test-write-text (merge-pathnames "source.js" (config :working-directory configuration)) "foo(1);"))
+            (revision (structural-tests--revision context "workspace:source.js"))
+            (result   (structural-tests--call
+                       context "rewrite"
+                       (structural-tests--arguments revision :pattern "missing($A)" :replacement "bar($A)" :apply-p t))))
+       (test-assert (= 0 (json-get result "resources")) "a rewrite without matches writes no file")
+       (multiple-value-bind (resource snapshot) (structural--snapshot context "workspace:source.js" revision)
+         (let ((plan (clasted:rewrite (structural--backend context (structural-tests--program)) snapshot
+                                      :language "javascript" :pattern "foo($A)" :replacement "bar($A)")))
+           (test-assert (handler-case
+                            (progn (structural--publish context resource plan :cancelled-p (lambda () t)) nil)
+                          (structural-workspace-error (condition)
+                            (eq ':cancelled (structural-workspace-error-code condition))))
+                        "a cancelled rewrite has a typed error")))
+       (test-assert (equal "foo(1);" (uiop:read-file-string path)) "the file is unchanged"))))
   nil)
 
 (-> test-structural-external-path-authority () null)
@@ -266,11 +256,10 @@
                                       (and (eq phase ':deny-edit) (uiop:string-prefix-p "resource.edit --" command)))
                                   ':deny ':full-access)))))
        (ensure-directories-exist workspace)
-       (let* ((revision   (structural-tests--revision context uri))
-              (arguments  (structural-tests--arguments revision))
-              (query      (tool-registry-find registry "structural" "query"))
-              (rewrite    (tool-registry-find registry "structural" "rewrite"))
-              (apply-tool (tool-registry-find registry "structural" "apply")))
+       (let* ((revision  (structural-tests--revision context uri))
+              (arguments (structural-tests--arguments revision))
+              (query     (tool-registry-find registry "structural" "query"))
+              (rewrite   (tool-registry-find registry "structural" "rewrite")))
          (setf (gethash "uri" arguments) uri
                phase ':deny-read)
          (test-assert (test-signals-p '(or tool-error cl-resources:resource-error) (lambda () (tool-execute query context arguments)))
@@ -285,133 +274,20 @@
                       "approved external source and program queried")
          (setf (gethash "replacement" arguments) "bar($A)"
                phase ':deny-edit)
-         (test-assert (test-signals-p '(or tool-error cl-resources:resource-error) (lambda () (tool-execute rewrite context arguments)))
-                      "preview staging needs ordinary edit approval")
+         (test-assert (equal "bar(1);" (json-get (structural-tests--call context "rewrite" arguments) "preview"))
+                      "a preview needs read approval only")
+         (setf (gethash "apply" arguments) t)
+         (test-assert (test-signals-p '(or tool-error cl-resources:resource-error)
+                       (lambda () (tool-execute rewrite context arguments)))
+                      "an applied rewrite needs edit approval")
+         (test-assert (equal "foo(1);" (uiop:read-file-string source)) "a denied rewrite writes nothing")
          (setf phase ':allow)
-         (let* ((proposal   (structural-tests--call context "rewrite" arguments))
-                (identifier (json-get proposal "proposal")))
-           (setf phase ':deny-edit)
-           (test-assert (test-signals-p '(or tool-error cl-resources:resource-error)
-                         (lambda () (tool-execute apply-tool context (json-object "proposal" identifier))))
-                        "publication reauthorizes external edit path")
-           (test-assert (equal "foo(1);" (uiop:read-file-string source)) "denied preview and apply publish nothing")
-           (setf phase ':allow)
-           (structural-tests--call context "apply" (json-object "proposal" identifier))
-           (test-assert (equal "bar(1);" (uiop:read-file-string source)) "ordinary approved external publication"))
+         (structural-tests--call context "rewrite" arguments)
+         (test-assert (equal "bar(1);" (uiop:read-file-string source)) "an approved rewrite writes the external file")
          (test-assert (every (lambda (prefix)
                                (some (lambda (command) (uiop:string-prefix-p prefix command)) requests))
                              '("resource.read --" "resource.edit --" "structural --"))
                       "all path approvals use their ordinary operation names")))))
-  nil)
-
-(-> test-structural-expired-resource-revision () null)
-(defun test-structural-expired-resource-revision ()
-  "Own proposal baselines independently of ordinary read aliases and consume successful publication once."
-  (structural-tests--fixture
-   (lambda (configuration registry context commands)
-     (declare (ignore commands))
-     (let* ((*workspace-file-resource-maximum-observations* 2)
-            (root                                           (config :working-directory configuration))
-            (source                                         (test-write-text (merge-pathnames "source.js" root) "foo(1);"))
-            (revision                                       (structural-tests--revision context "workspace:source.js"))
-            (proposal                                       (structural-tests--call context "rewrite"
-                                                                                     (structural-tests--arguments revision :replacement "bar($A)")))
-            (identifier                                     (json-get proposal "proposal"))
-            (apply-tool                                     (tool-registry-find registry "structural" "apply")))
-       (dotimes (index 3)
-         (let ((name (format nil "unrelated-~D.js" index)))
-           (test-write-text (merge-pathnames name root) "other();")
-           (structural-tests--revision context (concatenate 'string "workspace:" name))))
-       (test-assert (test-signals-p '(or tool-error cl-resources:resource-error)
-                     (lambda () (tool-execute (tool-registry-find registry "structural" "query") context
-                                              (structural-tests--arguments revision))))
-                    "original read alias was actually evicted")
-       (test-assert (equal (json-get proposal "preview")
-                           (json-get (structural-tests--call context "inspect" (json-object "proposal" identifier)) "preview"))
-                    "owned proposal stays inspectable after unrelated read eviction")
-       (structural-tests--call context "apply" (json-object "proposal" identifier))
-       (test-assert (equal "bar(1);" (uiop:read-file-string source))
-                    "unchanged baseline publishes after read alias eviction")
-       (test-assert (test-signals-p '(or tool-error cl-resources:resource-error)
-                     (lambda () (tool-execute apply-tool context (json-object "proposal" identifier))))
-                    "publication consumes exactly once"))))
-  nil)
-
-(-> test-structural-concurrent-proposal-application () null)
-(defun test-structural-concurrent-proposal-application ()
-  "Reserve no-match applications atomically and release failed attempts for ordinary inspection and retry."
-  (structural-tests--fixture
-   (lambda (configuration registry context commands)
-     (declare (ignore commands))
-     (let* ((source        (test-write-text
-                            (merge-pathnames "source.js" (config :working-directory configuration)) "foo(1);"))
-            (revision      (structural-tests--revision context "workspace:source.js"))
-            (arguments     (structural-tests--arguments revision :pattern "missing($A)" :replacement "bar($A)"))
-            (proposal      (structural-tests--call context "rewrite" arguments))
-            (identifier    (json-get proposal "proposal"))
-            (call          (json-object "namespace" "structural" "name" "apply"
-                                        "arguments" (json-encode (json-object "proposal" identifier))))
-            (first-context (make-instance 'tool-context :configuration configuration :registry registry :worker nil
-                                          :conversation (tool-context-conversation context)))
-            (entered       (sb-thread:make-semaphore :count 0))
-            (release       (sb-thread:make-semaphore :count 0))
-            (original      (symbol-function 'resource-observe))
-            (thread        nil)
-            (first-result  nil))
-       (test-call-with-function-replacements
-        (list
-         (list 'resource-observe
-               (lambda (resource request-context)
-                 (when (eq request-context first-context)
-                   (sb-thread:signal-semaphore entered)
-                   (unless (sb-thread:wait-on-semaphore release :timeout 10)
-                     (structural--fail ':test-timeout "Concurrent fixture release timed out.")))
-                 (funcall original resource request-context))))
-        (lambda ()
-          (unwind-protect
-               (progn
-                 (setf thread
-                       (sb-thread:make-thread
-                        (lambda () (setf first-result (tool-registry-execute-call registry call first-context)))
-                        :name "structural no-match apply"))
-                 (test-assert (sb-thread:wait-on-semaphore entered :timeout 10)
-                              "first invocation reached ordinary resource validation")
-                 (let ((competing (tool-registry-execute-call registry call context)))
-                   (test-assert (not (tool-result-success-p competing)) "concurrent no-match invocation rejected")
-                   (test-assert (eq ':proposal-busy (tool-result-error-code competing)) "competing apply has typed busy failure"))
-                 (test-assert (equal identifier
-                                     (json-get (structural-tests--call context "inspect" (json-object "proposal" identifier)) "proposal"))
-                              "reserved proposal remains inspectable")
-                 (let* ((*structural-maximum-proposals* 1)
-                        (capacity                       (tool-registry-execute-call
-                                                         registry (json-object "namespace" "structural" "name" "rewrite"
-                                                                               "arguments" (json-encode arguments)) context)))
-                   (test-assert (eq ':proposal-limit (tool-result-error-code capacity))
-                                "bounded retention cannot evict an active application")))
-            (sb-thread:signal-semaphore release)
-            (when thread (sb-thread:join-thread thread)))))
-       (test-assert (tool-result-success-p first-result) "reserved no-match invocation succeeds once")
-       (test-assert (eq ':unknown-proposal (tool-result-error-code (tool-registry-execute-call registry call context)))
-                    "successful application consumes its reservation")
-       (let* ((retry      (structural-tests--call context "rewrite" arguments))
-              (retry-id   (json-get retry "proposal"))
-              (retry-call (json-object "namespace" "structural" "name" "apply"
-                                       "arguments" (json-encode (json-object "proposal" retry-id)))))
-         (test-call-with-function-replacements
-          (list (list 'resource-observe
-                      (lambda (resource request-context)
-                        (declare (ignore resource request-context))
-                        (structural--fail ':test-validation "Temporary resource validation failure."))))
-          (lambda ()
-            (test-assert (eq ':test-validation
-                             (tool-result-error-code (tool-registry-execute-call registry retry-call context)))
-                         "ordinary validation failure returns its typed cause")))
-         (test-assert (equal retry-id
-                             (json-get (structural-tests--call context "inspect" (json-object "proposal" retry-id)) "proposal"))
-                      "failed reserved application retains inspection evidence")
-         (test-assert (tool-result-success-p (tool-registry-execute-call registry retry-call context))
-                      "failed application releases reservation for retry"))
-       (test-assert (equal "foo(1);" (uiop:read-file-string source)) "concurrent and retried no-match applications write nothing"))))
   nil)
 
 (-> test-structural-lode-lifecycle () null)
@@ -432,13 +308,8 @@
                (test-assert (eq ':active (autolith-manager:run-status run))
                             (format nil "manifest activates: ~A" (autolith-manager:run-entry-error run)))
                (lode-apply-installations late configuration)
-               (let ((late-tool (tool-registry-find late "structural" "query")))
-                 (test-assert (and early-tool late-tool) "both registries receive structural tools")
-                 (test-assert (eq (structural-tool-state early-tool)
-                                  (structural-tool-state (tool-registry-find early "structural" "apply")))
-                              "query and apply share one registry store")
-                 (test-assert (not (eq (structural-tool-state early-tool) (structural-tool-state late-tool)))
-                              "separate registries have separate stores"))
+               (test-assert (and early-tool (tool-registry-find late "structural" "query"))
+                            "both registries receive structural tools")
                (test-assert (null (lode-deactivate run :registry early)) "deactivation drains cleanly"))
              (test-assert (and (null (tool-registry-find early "structural" "query"))
                                (null (tool-registry-find late "structural" "query")))
@@ -454,9 +325,7 @@
   test-structural-lode-lifecycle
   test-structural-runtime-capability
   test-structural-real-query-and-publication
-  test-structural-stale-and-proposal-scope
+  test-structural-stale-revision
   test-structural-authorization-cancellation-errors
   test-structural-no-match-and-apply-cancellation
-  test-structural-external-path-authority
-  test-structural-expired-resource-revision
-  test-structural-concurrent-proposal-application)
+  test-structural-external-path-authority)

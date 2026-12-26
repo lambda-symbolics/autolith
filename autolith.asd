@@ -736,14 +736,12 @@
                              (uiop:symbol-call '#:autolith '#:run-tests)))
 
 (asdf:defsystem #:autolith/repository-tests
-  :description             "Autolith core and repository lode boundary checks."
-  :depends-on              (#:autolith/tests
-                            #:autolith-debug/tests
-                            #:autolith-lsp/tests
-                            #:autolith-structural/tests
-                            #:autolith-emacs/tests)
-  :default-component-class autolith-source-file
-  :components              ((:file "tests/structural-lsp-tests"))
-  :perform                 (asdf:test-op (operation component)
-                             (declare (ignore operation component))
-                             (uiop:symbol-call '#:autolith '#:run-tests)))
+  :description "The tests of Autolith and of the lodes in this repository."
+  :depends-on  (#:autolith/tests
+                #:autolith-debug/tests
+                #:autolith-lsp/tests
+                #:autolith-structural/tests
+                #:autolith-emacs/tests)
+  :perform     (asdf:test-op (operation component)
+                 (declare (ignore operation component))
+                 (uiop:symbol-call '#:autolith '#:run-tests)))

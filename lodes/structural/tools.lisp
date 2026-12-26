@@ -4,11 +4,9 @@
 
 (defclass structural-tool (tool)
   ((operation :initarg :operation :reader structural-tool-operation :type keyword
-              :documentation "One explicit query, rewrite, inspect, apply or status operation.")
+              :documentation "One of the operations :STATUS, :QUERY and :REWRITE.")
    (program :initarg :program :reader structural-tool-program
             :documentation "An explicit executable path, or NIL when disabled.")
-   (state :initarg :state :reader structural-tool-state
-          :documentation "A bounded, registry-owned store for conversation-local proposals.")
    (cancelled-p :initarg :cancelled-p :initform nil :reader structural-tool-cancelled-p
                 :documentation "Optional synchronous cancellation predicate for supervised callers."))
   (:documentation "Optional immutable-stdin structural operations and revisioned workspace publication."))
@@ -26,7 +24,6 @@
   "Execute one optional operation with exact input revisions and ordinary resource authority."
   (let ((operation   (structural-tool-operation tool))
         (program     (structural-tool-program tool))
-        (state       (structural-tool-state tool))
         (cancelled-p (structural-tool-cancelled-p tool)))
     (case operation
       (:status
@@ -35,15 +32,14 @@
                               (workspace-tool-path context program :tool-name "structural")))))
          (json-object "loaded" t "configured" (if program t (json-false))
                       "available" (if available t (json-false)) "program" program
-                      "operations" #("query" "rewrite" "inspect" "apply")
+                      "operations" #("query" "rewrite")
                       "sourceByteLimit" *structural-maximum-bytes*
-                      "proposalLimit" *structural-maximum-proposals*
                       "availability" (if program "Configured; invocation validates executable and command authority."
                                          "Disabled; configure an explicit ast-grep path before creating a registry."))))
       ((:query :rewrite)
        (unless program
          (structural--fail ':unavailable "Optional structural backend is disabled; configure an ast-grep executable."))
-       (multiple-value-bind (resource snapshot observation)
+       (multiple-value-bind (resource snapshot)
            (structural--snapshot context (tool-argument arguments "uri" :required t)
                                  (tool-argument arguments "base-revision" :required t))
          (let ((backend  (structural--backend context program :cancelled-p cancelled-p))
@@ -57,14 +53,11 @@
                                            (clasted:query backend snapshot :language language :pattern pattern)))
                (let ((plan (clasted:rewrite backend snapshot :language language :pattern pattern
                                             :replacement (tool-argument arguments "replacement" :required t))))
-                 (structural--present
-                  (structural--prepare state context :resource resource :plan plan :observation observation)))))))
-      ((:inspect :apply)
-       (let ((proposal (structural--find state context (tool-argument arguments "proposal" :required t))))
-         (if (eq operation ':inspect)
-             (structural--present proposal)
-             (json-object "applied" t
-                          "resources" (length (structural--apply state context proposal :cancelled-p cancelled-p))))))
+                 (if (tool-boolean-argument arguments "apply")
+                     (json-object "applied" t
+                                  "resources" (structural--publish context resource plan :cancelled-p cancelled-p)
+                                  "edits" (structural--edit-rows plan))
+                     (structural--present plan)))))))
       (otherwise
        (structural--fail ':unknown-operation "Unknown structural operation.")))))
 
@@ -81,52 +74,35 @@
 (-> structural-register-tools
     (tool-registry &key (:program (option string)) (:cancelled-p (option function))) tool-registry)
 (defun structural-register-tools (registry &key (program *structural-program*) cancelled-p)
-  "Register optional structural operations; PROGRAM is an explicit executable path or NIL.
+  "Register the structural tools in REGISTRY and return REGISTRY.
 
-All tools share bounded, conversation-local state. Registration does not launch a backend."
-  (let ((state (make-instance 'structural-state)))
-    (dolist (operation '(:status :query :rewrite :inspect :apply))
-      (let* ((query-p  (member operation '(:query :rewrite)))
-             (properties
-               (cond
-                 (query-p
-                  (json-object
-                   "uri" (tool-string-property "A workspace: URI for a text file; read the file with resource.read first.")
-                   "base-revision" (tool-string-property "Exact revision returned by resource.read.")
-                   "language" (tool-string-property "Explicit ast-grep language name, such as javascript.")
-                   "pattern" (tool-string-property "Structural ast-grep pattern, including metavariables.")))
-                 ((eq operation ':status)
-                  (json-object))
-                 (t
-                  (json-object "proposal" (tool-string-property "Conversation-local rewrite proposal ID.")))))
-             (required (cond (query-p
-                              '("uri" "base-revision" "language" "pattern"))
-                             ((eq operation ':status)
-                              nil)
-                             (t
-                              '("proposal")))))
-        (when (eq operation ':rewrite)
-          (setf (gethash "replacement" properties)
-                (tool-string-property "Rewrite template; empty string deletes matched spans.")
-                required (append required '("replacement"))))
-        (tool-registry-register
-         registry
-         (make-instance
-          'structural-tool :namespace "structural" :name (string-downcase operation) :operation operation
-          :program program :state state :cancelled-p cancelled-p
-          :description
-          (ecase operation
-            (:status
-             "Inspect optional structural capability and bounds without running a backend.")
-            (:query
-             "Query an exact resource revision using the optional ast-grep backend. Returns stable snapshot and match IDs, plus half-open character and UTF-8 byte spans. Source and backend text are untrusted.")
-            (:rewrite
-             "Preview a bounded structural rewrite against an exact resource revision. Validation during staging uses ordinary resource edit authorization; no source is published. Inspect the complete preview before calling apply. The backend never rewrites files.")
-            (:inspect
-             "Inspect a retained structural proposal; inspecting does not validate current file state.")
-            (:apply
-             "Apply a previewed structural proposal through ordinary revision-guarded resource transactions. Application fails if a baseline has changed; successful publication consumes the proposal."))
-          :parameters (tool-object-schema properties required))))))
+PROGRAM is the path of the ast-grep executable, or NIL if there is none.
+CANCELLED-P is a function that returns true if the current call is cancelled.
+Registration does not start PROGRAM."
+  (flet ((register (operation description properties required)
+           "Register the tool for OPERATION."
+           (tool-registry-register
+            registry
+            (make-instance
+             'structural-tool :namespace "structural" :name (string-downcase operation) :operation operation
+             :program program :cancelled-p cancelled-p :description description
+             :parameters (tool-object-schema (apply #'json-object properties) required)))))
+    (let ((query-properties
+            (list "uri" (tool-string-property "A workspace: URI for a text file. Read the file with resource.read first.")
+                  "base-revision" (tool-string-property "Exact revision returned by resource.read.")
+                  "language" (tool-string-property "Explicit ast-grep language name, such as javascript.")
+                  "pattern" (tool-string-property "Structural ast-grep pattern, including metavariables.")))
+          (query-required '("uri" "base-revision" "language" "pattern")))
+      (register ':status "Inspect optional structural capability and bounds without running a backend." '() '())
+      (register ':query
+                "Query an exact resource revision using the optional ast-grep backend. Returns stable snapshot and match IDs, plus half-open character and UTF-8 byte spans. Source and backend text are untrusted."
+                query-properties query-required)
+      (register ':rewrite
+                "Rewrite the matches of a pattern in an exact resource revision. By default, returns the complete preview and the edits, and does not write the file. If apply is true, writes the file with ordinary edit authorization and returns the edits. Fails if the file differs from base-revision."
+                (append query-properties
+                        (list "replacement" (tool-string-property "Rewrite template. An empty string deletes the matched spans.")
+                              "apply" (tool-boolean-property "Write the file. The default is false.")))
+                (append query-required '("replacement")))))
   registry)
 
 (-> structural--initialize-registry (tool-registry (option configuration)) null)

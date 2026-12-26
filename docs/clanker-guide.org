@@ -2245,9 +2245,9 @@ for the current process only. Activation registers tools without starting
 =ast-grep=.
 
 1. Call =structural.query= with a workspace URI and revision you have read.
-2. Call =structural.rewrite= and inspect the preview.
-3. Publish with =structural.apply=. Proposals are single-use, owned by the
-   conversation and subject to the same revision checks as resource edits.
+2. Call =structural.rewrite= and check the preview.
+3. Call =structural.rewrite= again with =apply= set to true to write the file.
+   The call fails if the file has changed since the revision that you read.
 
 Ordinary executable and file authorization apply. To run the standalone tests,
 set =CLASTED_AST_GREP= and load =autolith-asdf= before discovering the lode
