@@ -347,7 +347,7 @@ local-user override."
                 (application-operation--from-tool tool))))))))
 
 
-;;;; -- Completion and Slash Compatibility --
+;;;; -- Completion --
 
 (defparameter *application-operation-property-name-characters* 80
   "The largest JSON property name displayed in one operation completion.")
