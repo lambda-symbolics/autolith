@@ -23,6 +23,30 @@
   (declare (ignore provider))
   "max_tokens")
 
+(defmethod openai-compatible-provider-reasoning-parameter ((provider mistral-api-key-provider))
+  "Return the field for the reasoning effort, or NIL if the model has no selectable effort."
+  (let* ((configuration (provider-configuration provider))
+         (efforts       (provider-model-reasoning-efforts-for
+                         (config :model configuration)
+                         :provider (config :model-provider configuration))))
+    (when (set-difference efforts '("none") :test #'string=)
+      "reasoning_effort")))
+
+(defmethod provider-request-object :around
+    ((provider mistral-api-key-provider)
+     (conversation conversation)
+     (tool-namespaces vector)
+     &key goal-context compaction-p)
+  "Add the prompt cache key of CONVERSATION and translate the reasoning effort."
+  (declare (ignore goal-context compaction-p))
+  (multiple-value-bind (request delivery)
+      (call-next-method)
+    (setf (gethash "prompt_cache_key" request) (conversation-prompt-cache-key conversation))
+    (when (json-get request "reasoning_effort")
+      (setf (gethash "reasoning_effort" request)
+            (configuration-wire-effort (provider-configuration provider))))
+    (values request delivery)))
+
 (defmethod provider-family-create
     ((family (eql ':mistral))
      (configuration configuration)

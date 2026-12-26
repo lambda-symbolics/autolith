@@ -2023,7 +2023,8 @@ root and serializes rotating refresh-token updates across processes sharing that
 root.
 
 Mistral models come from the public model catalog and support tool calls and text output.
-=MISTRAL_API_KEY= takes precedence
+The selected reasoning effort is sent if the model supports it. Mistral models that
+do not reason only have the effort =none=. =MISTRAL_API_KEY= takes precedence
 over Autolith's private Mistral key. =AUTOLITH_MISTRAL_PROVIDER_ENDPOINT= and
 =AUTOLITH_MISTRAL_MODELS_ENDPOINT= override the chat and discovery endpoints
 independently.

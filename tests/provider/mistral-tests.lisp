@@ -59,30 +59,85 @@
                                     do (setf (gethash capability object) t)
                                     finally (return object))))
 
-(-> mistral-provider-test--provider () null)
-(defun mistral-provider-test--provider ()
-  "Test Mistral's output-token request field."
-  (let* ((configuration (mistral-provider-test--configuration))
-         (root          (test-configuration-root configuration))
-         (provider      (mistral-provider-create configuration))
-         (conversation
-           (conversation-create configuration :identifier "mistral-request")))
-    (unwind-protect
-         (progn
-           (conversation-append-user-message conversation "Hello Mistral.")
-           (let ((*provider-maximum-output-tokens* 321))
-             (multiple-value-bind (request delivery)
-                 (provider-request-object provider conversation (json-array)
-                                          :goal-context nil
-                                          :compaction-p nil)
-               (declare (ignore delivery))
-              (test-assert
-               (= (json-get request "max_tokens") 321)
-               "Mistral requests include max_tokens")
-              (test-assert
-               (null (json-get request "max_completion_tokens"))
-               "Mistral requests omit max_completion_tokens"))))
-      (platform-delete-directory-tree *platform* root :validate t :if-does-not-exist ':ignore)))
+(-> mistral-provider-test--request-fields () null)
+(defun mistral-provider-test--request-fields ()
+  "Test that requests contain a supported effort, a stable cache key and a permitted output limit."
+  (with-test-configuration (configuration)
+    (setf (configuration-validation-deferred-p configuration) t
+          (config :model-provider configuration) "mistral-test")
+    (let ((conversation (conversation-create configuration :identifier "mistral-request"))
+          (other        (conversation-create configuration :identifier "mistral-other")))
+      (labels ((request (&key (model "mistral-test") (effort "high") (conversation conversation) compaction-p)
+                 "Return the encoded request for CONVERSATION, MODEL and EFFORT."
+                 (setf (config :model configuration) model
+                       (config :reasoning-effort configuration) effort)
+                 (let ((*provider-maximum-output-tokens* 321))
+                   (nth-value 0 (provider-request-object (mistral-provider-create configuration)
+                                                         conversation #() :compaction-p compaction-p)))))
+        (dolist (conversation (list conversation other))
+          (conversation-append-user-message conversation "Hello Mistral."))
+        (dolist (case '(("mistral-test" "low" "low")
+                        ("mistral-test" "high" "high")
+                        ("mistral-test" "max" "max")
+                        ("mistral-default" "none" "none")
+                        ("mistral-default" "ultra" "max")
+                        ("mistral-plain" "none" nil)
+                        ("mistral-unknown" "high" nil)))
+          (destructuring-bind (model effort expected) case
+            (test-assert (equal (json-get (request :model model :effort effort) "reasoning_effort") expected)
+                         (format nil "~A sends the effort ~A as ~A" model effort expected))))
+        (test-assert (and (eql (json-get (request) "max_tokens") 256)
+                          (eql (json-get (request :model "mistral-default") "max_tokens") 321)
+                          (null (json-get (request) "max_completion_tokens")))
+                     "The requested output limit is reduced to the limit of the model.")
+        (let ((key (json-get (request) "prompt_cache_key")))
+          (test-assert (and (non-empty-string-p key)
+                            (equal key (json-get (request) "prompt_cache_key"))
+                            (equal key (json-get (request :compaction-p t) "prompt_cache_key"))
+                            (not (equal key (json-get (request :conversation other) "prompt_cache_key"))))
+                       "All requests of one conversation contain the same cache key.")))))
+  nil)
+
+(-> mistral-provider-test--thinking-replay () null)
+(defun mistral-provider-test--thinking-replay ()
+  "Test that streamed thinking blocks survive a reload and are replayed with their response."
+  (with-test-configuration (configuration)
+    (setf (configuration-validation-deferred-p configuration) t
+          (config :model-provider configuration) "mistral-test"
+          (config :model configuration) "mistral-test")
+    (let* ((conversation (conversation-create configuration))
+           (provider     (mistral-provider-create configuration))
+           (thinking     (json-object "type" "thinking" "signature" "signed"
+                                      "thinking" (vector (json-object "type" "text" "text" "Look first."))))
+           (answer       (json-object "type" "text" "text" "I look."))
+           (call         (json-object "index" 0 "id" "call-look" "function"
+                                      (json-object "name" (openai-compatible--wire-tool-name "fs" "read")
+                                                   "arguments" (json-object "path" "x")))))
+      (conversation-append-user-message conversation "Look at the file.")
+      (dolist (item (provider-result-output-items
+                     (provider-consume-stream
+                      provider
+                      (make-string-input-stream
+                       (format nil "~{~A~}data: [DONE]~2%"
+                               (loop for (delta finish)
+                                       in (list (list (json-object "content" (vector thinking)) :null)
+                                                (list (json-object "content" (vector answer)) :null)
+                                                (list (json-object "tool_calls" (vector call)) "tool_calls"))
+                                     collect (test-sse-event-string
+                                              (json-object "id" "mistral-thinking" "choices"
+                                                           (vector (json-object "index" 0 "delta" delta
+                                                                                "finish_reason" finish)))))))
+                      #'identity)))
+        (conversation-append-provider-item conversation item))
+      (conversation-append-tool-result conversation "call-look" :tool-name "fs.read" :output "Done." :success-p t)
+      (let* ((loaded   (conversation-load (conversation-pathname conversation)))
+             (messages (json-get (provider-request-object provider loaded #()) "messages"))
+             (message  (aref messages 2)))
+        (test-assert (and (equal (json-encode (json-get message "content")) (json-encode (vector thinking answer)))
+                          (equal (json-get (json-get (aref (json-get message "tool_calls") 0) "function") "arguments")
+                                 (json-encode (json-object "path" "x")))
+                          (equal (json-get (aref messages 3) "tool_call_id") "call-look"))
+                     "The reloaded request contains the complete assistant message before the tool result."))))
   nil)
 
 (-> mistral-provider-test--cache-diagnostics () null)
@@ -222,12 +277,15 @@
             "mistral-test"
             :family   ':mistral
             :protocol ':chat-completions
-            :models   '("mistral-test")
+            :models   '((:name "mistral-test" :output-limit 256 :reasoning-efforts ("low" "high" "max"))
+                        "mistral-default"
+                        (:name "mistral-plain" :reasoning-efforts ("none")))
             :endpoint *mistral-chat-completions-endpoint*
             :factory  #'provider--mistral-registration-factory
             :source   ':runtime)
            (mistral-provider-test--credentials)
-           (mistral-provider-test--provider)
+           (mistral-provider-test--request-fields)
+           (mistral-provider-test--thinking-replay)
            (mistral-provider-test--cache-diagnostics)
            (mistral-provider-test--endpoints-and-discovery))
       (provider--registry-restore registry-snapshot)))
