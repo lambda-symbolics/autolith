@@ -1190,8 +1190,8 @@
       (platform-delete-directory-tree *platform* root :validate t :if-does-not-exist ':ignore)))
   nil)
 
-(-> test-standard-mutation-checker () null)
-(defun test-standard-mutation-checker ()
+(-> test-image-commit-proposed-forms-check () null)
+(defun test-image-commit-proposed-forms-check ()
   "Test the default commit gate reads proposed definitions without the suite."
   (flet ((record (identifier proposed)
            (list :mutation :id identifier :kind :definition
@@ -1254,14 +1254,7 @@
              (declare (ignore checked-configuration identifier))
              (test-assert (probe-file script)
                           "private replay is written before its clean probe")
-             nil))
-         (checker
-           (make-instance
-            'callback-mutation-checker
-            :active-callback
-            (lambda (checked-configuration definition-source)
-              (declare (ignore checked-configuration definition-source))
-              "active checks passed"))))
+             nil)))
     (unwind-protect
          (progn
            (ensure-directories-exist source-pathname)
@@ -1286,20 +1279,18 @@
                                          :identifier "durable-mutation"))
                   (context
                     (make-instance 'tool-context
-                                   :configuration    configuration
-                                   :worker           nil
-                                   :conversation     conversation
-                                   :mutation-checker checker))
+                                   :configuration configuration
+                                   :worker        nil
+                                   :conversation  conversation))
                   (outside-configuration
                     (configuration-copy configuration
                                         :source-root       source-root
                                         :working-directory outside-workspace))
                   (outside-context
                     (make-instance 'tool-context
-                                   :configuration    outside-configuration
-                                   :worker           nil
-                                   :conversation     conversation
-                                   :mutation-checker checker))
+                                   :configuration outside-configuration
+                                   :worker        nil
+                                   :conversation  conversation))
                   (registry    (make-default-tool-registry))
                   (set-tool    (tool-registry-find registry "self" "set"))
                   (diff-tool   (tool-registry-find registry "self" "diff"))

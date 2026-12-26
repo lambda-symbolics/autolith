@@ -1276,7 +1276,7 @@
   test-self-application-command-definitions
   test-self-restart-selection
   test-self-discard
-  test-standard-mutation-checker
+  test-image-commit-proposed-forms-check
   test-durable-self-mutation
   test-image-replay-stale-definitions
   test-image-commit-skipped-entry-key

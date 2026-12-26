@@ -361,7 +361,6 @@ The result is a list of at most one entry, so callers can append scans."
               :conversation conversation :worker (tool-context-worker context)
               :registry registry :agent (tool-context-agent context)
               :observer observer :call-id call-id
-              :mutation-checker (tool-context-mutation-checker context)
               :command-authorization-function
               (tool-context-command-authorization-function context)
               :tool-authorization-function

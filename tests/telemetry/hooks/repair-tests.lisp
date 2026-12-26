@@ -135,25 +135,19 @@
                    (call "exercise" (json-object "mutation" mutation "verification-scope" "full"
                                                 "form" "(assert (eq *test-telemetry-repair-setting* :private-repair-value))"))
                    (let ((*telemetry-tool-name* "self.commit"))
-                     (self-repair-check-mutations
-                      configuration
-                      (make-instance 'callback-mutation-checker
-                                     :active-callback (lambda (configuration source)
-                                                        (declare (ignore configuration source)) "private-check-output"))
-                      "private-check-source" :mutations (list mutation))
+                     (self-repair-check-mutations configuration :mutations (list mutation))
                      (test-assert
                       (handler-case
-                          (progn
-                            (self-repair-check-mutations
-                             configuration
-                             (make-instance 'callback-mutation-checker
-                                            :active-callback (lambda (configuration source)
-                                                               (declare (ignore configuration source))
-                                                               (error "private-check-failure")))
-                             "private-check-source" :mutations (list mutation))
-                            nil)
+                          (test-call-with-function-replacements
+                           (list (list 'image-commit-proposed-forms-check
+                                       (lambda (records pathname)
+                                         (declare (ignore records pathname))
+                                         (error "private-check-failure"))))
+                           (lambda ()
+                             (self-repair-check-mutations configuration :mutations (list mutation))
+                             nil))
                         (error () t))
-                      "The configured checker propagates failure."))
+                      "The mutation check propagates failure."))
                    (call "set" (json-object "symbol" "*test-telemetry-repair-setting*"
                                             "value" ":second-private-value" "incident" incident))
                    (call "discard" (json-object))
@@ -172,16 +166,14 @@
                    (checker-spans (rest (test-telemetry-hooks--kind later-body "check"))))
               (test-assert (equal (mapcar (lambda (span) (test-telemetry--attribute span "autolith.repair.outcome"))
                                           checker-spans) '("verified" "failed"))
-                           "Configured checkers emit one completed check per verdict.")
+                           "Mutation checks emit one completed check per verdict.")
               (dolist (span checker-spans)
                 (test-assert (equal (test-telemetry--attribute span "autolith.verification.scope") "focused")
-                             "Callback checkers use focused verification scope.")
+                             "Mutation checks use the focused verification scope.")
                 (test-assert (equal (test-telemetry--attribute span "autolith.repair.operation") "self.commit")
                              "Checker context retains its executing operation.")
                 (test-assert (equal (test-telemetry--attribute span "autolith.repair.attempt.id") attempt)
                              "Aggregate checker results retain mutation attempt context."))
-              (test-assert (eq (mutation-checker-verification-scope (make-instance 'full-suite-mutation-checker)) ':full)
-                           "Only the full-suite checker declares full-suite verification.")
               (let ((reverted (find "reverted" (test-telemetry-hooks--kind later-body "repair")
                                     :key  (lambda (span) (test-telemetry--attribute span "autolith.repair.outcome"))
                                     :test #'equal)))

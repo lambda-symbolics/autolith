@@ -104,7 +104,6 @@ Return the tool names and whether callbacks were explicitly enabled."
                  :registry                       (tool-context-registry origin)
                  :agent                          (tool-context-agent origin)
                  :observer                       (tool-context-observer origin)
-                 :mutation-checker               (tool-context-mutation-checker origin)
                  :command-authorization-function (tool-context-command-authorization-function origin)
                  :tool-authorization-function    (tool-context-tool-authorization-function origin)
                  :call-id                        call-id))

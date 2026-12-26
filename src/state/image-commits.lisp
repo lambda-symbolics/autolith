@@ -1136,16 +1136,6 @@ the actual proposed sources instead. PATHNAME only labels failures."
                      :stage     ':validation))))))
     (format nil "Read ~D proposed form~:P." forms)))
 
-(defmethod mutation-checker-check-active
-    ((checker standard-mutation-checker)
-     (configuration configuration)
-     (definition-source string))
-  "Require every effective proposed definition to read as complete forms."
-  (declare (ignore checker definition-source))
-  (image-commit-proposed-forms-check
-   (image-commit-effective-diff-records configuration)
-   (configuration-image-commit-root configuration)))
-
 
 ;;;; -- Image Commit Tools --
 
@@ -1222,10 +1212,7 @@ commit with nothing pending still drops them."
              :result    ':pending))
       (handler-case
           (progn
-            (self-repair-check-mutations
-             configuration (tool-context-effective-mutation-checker context)
-             (image-commit-render-pending configuration)
-             :mutations mutation-identifiers)
+            (self-repair-check-mutations configuration :mutations mutation-identifiers)
             (let ((commit (image-commit-publish
                            configuration
                            :title              title
