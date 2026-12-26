@@ -17,7 +17,7 @@
     (:continue
      '(:action :next :text "continue"))
     (:help
-     (append '(:kind :help :action :help :text "(help)" :alternate "/help")
+     (append '(:kind :help :action :help :text "(help)")
              (when (eq stage ':result)
                '(:skip (:action :next :text "continue")))))
     (:async

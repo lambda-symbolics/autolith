@@ -301,7 +301,7 @@ Choose a namespace or a tool name, for example `(help :lisp)` or `(help \"lisp.e
   (when (typep topic '(or string symbol))
     (let ((name (serapeum:trim-whitespace (string topic))))
       (when (and (plusp (length name)) (<= (length name) 200))
-        (string-downcase (string-left-trim '(#\: #\/) name))))))
+        (string-downcase (string-left-trim ":" name))))))
 
 (-> application-help--find-operation (string list) (option application-operation))
 (defun application-help--find-operation (name operations)

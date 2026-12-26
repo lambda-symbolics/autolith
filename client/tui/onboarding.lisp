@@ -261,9 +261,6 @@
 (defun onboarding-client--help-topic (input)
   "Return a literal help topic from INPUT, or NIL for an invalid command."
   (let ((text (serapeum:trim-whitespace input)))
-    (when (and (>= (length text) 5) (string-equal "/help" text :end2 5)
-               (or (= (length text) 5) (find (char text 5) '(#\Space #\Tab))))
-      (return-from onboarding-client--help-topic (string-trim '(#\Space #\Tab) (subseq text 5))))
     (handler-case
         (let ((*read-eval* nil)
               (*readtable* (copy-readtable nil))
@@ -314,7 +311,7 @@
              (progn
                (setf (onboarding-client-help-error-p client) t (onboarding-client-top client) 0)
                nil))))
-      ((or (equal input (getf exercise :text)) (equal input (getf exercise :alternate)))
+      ((equal input (getf exercise :text))
        (onboarding-client--answer client (getf exercise :action))))))
 
 (-> onboarding-client--event (onboarding-client t) list)
