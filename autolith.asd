@@ -50,7 +50,6 @@
                             #:cl-llm-provider-api/registry
                             #:cl-llm-provider-api/contracts
                             #:cl-skills
-                            #:cl-skills/executable
                             #:cl-termdown
                             #:clifff
                             #:clinedi
@@ -252,7 +251,6 @@
                                           (:file "workers/lisp")
                                           (:file "workers/host-calls")
                                           (:file "workers/scratchpad")
-                                          (:file "skills/executable")
                                           (:file "self/tools")
                                           (:file "self/apropos")
                                           (:file "state/mutation-journal")
@@ -584,7 +582,6 @@
                                           (:file "self/review-tests")
                                           (:file "skills/tests")
                                           (:file "skills/tool-tests")
-                                          (:file "executable/skill-tests")
                                           (:file "mcp/configuration-tests")
                                           (:file "directory/configuration-tests")
                                           (:file "mcp/tool-tests")

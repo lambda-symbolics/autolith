@@ -2190,46 +2190,6 @@ and search paths, and can find dependencies in the lode source. ASDF compilation
 follows the configured output translations. Use the existing configuration,
 data, state and cache roots for files that your lode writes.
 
-** Executable Skills
-
-Use =skill.load= with the exact catalog name to load instructions for the
-current turn. Use =resource.read= on =skill:NAME= if you need the full catalog
-description.
-
-1. Put a data-only =EXECUTABLE.sexp= beside =SKILL.md= or =SKILL.sexp=.
-   Declare the Skill and ASDF system versions, entrypoint, contracts,
-   capabilities and exact host tool names.
-
-   #+BEGIN_SRC lisp
-   (:skill-executable :format-version 1 :skill-version "1.0.0"
-    :system "my-workflow" :system-version "1.0.0"
-    :entrypoint ("MY-WORKFLOW" "RUN")
-    :self-test ("MY-WORKFLOW" "SELF-TEST")
-    :verify ("MY-WORKFLOW" "VERIFY")
-    :capabilities ("workspace-read") :tools ("resource.read")
-    :input (:type :object) :output (:type :object))
-   #+END_SRC
-
-2. Define the entrypoint with =input &key context=. Use =&key context= for
-   self-test and verification functions. Use portable JSON values such as
-   =(:object ("status" "ready"))= for input and output.
-3. Install the ASDF system in the worker environment or pass an authorized
-   =asd= pathname. Call =skill.invoke= with contract-valid =input=:
-
-   #+BEGIN_SRC json
-   {"name":"my-workflow","input":{},
-    "asd":".autolith/skills/my-workflow/my-workflow.asd","async":true}
-   #+END_SRC
-
-Use =skill.verify= with =name= to run the self-test. Set =entrypoint= to
-=verify= to run the verification function instead. Both tools require
-explicit full-access code authorization and run in a fresh worker. A worker
-can call only the declared host tools that the originating agent may use.
-Autolith rechecks source, manifest and ASDF version before execution.
-
-Use =async: true= for a managed job. Autolith validates the result against the
-output contract and retains up to 1 MiB of data with the executable identity.
-
 ** Local text redaction
 
 Use =(redact text)= in the user REPL. From =lisp.eval= or a scratchpad, use

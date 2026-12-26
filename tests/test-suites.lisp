@@ -1431,11 +1431,6 @@
   test-tool-execution-overflow-binding
   test-tool-execution-retention)
 
-(define-test-suite executable-skill
-  test-executable-skill-admission
-  test-executable-skill-workflow
-  test-executable-skill-verification-contracts)
-
 (define-test-suite task-continuity
   test-task-continuity-channel-owner
   test-task-continuity-classification

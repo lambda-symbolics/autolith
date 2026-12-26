@@ -668,8 +668,6 @@ Read the diff. Cite files and line numbers.=
 =<config-root>/skills/review/=  user skill
 Use =(skills)= to browse the catalog.
 
-For executable skills, add =EXECUTABLE.sexp= to define entrypoints, contracts, and capabilities.
-
 * Welcome to your LISP MACHINE.
 :PROPERTIES:
 :ID: ready
