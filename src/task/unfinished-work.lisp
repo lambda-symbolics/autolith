@@ -13,16 +13,14 @@
 
 (-> task-unfinished-work--keys-p (t list) boolean)
 (defun task-unfinished-work--keys-p (value keys)
-  "Return true if VALUE is a proper plist that contains exactly KEYS."
-  (sexp-store:plist-schema-p value
-                             :allowed-keys   keys
-                             :required-keys  keys
-                             :keyword-keys-p nil
-                             :maximum-length (* 2 (length keys))))
+  "Return true if VALUE is a proper plist that contains all KEYS."
+  (sexp-store:plist-schema-p value :required-keys keys :keyword-keys-p nil))
 
 (-> task-unfinished-work-snapshot-p (t) boolean)
 (defun task-unfinished-work-snapshot-p (value)
-  "Validate portable checkpoint data and its encoded request-evidence bound."
+  "Validate portable checkpoint data and its encoded request-evidence bound.
+
+Unknown fields are ignored."
   (handler-case
       (and (task-unfinished-work--keys-p
             value '(:format :owner-conversation :total :omitted-count :jobs))
@@ -42,19 +40,17 @@
                                  :delivery :artifact-path :continuity-path))
                          (every (lambda (key) (non-empty-string-p (getf row key)))
                                 '(:job-id :execution-id))
-                         (every (lambda (key)
-                                  (let ((field (getf row key)))
-                                    (or (null field) (stringp field))))
-                                '(:owner-conversation :artifact-path :continuity-path))
+                         (loop for key in '(:job-id :execution-id :owner-conversation
+                                            :artifact-path :continuity-path)
+                               for field = (getf row key)
+                               always (or (null field)
+                                          (and (stringp field)
+                                               (<= (length field)
+                                                   *task-unfinished-work-field-limit*))))
                          (member (getf row :status)
                                  '(:queued :running :completed :failed :cancelled :unknown))
                          (member (getf row :delivery)
-                                 '(:pending :undelivered :other-conversation :unknown))
-                         (loop for (nil field) on row by (partial #'nthcdr 2)
-                               always (or (null field) (keywordp field)
-                                          (and (stringp field)
-                                               (<= (length field)
-                                                   *task-unfinished-work-field-limit*))))))
+                                 '(:pending :undelivered :other-conversation :unknown))))
                   (getf value :jobs))
            (= (length (getf value :jobs))
               (length (remove-duplicates (getf value :jobs)
