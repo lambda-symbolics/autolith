@@ -86,20 +86,30 @@
 
 (-> channel-tool--send-text (configuration list) string)
 (defun channel-tool--send-text (configuration result)
-  "Return what the send RESULT of `world-message-send' did, as the sender reads it."
+  "Return a short acknowledgment naming delivered and pending recipients."
   (let ((world (world-load configuration)))
     (flet ((names (identifiers)
-             "Return IDENTIFIERS as the channels' display identifiers."
+             "Return recipient labels for channel IDENTIFIERS."
              (mapcar (lambda (identifier)
-                       (let ((channel (world-channel-find world identifier)))
-                         (if (and channel (channel-inbox-p channel))
-                             "inbox"
-                             (conversation-identifier-display identifier))))
+                       (let* ((channel (world-channel-find world identifier))
+                              (agents (remove-if-not
+                                       (lambda (participant)
+                                         (eq (participant-kind participant) ':agent))
+                                       (world-channel-residents world identifier))))
+                         (cond ((and channel (channel-inbox-p channel))
+                                "inbox")
+                               (agents
+                                (format nil "~{~A~^, ~}" (mapcar #'participant-name agents)))
+                               (t
+                                (conversation-identifier-display identifier)))))
                      identifiers)))
-      (format nil "Sent message ~A.~@[ Delivered to ~{~A~^, ~}; each resident reads it at its next turn boundary, or wakes for it.~]~@[ Not delivered yet to ~{~A~^, ~}; it is retried with the next message.~]"
-              (getf result :id)
-              (names (getf result :channels))
-              (names (getf result :pending))))))
+      (let ((delivered (names (getf result :channels)))
+            (pending   (names (getf result :pending))))
+        (format nil "~A~@[ Pending: ~{~A~^, ~}.~]"
+                (if delivered
+                    (format nil "Sent to ~{~A~^, ~}." delivered)
+                    "Sent.")
+                pending)))))
 
 (defmethod tool-execute ((tool channel-tool) (context tool-context) arguments)
   "Send to, subscribe to or unsubscribe from a channel as the requesting participant."

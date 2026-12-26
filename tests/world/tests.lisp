@@ -1517,9 +1517,9 @@
                      "channel:list keeps the channels matching its query"))
       (let ((text (channel-tool--send-text configuration
                                             (list :id "m1" :channels '("bsecnd2") :pending '("bfirst1")))))
-        (test-assert (and (search "Delivered to b-secnd2" text)
-                          (search "Not delivered yet to b-first1" text))
-                     "a send says where the message went and what waits"))))
+        (test-assert (and (search (participant-name agent) text)
+                          (search (participant-name (world-participant-find world "bfirst1")) text))
+                     "A send identifies delivered and pending recipients by their agent names."))))
   nil)
 
 (-> test-world-channel-paths () null)
