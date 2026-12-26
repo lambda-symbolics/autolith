@@ -1217,64 +1217,125 @@
                 #:ordered-map-map
                 #:ordered-map-set
                 #:ordered-map-values)
-  (:export #:application-command
-           #:application-command-aliases
-           #:application-command-argument
-           #:application-command-busy-action
-           #:application-command-busy-behavior
-           #:application-command-create
-           #:application-command-definition-name
-           #:application-command-description
-           #:application-command-execute
-           #:application-command-find
-           #:application-command-handler
-           #:application-command-invocation
-           #:application-command-invocation-argument
-           #:application-command-invocation-arguments
-           #:application-command-invocation-command
-           #:application-command-invocation-input
-           #:application-command-invocation-name
-           #:application-command-invocation-supplied-argument-count
-           #:application-command-invocation-remainder
-           #:application-command-lambda-list
-           #:application-command-list
-           #:application-command-name
-           #:application-command-static-options
-           #:application-command-terminal-behavior
-           #:application-command-terminal-owner-p
-           #:application-command-tip
-           #:declare-lode
-           #:define-application-command
-           #:main
-           #:context-contributor-registrations
-           #:context-status
-           #:define-context-contributor
-           #:make-context-contribution
-           #:register-context-contributor
-           #:request-context-compaction-p
-           #:request-context-configuration
-           #:request-context-conversation
-           #:request-context-goal-context
-           #:request-context-latest-user-text
-           #:request-context-tool-namespaces
-           #:redact
-           #:register-application-command
-           #:release-archive-main
-           #:run-tests
-           #:setkey
-           #:unregister-application-command
-           #:unregister-context-contributor
-           #:world-ready-register-initializer
-           #:world-ready-unregister-initializer
-           #:vault-contents
-           #:*structural-program*
-           #:structural-register-tools
-           #:*debug-adapter-program*
-           #:*debug-adapter-arguments*
-           #:debug-register-tools
-           #:debug-register-default-tools
-           #:worker-tool-call
-           #:worker-tool-context
-           #:worker-main))
+  ;; Exported symbols are intended for init files, scripts and lodes that are
+  ;; written by users. Exported definitions are not reported as unused by cheque.
+  (:export
+   ;; Startup and tests
+   #:main
+   #:release-archive-main
+   #:run-tests
+   #:worker-main
+   ;; Application, settings and keys
+   #:*active-application*
+   #:application-configuration
+   #:application-conversation
+   #:config
+   #:configuration-copy
+   #:setkey
+   #:*tool-path-blacklist*
+   #:vault-contents
+   ;; Application commands
+   #:application-command
+   #:application-command-aliases
+   #:application-command-argument
+   #:application-command-busy-action
+   #:application-command-busy-behavior
+   #:application-command-create
+   #:application-command-definition-name
+   #:application-command-description
+   #:application-command-execute
+   #:application-command-find
+   #:application-command-handler
+   #:application-command-invocation
+   #:application-command-invocation-argument
+   #:application-command-invocation-arguments
+   #:application-command-invocation-command
+   #:application-command-invocation-input
+   #:application-command-invocation-name
+   #:application-command-invocation-supplied-argument-count
+   #:application-command-invocation-remainder
+   #:application-command-lambda-list
+   #:application-command-list
+   #:application-command-name
+   #:application-command-static-options
+   #:application-command-terminal-behavior
+   #:application-command-terminal-owner-p
+   #:application-command-tip
+   #:define-application-command
+   #:register-application-command
+   #:unregister-application-command
+   ;; Request context
+   #:context-contributor-registrations
+   #:context-status
+   #:define-context-contributor
+   #:make-context-contribution
+   #:register-context-contributor
+   #:request-context-compaction-p
+   #:request-context-configuration
+   #:request-context-conversation
+   #:request-context-goal-context
+   #:request-context-latest-user-text
+   #:request-context-tool-namespaces
+   #:unregister-context-contributor
+   ;; Providers and MCP servers
+   #:register-mcp-server
+   #:register-openai-compatible-provider
+   #:register-provider
+   #:unregister-provider
+   ;; Tools
+   #:tool
+   #:tool-argument
+   #:tool-boolean-property
+   #:tool-context
+   #:tool-context-authorize-command
+   #:tool-context-configuration
+   #:tool-context-conversation
+   #:tool-context-registry
+   #:tool-error
+   #:tool-execute
+   #:tool-failure
+   #:tool-integer-property
+   #:tool-object-schema
+   #:tool-registry
+   #:tool-registry-find
+   #:tool-registry-register
+   #:tool-registry-register-initializer
+   #:tool-registry-unregister-initializer
+   #:tool-string-property
+   #:tool-success
+   #:workspace-tool-path
+   ;; Lodes and world initializers
+   #:declare-lode
+   #:world-ready-register-initializer
+   #:world-ready-unregister-initializer
+   ;; Shipped lodes
+   #:*structural-program*
+   #:structural-register-tools
+   #:*debug-adapter-program*
+   #:*debug-adapter-arguments*
+   #:debug-register-tools
+   #:debug-register-default-tools
+   ;; Knowledge and recursive inference
+   #:knowledge-usage-report
+   #:infer
+   #:rlm-budget-create
+   #:rlm-complete
+   #:rlm-context-object-find
+   #:rlm-decompose-inference-task
+   #:rlm-frame-set-cancel
+   #:rlm-frame-set-close
+   #:rlm-frame-set-collect
+   #:rlm-frame-set-create
+   #:rlm-frame-set-status
+   #:rlm-frame-set-submit
+   #:rlm-map
+   #:rlm-partial-result
+   #:rlm-partial-result-observation
+   #:rlm-run
+   #:rlm-synthesize-inference-results
+   ;; Lisp workers
+   #:redact
+   #:worker-tool-call
+   #:worker-tool-context))
 
 (in-package #:autolith)
