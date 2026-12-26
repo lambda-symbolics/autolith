@@ -104,7 +104,7 @@ completion dispatch. Both tool executions and child tasks use this job registry.
   "Count subscribed working peers with authority to wake the primary conversation."
   (let ((controller (application-input-controller application))
         (server     (application-world-server application)))
-    (if (and controller server
+    (if (and controller
              (application-job-completions--controller-admissible-p controller)
              (world-server-catalogue server))
         (world-server-awaited-agent-count

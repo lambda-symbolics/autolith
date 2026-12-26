@@ -158,7 +158,8 @@
          (application   (make-instance 'application
                                        :configuration configuration
                                        :conversation  conversation
-                                       :tool-registry registry)))
+                                       :tool-registry registry
+                                       :world-server  (test-world-server configuration))))
     (unwind-protect
          (progn
            (let* ((first

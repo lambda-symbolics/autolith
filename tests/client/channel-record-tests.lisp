@@ -19,7 +19,8 @@
   "Test that attach and live settings control the headers of retained, streamed and older messages."
   (with-test-configuration (configuration)
     (let* ((conversation (conversation-create configuration))
-           (application  (make-instance 'application :configuration configuration :conversation conversation))
+           (application  (make-instance 'application :configuration configuration :conversation conversation
+                                        :world-server  (test-world-server configuration)))
            (connection   (make-world-mux-connection))
            (screen       (world-terminal-screen-create :terminal (make-instance 'scripted-terminal :columns 90)))
            (view         (channel-view-create connection (conversation-identifier conversation) screen))
@@ -415,7 +416,8 @@
   "Test that a second view shows the same command heading, Lisp prompt and results as the first."
   (with-test-configuration (configuration)
     (let* ((conversation (conversation-create configuration))
-           (application  (make-instance 'application :configuration configuration :conversation conversation))
+           (application  (make-instance 'application :configuration configuration :conversation conversation
+                                        :world-server  (test-world-server configuration)))
            (invocation   (application-operation--command-invocation (application-command-find "status") nil))
            (terminal     (make-instance 'recording-terminal :columns 80 :rows 24 :styled-p t)))
       (application-command--call-with-presentation

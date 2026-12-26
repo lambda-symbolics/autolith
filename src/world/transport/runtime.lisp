@@ -239,8 +239,7 @@ between that check and the close."
         (setf (channel-endpoint-paused-p session) (channel-endpoint-paused-p previous))))
     (application-client-hub-reopen application)
     (setf (application-channel-endpoint application) session)
-    (when-let ((server (application-world-server application)))
-      (application-mission-schedules-host application server))
+    (application-mission-schedules-host application (application-world-server application))
     session))
 
 (-> world-terminal-stop (application) null)

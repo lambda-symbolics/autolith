@@ -1898,7 +1898,7 @@ forgotten again when no thread could start."
          (timings nil)
          (application
           (application--build configuration :conversation-id conversation-id
-                              :mcp-pool                      (world-server-mcp-pool server)
+                              :world-server                  server
                               :pristine-p                    *world-pristine-p*
                               :permission-mode
                               (world-server--permission-mode server (getf arguments :permission-mode))
@@ -1919,7 +1919,6 @@ forgotten again when no thread could start."
                                   (acp-mcp-create-tool-registry configuration servers)))))
          (host    (make-instance 'world-host :application application))
          (counts  (world-host--activity host)))
-    (setf (application-world-server application) server)
     (with-lock-held ((world-server-lock server))
       (when startup
         (setf (world-startup-timings startup) (append timings (world-startup-timings startup))))

@@ -300,8 +300,7 @@ satisfied by an accepted explicit negation."
         (handler-case
             (not (null
                   (let ((server (application-world-server application)))
-                    (or (null server)
-                        (some (lambda (send)
+                    (or (some (lambda (send)
                                 (some (lambda (pair) (member (first pair) identifiers :test #'equal))
                                       (world-outbox-pending configuration send)))
                               (world-outbox-identifiers configuration))

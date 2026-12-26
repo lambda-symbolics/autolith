@@ -7,7 +7,7 @@
   "Commit ROUTE for the channel selected by TARGET at the subscription cut."
   (let* ((application (world-channel-target-application target))
          (server      (application-world-server application)))
-    (when (and server (member ':state (world-mux-route-topics route)))
+    (when (member ':state (world-mux-route-topics route))
       (world-server-person-unread-changed server))
     (when (application-client-subscribe
            application :route route :epoch epoch :cursor cursor
@@ -16,7 +16,7 @@
                                 (unless (funcall (world-channel-target-admit-p target))
                                   (world-mux-reject ':busy "The channel is not admitting subscriptions."))
                                 (funcall function))))
-      (when (and server (application-world-inbox-p application) (application-client-interactive-p route))
+      (when (and (application-world-inbox-p application) (application-client-interactive-p route))
         (application-world-attached application))
       t)))
 

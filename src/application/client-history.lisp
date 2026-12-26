@@ -490,9 +490,8 @@ Tool namespaces have the display names of APPLICATION if given."
 (-> application-transcript--mention-world (application) (option world))
 (defun application-transcript--mention-world (application)
   "Return the participant snapshot for one hosted transcript page or publication."
-  (when-let ((server (application-world-server application)))
-    (when-let ((catalogue (world-server-catalogue server)))
-      (world-catalogue-mention-world catalogue))))
+  (when-let ((catalogue (world-server-catalogue (application-world-server application))))
+    (world-catalogue-mention-world catalogue)))
 
 (-> application-transcript--mention-resolver (world) function)
 (defun application-transcript--mention-resolver (world)

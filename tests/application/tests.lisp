@@ -289,7 +289,8 @@ For each interaction, call SELECT with the offered choices and answer by label."
                                     (rlm-inference-test-result
                                      "classify-6"
                                      "{\"decision\": \"sandboxed\", \"reason\": \"read-only inspection\"}"
-                                     20))))))
+                                     20)))
+                              :world-server     (test-world-server configuration))))
         (unwind-protect
              (progn
                (terminal-ui-start ui)
@@ -717,7 +718,8 @@ For each interaction, call SELECT with the offered choices and answer by label."
                                         :provider      provider
                                         :tool-registry registry
                                         :worker        nil
-                                        :agent         agent))
+                                        :agent         agent
+                                        :world-server  (test-world-server configuration)))
            (entered-p    nil)
            (finished-p   nil)
            (producer     (make-thread
@@ -768,7 +770,8 @@ For each interaction, call SELECT with the offered choices and answer by label."
                                           :provider      provider
                                           :tool-registry registry
                                           :worker        nil
-                                          :agent         agent))
+                                          :agent         agent
+                                          :world-server  (test-world-server configuration)))
              (finished     0)
              (producer     (make-thread
                             (lambda ()
@@ -819,7 +822,8 @@ For each interaction, call SELECT with the offered choices and answer by label."
                                                           :provider      nil
                                                           :tool-registry (make-instance 'tool-registry)
                                                           :worker        nil
-                                                          :agent         nil))
+                                                          :agent         nil
+                                                          :world-server  (test-world-server configuration)))
          (command-lock                     (make-lock "Autolith active command stop-key test"))
          (command-gate                     (make-condition-variable
                                             :name "Autolith active command stop-key test"))
@@ -917,7 +921,8 @@ For each interaction, call SELECT with the offered choices and answer by label."
                                        :provider      provider
                                        :tool-registry registry
                                        :worker        nil
-                                       :agent         agent))
+                                       :agent         agent
+                                       :world-server  (test-world-server configuration)))
            (follow-up   "continue after cancellation")
            (tool-state  nil)
            (statuses    nil)
@@ -2134,7 +2139,8 @@ For each interaction, call SELECT with the offered choices and answer by label."
                           :configuration configuration
                           :conversation  conversation
                           :tool-registry registry
-                          :agent         agent)))
+                          :agent         agent
+                          :world-server  (test-world-server configuration))))
     (unwind-protect
          (progn
            (terminal-ui-start ui)
@@ -2325,7 +2331,8 @@ For each interaction, call SELECT with the offered choices and answer by label."
                                             :provider      provider
                                             :tool-registry registry
                                             :worker        nil
-                                            :agent         agent))
+                                            :agent         agent
+                                            :world-server  (test-world-server configuration)))
                 (finished    0)
                 (producer
                   (make-thread
@@ -2405,7 +2412,8 @@ For each interaction, call SELECT with the offered choices and answer by label."
                                 :identifier "responsive-apply"))
          (application   (make-instance 'application
                                        :configuration configuration
-                                       :conversation  conversation))
+                                       :conversation  conversation
+                                       :world-server  (test-world-server configuration)))
          (controller    nil))
     (setf (application-goal application)
           (list :objective     "finish the migration"
@@ -2508,7 +2516,8 @@ For each interaction, call SELECT with the offered choices and answer by label."
                                            :provider      provider
                                            :tool-registry registry
                                            :worker        nil
-                                           :agent         agent))
+                                           :agent         agent
+                                           :world-server  (test-world-server configuration)))
                       (uiop:chdir root)
                       (setf *default-pathname-defaults* root)
                       (with-terminal-ui (active-ui ui)
@@ -2745,7 +2754,8 @@ For each interaction, call SELECT with the offered choices and answer by label."
                (let* ((terminal    (make-instance 'waiting-recording-terminal :columns 60))
                       (ui          (terminal-ui-create :terminal terminal))
                       (application (make-instance 'application :configuration configuration
-                                                  :conversation               (conversation-create configuration))))
+                                                  :conversation  (conversation-create configuration)
+                                                  :world-server  (test-world-server configuration))))
                  (with-terminal-ui (active-ui ui)
                    (let ((controller (application-input-controller-create
                                       application :load-pending-p nil)))
@@ -3250,7 +3260,8 @@ For each interaction, call SELECT with the offered choices and answer by label."
                                  :provider      provider
                                  :tool-registry registry
                                  :worker        worker-pool
-                                 :agent         agent))
+                                 :agent         agent
+                                 :world-server  (test-world-server configuration)))
                 (worker        nil)
                 (publish-count 0))
            (conversation-append-user-message conversation "Move this channel to another workspace.")
@@ -3736,7 +3747,7 @@ For each interaction, call SELECT with the offered choices and answer by label."
             :conversation  first-conversation
             :provider      provider
             :tool-registry old-registry
-            :mcp-pool      (mcp-manager-pool-create)
+            :world-server  (make-instance 'world-server :configuration configuration)
             :worker        nil
             :agent
             (agent-create :configuration configuration
@@ -3913,7 +3924,7 @@ For each interaction, call SELECT with the offered choices and answer by label."
               :conversation  old-conversation
               :provider      provider
               :tool-registry old-registry
-              :mcp-pool      (mcp-manager-pool-create)
+              :world-server  (make-instance 'world-server :configuration configuration)
               :worker        nil
               :agent         old-agent))
            (old-orchestrator
@@ -4201,7 +4212,8 @@ For each interaction, call SELECT with the offered choices and answer by label."
                                  :provider      provider
                                  :tool-registry registry
                                  :worker        nil
-                                 :agent         agent)))
+                                 :agent         agent
+                                 :world-server  (test-world-server configuration))))
            (application-operation-call application "cwd" workspace)
            (test-assert
             (and (not (conversation-persisted-p conversation))
@@ -4324,7 +4336,8 @@ For each interaction, call SELECT with the offered choices and answer by label."
                                  :provider      provider
                                  :tool-registry registry
                                  :worker        worker
-                                 :agent         agent)))
+                                 :agent         agent
+                                 :world-server  (test-world-server configuration))))
            (setf (provider-rate-limits provider) '(:primary (:used-percent 25)))
            (application-set-reasoning-effort application "low")
            (test-assert (string= (config :reasoning-effort
@@ -4626,7 +4639,8 @@ For each interaction, call SELECT with the offered choices and answer by label."
            (make-instance 'application
                           :configuration configuration
                           :conversation  conversation
-                          :tool-registry registry))
+                          :tool-registry registry
+                          :world-server  (test-world-server configuration)))
          (handled-condition nil))
     (unwind-protect
          (test-call-with-function-replacements
@@ -4685,7 +4699,8 @@ For each interaction, call SELECT with the offered choices and answer by label."
                                          :conversation  conversation
                                          :tool-registry registry
                                          :agent         agent
-                                         :worker        ':unused))
+                                         :worker        ':unused
+                                         :world-server  (test-world-server configuration)))
            (next          (conversation-next-sequence conversation))
            (provider      (make-instance 'scripted-provider
                                          :configuration selected
@@ -5133,7 +5148,8 @@ For each interaction, call SELECT with the offered choices and answer by label."
                                         :provider      provider
                                         :tool-registry registry
                                         :worker        t
-                                        :agent         agent))
+                                        :agent         agent
+                                        :world-server  (test-world-server configuration)))
            (text         "Generated repair instructions the user never typed.")
            (request      (list :operation "fix-skipped-definitions"
                                :summary   "Rebuild or drop the 1 private definition skipped at startup.")))
@@ -5163,7 +5179,8 @@ For each interaction, call SELECT with the offered choices and answer by label."
   (with-test-configuration (configuration)
     (let* ((application (make-instance 'application
                                        :configuration configuration
-                                       :conversation  (conversation-create configuration :identifier "exhaustion")))
+                                       :conversation  (conversation-create configuration :identifier "exhaustion")
+                                       :world-server  (test-world-server configuration)))
            (observer    (application-agent-observer application))
            (send-status (callback-agent-observer-status-callback observer)))
       (funcall send-status :provider-request-started nil)

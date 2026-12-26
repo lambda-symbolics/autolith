@@ -9,18 +9,11 @@
     (ensure-directories-exist (merge-pathnames "marker" directory))
     (workspace-directory-name directory)))
 
-(-> world-tests--resolver-server (configuration) world-server)
-(defun world-tests--resolver-server (configuration)
-  "Build a world server with a catalogue and no listener."
-  (let ((server (make-instance 'world-server :configuration configuration)))
-    (setf (world-server-catalogue server) (world-catalogue-create configuration))
-    server))
-
 (-> world-tests--call-with-mention-view
     (configuration string function &key (:columns (integer 1))) null)
 (defun world-tests--call-with-mention-view (configuration identifier function &key (columns 80))
   "Call FUNCTION with a view and UI that resolve mentions through the local server dispatcher."
-  (let* ((server     (world-tests--resolver-server configuration))
+  (let* ((server     (test-world-server configuration))
          (connection (make-world-mux-connection :scope "test"))
          (screen     (world-terminal-screen-create
                       :terminal (make-instance 'recording-terminal :columns columns :rows 12)))
@@ -1107,7 +1100,8 @@
       (declare (ignore human))
       (let* (
              (application (make-instance 'application
-                                         :configuration configuration))
+                                         :configuration configuration
+                                         :world-server  (test-world-server configuration)))
              (identifier  (participant-identifier first-agent))
              (folds       0))
         (flet ((name ()
@@ -1422,9 +1416,9 @@
     (world-tests--persisted-conversation configuration "bsame2" 2000)
     (let ((application (make-instance 'application
                                       :configuration configuration
-                                      :conversation  (conversation-load-by-id configuration "bsame1")))
+                                      :conversation  (conversation-load-by-id configuration "bsame1")
+                                      :world-server  (test-world-server configuration)))
           (presented   nil))
-      (setf (application-world-server application) (world-tests--resolver-server configuration))
       (test-call-with-function-replacements
        (list (list 'application-present-document
                    (lambda (candidate document &rest options)
@@ -1558,9 +1552,9 @@
         (dolist (address '(":/helper" ":/lead/help" ":/lead/helper/" ":/LEAD/helper" ":/lead/../helper"))
           (reject address))
         (let* ((world       (world-load configuration))
-               (application (make-instance 'application :configuration configuration :conversation root))
+               (application (make-instance 'application :configuration configuration :conversation root
+                                                        :world-server  (test-world-server configuration)))
                (sent        nil))
-          (setf (application-world-server application) (world-tests--resolver-server configuration))
           (test-assert (eq (world-channel-designated world "@parent" :sender (world-participant-find world "bkid11"))
                            (world-channel-find world "broot11"))
                        "the child's @parent address resolves to the parent channel")
@@ -2017,7 +2011,8 @@ A parent that writes @parent to its own child reaches nobody but the child."
              (ui          (terminal-ui-create :terminal terminal))
              (application (make-instance 'application
                                          :configuration configuration
-                                         :conversation  (conversation-load-by-id configuration inbox)))
+                                         :conversation  (conversation-load-by-id configuration inbox)
+                                         :world-server  (test-world-server configuration)))
              (controller  nil))
         (with-terminal-ui (active-ui ui)
           (setf controller (application-input-controller-create application

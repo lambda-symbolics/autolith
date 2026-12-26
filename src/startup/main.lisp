@@ -226,7 +226,7 @@ reason of the controller."
              (when-let ((update-notice
                           (update-availability-notice
                            (application-update-availability application)
-                           :world-server-p (not (null (application-world-server application))))))
+                           :world-server-p t)))
                (application-present-document application (document-line update-notice :subject ':update)))
              (when-let ((provenance
                           (application-installation-provenance application)))

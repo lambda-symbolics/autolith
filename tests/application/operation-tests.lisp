@@ -73,7 +73,8 @@
                     :provider      nil
                     :tool-registry registry
                     :worker        nil
-                    :agent         nil)
+                    :agent         nil
+                    :world-server  (test-world-server configuration))
      root
      terminal
      tool)))

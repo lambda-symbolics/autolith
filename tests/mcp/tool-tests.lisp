@@ -629,7 +629,7 @@
                      :configuration configuration
                      :conversation  (conversation-create configuration)
                      :tool-registry old-tool-registry
-                     :mcp-pool      (mcp-manager-pool-create))))
+                     :world-server  (make-instance 'world-server :configuration configuration))))
              (with-open-file (stream mcp-pathname
                                      :direction         ':output
                                      :if-exists         ':supersede
@@ -831,7 +831,7 @@
                        :configuration configuration
                        :conversation  (conversation-create configuration)
                        :tool-registry old-tool-registry
-                       :mcp-pool      (mcp-manager-pool-create))))
+                       :world-server  (make-instance 'world-server :configuration configuration))))
                (test-call-with-function-replacements
                 (list
                  (list
@@ -1253,7 +1253,7 @@
                                  :tool-registry old-registry
                                  :worker        worker
                                  :agent         agent
-                                 :mcp-pool      (mcp-manager-pool-create)))))
+                                 :world-server  (make-instance 'world-server :configuration configuration)))))
                       (flet ((record-event (operation tool)
                                (push (list operation (tool-name tool)) events)
                                (when (eq operation ':retire-quiesced)
@@ -1529,14 +1529,14 @@
            (configuration (configuration-copy base :working-directory root))
            (conversation  (conversation-create configuration))
            (provider      (provider-create configuration))
-           (pool          (mcp-manager-pool-create))
-           (registry      (application--create-tool-registry configuration pool))
+           (server        (make-instance 'world-server :configuration configuration))
+           (registry      (application--create-tool-registry configuration (world-server-mcp-pool server)))
            (worker        (lisp-worker-pool-create configuration))
            (agent         (agent-create :configuration configuration :provider provider
                                         :conversation conversation :tool-registry registry :worker worker))
            (application   (make-instance 'application :configuration configuration :provider provider
                                                       :conversation conversation :tool-registry registry
-                                                      :worker worker :agent agent :mcp-pool pool))
+                                                      :worker worker :agent agent :world-server server))
            (primary       (make-condition 'simple-error :format-control "Workspace notification failed."))
            (secondary     (make-condition 'simple-error :format-control "Old runtime retirement failed."))
            (cwd           (uiop:getcwd))

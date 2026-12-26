@@ -35,7 +35,7 @@
         (application-configuration application)
         (lambda (server)
           (let ((host (make-instance 'world-host :application application)))
-            (setf (application-world-server application) server
+            (setf (slot-value application 'world-server) server
                   (world-host-thread host) (current-thread))
             (world-terminal-start application)
             (setf (world-host-ready-p host) t
@@ -49,8 +49,7 @@
               ;; Remove the test thread from the hosts before server shutdown joins them.
               (with-lock-held ((world-server-lock server))
                 (setf (world-server-hosts server) (remove host (world-server-hosts server))))))))
-    (unwind-protect (world-terminal-stop application)
-      (setf (application-world-server application) nil)))
+    (world-terminal-stop application))
   nil)
 
 (defmacro with-mission-schedule-test-host ((application) &body body)

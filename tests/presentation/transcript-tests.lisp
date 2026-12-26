@@ -38,7 +38,8 @@ Test that cursors cannot be used for a conversation in another storage root."
                        (application-client-invalid-argument () t))
                      "equal conversation identifiers in different roots cannot share cursors"))
       (let* ((*conversation-transcript-tail-octet-limit* 1024)
-             (application                                (make-instance 'application :configuration configuration :conversation conversation))
+             (application                                (make-instance 'application :configuration configuration :conversation conversation
+                                                                        :world-server  (test-world-server configuration)))
              (last-text                                  (make-string 2048 :initial-element #\x)))
         (conversation-append-user-message conversation last-text)
         (let* ((snapshot (application-client-history-snapshot application))
@@ -99,7 +100,8 @@ Test that cursors cannot be used for a conversation in another storage root."
   "Page through a late stream and local notices, then force eviction by size."
   (with-test-configuration (configuration)
     (let* ((conversation (conversation-create configuration))
-           (application  (make-instance 'application :configuration configuration :conversation conversation))
+           (application  (make-instance 'application :configuration configuration :conversation conversation
+                                        :world-server  (test-world-server configuration)))
            (texts        (loop for index from 1 to 159 collect (write-to-string index))))
       (flet ((notice (text)
                (application-transcript-local application :kind ':notice :data (application-transcript--text ':plain text))))
@@ -164,7 +166,8 @@ Test that cursors cannot be used for a conversation in another storage root."
 Test that local notices are ordered by cursor if they have the same sequence."
   (with-test-configuration (configuration)
     (let* ((conversation (conversation-create configuration))
-           (application  (make-instance 'application :configuration configuration :conversation conversation))
+           (application  (make-instance 'application :configuration configuration :conversation conversation
+                                        :world-server  (test-world-server configuration)))
            (large        (make-string 3000 :initial-element #\a)))
       (conversation-append-user-message conversation large)
       (loop repeat 19 do (conversation-append-record conversation '(:configuration)))
@@ -207,7 +210,8 @@ Test that local notices are ordered by cursor if they have the same sequence."
   (with-test-configuration (configuration root)
     (let* ((source       (test-conversation--write-tiny-png (merge-pathnames "input.png" root)))
            (conversation (conversation-create configuration))
-           (application  (make-instance 'application :configuration configuration :conversation conversation))
+           (application  (make-instance 'application :configuration configuration :conversation conversation
+                                        :world-server  (test-world-server configuration)))
            (events       nil))
       (test-call-with-function-replacements
        (list (list 'application-clients-publish
@@ -301,7 +305,8 @@ Test that local notices are ordered by cursor if they have the same sequence."
   "Test that complete streamed text settles into ordered records."
   (with-test-configuration (configuration)
     (let* ((conversation (conversation-create configuration))
-           (application  (make-instance 'application :configuration configuration :conversation conversation))
+           (application  (make-instance 'application :configuration configuration :conversation conversation
+                                        :world-server  (test-world-server configuration)))
            (events       nil))
       (test-call-with-function-replacements
        (list (list 'application-clients-publish

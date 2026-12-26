@@ -1837,7 +1837,8 @@ REASONING-CONTEXT is the retention mode its response metadata reports."
            (make-instance 'application
                           :configuration configuration
                           :conversation  conversation
-                          :tool-registry registry))
+                          :tool-registry registry
+                          :world-server  (test-world-server configuration)))
          (observer           (application-agent-observer application)))
     (unwind-protect
          (progn

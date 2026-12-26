@@ -361,6 +361,7 @@
                        (application
                          (make-instance 'application
                                         :configuration configuration :conversation conversation
+                                        :world-server  (test-world-server configuration)
                                         :provider      (provider-create configuration)
                                         :tool-registry (make-instance 'tool-registry)
                                         :worker        ':test-worker))

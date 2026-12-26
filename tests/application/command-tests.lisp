@@ -892,7 +892,8 @@
          (conversation  (conversation-create configuration))
          (application   (make-instance 'application
                                        :configuration configuration
-                                       :conversation  conversation)))
+                                       :conversation  conversation
+                                       :world-server  (test-world-server configuration))))
     (unwind-protect
          (flet ((presented ()
                   "Return the notice data of the last record in the client transcript."

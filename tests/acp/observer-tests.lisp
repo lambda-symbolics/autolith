@@ -182,7 +182,8 @@
   (with-test-configuration (configuration)
     (let* ((*application-client-page-byte-target* target)
            (conversation                          (conversation-create configuration))
-           (application                           (make-instance 'application :configuration configuration :conversation conversation))
+           (application                           (make-instance 'application :configuration configuration :conversation conversation
+                                                                 :world-server  (test-world-server configuration)))
            (connection                            (make-world-mux-connection :server (world-mux-server-create nil :identity nil)))
            (route                                 (make-world-mux-route :connection connection :identifier "1" :request-id 1
                                                                         :channel-id (conversation-identifier conversation)
@@ -312,7 +313,8 @@
   "Test that a complete singleton uses only its actual association at the frame boundary."
   (with-test-configuration (configuration)
     (let* ((conversation (conversation-create configuration))
-           (application  (make-instance 'application :configuration configuration :conversation conversation))
+           (application  (make-instance 'application :configuration configuration :conversation conversation
+                                        :world-server  (test-world-server configuration)))
            (text         (make-string 20000 :initial-element #\x)))
       (application-transcript-delta application ':message text)
       (let* ((stream  (getf (application-transcript-streams application) :message))

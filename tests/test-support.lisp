@@ -321,6 +321,13 @@ the cleanup boundary, and all of BODY's values are returned."
         ,@(unless root `((declare (ignore ,root-name))))
         ,@body))))
 
+(-> test-world-server (configuration) world-server)
+(defun test-world-server (configuration)
+  "Build a world server with a catalogue and no listener."
+  (let ((server (make-instance 'world-server :configuration configuration)))
+    (setf (world-server-catalogue server) (world-catalogue-create configuration))
+    server))
+
 (-> test-call-with-environment (list function) t)
 (defun test-call-with-environment (bindings function)
   "Call FUNCTION with process environment BINDINGS, restoring them on every exit.

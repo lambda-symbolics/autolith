@@ -78,11 +78,6 @@
     :accessor      application-provider
     :type          (option model-provider)
     :documentation "The reconnectable model provider.")
-   (mcp-pool
-    :initarg       :mcp-pool
-    :reader        application-mcp-pool
-    :type          mcp-manager-pool
-    :documentation "The pool of MCP connections that is shared by the channels of the world server.")
    (worker
     :initarg       :worker
     :accessor      application-worker
@@ -94,10 +89,10 @@
     :type          (option agent)
     :documentation "The reconnectable provider and tool coordinator.")
    (world-server
-    :initform      nil
-    :accessor      application-world-server
+    :initarg       :world-server
+    :reader        application-world-server
     :type          t
-    :documentation "The world server hosting this application, or NIL in a direct session.")
+    :documentation "The world server that hosts this application.")
    (participant-state
     :initarg       :participant-state
     :initform      (make-instance 'participant-state)
@@ -751,7 +746,8 @@ the conversation. A warning follows if the previous runtime was not fully restor
                                (application-reasoning-traces-p application))
                               new-registry
                               (application--create-tool-registry
-                               configuration (application-mcp-pool application)))
+                               configuration
+                               (world-server-mcp-pool (application-world-server application))))
                         (multiple-value-setq (added-tools removed-tools)
                           (tool-registry-capability-diff old-registry new-registry))
                         (setf new-agent
@@ -985,12 +981,12 @@ Return NIL for the provider if no model is selected."
           (:permission-mode (member :ask :auto :sandboxed :full-access))
           (:pristine-p boolean) (:installation-provenance installation-provenance)
           (:update-availability (option update-availability))
-          (:agent (option agent)) (:mcp-pool mcp-manager-pool))
+          (:agent (option agent)) (:world-server t))
     application)
 (defun application--make-connected-application
     (&key configuration conversation conversation-lease provider tool-registry worker
           permission-state (permission-mode ':ask) pristine-p installation-provenance
-          update-availability agent mcp-pool)
+          update-availability agent world-server)
   "Construct an application around caller-owned resources without initializing history.
 The caller must retain the result before fallible connection initialization.
 AGENT, when supplied, retains its participant state and execution resources."
@@ -1006,7 +1002,7 @@ AGENT, when supplied, retains its participant state and execution resources."
                    :conversation-lease      conversation-lease
                    :provider                provider
                    :tool-registry           tool-registry
-                   :mcp-pool                mcp-pool
+                   :world-server            world-server
                    :worker                  worker
                    :agent                   agent
                    :permission-state        permission-state
@@ -1031,19 +1027,19 @@ AGENT, when supplied, retains its participant state and execution resources."
                         (:lode-startup-failures list)
                         (:mark function)
                         (:tool-registry-function (option function))
-                        (:mcp-pool mcp-manager-pool))
+                        (:world-server t))
     application)
 (defun application--build
     (configuration &key conversation-id (permission-mode ':ask) pristine-p
                           explicit-permission-mode mutation-replay-failures lode-startup-failures
-                        tool-registry-function mcp-pool (mark (constantly nil)))
+                        tool-registry-function world-server (mark (constantly nil)))
   "Build one connected application on bootstrapped CONFIGURATION.
 
 Load CONVERSATION-ID if supplied; otherwise create a fresh conversation.
 Call MARK with a keyword after each startup milestone.
 MUTATION-REPLAY-FAILURES are the private image replay diagnostics to report.
 LODE-STARTUP-FAILURES are the lode startup failures to report.
-MCP-POOL is the pool used to share MCP connections.
+WORLD-SERVER is the server that hosts the application.
 TOOL-REGISTRY-FUNCTION receives the conversation configuration and target conversation.
 It builds the registry instead of the ordinary factory, as for an editor's own
 MCP servers. Release acquired resources if construction fails."
@@ -1076,7 +1072,8 @@ MCP servers. Release acquired resources if construction fails."
                (funcall mark :provider-ready-at)
                (setf registry (if tool-registry-function
                                    (funcall tool-registry-function configuration conversation)
-                                   (application--create-tool-registry configuration mcp-pool))
+                                   (application--create-tool-registry
+                                    configuration (world-server-mcp-pool world-server)))
                      worker   (lisp-worker-pool-create configuration)
                      application
                      (application--make-connected-application
@@ -1085,7 +1082,7 @@ MCP servers. Release acquired resources if construction fails."
                       :conversation-lease      conversation-lease
                       :provider                provider
                       :tool-registry           registry
-                      :mcp-pool                mcp-pool
+                      :world-server            world-server
                       :worker                  worker
                       :permission-state        permission-state
                       :permission-mode         (or explicit-permission-mode
@@ -1342,7 +1339,9 @@ commitment; later failures do not roll back the move."
                        (application--validate-provider-registration
                         previous-provider configuration)
                        (setf provider (application--provider configuration :previous-provider previous-provider)
-                             registry (application--create-tool-registry configuration (application-mcp-pool application))
+                             registry (application--create-tool-registry
+                                       configuration
+                                       (world-server-mcp-pool (application-world-server application)))
                              agent    (agent-create :participant-state (application-participant-state application)
                                                     :configuration     configuration
                                                     :provider          provider

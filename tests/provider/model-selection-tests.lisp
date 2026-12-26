@@ -141,7 +141,8 @@
             (worker        (lisp-worker-create configuration))
             (application   (make-instance 'application :configuration configuration
                                           :conversation conversation :provider (provider-create configuration)
-                                          :tool-registry registry :worker worker)))
+                                          :tool-registry registry :worker worker
+                                          :world-server (test-world-server configuration))))
        (unwind-protect
             (progn
               (application-operation-call application "model" "shared" :provider "selection-a")

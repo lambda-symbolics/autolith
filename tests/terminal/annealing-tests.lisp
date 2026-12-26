@@ -74,7 +74,8 @@
       (test-assert (null (terminal-ui--annealing-progress client))
                    "completed background work clears the modeline progress")
       (let* ((application (make-instance 'application :configuration configuration
-                                                     :conversation   (conversation-create configuration)))
+                                                     :conversation  (conversation-create configuration)
+                                                     :world-server  (test-world-server configuration)))
              (observer    (application-agent-observer application))
              (event       (annealing-completion-event
                            '(:workspace "test" :review-count 3 :time 1

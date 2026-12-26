@@ -5,8 +5,7 @@
 ;;; Keys are read where the terminal is and the work runs where the agent
 ;;; is. A terminal UI edits its own composer; what an edit asks of the
 ;;; session, such as submitting the draft or cancelling the turn, goes to an
-;;; input port. A direct session's port is its input controller. A terminal
-;;; client's port sends the action to its channel.
+;;; input port. The input port of a terminal client sends the action to its channel.
 
 (defgeneric input-port-turn-active-p (port)
   (:documentation "Return true while the session behind PORT runs a work item."))
@@ -29,7 +28,7 @@ ACTION is one of
   (:documentation "Return the type of TEXT and whether it is complete as two values."))
 
 (defmethod input-port-complete-type ((port t) text)
-  "Use the local Lisp reader to classify the input of a direct terminal."
+  "Use the local Lisp reader to classify TEXT."
   (let ((async-p (input-async-lisp-p text)))
     (if (or async-p (input-lisp-p text))
         (values ':lisp

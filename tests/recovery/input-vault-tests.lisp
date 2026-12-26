@@ -81,7 +81,8 @@
          (application
            (make-instance 'application
                           :configuration configuration
-                          :conversation  conversation))
+                          :conversation  conversation
+                          :world-server  (test-world-server configuration)))
          (image-pathname (merge-pathnames "queued-image.png" root))
          (image-input
             (user-message-input-create
@@ -490,7 +491,8 @@
          (application
            (make-instance 'application
                           :configuration configuration
-                          :conversation  conversation))
+                          :conversation  conversation
+                          :world-server  (test-world-server configuration)))
          (current-vault
            (configuration-recovery-input-vault-path
             configuration (conversation-pathname conversation)))
@@ -579,7 +581,8 @@
          (application
            (make-instance 'application
                           :configuration configuration
-                          :conversation  conversation))
+                          :conversation  conversation
+                          :world-server  (test-world-server configuration)))
          (controller    nil))
     (unwind-protect
          (progn
@@ -638,7 +641,8 @@
                    :provider      nil
                    :tool-registry (make-instance 'tool-registry)
                    :worker        nil
-                   :agent         nil)))
+                   :agent         nil
+                   :world-server  (test-world-server configuration))))
 
 (-> recovery-input-vault-tests--serve-startup
     (application) null)

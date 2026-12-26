@@ -183,6 +183,7 @@
                               #P"relative-skills/"))
            (application (make-instance 'application
                                        :configuration configuration
+                                       :world-server  (test-world-server configuration)
                                        :conversation  (conversation-create configuration))))
       (test-assert (null (config :extra-skill-roots configuration))
                    "additional skill roots default to an empty list")

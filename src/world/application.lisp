@@ -138,11 +138,7 @@ are recorded only when a terminal shows the person's inbox."
       (world-inbox-settle (application-configuration application) channel
                           (mapcar #'world-delivery-identifier notices))
       (world-message-resume (application-configuration application)))
-    (if-let ((server (application-world-server application)))
-        (world-server-person-unread-changed server)
-        (progn
-          (setf (application-world-inbox-unread application) 0)
-          (application-world-show-person-unread application))))
+    (world-server-person-unread-changed (application-world-server application)))
   nil)
 
 (-> application-world-show-person-unread (application) null)
@@ -371,38 +367,36 @@ cannot be read counts as present: the world never blocks a session."
 (-> application-world-note-child-turn (application keyword) null)
 (defun application-world-note-child-turn (application kind)
   "Reset hosted turn progress and refresh its parent's activity rows."
-  (let ((server (application-world-server application)))
-    (when (and server (member kind *world-agent-turn-kinds*))
-      (let ((active-p (application-world--agent-turn-active-p application)))
-        (with-lock-held ((application-task-presentation-lock application))
-          (setf (application-world-turn-progress application)
-                (when active-p (make-instance 'world-child-turn-progress)))))
-      (world-server-note-child-activities server)))
+  (when (member kind *world-agent-turn-kinds*)
+    (let ((active-p (application-world--agent-turn-active-p application)))
+      (with-lock-held ((application-task-presentation-lock application))
+        (setf (application-world-turn-progress application)
+              (when active-p (make-instance 'world-child-turn-progress)))))
+    (world-server-note-child-activities (application-world-server application)))
   nil)
 
 (-> application-world-note-child-progress (application keyword list) null)
 (defun application-world-note-child-progress (application status details)
   "Record a hosted agent's observer event and schedule a parent activity refresh."
-  (let ((server (application-world-server application)))
-    (when (and server (member status '(:provider-request-started :tool-call-started :tool-call-completed)))
-      (with-lock-held ((application-task-presentation-lock application))
-        (when-let ((progress (application-world-turn-progress application)))
-          (case status
-            (:provider-request-started
-             (setf (world-child-turn-progress-request-count progress)
-                   (or (getf details :request-number)
-                       (1+ (world-child-turn-progress-request-count progress)))))
-            (:tool-call-started
-             (let ((tool (getf details :tool)))
-               (setf (world-child-turn-progress-current-tool progress) tool
-                     (world-child-turn-progress-tool-started-at progress)
-                     (when tool (get-internal-real-time)))))
-            (:tool-call-completed
-             (when-let ((tool (getf details :tool)))
-               (deque-push-back (world-child-turn-progress-recent-tools progress) tool))
-             (setf (world-child-turn-progress-current-tool progress) nil
-                   (world-child-turn-progress-tool-started-at progress) nil)))))
-      (world-server-note-child-activities server)))
+  (when (member status '(:provider-request-started :tool-call-started :tool-call-completed))
+    (with-lock-held ((application-task-presentation-lock application))
+      (when-let ((progress (application-world-turn-progress application)))
+        (case status
+          (:provider-request-started
+           (setf (world-child-turn-progress-request-count progress)
+                 (or (getf details :request-number)
+                     (1+ (world-child-turn-progress-request-count progress)))))
+          (:tool-call-started
+           (let ((tool (getf details :tool)))
+             (setf (world-child-turn-progress-current-tool progress) tool
+                   (world-child-turn-progress-tool-started-at progress)
+                   (when tool (get-internal-real-time)))))
+          (:tool-call-completed
+           (when-let ((tool (getf details :tool)))
+             (deque-push-back (world-child-turn-progress-recent-tools progress) tool))
+           (setf (world-child-turn-progress-current-tool progress) nil
+                 (world-child-turn-progress-tool-started-at progress) nil)))))
+    (world-server-note-child-activities (application-world-server application)))
   nil)
 
 (-> application-world-child-progress (application) list)
@@ -442,14 +436,6 @@ cannot be read counts as present: the world never blocks a session."
         (and person
              (setf (application-world-human application)
                    (participant-identifier person))))))
-
-(-> application-world-channel-identifier (application string) string)
-(defun application-world-channel-identifier (application designator)
-  "Return the identifier of the channel designated by DESIGNATOR."
-  (let ((configuration (application-configuration application)))
-    (channel-identifier
-     (world-channel-designated (world-load configuration)
-                               designator))))
 
 (-> application-world-send
     (application &key (:channel (option string)) (:text (option string)) (:mentions list)

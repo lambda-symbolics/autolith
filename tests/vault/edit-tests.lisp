@@ -9,7 +9,8 @@
          (root                 (test-configuration-root configuration))
          (ui                   (terminal-ui-create :terminal (make-instance 'recording-terminal :columns 80)))
          (conversation         (conversation-create configuration :identifier "vault-edit"))
-         (application          (make-instance 'application :configuration configuration :conversation conversation))
+         (application          (make-instance 'application :configuration configuration :conversation conversation
+                                              :world-server  (test-world-server configuration)))
          (controller           nil)
          (*active-application* application))
     (unwind-protect

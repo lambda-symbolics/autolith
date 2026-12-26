@@ -29,7 +29,7 @@
 (defun application-client--deletion-source-live-p (application source)
   "Return true if SOURCE is the live host of APPLICATION."
   (let* ((server (application-world-server application))
-         (host   (and server (world-server--find-host server source))))
+         (host   (world-server--find-host server source)))
     (and host (eq application (world-host-application host)) (world-host-live-p host))))
 
 (-> application-client-resolve-deletion (application world-mux-route (option string)) list)

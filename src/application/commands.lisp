@@ -1506,12 +1506,10 @@ The item of a setting contains the name, the value, the source and the documenta
 (-> application--switch-target (application string) string)
 (defun application--switch-target (application designator)
   "Return the identifier of the channel resolved from DESIGNATOR."
-  (if-let ((server (application-world-server application)))
-    (getf (world-catalogue-resolve
-           (world-server-catalogue server) designator
-           :channel-id (conversation-identifier (application-conversation application)))
-          :channel-id)
-    (application-world-channel-identifier application designator)))
+  (getf (world-catalogue-resolve
+         (world-server-catalogue (application-world-server application)) designator
+         :channel-id (conversation-identifier (application-conversation application)))
+        :channel-id))
 
 (-> application--channel-or-ask (application string &key (:title string) (:usage string)) (option string))
 (defun application--channel-or-ask (application designator &key title usage)
@@ -2017,8 +2015,5 @@ The document contains a heading and a block of fields for every server."
      :busy-behavior     :execute
      :terminal-behavior :shared)
     (application)
-  (let ((server (application-world-server application)))
-    (unless server
-      (error 'world-error :operation ':stop :message "This client has no world server."))
-    (world-server-stop server :reason "World server stopped."))
+  (world-server-stop (application-world-server application) :reason "World server stopped.")
   ':continue)

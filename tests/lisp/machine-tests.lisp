@@ -31,7 +31,7 @@
                                                                 :configuration configuration
                                                                 :provider      nil
                                                                 :worker        nil
-                                                                :mcp-pool      (mcp-manager-pool-create))))
+                                                                :world-server  (make-instance 'world-server :configuration configuration))))
        (values nil nil)))
     session))
 
@@ -49,7 +49,8 @@
            (make-instance 'application
                           :configuration configuration
                           :conversation  conversation
-                          :tool-registry (make-default-tool-registry))))
+                          :tool-registry (make-default-tool-registry)
+                          :world-server  (test-world-server configuration))))
     (values application root)))
 
 (-> lisp-machine-tests--controller (application) application-input-controller)

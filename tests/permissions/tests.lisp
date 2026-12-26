@@ -134,7 +134,8 @@
            (application  (make-instance 'application
                                         :configuration    configuration
                                         :conversation     conversation
-                                        :permission-state (permissions-load configuration))))
+                                        :permission-state (permissions-load configuration)
+                                        :world-server     (test-world-server configuration))))
       (application-set-channel-permission-mode application ':full-access)
       (test-assert (null (permissions-channel-mode configuration identity (1+ created-at)))
                    "a replacement conversation cannot inherit the old channel mode")

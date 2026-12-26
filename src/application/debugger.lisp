@@ -193,7 +193,7 @@
                           (setf registry
                                 (application--create-tool-registry
                                  configuration
-                                 (application-mcp-pool application)))
+                                 (world-server-mcp-pool (application-world-server application))))
                           (tool-registry-register
                            registry
                            (application-debugger--proposal-tool session))

@@ -399,7 +399,8 @@
       (let* ((registry    (make-default-tool-registry :configuration configuration))
              (application (make-instance 'application :configuration configuration
                                          :tool-registry              registry
-                                         :conversation               (conversation-create configuration))))
+                                         :conversation               (conversation-create configuration)
+                                         :world-server               (test-world-server configuration))))
         (test-assert (null (tool-registry-find registry "web_extra" "search"))
                      "an unset endpoint omits search from the registry")
         (test-assert (null (tool-registry-find (make-default-tool-registry) "web_extra" "search"))

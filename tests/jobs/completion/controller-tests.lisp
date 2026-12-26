@@ -541,26 +541,24 @@
                (test-assert (equal entry (conversation-record-entry presenter record))
                             "historical replay does not consult completed jobs")
                (let ((agents 1))
-                 (setf (application-world-server application) (world-tests--resolver-server configuration))
-                 (unwind-protect
-                      (test-call-with-function-replacements
-                       (list (list 'world-server-awaited-agent-count
-                                   (lambda (server channel) (declare (ignore server channel)) agents)))
-                       (lambda ()
-                         (application-run-message application "Wait for the peer.")
-                         (hold-job parent)
-                         (setf agents 2)
-                         (application-run-message application "Wait for peers and a job.")
-                         (let ((records (yield-records)))
-                           (test-assert
-                            (and (= 3 (length records))
-                                 (= 2 (getf (rest (third records)) :agent-count))
-                                 (= 1 (getf (rest (third records)) :job-count))
-                                 (= 1 (getf (rest (second records)) :agent-count))
-                                 (zerop (getf (rest (second records)) :job-count))
-                                 (equal (application-agent-name application) (getf (rest (third records)) :author)))
-                            "Agent-only and mixed empty turns persist the exact counts and the author."))))
-                   (setf (application-world-server application) nil)))
+                 (setf (slot-value application 'world-server) (test-world-server configuration))
+                 (test-call-with-function-replacements
+                  (list (list 'world-server-awaited-agent-count
+                              (lambda (server channel) (declare (ignore server channel)) agents)))
+                  (lambda ()
+                    (application-run-message application "Wait for the peer.")
+                    (hold-job parent)
+                    (setf agents 2)
+                    (application-run-message application "Wait for peers and a job.")
+                    (let ((records (yield-records)))
+                      (test-assert
+                       (and (= 3 (length records))
+                            (= 2 (getf (rest (third records)) :agent-count))
+                            (= 1 (getf (rest (third records)) :job-count))
+                            (= 1 (getf (rest (second records)) :agent-count))
+                            (zerop (getf (rest (second records)) :job-count))
+                            (equal (application-agent-name application) (getf (rest (third records)) :author)))
+                       "Agent-only and mixed empty turns persist the exact counts and the author.")))))
                (test-assert
                 (null
                  (conversation-record-entry presenter

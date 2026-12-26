@@ -19,7 +19,8 @@
          (ui           (terminal-ui-create :terminal (make-instance 'recording-terminal :columns 80))))
     (terminal-ui-start ui)
     (make-instance 'application :configuration configuration :conversation conversation
-                   :provider provider :tool-registry registry :worker worker :agent agent)))
+                   :provider provider :tool-registry registry :worker worker :agent agent
+                   :world-server  (test-world-server configuration))))
 
 (-> mission-test--specification (&key (:gates list) (:turns integer) (:tokens integer)) list)
 (defun mission-test--specification (&key gates (turns 20) (tokens 1000))
@@ -386,7 +387,7 @@
            (server      (make-instance 'world-server :configuration configuration))
            (host        (make-instance 'world-host :application child-app)))
       (setf (application-conversation child-app) child
-            (application-world-server application) server)
+            (slot-value application 'world-server) server)
       (application-mission-start application (mission-test--specification))
       (mission-context-bind-child parent child)
       (let* ((context  (mission-context-find parent))
