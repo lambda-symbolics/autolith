@@ -89,6 +89,8 @@
           for type = (case name
                        ((:operation :job-id :uri :name :operation-id :subscription-id :resource-id :fact-id :interaction-id)
                         'non-empty-string)
+                       (:image-id
+                        'non-empty-string)
                        (:title
                         '(option string))
                        (:scope
@@ -335,6 +337,11 @@
            (apply #'application-client-job-cancel application arguments))
           (:resource
            (apply #'application-client-resource application arguments))
+          (:image-content
+           (application-client-image-content
+            application (getf fields :image-id)
+            :offset (if (member :offset fields) (getf fields :offset) 0)
+            :limit  (if (member :limit fields) (getf fields :limit) 65536)))
           (:upload
            (apply #'application-client-upload application upload-store channel-id arguments))
           (otherwise

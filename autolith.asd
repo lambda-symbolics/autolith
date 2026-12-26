@@ -378,6 +378,7 @@
                                           (:file "application/client-operations")
                                           (:file "application/client-state")
                                           (:file "application/client-uploads")
+                                          (:file "application/client-image-content")
                                           (:file "application/client-input")
                                           (:file "application/client-protocol")
                                           (:file "application/client-catalogs")

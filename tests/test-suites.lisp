@@ -798,6 +798,7 @@
   test-client-operation-admission
   test-client-queue-removal-publication
   test-client-operation-catalog-authority
+  test-client-image-content
   test-client-upload-scope
   test-client-setting-revision
   test-client-subscription-exact-completion

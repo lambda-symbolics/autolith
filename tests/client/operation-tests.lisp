@@ -489,6 +489,90 @@ Test that aggregate counts include other scopes and exclude internal operation w
                           "the tool requires idle-only admission")))))))
   nil)
 
+(-> test-client-image-content () null)
+(defun test-client-image-content ()
+  "Test that native image reads return retained bytes only in the owning conversation."
+  (with-test-configuration (configuration root)
+    (let* ((source       (test-conversation--write-tiny-png (merge-pathnames "original-image.png" root)))
+           (bytes        (base64-string-to-usb8-array *test-conversation-tiny-png*))
+           (size         (length bytes))
+           (user-channel (conversation-create configuration))
+           (tool-channel (conversation-create configuration))
+           (user-record  (nth-value 1 (conversation-append-user-message
+                                       user-channel (user-message-input-create :image-pathnames (list source)))))
+           (user-image   (first (getf (rest user-record) :images)))
+           (tool-image   (image-input-prepare source (conversation-image-artifact-root tool-channel))))
+      (conversation-append-user-message tool-channel "Inspect the image.")
+      (conversation-append-provider-item
+       tool-channel
+       (json-object "type" "function_call" "call_id" "view-1"
+                    "namespace" "fs" "name" "view-image" "arguments" "{}"))
+      (conversation-append-tool-result tool-channel "view-1" :tool-name "fs.view-image"
+                                       :output "Viewed the image."
+                                       :image-attachments (list tool-image) :success-p t)
+      (platform-delete-file *platform* source)
+      (let* ((user-id         (getf user-image :id))
+             (tool-id         (image-attachment-identifier tool-image))
+             (user-channel-id (conversation-identifier user-channel))
+             (tool-channel-id (conversation-identifier tool-channel))
+             (user-app        (make-instance 'application :configuration configuration
+                                             :conversation (conversation-load-by-id configuration user-channel-id)))
+             (tool-app        (make-instance 'application :configuration configuration
+                                             :conversation (conversation-load-by-id configuration tool-channel-id))))
+        (labels ((read-content (application channel-id &rest fields)
+                   "Read a chunk through native dispatch."
+                   (application-client-dispatch application ':image-content fields :channel-id channel-id))
+
+                 (assert-chunk (reply image-id &key offset next eof-p)
+                   "Compare public metadata and the decoded slice of the fixture."
+                   (test-assert (and (equal image-id (getf reply :image-id))
+                                     (equal "image/png" (getf reply :mime))
+                                     (eql size (getf reply :size))
+                                     (eql offset (getf reply :offset))
+                                     (eql next (getf reply :next-offset))
+                                     (member :eof-p reply)
+                                     (eq eof-p (getf reply :eof-p)))
+                                "The reply identifies the image and the exact chunk boundaries.")
+                   (let ((content (getf reply :content)))
+                     (test-assert (and (stringp content)
+                                       (if (= offset next)
+                                           (string= "" content)
+                                           (equalp (subseq bytes offset next)
+                                                   (base64-string-to-usb8-array content))))
+                                  "The decoded chunk matches the selected bytes.")
+                     (test-assert (not (search (file-namestring source) (prin1-to-string reply)))
+                                  "The reply does not contain the original image name or path.")))
+
+                 (assert-error (expected application channel-id &rest fields)
+                   "Compare the native error code for one request."
+                   (test-assert (eq expected (client-operation-tests--error-code
+                                              (lambda () (apply #'read-content application channel-id fields))))
+                                (format nil "Image content request ~S returns ~S." fields expected))))
+          (dolist (owner (list (list user-app user-channel-id user-id tool-id)
+                               (list tool-app tool-channel-id tool-id user-id)))
+            (destructuring-bind (application channel-id image-id foreign-id) owner
+              (let ((first-chunk (read-content application channel-id :image-id image-id :limit 1)))
+                (assert-chunk first-chunk image-id :offset 0 :next 1 :eof-p nil)
+                (assert-chunk (read-content application channel-id :image-id image-id
+                                            :offset (getf first-chunk :next-offset) :limit 262144)
+                              image-id :offset 1 :next size :eof-p t))
+              (assert-error ':not-found application channel-id :image-id foreign-id)))
+          (assert-chunk (read-content user-app user-channel-id :image-id user-id)
+                        user-id :offset 0 :next size :eof-p t)
+          (assert-chunk (read-content user-app user-channel-id :image-id user-id :offset size)
+                        user-id :offset size :next size :eof-p t)
+          (assert-error ':not-found user-app user-channel-id :image-id (make-identifier))
+          (assert-error ':invalid-arguments user-app user-channel-id)
+          (dolist (id (list "" nil 7 "../original-image.png" (namestring source)))
+            (assert-error ':invalid-arguments user-app user-channel-id :image-id id))
+          (dolist (offset (list -1 nil "0" 1/2 (1+ size)))
+            (assert-error ':invalid-arguments user-app user-channel-id :image-id user-id :offset offset))
+          (dolist (limit '(nil -1 0 "1" 1/2 262145))
+            (assert-error ':invalid-arguments user-app user-channel-id :image-id user-id :limit limit))
+          (platform-delete-file *platform* (image-attachment-pathname tool-image))
+          (assert-error ':unavailable tool-app tool-channel-id :image-id tool-id)))))
+  nil)
+
 (-> test-client-upload-scope () null)
 (defun test-client-upload-scope ()
   "Stage images in chunks and hand off scoped references at durable acceptance."

@@ -193,6 +193,7 @@ route-private data and for mutations.
 | =:job-transcript= | =:job-id= | =:output=, =:offset=, =:before=, =:limit= | no |
 | =:job-cancel= | =:job-id= | none | yes |
 | =:resource= | =:uri= | =:start-line=, =:line-count=, =:byte-offset=, =:byte-count=, =:revision= | no |
+| =:image-content= | =:image-id= | =:offset=, =:limit= | no |
 | =:upload= | =:content= | =:name=, =:mime=, =:resource-id=, =:offset=, =:more-p= | yes |
 | =:submit= | =:text= | =:uploads=, =:steer-p=, =:source=, =:cancel-on-disconnect-p= | yes |
 | =:cancel= | none | =:submission-id=, =:target-operation-id= | yes |
@@ -519,6 +520,16 @@ value, just as in channel transcripts. For example, an empty object is
 
 Read resources with =:resource= and =:uri=. Request lines with =:start-line=
 and =:line-count= or bytes with =:byte-offset= and =:byte-count=.
+Read retained images with =:image-content= and the descriptor =:id= as =:image-id=.
+The channel must own the image. The =:offset= defaults to zero and =:limit=
+defaults to 65,536 decoded bytes. Set =:offset= to a nonnegative integer and
+=:limit= to an integer from 1 through 262,144. The result contains =:image-id=,
+=:mime=, the total byte =:size=, the requested =:offset=, and standard base64
+=:content=. Continue from =:next-offset= until =:eof-p= is true. An offset equal
+to the size returns empty content and true =:eof-p=. An offset greater than the
+size or an invalid field returns =:invalid-arguments=. Missing images and images
+owned by another channel return =:not-found=. Inaccessible retained files return
+=:unavailable=. This query does not require an input-capable subscription.
 
 Use the mutation column in the request tables for the complete list of
 methods that require operation identifiers.
