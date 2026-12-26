@@ -8,12 +8,10 @@
                       :documentation "Session updates received from the agent, newest first.")
    (wire-events       :initform      nil
                       :accessor      acp-session-test-wire-events
-                      :documentation "Chronological boundary, stream and permission evidence, newest first.")
+                      :documentation "Session updates and permission requests in the order received, newest first.")
    (permission-gate   :initform      nil
                       :accessor      acp-session-test-permission-gate
-                      :documentation "An optional callback before the client selects its permission option.")
-   (delete-confirmation :initform nil :accessor acp-session-test-delete-confirmation
-                        :documentation "An optional function that answers Delete confirmation requests."))
+                      :documentation "An optional callback before the client selects its permission option."))
   (:documentation "A deterministic ACP client for session lifecycle tests."))
 
 (defmethod agentcomms:client-session-update
@@ -22,57 +20,6 @@
   (declare (ignore session-id params))
   (push update (acp-session-test-updates client))
   (push (cons ':update update) (acp-session-test-wire-events client))
-  nil)
-
-(defmethod agentcomms:client-extension-notification
-    ((client acp-session-test-client) method params)
-  "Retain typed lifecycle notifications in their wire arrival order."
-  (when (equal method "_autolith/event")
-    (push (cons ':extension params) (acp-session-test-wire-events client)))
-  nil)
-
-(defmethod agentcomms:client-extension-request ((client acp-session-test-client) method params)
-  "Return the test editor's Delete decision if it implements confirmation."
-  (if (and (equal method "_autolith/confirmDelete") (acp-session-test-delete-confirmation client))
-      (funcall (acp-session-test-delete-confirmation client) params)
-      (call-next-method)))
-
-(-> acp-session-test-turn-events (acp-session-test-client) list)
-(defun acp-session-test-turn-events (client)
-  "Return ordered turn boundary payloads received by CLIENT."
-  (loop for (kind . params) in (reverse (acp-session-test-wire-events client))
-        when (and (eq kind ':extension) (equal "turn" (agentcomms:json-get params "kind")))
-          collect (agentcomms:json-get params "data")))
-
-(-> acp-session-test-check-turns (acp-session-test-client list list) null)
-(defun acp-session-test-check-turns (client sources outcomes)
-  "Check ordered epoch ownership around streamed updates and permission callbacks."
-  (let ((active nil) (seen-sources nil) (seen-outcomes nil) (last-epoch -1))
-    (dolist (event (reverse (acp-session-test-wire-events client)))
-      (let ((kind (first event)) (params (rest event)))
-        (cond
-          ((and (eq kind ':extension) (equal "turn" (agentcomms:json-get params "kind")))
-           (let* ((data  (agentcomms:json-get params "data"))
-                  (epoch (agentcomms:json-get data "epoch")))
-             (if (equal "running" (agentcomms:json-get data "state"))
-                 (progn
-                   (test-assert (and (null active) (> epoch last-epoch))
-                                "each running boundary owns a fresh nonoverlapping epoch")
-                   (setf active data last-epoch epoch))
-                 (progn
-                   (test-assert (and active (= epoch (agentcomms:json-get active "epoch")))
-                                "idle closes the exact active epoch")
-                   (push (agentcomms:json-get data "source") seen-sources)
-                   (push (agentcomms:json-get data "outcome") seen-outcomes)
-                   (setf active nil)))))
-          ((or (eq kind ':permission)
-               (and (eq kind ':update)
-                    (member (agentcomms:acp-update-kind params)
-                            '(:user-message-chunk :agent-thought-chunk :tool-call :tool-call-update))))
-           (test-assert active "User input, thoughts, tools, and permissions belong to an open turn.")))))
-    (test-assert (null active) "all observed turns finish")
-    (test-assert (equal sources (nreverse seen-sources)) "turn sources retain their admission order")
-    (test-assert (equal outcomes (nreverse seen-outcomes)) "turn outcomes preserve cancellation and failure"))
   nil)
 
 (defmethod agentcomms:client-request-permission
@@ -286,9 +233,6 @@
              (acp-session-test-gated-release provider))
            (join-thread thread)
            (test-assert (eq result ':cancelled) "The blocked prompt returns cancellation.")
-           (test-assert (equal "cancelled" (agentcomms:json-get
-                                            (first (last (acp-session-test-turn-events client))) "outcome"))
-                        "The channel presents the terminal cancellation before the prompt reply.")
            (test-assert (eq ':end-turn
                             (agentcomms:client-prompt
                              client identifier
@@ -331,7 +275,9 @@
                      (test-assert (sb-thread:wait-on-semaphore entered :timeout 5)
                                   "The ACP prompt reaches its admission boundary.")
                      (agentcomms:client-cancel client identifier)
-                     (agentcomms:client-agent-request client "_autolith/capabilities" (agentcomms:json-object)))
+                     ;; The reply to a later request shows that the cancellation was read.
+                     (handler-case (agentcomms:client-agent-request client "_test/barrier" (agentcomms:json-object))
+                       (agentcomms:acp-remote-error () nil)))
                 (sb-thread:signal-semaphore release)
                 (join-thread thread))
               (test-assert (and (eq result ':cancelled) (not submitted-p))
@@ -536,12 +482,8 @@
                                                  (list (agentcomms:acp-text-content "turn")))
                         nil)
                    (agentcomms:acp-remote-error (condition)
-                     (and (= -32603 (agentcomms:acp-method-error-code condition))
-                          (equal "condition"
-                                 (agentcomms:json-get
-                                  (first (last (acp-session-test-turn-events client)))
-                                  "outcome")))))
-                  "a failed turn delivers its terminal boundary before the protocol error")
+                     (= -32603 (agentcomms:acp-method-error-code condition))))
+                  "a failed turn returns the protocol error")
                  (test-assert
                   (eq ':end-turn
                       (agentcomms:client-prompt client identifier
@@ -667,27 +609,17 @@
            (unwind-protect
                 (progn
                   (acp-session-test-gated-wait provider)
-                  (loop for (method text delivery) in '(("_autolith/queue" "queued input" "queued")
-                                                        ("_autolith/steer" "steering input" "steering"))
-                        for reply = (agentcomms:client-agent-request
-                                     client method (agentcomms:json-object "sessionId" identifier "text" text))
-                        for value = (agentcomms:json-get reply "value")
-                        do (test-assert (and (equal "ok" (agentcomms:json-get reply "outcome"))
-                                             (hash-table-p value)
-                                             (equal delivery (agentcomms:json-get value "delivery")))
-                                        (format nil "The native delivery mode for ~A is ~A." method delivery))))
+                  (channel-subscription-submit session "queued input" :source ':queue)
+                  (channel-subscription-submit session "steering input" :steer-p t))
              (acp-session-test-gated-release provider)
              (join-thread thread))
            (test-assert (eq result ':end-turn) "the prompt completes with its own submission")
            (test-assert
             (task-tests--wait-until
              (lambda ()
-               (some (lambda (event)
-                       (and (equal "queue" (agentcomms:json-get event "source"))
-                            (equal "idle" (agentcomms:json-get event "state"))))
-                     (acp-session-test-turn-events client)))
+               (test-object-contains-string-p (acp-session-test-updates client) "queue answer"))
              5)
-            "The editor receives a turn event with source queue and state idle.")
+            "The editor receives the answer to the queued input.")
            (let* ((conversation (application-conversation (acp-session-test--application session)))
                   (records      nil))
              (conversation--map-storage-records
@@ -707,9 +639,7 @@
                    (loop for update in (reverse (acp-session-test-updates client))
                          when (eq ':user-message-chunk (agentcomms:acp-update-kind update))
                            collect (agentcomms:acp-content-text (agentcomms:json-get update "content"))))
-            "The editor receives the steering and queued text in delivery order, without its prompt echo.")
-           (acp-session-test-check-turns
-            client '("prompt" "queue") '("end-turn" "end-turn"))))
+            "The editor receives the steering and queued text in delivery order, without its prompt echo.")))
        :provider provider)))
   nil)
 
@@ -982,9 +912,7 @@
            (list 'acp-session--send
                  (lambda (recipient update)
                    (declare (ignore recipient))
-                   (push update updates)))
-           (list 'acp-extension-notify
-                 (lambda (&rest arguments) (declare (ignore arguments)) nil)))
+                   (push update updates))))
      (lambda ()
        (test-assert (handler-case (progn (agentcomms:agent-set-mode service "channel" "full-access") nil)
                       (agentcomms:acp-state-error () t))

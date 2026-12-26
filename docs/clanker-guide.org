@@ -2725,6 +2725,9 @@ server is running.
   the turn ends. Closing the session stops following the channel. Autolith
   closes a channel it started for that session if nothing else follows it.
   =Ctrl-C= leaves all channels and exits the ACP process with status 130.
+- *Finished jobs.* The editor receives the turns that finished jobs start.
+  Cancellation or an inference failure pauses these turns. Submit a prompt to
+  resume them.
 
 ** Remote clients
 
@@ -2751,68 +2754,6 @@ passed on the command line.
 
 With =--token=, send =Authorization: Bearer TOKEN= or add =?token=TOKEN= to
 the URL. Autolith rejects requests that carry an =Origin= header.
-
-** Typed client extensions
-
-Request =_autolith/capabilities= to discover installed methods and schema version.
-Include =sessionId= in every other extension request. Responses contain =outcome=
-(=ok=, =condition=, =busy=, =unsupported=, or =cancelled=), with =value= on success
-and a bounded =report= on failure. Unknown measurements are JSON null.
-
-| Method suffix | Value or action |
-|---------------+-----------------|
-| =state= | Session, turn, model, permission, usage, plan and health snapshot |
-| =settings=, =models=, =operations= | Typed catalog =items= |
-| =set-setting= | Set =name= to =value=; return the updated setting row |
-| =invoke= | Invoke =operation= with JSON =arguments=; return presented =text= |
-| =steer=, =queue= | Durably admit primary =text=; return =accepted= and =delivery= |
-| =conversations= | Page durable conversations using =limit= and =cursor=; optionally filter =cwd= |
-| =jobs=, =job= | Page owned jobs or inspect one =jobId= |
-| =job-transcript= | Read =jobId= with =offset=, =limit= and =output= (=text= or =structured=) |
-| =job-cancel= | Cancel an owned tool execution identified by =jobId= |
-| =resource= | Read bounded =workspace:= lines or =shell-log:= bytes from =uri= |
-
-Prefix these suffixes with =_autolith/=. Catalog operations expose admission and
-availability; tools use their native decoders and ACP approval callbacks.
-Terminal-only operations return an explicit unsupported outcome. Workspace resource
-windows use =startLine= and =lineCount= and include the observed revision. Shell-log
-windows use =byteOffset= and =byteCount= with the exact retained reference.
-
-For a command, send =arguments= as a JSON array in Lisp argument order. For
-example, =(settings :turn-timestamps-p t)= takes
-=[{"keyword":"turn-timestamps-p"}, true]=. A keyword is an object with exactly one
-=keyword= member whose value is a nonempty string. For a tool, send =arguments=
-as an object keyed by parameter name. Operations with =terminalWithoutArguments=
-require an argument to avoid a terminal picker. During an active turn,
-boundary-applied commands return =delivery: "scheduled"= and present their
-results as ACP updates.
-
-=steer= delivers text at the next safe boundary, including submissions made while
-an approval is pending. Late steering is promoted ahead of ordinary queued
-follow-ups. =queue= appends a follow-up for the next available primary turn.
-Both accept up to 262144 characters and return =delivery: "steering"= or ="queued"=.
-Display accepted input separately until its durable =user_message_chunk= arrives.
-Cancellation pauses pending input; a new submission resumes it. Accepted input
-survives session close and reload. ACP has no per-item withdrawal operation.
-
-For structured child transcripts, =value.updates= contains ordinary ACP
-SessionUpdate bodies, with messages, reasoning, tool calls and result content.
-Offsets count updates from zero; the default limit is 100 and the maximum is 200.
-The typed response envelope is bounded to 262144 UTF-8 bytes. A single update over
-that bound returns a condition instead of advancing the cursor. =nextOffset= is
-JSON null when =complete= is true, meaning the current snapshot is exhausted.
-For a running child, poll again from =total= to read later updates. Text output
-uses character offsets and retains its existing numeric end cursor.
-
-Treat =_autolith/event= state and catalog notifications as invalidation hints.
-Refetch the affected snapshot after a sequence gap. Events with kind =turn= are
-ordered lifecycle boundaries: =data= contains =state= (=running= or =idle=), an
-integer =epoch=, =source= (=prompt=, =queue=, =completion=, or =invoke=), and a terminal
-=outcome= (=end-turn=, =cancelled=, or =condition=; null while running). Match the
-epoch when handling approvals, cancellation and transcript boundaries.
-
-Automatic job continuations stream through ordinary ACP updates. Cancellation or
-an inference failure pauses continuation; submit an explicit prompt to resume.
 
 * Emacs and sly
 

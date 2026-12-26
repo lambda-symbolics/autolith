@@ -796,6 +796,8 @@
   test-client-image-content
   test-client-upload-scope
   test-client-setting-revision
+  test-client-setting-values
+  test-client-model-credentials
   test-client-subscription-exact-completion
   test-client-subscription-early-completion
   test-client-subscription-closure-wakes-waiter
@@ -1762,22 +1764,6 @@
   test-acp-session-close-preserves-replacement
   test-acp-session-setup-disconnection
   test-acp-request-interrupted-wire-data
-  test-acp-extension-portable-values
-  test-acp-extension-wire-state-and-authority
-  test-acp-extension-notification-order
-  test-acp-extension-shutdown-admission
-  test-acp-extension-settings-types-and-mutation
-  test-acp-extension-model-verification
-  test-acp-extension-operations-and-invoke
-  test-acp-extension-delete-confirmation
-  test-acp-extension-conversations-paging-and-fields
-  test-acp-extension-conversations-live-tool-result
-  test-acp-extension-conversations-invalid-bounds
-  test-acp-extension-job-transcript-window
-  test-acp-extension-job-transcript-streaming
-  test-acp-extension-job-durable-fallback
-  test-acp-extension-resource-windows
-  test-acp-extension-resource-authorization
   test-acp-mcp-overlay-configuration
   test-acp-mcp-overlay-discovery-call-and-cleanup
   test-acp-mcp-http-startup-failure-redaction

@@ -484,10 +484,7 @@
                              :components ((:file "session")
                                           (:file "observer")
                                           (:file "remote")
-                                          (:file "extensions")
                                           (:file "runtime")
-                                          (:file "input")
-                                          (:file "extension-jobs")
                                           (:file "command")))))
 
 #-win32
@@ -709,12 +706,6 @@
                                           (:file "acp/observer-tests")
                                           (:file "acp/session-tests")
                                           (:file "acp/reconnect-tests")
-                                          (:file "acp/extensions/tests")
-                                          (:file "acp/extensions/settings-tests")
-                                          (:file "acp/extensions/catalogs-tests")
-                                          (:file "acp/extensions/conversations-tests")
-                                          (:file "acp/extensions/jobs-tests")
-                                          (:file "acp/extensions/resources-tests")
                                           (:file "acp/mcp-tests")
                                           (:file "acp/launcher-tests")
                                           (:file "acp/remote-tests")

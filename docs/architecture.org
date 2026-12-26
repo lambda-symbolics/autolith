@@ -252,10 +252,9 @@ pages up to the corresponding record. It then subscribes from that cursor.
 If the server can no longer supply the intervening events, the adapter
 reports the gap to the editor.
 
-ACP extensions use the native channel methods for settings, commands, jobs
-and resources. The server applies the same admission rules to commands from
-the terminal and from editors. The MCP registry for channels opened by
-editors includes the declarations and credential scopes from the editor.
+The server applies the same admission rules to commands from the terminal and
+from editors. The MCP registry for channels opened by editors includes the
+declarations and credential scopes from the editor.
 
 The source entry and stable launcher route ACP diagnostics to stderr and avoid
 interactive recovery.

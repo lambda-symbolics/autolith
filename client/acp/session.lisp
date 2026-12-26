@@ -43,8 +43,6 @@
             :documentation "The endpoint owning this session.")
    (cancellation :initform nil :accessor acp-session-cancellation :type list
                  :documentation "The identity of the last prompt targeted for cancellation and the associated ticket.")
-   (deletion-ticket :initform nil :accessor acp-session-deletion-ticket :type (option world-mux-ticket)
-                    :documentation "The physical Delete request awaiting its receipt, protected by the subscription lock.")
    (mode :initarg :mode :initform ':ask :accessor acp-session-mode
          :documentation "The channel's permission mode as last reported.")
    (modes :initform nil :accessor acp-session-modes :type list
@@ -68,16 +66,7 @@
    (tool-call :initform nil :accessor acp-session-tool-call :type (option string)
               :documentation "The active tool call, if one is visible.")
    (approvals :initform (make-hash-table :test #'equal) :reader acp-session-approvals
-              :documentation "The interaction revisions offered to the editor.")
-   (turn-sequence :initform 0 :accessor acp-session-turn-sequence :type (integer 0)
-                  :documentation "The latest ACP turn epoch.")
-   (turn-epochs :initform (make-hash-table :test #'equal) :reader acp-session-turn-epochs
-                :documentation "The ACP epoch of each active operation.")
-   (extension-lock :initform      (make-lock "Autolith ACP extension events")
-                   :reader        acp-session-extension-lock
-                   :documentation "Orders extension sequence allocation and wire notification writes.")
-   (extension-sequence :initform 0 :accessor acp-session-extension-sequence :type integer
-                       :documentation "The last extension notification sequence."))
+              :documentation "The interaction revisions offered to the editor."))
   (:documentation "One editor session following one channel of the world server."))
 
 

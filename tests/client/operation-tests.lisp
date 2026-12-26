@@ -659,3 +659,61 @@ Test that aggregate counts include other scopes and exclude internal operation w
             "stale edits report the current revision without applying the update")
            (test-assert (eq value (application-turn-timestamps-p application)) "the applied value is authoritative"))))))
   nil)
+
+(-> test-client-setting-values () null)
+(defun test-client-setting-values ()
+  "Test that setting rows contain the types and values and that fixed settings and invalid values are refused."
+  (with-test-configuration (configuration root)
+    (let ((application (make-instance 'application :configuration configuration
+                                                   :conversation  (conversation-create configuration)))
+          (path        (namestring root)))
+      (flet ((row (name)
+               "Return the setting row called NAME."
+               (find name (getf (application-client-dispatch application ':settings nil) :items)
+                     :key (lambda (item) (getf item :name)) :test #'equal))
+
+             (change (name value)
+               "Set NAME to VALUE and return the new row."
+               (application-client-dispatch application ':set-setting (list :name name :value value))))
+        (loop for (name type adjustable-p) in '(("model" "choice" t) ("context-window" "derived" nil)
+                                                ("turn-timestamps-p" "boolean" t) ("working-directory" "pathname" nil))
+              for row = (row name)
+              do (test-assert (and (equal type (getf row :type)) (eq adjustable-p (getf row :adjustable-p)))
+                              (format nil "The row of ~A has the type ~A." name type)))
+        (test-assert (null (set-exclusive-or '(nil t) (getf (row "turn-timestamps-p") :options)))
+                     "A boolean setting offers both values.")
+        (test-assert (equal (list path) (getf (change "extra-skill-roots" (vector path)) :value))
+                     "An array of skill roots is accepted.")
+        (test-assert (eq ':permission-denied (client-operation-tests--error-code
+                                              (lambda () (change "working-directory" "/"))))
+                     "A fixed setting is refused.")
+        (let ((model (config :model configuration)))
+          (test-assert (and (test-caught-error 'setting-invalid (lambda () (change "model" "not-a-registered-model")))
+                            (equal model (config :model configuration)))
+                       "An unknown model is refused and the model is not changed.")))))
+  nil)
+
+(-> test-client-model-credentials () null)
+(defun test-client-model-credentials ()
+  "Test that model rows tell whether a credential is stored, without a refresh of the credential."
+  (provider-selection-tests--with-providers
+   (lambda ()
+     (with-test-configuration (configuration)
+       (let ((application (make-instance 'application :configuration configuration)))
+         (test-call-with-function-replacements
+          (list (list 'provider-credential-status
+                      (lambda (configuration registration &key refresh-p)
+                        (declare (ignore configuration))
+                        (test-assert (not refresh-p) "The catalogue does not refresh credentials.")
+                        (if (string= (provider-registration-name registration) "selection-a")
+                            ':available
+                            (error "The credential cannot be read.")))))
+          (lambda ()
+            (let ((items (getf (application-client-dispatch application ':models nil) :items)))
+              (loop for (provider stored-p) in '(("selection-a" t) ("selection-b" nil))
+                    do (test-assert
+                        (eq stored-p (getf (find (format nil "~A/shared" provider) items
+                                                 :key (lambda (item) (getf item :selection-id)) :test #'equal)
+                                           :credential-stored-p))
+                        (format nil "The row of ~A shows the state of its credential." provider))))))))))
+  nil)

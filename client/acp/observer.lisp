@@ -109,37 +109,21 @@
           nil))))
   nil)
 
-(-> acp-extension-notify (acp-session string &optional t) null)
-(defun acp-extension-notify (session kind &optional data)
-  "Send an ordered extension event, ignoring a connection that is gone."
-  (with-lock-held ((acp-session-extension-lock session))
-    (unless (acp-service-closed-p (acp-session-service session))
-      (handler-case
-          (agentcomms:agent-client-notify
-           (acp-session-service session) "_autolith/event"
-           (agentcomms:json-object
-            "sessionId" (channel-subscription-identifier session)
-            "sequence" (incf (acp-session-extension-sequence session))
-            "kind" kind "data" (if data (acp-extension-value data) (agentcomms:json-object))))
-        (agentcomms:acp-error ()
-          nil))))
-  nil)
-
-(-> acp-record-update (list &key (:skip (integer 0)) (:job-p boolean)) (option hash-table))
-(defun acp-record-update (record &key (skip 0) job-p)
-  "Convert RECORD to an ACP update. Skip SKIP characters already sent. Use job transcript presentation if JOB-P."
+(-> acp-record-update (list &key (:skip (integer 0))) (option hash-table))
+(defun acp-record-update (record &key (skip 0))
+  "Convert RECORD to an ACP update. Skip SKIP characters already sent."
   (let* ((data (getf record :data))
          (kind (getf record :kind))
          (text (application-client-data-text data)))
     (case kind
       (:tool-call
        (let* ((name      (getf data :name))
-              (arguments (acp-extension-value (getf data :arguments))))
+              (arguments (getf data :arguments)))
          (agentcomms:acp-update-tool-call
           (agentcomms:acp-tool-call
            (acp-tool-identifier (getf data :call-id)) (acp-tool-title name arguments)
             :name name :kind (acp-tool-kind name)
-            :status (if job-p ':pending ':in-progress) :raw-input arguments))))
+            :status ':in-progress :raw-input (unless (eq arguments ':null) arguments)))))
       (:tool-result
        (let ((output (or text "")))
          (agentcomms:acp-update-tool-call-progress
@@ -149,7 +133,7 @@
            :raw-output output
            :content    (list (agentcomms:acp-tool-call-content (agentcomms:acp-text-content output)))))))
       ((:message :thought :input :output :notice :compaction)
-       (when (and (stringp text) (or job-p (< skip (length text))) (not (getf data :automatic-p)))
+       (when (and (stringp text) (< skip (length text)) (not (getf data :automatic-p)))
          (let* ((suffix  (subseq text skip))
                 (content (agentcomms:acp-text-content
                           (if (member kind '(:input :output :notice :compaction))
@@ -288,9 +272,6 @@
          (snapshot  (getf (if (eq status ':resumed) captured cut) :snapshot))
          (streams   (getf snapshot :streams)))
     (when (eq status ':reset-required)
-      ;; The cut does not identify a running turn or prove how it ended.
-      (unless (zerop (hash-table-count (acp-session-turn-epochs session)))
-        (acp-session--recovery-gap session))
       (maphash (lambda (id stream)
                  (when (and (plusp (getf stream :end))
                             (not (find id streams :test #'equal :key (lambda (record) (getf record :id)))))
@@ -346,44 +327,6 @@
                 (getf plan :steps))))))
   nil)
 
-(-> acp-session--present-work (acp-session keyword list) null)
-(defun acp-session--present-work (session topic fields)
-  "Present matching turn boundaries without assigning a concurrent epoch to an inline completion."
-  (let* ((data       (getf fields :data))
-         (key        (or (getf data :submission-id) (getf fields :operation-id)))
-         (epochs     (acp-session-turn-epochs session))
-         (epoch      (gethash key epochs))
-         (finished-p (eq topic ':work-finished))
-         (source     (case (getf data :kind)
-                       ((:client-operation :client-work)
-                        ':invoke)
-                       (:job-completion
-                        ':completion)
-                       (otherwise
-                        (or (getf data :source) ':prompt)))))
-    (when (and (not epoch) (zerop (hash-table-count epochs)))
-      (setf epoch (incf (acp-session-turn-sequence session)))
-      (unless finished-p (setf (gethash key epochs) epoch))
-      (acp-extension-notify session "turn"
-                            (list :state ':running :operation-id (getf fields :operation-id)
-                                  :epoch epoch :source source :outcome ':null)))
-    (when finished-p
-      (acp-session-flush session)
-      (when epoch
-        (remhash key epochs)
-        (acp-extension-notify session "turn"
-                              (list :state ':idle :operation-id (getf fields :operation-id)
-                                    :epoch epoch :source source
-                                    :outcome (case (getf data :outcome)
-                                               (:done
-                                                ':end-turn)
-                                               (:failed
-                                                ':condition)
-                                               (otherwise
-                                                (getf data :outcome)))))))
-    (acp-extension-notify session "state"))
-  nil)
-
 (defmethod channel-subscription-present-event ((session acp-session) event)
   "Convert semantic channel events to ACP updates in delivery order."
   (let* ((fields (rest event))
@@ -402,10 +345,9 @@
            (:replace
             (acp-session--replace-records session data own-p)))))
       (:state
-       (acp-session--state session data)
-       (acp-extension-notify session "state"))
-      ((:work-started :work-finished)
-       (acp-session--present-work session topic fields))
+       (acp-session--state session data))
+      (:work-finished
+       (acp-session-flush session))
       ((:interaction-opened :interaction-updated)
        (let ((connection-id (with-lock-held ((channel-subscription-lock session))
                               (channel-subscription-connection-id session))))

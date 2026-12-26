@@ -24,6 +24,15 @@
          collect (agentcomms:acp-session-mode
                   identifier (string-capitalize (substitute #\Space #\- identifier)))))))
 
+(-> acp-json->native (t) t)
+(defun acp-json->native (value)
+  "Return bounded native JSON values or signal invalid ACP parameters."
+  (handler-case (application-client--json-data value)
+    (application-client-invalid-argument (condition)
+      (agentcomms:acp-invalid-params (autolith-error-message condition)))
+    (portable-value-error ()
+      (agentcomms:acp-invalid-params "The JSON value exceeds its structural limit."))))
+
 (-> acp-service--open-session
     (acp-service &key (:cwd string) (:identifier (option string)) (:mcp-servers t)) acp-session)
 (defun acp-service--open-session (service &key cwd identifier mcp-servers)
@@ -48,7 +57,7 @@
                           (acp-mux-interrupted condition))))
          (channel     (getf opened :channel-id))
          (session     (make-instance 'acp-session :service service :identifier channel :connection connection
-                                     :topics    '(:transcript :state :work-started :work-finished
+                                     :topics    '(:transcript :state :work-finished
                                                   :interaction-opened :interaction-updated :interaction-settled)
                                       :fields   (list :incarnation (getf opened :incarnation) :approves-p t)
                                       :loaded-p (not (null identifier))
@@ -209,14 +218,9 @@
   (world-mux-begin-close (acp-service-connection service)))
 
 (defmethod channel-subscription-forget ((session acp-session) &key wire-p reason)
-  "Remove SESSION from both registries unless REASON marks a pending Delete."
-  (declare (ignore wire-p))
+  "Remove SESSION from both registries."
+  (declare (ignore wire-p reason))
   (acp-session--withdraw-approvals session)
-  (when (and (consp reason) (eq (getf reason :reason) ':deletion-pending)
-             (with-lock-held ((channel-subscription-lock session))
-               (when-let ((ticket (acp-session-deletion-ticket session)))
-                 (equal (getf (getf reason :data) :operation-id) (world-mux-ticket-operation-id ticket)))))
-    (return-from channel-subscription-forget nil))
   (let ((service    (acp-session-service session))
         (identifier (channel-subscription-identifier session)))
     (with-lock-held ((acp-service-lock service))
@@ -224,35 +228,6 @@
         (remhash identifier (acp-service-sessions service))
         (agentcomms:acp-agent-forget-session service identifier))))
   nil)
-
-(defmethod agentcomms:agent-extension-request ((service acp-service) method params)
-  "Run the editor's extension METHOD: in the ACP process, or in the session's channel.
-
-A request for a missing, malformed or foreign session, or one that fails on
-its way, answers with a typed :CONDITION outcome; a closed service refuses."
-  (let ((entry (assoc method *acp-extension-methods* :test #'string=)))
-    (cond
-      ((string= method "_autolith/capabilities")
-       (acp-extension-result ':ok :value (acp-extension-capabilities)))
-      ((null entry)
-       (call-next-method))
-      ((acp-service-closed-p service)
-       (error 'agentcomms:acp-connection-closed))
-      (t
-       (handler-case
-           (let ((session (acp-service--session
-                           service (agentcomms:acp-field params "sessionId" :type ':string :required-p t))))
-              (if (eq (third entry) ':client)
-                  (acp-extension-result ':ok :value (funcall (second entry) session params))
-                  (acp-extension-call session (second entry) params)))
-          (acp-extension-unavailable (condition)
-            (acp-extension-result ':unsupported :report (acp-extension-unavailable-reason condition)))
-          (world-mux-request-error (condition)
-            (acp-extension-rpc-error condition))
-          (acp-request-interrupted (condition)
-            (error condition))
-          (agentcomms:acp-error (condition)
-            (acp-extension-result ':condition :report (princ-to-string condition))))))))
 
 (defmethod agentcomms:peer-handle-request :around ((service acp-service) connection method &key params)
   "Keep diagnostics off stdout and reconcile transport failure during session setup."
