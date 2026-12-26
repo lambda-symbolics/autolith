@@ -174,8 +174,8 @@ runtime label above the box when RUNTIME-LABEL-P is true."
 (-> terminal-ui--boot-tip-rows (terminal-ui integer) list)
 (defun terminal-ui--boot-tip-rows (ui columns)
   "Wrap and center one cached startup tip."
-  (let ((tip (or (fullscreen-terminal-ui-welcome-tip ui)
-                 (setf (fullscreen-terminal-ui-welcome-tip ui) (application--startup-tip-spans)))))
+  (let ((tip (or (terminal-ui-welcome-tip ui)
+                 (setf (terminal-ui-welcome-tip ui) (application--startup-tip-spans)))))
     (terminal-ui--boot-centered-rows ui tip columns)))
 
 (-> terminal-ui--boot-screen-frame
@@ -220,14 +220,14 @@ the tip."
 (defun terminal-ui-boot-screen (ui phase &optional detail)
   "Paint the current startup or login phase, leaving room for direct provider prompts."
   (with-terminal-ui-locked (ui)
-    (when (fullscreen-terminal-ui-screen-status ui)
+    (when (terminal-ui-screen-status ui)
       (multiple-value-bind (rows cursor-row)
           (terminal-ui--boot-screen-frame ui :phase phase :detail detail
                                          :height (terminal-rows (terminal-ui-terminal ui)))
-        (if (fullscreen-terminal-ui-active-p ui)
+        (if (terminal-ui-active-p ui)
             (terminal-ui-fullscreen-paint
              ui :rows rows :cursor-row cursor-row :cursor-column 0 :whole-screen-p t)
-            (setf (fullscreen-terminal-ui-pending-boot-frame ui) (list rows cursor-row))))))
+            (setf (terminal-ui-pending-boot-frame ui) (list rows cursor-row))))))
   nil)
 
 (-> terminal-ui--await-interactive (terminal (or null function) number) boolean)
@@ -262,11 +262,11 @@ for that handshake before concluding the terminal is non-interactive."
 (-> terminal-ui--boot-rotate-tip (terminal-ui) null)
 (defun terminal-ui--boot-rotate-tip (ui)
   "Replace the cached startup tip with a different one, when another exists."
-  (let ((current (fullscreen-terminal-ui-welcome-tip ui)))
+  (let ((current (terminal-ui-welcome-tip ui)))
     (loop for candidate = (application--startup-tip-spans)
           repeat 8
           unless (equal candidate current)
-            do (setf (fullscreen-terminal-ui-welcome-tip ui) candidate)
+            do (setf (terminal-ui-welcome-tip ui) candidate)
                (return)))
   nil)
 
@@ -380,7 +380,7 @@ or :INTERRUPT when the wait is interrupted."
          (terminal-ui-terminal ui) wait-function 1.0)
     ;; TERMINAL-UI-START may have run before the detached client attached.
     (with-terminal-ui-locked (ui)
-      (unless (fullscreen-terminal-ui-screen-status ui)
+      (unless (terminal-ui-screen-status ui)
         (terminal-ui-fullscreen-enter ui)))
     (when linger-p
       (let ((suspended-p nil))
@@ -401,7 +401,7 @@ or :INTERRUPT when the wait is interrupted."
                   :direct-input-p-function direct-input-p-function))
             (setf (terminal-ui-boot-waiting-p ui) nil)
             (with-terminal-ui-locked (ui)
-              (setf (fullscreen-terminal-ui-pending-boot-frame ui) nil)
+              (setf (terminal-ui-pending-boot-frame ui) nil)
               (setf (terminal-ui-live-output-suspended-p ui) suspended-p)
               (unless suspended-p
                 (terminal-ui--paint-live ui))))))))

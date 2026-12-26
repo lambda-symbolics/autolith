@@ -169,7 +169,7 @@ Collapse LF after a previous raw CR."
 
 Callers hold the lock of UI while they read or update this state. Older pages
 use a separate viewport and share the live transcript presenter."
-  (ui nil :type fullscreen-terminal-ui :read-only t)
+  (ui nil :type terminal-ui :read-only t)
   (presenter nil :type terminal-transcript-presenter :read-only t)
   (unmatched nil :type list)
   (resident (make-hash-table :test #'equal) :type hash-table :read-only t)
@@ -530,7 +530,7 @@ The text, the ranges and the links are not charged."
   "Publish the Markdown suffix of BLOCK in the chunk for RECORD.
 Commit parser offsets after successful replacement."
   (let* ((ui       (terminal-channel-records-ui renderer))
-         (viewport (fullscreen-terminal-ui-viewport ui)))
+         (viewport (terminal-ui-viewport ui)))
     (multiple-value-bind (text display regions start cache)
         (terminal-channel-records--stream-render
          renderer block (clinedi:transcript-viewport-width viewport)
@@ -591,7 +591,7 @@ Commit parser offsets after successful replacement."
 (defun terminal-channel-records--forget (renderer identifiers)
   "Release semantic records along with their resident presentation."
   (let* ((ui    (terminal-channel-records-ui renderer))
-         (index (fullscreen-terminal-ui-presentation-records ui)))
+         (index (terminal-ui-presentation-records ui)))
     (dolist (id identifiers)
       (dolist (key (or (getf (gethash id index) :identifiers) (list id)))
         (remhash key (terminal-channel-records-resident renderer))))
@@ -646,7 +646,7 @@ Commit parser offsets after successful replacement."
                (when-let ((presentation (terminal-channel-records--presentation renderer block)))
                  (let ((key (getf (third presentation) :call-key)))
                    (if (and (eq (getf record :kind) ':tool-result)
-                            (not (gethash key (fullscreen-terminal-ui-presentation-records ui))))
+                            (not (gethash key (terminal-ui-presentation-records ui))))
                        ;; Defer a result at a page boundary until its call arrives.
                        (push record (terminal-channel-records-unmatched renderer))
                        (progn
@@ -670,7 +670,7 @@ Commit parser offsets after successful replacement."
         (let ((ui (terminal-channel-records-ui renderer)))
           (terminal-channel-records--append-source block delta)
           (when (gethash id (terminal-channel-records-resident renderer))
-            (let ((entry (gethash id (fullscreen-terminal-ui-presentation-records ui))))
+            (let ((entry (gethash id (terminal-ui-presentation-records ui))))
               (when entry
                 (if (getf entry :content-layout)
                     (terminal-channel-records--stream-update renderer block entry)
@@ -683,8 +683,8 @@ Commit parser offsets after successful replacement."
   "Start an empty native transcript at WIDTH or the terminal width. Release the previous page's identities."
   (let ((ui (terminal-channel-records-ui renderer)))
     (terminal-ui--clear-finalized ui)
-    (clrhash (fullscreen-terminal-ui-presentation-records ui))
-    (setf (fullscreen-terminal-ui-viewport ui)
+    (clrhash (terminal-ui-presentation-records ui))
+    (setf (terminal-ui-viewport ui)
           (clinedi:make-transcript-viewport
            :width           (or width (max 1 (terminal-columns (terminal-ui-terminal ui))))
            :character-limit *fullscreen-transcript-character-limit*
@@ -707,7 +707,7 @@ Commit parser offsets after successful replacement."
 (defun terminal-channel-records--settlement-candidate (renderer event removed)
   "Capture a complete one-to-one newest message before settlement forgets its identities."
   (let* ((ui       (terminal-channel-records-ui renderer))
-         (viewport (fullscreen-terminal-ui-viewport ui))
+         (viewport (terminal-ui-viewport ui))
          (records  (getf event :records))
          (links    (getf event :streams))
          (link     (first links))
@@ -720,7 +720,7 @@ Commit parser offsets after successful replacement."
          (old-data (getf old :data))
          (cache    (when block (terminal-channel-block-layout block)))
          (state    (getf cache :state))
-         (entry    (gethash id (fullscreen-terminal-ui-presentation-records ui)))
+         (entry    (gethash id (terminal-ui-presentation-records ui)))
          (width    (clinedi:transcript-viewport-width viewport)))
     (unless (and (= 1 (length records) (length links))
                  (equal (getf link :records) (list next-id))
@@ -730,7 +730,7 @@ Commit parser offsets after successful replacement."
                  (or (equal id next-id)
                      (and (not (gethash next-id (terminal-channel-records-resident renderer)))
                           (not (gethash next-id (terminal-channel-records-streams renderer)))
-                          (not (gethash next-id (fullscreen-terminal-ui-presentation-records ui)))))
+                          (not (gethash next-id (terminal-ui-presentation-records ui)))))
                  (eq (getf old :kind) ':message) (eq (getf record :kind) ':message)
                  (getf old-data :active-p) (not (getf data :active-p))
                  (eq (getf data :format) (getf old-data :format))
@@ -769,7 +769,7 @@ Commit parser offsets after successful replacement."
 (defun terminal-channel-records--adopt-settled-prefix (renderer candidate)
   "Seal a proven message tail and install canonical callbacks without rebuilding committed rows."
   (let* ((ui       (terminal-channel-records-ui renderer))
-         (viewport (fullscreen-terminal-ui-viewport ui))
+         (viewport (terminal-ui-viewport ui))
          (record   (getf candidate :record))
          (id       (getf record :id))
          (tag      (getf candidate :tag))
@@ -812,7 +812,7 @@ Commit parser offsets after successful replacement."
   "Splice RECORDS over the retained gap before the unprocessed original suffix.
 GAP-COUNT and SUFFIX-COUNT count the original chunks in the gap and suffix."
   (let* ((ui          (terminal-channel-records-ui renderer))
-         (viewport    (fullscreen-terminal-ui-viewport ui))
+         (viewport    (terminal-ui-viewport ui))
          (chunk-count (clinedi:transcript-viewport-chunk-count viewport))
          (count       (min gap-count (max 0 (- chunk-count suffix-count))))
          (position    (- chunk-count suffix-count count))
@@ -831,7 +831,7 @@ GAP-COUNT and SUFFIX-COUNT count the original chunks in the gap and suffix."
            (*application-transcript-layout-columns* width)
            (page                                    (terminal-ui-create :terminal (terminal-ui-terminal ui)))
            (blocks                                  nil))
-      (clinedi:transcript-viewport-resize (fullscreen-terminal-ui-viewport page) width)
+      (clinedi:transcript-viewport-resize (terminal-ui-viewport page) width)
       (setf (terminal-ui-compact-tail-group page) (terminal-ui-compact-tail-group ui))
       (dolist (record records)
         (let* ((block        (terminal-channel-records--track renderer record))
@@ -840,14 +840,14 @@ GAP-COUNT and SUFFIX-COUNT count the original chunks in the gap and suffix."
             (push block blocks)
             (terminal-ui-fullscreen--apply-presentations page (list presentation)))))
       (maphash (lambda (key record)
-                 (setf (gethash key (fullscreen-terminal-ui-presentation-records ui)) record))
-               (fullscreen-terminal-ui-presentation-records page))
+                 (setf (gethash key (terminal-ui-presentation-records ui)) record))
+               (terminal-ui-presentation-records page))
       (dolist (block blocks)
         (let ((id (getf (terminal-channel-block-record block) :id)))
           (when (terminal-ui--finalized-p page id)
             (setf (gethash id (terminal-channel-records-resident renderer)) block)
             (terminal-ui--remember-finalized ui (list id) :note-output-p nil))))
-      (clinedi:transcript-viewport-splice viewport target (fullscreen-terminal-ui-viewport page) :count count)
+      (clinedi:transcript-viewport-splice viewport target (terminal-ui-viewport page) :count count)
       (setf (terminal-ui-compact-tail-group ui) (terminal-ui-compact-tail-group page))))
   nil)
 
@@ -855,8 +855,8 @@ GAP-COUNT and SUFFIX-COUNT count the original chunks in the gap and suffix."
 (defun terminal-channel-records--settle (renderer records removed &key candidate)
   "Splice removed streams and place ordered canonical RECORDS around resident anchors."
   (let* ((ui           (terminal-channel-records-ui renderer))
-         (viewport     (fullscreen-terminal-ui-viewport ui))
-         (index        (fullscreen-terminal-ui-presentation-records ui))
+         (viewport     (terminal-ui-viewport ui))
+         (index        (terminal-ui-presentation-records ui))
          (resident     (terminal-channel-records-resident renderer))
          (affected     (make-hash-table :test #'equal))
          (chunks       (loop for position below (clinedi:transcript-viewport-chunk-count viewport)
@@ -973,8 +973,8 @@ GAP-COUNT and SUFFIX-COUNT count the original chunks in the gap and suffix."
 (defun terminal-channel-records--refresh-turn-headers (renderer)
   "Relayout timestamped turn messages at the current width and repaint. Hold the UI lock."
   (let* ((ui       (terminal-channel-records-ui renderer))
-         (viewport (fullscreen-terminal-ui-viewport ui))
-         (index    (fullscreen-terminal-ui-presentation-records ui))
+         (viewport (terminal-ui-viewport ui))
+         (index    (terminal-ui-presentation-records ui))
          (resident (terminal-channel-records-resident renderer))
          (width    (clinedi:transcript-viewport-width viewport)))
     ;; Replacement can evict older chunks and remove their entries from RESIDENT.
@@ -1035,7 +1035,7 @@ unknown or the event cannot continue a tracked stream."
 (-> terminal-channel-records--earlier-jobs (terminal-channel-records terminal-channel-records) list)
 (defun terminal-channel-records--earlier-jobs (renderer prefix)
   "Return the notices in RENDERER whose calls are on the earlier page PREFIX."
-  (let ((index       (fullscreen-terminal-ui-presentation-records (terminal-channel-records-ui prefix)))
+  (let ((index       (terminal-ui-presentation-records (terminal-channel-records-ui prefix)))
         (application (terminal-channel-records-presenter prefix)))
     (loop for block being the hash-values of (terminal-channel-records-resident renderer)
           for record = (terminal-channel-block-record block)
@@ -1073,7 +1073,7 @@ With INITIAL-P, preserve follow mode and newer rows. Accept one oversized record
       (with-terminal-ui-locked (ui)
         (when (terminal-ui-live-output-suspended-p ui)
           (return nil))
-        (let* ((viewport  (fullscreen-terminal-ui-viewport ui))
+        (let* ((viewport  (terminal-ui-viewport ui))
                (resident  (terminal-channel-records-resident renderer))
                (incoming  (remove-if (lambda (item) (gethash (getf item :id) resident)) records))
                (limit     (clinedi:transcript-viewport-character-limit viewport))
@@ -1094,7 +1094,7 @@ With INITIAL-P, preserve follow mode and newer rows. Accept one oversized record
             (terminal-channel-records--insert prefix notices)
             (terminal-ui-fullscreen--separate-history
              ui page :removed-identifiers (loop for record in notices collect (getf record :id)))
-            (let ((characters (clinedi:transcript-viewport-resident-characters (fullscreen-terminal-ui-viewport page))))
+            (let ((characters (clinedi:transcript-viewport-resident-characters (terminal-ui-viewport page))))
               (when (and limit bounded-p
                          (> (+ characters (if initial-p (clinedi:transcript-viewport-resident-characters viewport) 0)) limit))
                 (return nil)))
@@ -1110,7 +1110,7 @@ With INITIAL-P, preserve follow mode and newer rows. Accept one oversized record
                          (remhash id resident))) resident)
             (setf (terminal-channel-records-older-evicted-p renderer) nil)
             (when (and initial-p follow-p)
-              (clinedi:transcript-viewport-follow (fullscreen-terminal-ui-viewport ui)))
+              (clinedi:transcript-viewport-follow (terminal-ui-viewport ui)))
             (terminal-channel-records--publish renderer)
             t))))))
 

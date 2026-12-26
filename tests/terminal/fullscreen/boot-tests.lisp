@@ -17,11 +17,11 @@
           (test-assert (= left (floor (- 80 64) 2)) "panel is horizontally centered")
           (test-assert (> cursor last-row) "provider prompts start below the panel")))
       (terminal-ui--boot-screen-frame ui :phase ':listener-ready :height 21)
-      (let ((tip (fullscreen-terminal-ui-welcome-tip ui)))
+      (let ((tip (terminal-ui-welcome-tip ui)))
         (terminal-ui--boot-screen-frame ui :phase ':listener-ready :height 21)
-        (test-assert (eq tip (fullscreen-terminal-ui-welcome-tip ui))
+        (test-assert (eq tip (terminal-ui-welcome-tip ui))
                      "boot repaints retain the selected advice"))
-      (setf (fullscreen-terminal-ui-welcome-tip ui)
+      (setf (terminal-ui-welcome-tip ui)
             (list (terminal-span ':plain
                                  (apply #'concatenate 'string
                                         (make-list 20 :initial-element "wrapped advice ")))))
@@ -77,7 +77,7 @@
   "Keep boot frames visible through refresh, then restore deferred transcript output."
   (let ((terminal (make-instance 'queued-recording-terminal :columns 80 :rows 24)))
     (with-terminal-ui (ui (fullscreen-test--ui terminal))
-      (setf (fullscreen-terminal-ui-welcome-tip ui)
+      (setf (terminal-ui-welcome-tip ui)
             (list (terminal-span ':hint "operator advice")))
       (let ((polls 0))
         (terminal-ui-boot-sequence
@@ -109,7 +109,7 @@
               (queued-recording-terminal-enqueue terminal '(:insert " "))))
         (test-assert (= polls 1) "the first Space hands over directly to the listener")
         (test-assert (not (terminal-ui-live-output-suspended-p ui)) "ordinary output resumes")
-        (test-assert (search "deferred output" (clinedi:transcript-viewport-chunk-text (fullscreen-terminal-ui-viewport ui) 0))
+        (test-assert (search "deferred output" (clinedi:transcript-viewport-chunk-text (terminal-ui-viewport ui) 0))
                      "output accepted during boot is published afterward"))
       (test-assert
        (handler-case

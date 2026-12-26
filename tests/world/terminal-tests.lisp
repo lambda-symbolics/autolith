@@ -572,7 +572,7 @@
            (screen   (world-terminal-screen-create :terminal terminal))
            (view     (channel-view-create nil "channel" screen))
            (ui       (channel-view-ui view))
-           (viewport (fullscreen-terminal-ui-viewport ui))
+           (viewport (terminal-ui-viewport ui))
            (model    "model")
            (effort   "high")
            (text     (format nil "copy~%payload")))

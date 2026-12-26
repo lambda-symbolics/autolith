@@ -1210,7 +1210,7 @@
             ui ':stale-mention
             (list (terminal-span ':plain "  ")
                   (termdown:make-widget ':legend-accent "@gone" (list ':open-mention designator))))
-           (let* ((viewport (fullscreen-terminal-ui-viewport ui))
+           (let* ((viewport (terminal-ui-viewport ui))
                   (before   (clinedi:transcript-viewport-chunk-count viewport)))
              (terminal-ui-process-event ui '(:click 3 1))
              (terminal-ui-process-event ui '(:release 3 1))

@@ -19,10 +19,10 @@
               :state state :body body :retain-output-p (not (null body))
               :job-key (and job-id (list :job "owner" job-id)))))
 
-(-> tool-outcome-test--text (fullscreen-terminal-ui) string)
+(-> tool-outcome-test--text (terminal-ui) string)
 (defun tool-outcome-test--text (ui)
   "Return all resident committed text in append order."
-  (let ((viewport (fullscreen-terminal-ui-viewport ui)))
+  (let ((viewport (terminal-ui-viewport ui)))
     (with-output-to-string (output)
       (loop for index below (clinedi:transcript-viewport-chunk-count viewport)
             do (write-string (clinedi:transcript-viewport-chunk-text viewport index) output)))))
@@ -64,7 +64,7 @@
     (fullscreen-test--present
      ui (list (list 6 nil (list :kind ':completion :job-key '(:job "owner" "old")
                                 :state ':failure))))
-    (test-assert (and (= 3 (hash-table-count (fullscreen-terminal-ui-presentation-records ui)))
+    (test-assert (and (= 3 (hash-table-count (terminal-ui-presentation-records ui)))
                       (search "▸ (probe" (tool-outcome-test--text ui)))
                  "job reassignment drops obsolete aliases and ignores their later completion")
     (fullscreen-test--present
@@ -85,14 +85,14 @@
     (loop for sequence from 3 to 40
           do (terminal-ui-append-finalized ui (list :conversation "owner" sequence)
                                            (make-string 80 :initial-element #\x)))
-    (test-assert (and (zerop (hash-table-count (fullscreen-terminal-ui-presentation-records ui)))
+    (test-assert (and (zerop (hash-table-count (terminal-ui-presentation-records ui)))
                       (not (terminal-ui--finalized-p ui '(:conversation "owner" 1)))
                       (not (terminal-ui--finalized-p ui '(:conversation "owner" 2))))
                  "eviction removes call and job aliases together with their outcomes")
     (fullscreen-test--present ui (list (tool-outcome-test--call 100 "new")))
     (terminal-channel-records-reset (terminal-channel-records-create ui) nil nil)
     (test-assert (and (zerop (fullscreen-test--chunk-count ui))
-                      (zerop (hash-table-count (fullscreen-terminal-ui-presentation-records ui))))
+                      (zerop (hash-table-count (terminal-ui-presentation-records ui))))
                  "reset clears resident aliases"))
   nil)
 
@@ -138,7 +138,7 @@
        ui (list (list 4 nil (list :kind ':completion :job-key '(:job "owner" "job")
                                  :state ':failure :retain-output-p t
                                  :body (list (terminal-span ':plain (format nil "~%  │ completed")))))))
-      (let ((resident (gethash key (fullscreen-terminal-ui-presentation-records ui))))
+      (let ((resident (gethash key (terminal-ui-presentation-records ui))))
         (test-assert (and (equal group (getf resident :group))
                           (eq (getf resident :entry-kind) ':tool-call)
                           (eq (getf resident :state) ':failure)

@@ -11,7 +11,7 @@
 (defun channel-view--refresh-history-bound (view)
   "Set the paging flag in the UI from the server and resident bounds. Hold the UI lock."
   (let ((renderer (channel-view-records view)))
-    (setf (fullscreen-terminal-ui-history-more-p (channel-view-ui view))
+    (setf (terminal-ui-history-more-p (channel-view-ui view))
           (not (null (or (channel-view-history-cursor view)
                          (and (terminal-channel-records-older-evicted-p renderer)
                               (plusp (hash-table-count (terminal-channel-records-resident renderer)))))))))
@@ -27,7 +27,7 @@
          (= generation (channel-view-history-generation view))
          (equal before (channel-view--history-before view))
          (or (not initial-p)
-             (clinedi:transcript-viewport-following-p (fullscreen-terminal-ui-viewport ui))))))
+             (clinedi:transcript-viewport-following-p (terminal-ui-viewport ui))))))
 
 (-> channel-view--load-transcript-history (channel-view &key (:initial-limit (option (integer 1)))) boolean)
 (defun channel-view--load-transcript-history (view &key initial-limit)
@@ -40,7 +40,7 @@
             (values (when (channel-view--history-current-p view before generation :initial-p (not (null initial-limit)))
                       before)
                     generation
-                    (min 128 (or initial-limit (max 1 (fullscreen-terminal-ui-transcript-space ui)))))))
+                    (min 128 (or initial-limit (max 1 (terminal-ui-transcript-space ui)))))))
       (unless before
         (return-from channel-view--load-transcript-history nil))
       (loop
@@ -56,7 +56,7 @@
                 (unless (channel-view--history-current-p view before generation :initial-p (not (null initial-limit)))
                   (return-from channel-view--load-transcript-history nil))
                 (when (equal before next)
-                  (setf (fullscreen-terminal-ui-history-more-p ui) nil)
+                  (setf (terminal-ui-history-more-p ui) nil)
                   (return-from channel-view--load-transcript-history nil))
                 (when (or (null records)
                           (terminal-channel-records-prepend (channel-view-records view) records
@@ -88,12 +88,12 @@
              (let ((missing (with-terminal-ui-locked (ui)
                               (when (and (not (channel-view-exit view))
                                          (not (terminal-ui-live-output-suspended-p ui))
-                                         (clinedi:transcript-viewport-following-p (fullscreen-terminal-ui-viewport ui))
-                                         (fullscreen-terminal-ui-history-more-p ui))
+                                         (clinedi:transcript-viewport-following-p (terminal-ui-viewport ui))
+                                         (terminal-ui-history-more-p ui))
                                 (multiple-value-bind (frame row column visible)
                                     (terminal-ui-fullscreen--frame ui (funcall (terminal-ui-clock-function ui)))
                                   (declare (ignore frame row column))
-                                  (- (fullscreen-terminal-ui-transcript-space ui) visible))))))
+                                  (- (terminal-ui-transcript-space ui) visible))))))
                (unless (and missing (plusp missing))
                  (return))
                (unless (channel-view--load-transcript-history view :initial-limit missing)

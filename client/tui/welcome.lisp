@@ -13,7 +13,7 @@
   ((banner-function :initarg :banner-function :reader welcome-pane-terminal-banner-function
                     :type          function
                     :documentation "The function rendering the banner within the available transcript height.")
-   (ui :initform nil :accessor welcome-pane-terminal-ui :type (option fullscreen-terminal-ui)
+   (ui :initform nil :accessor welcome-pane-terminal-ui :type (option terminal-ui)
        :documentation "The composer whose empty transcript can contain the startup banner."))
   (:documentation "A client pane with a startup banner behind its normal composer."))
 
@@ -44,7 +44,7 @@
      &key (cursor-row 0) (cursor-column 0) (cursor-visible-p t) whole-screen-p)
   "Paint the banner in an empty transcript without covering the composer or its menus."
   (let* ((ui    (welcome-pane-terminal-ui terminal))
-         (space (if ui (fullscreen-terminal-ui-transcript-space ui) 0))
+         (space (if ui (terminal-ui-transcript-space ui) 0))
          (rows  (coerce rows 'list)))
     (when (and (plusp space)
                (not whole-screen-p)

@@ -179,7 +179,7 @@ as messages. MENTION-FUNCTION completes @ participant names."
            :message   "The mention provider must be a function or NIL."
            :operation ':create-ui
            :cause     nil))
-  (make-instance 'fullscreen-terminal-ui
+  (make-instance 'terminal-ui
                  :terminal                terminal
                  :editor                  (or editor
                                               (line-editor-create
@@ -2828,7 +2828,7 @@ Keep the observation time of unchanged rows."
   "Set the dimensions of the terminal of UI and repaint."
   (with-terminal-ui-locked (ui)
     (terminal-set-dimensions (terminal-ui-terminal ui) (max 1 columns) :rows rows)
-    (when (and (terminal-ui-started-p ui) (not (fullscreen-terminal-ui-screen-status ui)))
+    (when (and (terminal-ui-started-p ui) (not (terminal-ui-screen-status ui)))
       (terminal-ui-fullscreen-enter ui))
     (terminal-ui--paint-live ui))
   ui)
@@ -2957,7 +2957,7 @@ NIL after delivering any other action."
       ((and (eq (first action) ':submit) (stringp (second action)))
        (second action))
       ((eq (first action) ':transcript-history)
-       (let ((function (fullscreen-terminal-ui-history-function ui)))
+       (let ((function (terminal-ui-history-function ui)))
          (when function (funcall function (rest action))))
        nil)
       (t

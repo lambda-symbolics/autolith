@@ -552,9 +552,92 @@ within this recent window.")
     :initform      nil
     :accessor      terminal-ui-started-p
     :type          boolean
-    :documentation "Whether the UI lifecycle has started."))
+    :documentation "Whether the UI lifecycle has started.")
+   (viewport
+    :initform      nil
+    :accessor      terminal-ui-viewport
+    :documentation "The reflowing transcript, its scroll position and its last layout.")
+   (history-function
+    :initform      nil
+    :accessor      terminal-ui-history-function
+    :type          (option function)
+    :documentation "Load an earlier durable page outside the presentation lock.")
+   (history-more-p
+    :initform      t
+    :accessor      terminal-ui-history-more-p
+    :type          boolean
+    :documentation "Whether the durable cursor advertises an older page.")
+   (screen-status
+    :initform      nil
+    :accessor      terminal-ui-screen-status
+    :type          (member nil :pending :active)
+    :documentation "The screen acquisition status, or NIL without a request.")
+   (pending-boot-frame
+    :initform      nil
+    :accessor      terminal-ui-pending-boot-frame
+    :type          list
+    :documentation "The latest boot rows and cursor to paint when acquisition completes.")
+   (painter
+    :initform      (clinedi:make-frame-painter)
+    :reader        terminal-ui-painter
+    :documentation "Paints frames by rewriting the rows that changed since the last one.")
+   (cursor-visible-p
+    :initform      t
+    :accessor      terminal-ui-cursor-visible-p
+    :type          boolean
+    :documentation "Requested composer cursor visibility.")
+   (welcome-tip
+    :initform      nil
+    :accessor      terminal-ui-welcome-tip
+    :documentation "Startup advice retained across welcome repaints and resize.")
+   (presentation-records
+    :initform      (make-hash-table :test #'equal)
+    :accessor      terminal-ui-presentation-records
+    :documentation "Resident call spans indexed by chunk, call and job identity.")
+   (pinned-actions
+    :initform      nil
+    :accessor      terminal-ui-pinned-actions
+    :documentation "Last frame's pinned widget hit regions in screen cells.")
+   (deferred-operations
+    :initform      nil
+    :accessor      terminal-ui-deferred-operations
+    :documentation "Reverse-ordered output and record batches awaiting publication.")
+   (deferred-base-group
+    :initform      nil
+    :accessor      terminal-ui-deferred-base-group
+    :documentation "Separator state before the first queued output operation.")
+   (press
+    :initform      nil
+    :accessor      terminal-ui-press
+    :documentation "The (COLUMN ROW) of the left button held down in the transcript, or NIL.")
+   (dragged-p
+    :initform      nil
+    :accessor      terminal-ui-dragged-p
+    :type          boolean
+    :documentation "Whether the pointer moved while the button was held, selecting text.")
+   (transcript-space
+    :initform      0
+    :accessor      terminal-ui-transcript-space
+    :documentation "The last frame's transcript height in screen rows.")
+   (position
+    :initform      "LIVE"
+    :accessor      terminal-ui-transcript-position
+    :type          string
+    :documentation "Where the last frame's transcript window is, as the modeline shows it.")
+   (drag-position
+    :initform      nil
+    :accessor      terminal-ui-drag-position
+    :documentation "The latest (COLUMN ROW) held during transcript selection.")
+   (autoscroll-direction
+    :initform      nil
+    :accessor      terminal-ui-autoscroll-direction
+    :documentation "The active drag edge direction, or NIL.")
+   (autoscroll-time
+    :initform      nil
+    :accessor      terminal-ui-autoscroll-time
+    :documentation "The last transcript autoscroll tick time."))
   (:documentation
-   "The composer, status and activity state of a terminal UI."))
+   "The composer, transcript viewport, status and activity state of a terminal UI."))
 
 
 ;;;; -- Terminal Conditions --
@@ -615,29 +698,3 @@ screen will ever show it."))
      ':idle)
     (otherwise
      ':error)))
-
-
-;;;; -- Presentation Modes --
-
-(defgeneric terminal-ui-transcript-position (ui)
-  (:documentation "Return where UI's view of its transcript is, as modeline text, or NIL."))
-
-(defgeneric terminal-ui--note-finalized-output (ui identifiers)
-  (:documentation
-   "Associate finalized IDENTIFIERS with UI's newest committed output.
-
-A UI that evicts old output forgets these identifiers with it, so the
-evicted records can be presented again."))
-
-(defgeneric terminal-ui--present-live (ui &key status-now)
-  (:documentation
-   "Publish the queued transcript output of UI and paint the frame at STATUS-NOW."))
-
-(defgeneric terminal-ui--append-output
-    (ui text display &key regions compact-first-group compact-last-group)
-  (:documentation
-   "Append plain TEXT and trusted styled DISPLAY to UI's transcript.
-
-REGIONS are the (START END ACTION) click regions indexing TEXT. Compact boundary
-groups are :SUCCESS for single-line successes, an exact tool name for single-line
-calls, or NIL. Append a pending separator when the next group differs."))

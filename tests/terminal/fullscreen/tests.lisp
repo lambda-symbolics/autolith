@@ -6,25 +6,25 @@
   (terminal-ui-process-event ui (list ':click column row))
   (terminal-ui-process-event ui (list ':release column row)))
 
-(-> fullscreen-test--top (fullscreen-terminal-ui) (option (integer 0)))
+(-> fullscreen-test--top (terminal-ui) (option (integer 0)))
 (defun fullscreen-test--top (ui)
   "Return UI's first visible transcript row, or NIL while it follows the tail."
-  (clinedi:transcript-viewport-top (fullscreen-terminal-ui-viewport ui)))
+  (clinedi:transcript-viewport-top (terminal-ui-viewport ui)))
 
-(-> fullscreen-test--chunk-count (fullscreen-terminal-ui) (integer 0))
+(-> fullscreen-test--chunk-count (terminal-ui) (integer 0))
 (defun fullscreen-test--chunk-count (ui)
   "Return how many output chunks UI's transcript holds."
-  (clinedi:transcript-viewport-chunk-count (fullscreen-terminal-ui-viewport ui)))
+  (clinedi:transcript-viewport-chunk-count (terminal-ui-viewport ui)))
 
-(-> fullscreen-test--frame (fullscreen-terminal-ui) (option vector))
+(-> fullscreen-test--frame (terminal-ui) (option vector))
 (defun fullscreen-test--frame (ui)
   "Return the display rows UI last painted, or NIL when the next paint is complete."
-  (clinedi:frame-painter-frame (fullscreen-terminal-ui-painter ui)))
+  (clinedi:frame-painter-frame (terminal-ui-painter ui)))
 
-(-> fullscreen-test--row-text (fullscreen-terminal-ui integer) string)
+(-> fullscreen-test--row-text (terminal-ui integer) string)
 (defun fullscreen-test--row-text (ui index)
   "Return the plain text of UI's committed transcript row INDEX."
-  (clinedi:transcript-viewport-row-text (fullscreen-terminal-ui-viewport ui) index))
+  (clinedi:transcript-viewport-row-text (terminal-ui-viewport ui) index))
 
 (-> test-terminal-compact-success-groups () null)
 (defun test-terminal-compact-success-groups ()
@@ -59,7 +59,7 @@
       (let ((actual
               (format nil "~{~A~%~}"
                       (loop for row below (clinedi:transcript-viewport-row-count
-                                           (fullscreen-terminal-ui-viewport ui))
+                                           (terminal-ui-viewport ui))
                             collect (fullscreen-test--row-text ui row)))))
         (test-assert (string= (string-right-trim '(#\Newline) expected)
                               (string-right-trim '(#\Newline) actual))
@@ -79,7 +79,7 @@
                 ui (list :conversation "c" sequence)
                 (format nil "message ~D ~A" sequence (make-string 40 :initial-element #\x)))
                (setf peak (max peak (clinedi:transcript-viewport-resident-characters
-                                     (fullscreen-terminal-ui-viewport ui)))))
+                                     (terminal-ui-viewport ui)))))
       (test-assert (and (<= (hash-table-count (terminal-ui-finalized-identifiers ui)) 64)
                         (= 64 (deque-count (terminal-ui-finalized-order ui)))
                         (terminal-ui--finalized-p ui (list :conversation "c" 300))
@@ -87,7 +87,7 @@
                    "only recent finalized identifiers stay remembered")
       (test-assert (and (<= peak 4000)
                         (plusp (clinedi:transcript-viewport-evicted-count
-                                (fullscreen-terminal-ui-viewport ui))))
+                                (terminal-ui-viewport ui))))
                    "resident transcript characters plateau at the limit")
       (test-assert (terminal-ui-append-finalized ui '(:conversation "c" 1) "presented again")
                    "an evicted record can be presented again")))
@@ -190,7 +190,7 @@
       (let ((actual
               (format nil "~{~A~%~}"
                       (loop for row below (clinedi:transcript-viewport-row-count
-                                           (fullscreen-terminal-ui-viewport ui))
+                                           (terminal-ui-viewport ui))
                             collect (fullscreen-test--row-text ui row)))))
         (test-assert (string= expected (string-right-trim '(#\Newline) actual))
                      "same-tool calls share rows, while changes and bodies separate groups"))))
@@ -224,7 +224,7 @@
   "Construct a fullscreen UI around a deterministic terminal."
   (terminal-ui-create :terminal terminal :prompt "> "))
 
-(-> fullscreen-test--present (fullscreen-terminal-ui list) null)
+(-> fullscreen-test--present (terminal-ui list) null)
 (defun fullscreen-test--present (ui presentations)
   "Apply PRESENTATIONS to UI and paint the frame if UI has started."
   (terminal-ui-fullscreen--apply-presentations ui presentations)
@@ -252,9 +252,9 @@
         (test-assert (integerp top) "page-up leaves tail-follow mode")
         (test-assert (search (format nil "~D-~D / ~D"
                                      (1+ top)
-                                     (+ top (fullscreen-terminal-ui-transcript-space ui))
+                                     (+ top (terminal-ui-transcript-space ui))
                                      (clinedi:transcript-viewport-row-count
-                                      (fullscreen-terminal-ui-viewport ui)))
+                                      (terminal-ui-viewport ui)))
                              (clinedi:ansi-strip (format nil "~{~A~}" (terminal-ui-fullscreen--frame ui nil))))
                      "the modeline of a scrolled view counts its visible rows")
         (terminal-ui-append-finalized ui ':later "new output")
@@ -266,7 +266,7 @@
                             (search first-word
                                     (fullscreen-test--row-text ui (fullscreen-test--top ui))))
                        "resize keeps the scrolled source line on top")))
-      (let* ((viewport (fullscreen-terminal-ui-viewport ui))
+      (let* ((viewport (terminal-ui-viewport ui))
              (rows     (clinedi:transcript-viewport-row-count viewport))
              (count    (clinedi:transcript-viewport-chunk-count viewport)))
         (terminal-ui--paint-live ui)
@@ -405,7 +405,7 @@
       (with-terminal-ui (active ui)
         (terminal-ui-set-input active "(settings :terminal-theme)")
         (terminal-ui-append-finalized active ':history "committed history")
-        (let ((viewport (fullscreen-terminal-ui-viewport ui)))
+        (let ((viewport (terminal-ui-viewport ui)))
           (dolist (name '(:almighty :autolith))
               (let ((old-prompt (terminal-ui-prompt-render-cache ui))
                     (theme      (terminal-theme-find name)))
@@ -428,7 +428,7 @@
                                  (test-substring-count
                                   (format nil "~C[2K" #\Escape) output))
                               "theme changes repaint every physical row"))
-               (test-assert (and (eq viewport (fullscreen-terminal-ui-viewport ui))
+               (test-assert (and (eq viewport (terminal-ui-viewport ui))
                                  (= 1 (fullscreen-test--chunk-count ui)))
                             "theme changes preserve the committed viewport")))))))
   nil)
@@ -499,7 +499,7 @@
     (let ((count (length (recording-terminal-chunks terminal))))
       (terminal-ui-stop ui)
       (test-assert (= count (length (recording-terminal-chunks terminal))) "repeated stop emits no control bytes"))
-    (test-assert (not (fullscreen-terminal-ui-active-p ui)) "alternate ownership released")
+    (test-assert (not (terminal-ui-active-p ui)) "alternate ownership released")
     (let* ((output (recording-terminal-output terminal))
            (enter  (alternate-screen-enter-sequence))
            (leave  (alternate-screen-leave-sequence)))
@@ -514,11 +514,11 @@
       (setf (terminal-interactive-p terminal) nil)
       (terminal-ui-fullscreen-leave active)
       (terminal-ui-append-finalized active ':released "while released")
-      (test-assert (not (fullscreen-terminal-ui-active-p active))
+      (test-assert (not (terminal-ui-active-p active))
                    "output for a terminal nobody is at does not reenter")
       (setf (terminal-interactive-p terminal) t)
       (terminal-ui-resize active 40 :rows 12)
-      (test-assert (fullscreen-terminal-ui-active-p active) "a resize of an interactive terminal reenters fullscreen")
+      (test-assert (terminal-ui-active-p active) "a resize of an interactive terminal reenters fullscreen")
       (test-assert (= 2 (fullscreen-test--chunk-count active)) "reentering retains the transcript"))
     (let ((output (recording-terminal-output terminal)))
       (dolist (sequence (list (alternate-screen-enter-sequence) (alternate-screen-leave-sequence)))
@@ -536,7 +536,7 @@
             do (terminal-ui-append-finalized active index (format nil "row ~D" index)))
       (terminal-ui-process-event active '(:scroll -1))
       (test-assert (= (- (clinedi:transcript-viewport-maximum-top
-                          (fullscreen-terminal-ui-viewport active))
+                          (terminal-ui-viewport active))
                          3)
                       (fullscreen-test--top active))
                    "a wheel-up event scrolls three rows")
@@ -600,13 +600,13 @@
          (source   (format nil "~{row-~2,'0D~%~}" (loop for index from 1 to 30 collect index))))
     (with-terminal-ui (active ui)
       (terminal-ui-append-finalized active ':rows (list (terminal-span ':plain source)))
-      (let* ((viewport (fullscreen-terminal-ui-viewport active))
-             (space    (fullscreen-terminal-ui-transcript-space active))
+      (let* ((viewport (terminal-ui-viewport active))
+             (space    (terminal-ui-transcript-space active))
              (now      (get-internal-real-time))
              (interval (/ internal-time-units-per-second 8)))
         (clinedi:transcript-viewport-scroll-to-top viewport)
         (terminal-ui--paint-live active)
-        (setf space (fullscreen-terminal-ui-transcript-space active))
+        (setf space (terminal-ui-transcript-space active))
         (terminal-ui-process-event active (list ':click 1 1))
         (terminal-ui-process-event active (list ':drag 1 space))
         (terminal-ui-fullscreen--autoscroll-tick active now)
@@ -634,7 +634,7 @@
                          "releasing the pointer stops autoscroll")))
         (clinedi:transcript-viewport-follow viewport)
         (terminal-ui--paint-live active)
-        (setf space (fullscreen-terminal-ui-transcript-space active)
+        (setf space (terminal-ui-transcript-space active)
               now (get-internal-real-time))
         (terminal-ui-process-event active (list ':click 1 space))
         (terminal-ui-process-event active '(:drag 1 1))
@@ -741,12 +741,12 @@
                       "(job.cancel :id \"exec:7\")")
              "clicking a pinned action inserts its executable call after wide text"))))
       (terminal-ui-resize ui 40 :rows 20)
-      (test-assert (null (fullscreen-terminal-ui-pinned-actions ui))
+      (test-assert (null (terminal-ui-pinned-actions ui))
                    "resizing below the action width clears stale hit regions")
       (terminal-ui-resize ui 100 :rows 20)
       (terminal-ui-set-route-activities ui nil nil)
       (terminal-ui--paint-live ui)
-      (test-assert (null (fullscreen-terminal-ui-pinned-actions ui))
+      (test-assert (null (terminal-ui-pinned-actions ui))
                    "completed commands expose no cancellation hit regions")))
   nil)
 
@@ -780,7 +780,7 @@
                                     '(:entry-kind :message))))))
       (terminal-ui-process-event active ':scroll-bottom)
       (labels ((window ()
-                 (let* ((viewport (fullscreen-terminal-ui-viewport active))
+                 (let* ((viewport (terminal-ui-viewport active))
                         (top      (or (fullscreen-test--top active)
                                       (clinedi:transcript-viewport-maximum-top viewport)))
                         (end      (min (+ top (clinedi:transcript-viewport-height viewport))
@@ -826,7 +826,7 @@
     (fullscreen-test--present measured records)
     (let* ((*fullscreen-transcript-character-limit*
              (clinedi:transcript-viewport-resident-characters
-              (fullscreen-terminal-ui-viewport measured)))
+              (terminal-ui-viewport measured)))
            (ui   (terminal-ui-create :terminal terminal))
            (page (terminal-ui-create :terminal terminal)))
       (with-terminal-ui (active ui)
@@ -836,11 +836,11 @@
                     collect (list (list ':conversation "prepend" sequence)
                                   (format nil "older message ~D" sequence) nil)))
         (terminal-ui-process-event active ':scroll-top)
-        (let* ((viewport (fullscreen-terminal-ui-viewport active))
+        (let* ((viewport (terminal-ui-viewport active))
                (anchor   (clinedi:transcript-viewport-row-text viewport 0)))
           (clinedi:transcript-viewport-selection-start viewport 1 1)
           (terminal-ui-fullscreen-prepend-history active page)
-          (let ((viewport (fullscreen-terminal-ui-viewport active)))
+          (let ((viewport (terminal-ui-viewport active)))
             (test-assert (string= "older message 1" (clinedi:transcript-viewport-row-text viewport 0))
                          "An older page precedes resident output chronologically.")
             (test-assert (string= anchor (clinedi:transcript-viewport-row-text
@@ -873,17 +873,17 @@
                              (terminal-ui--markdown-render (list :source source :finished-p t) width))
         :source-characters (length source)))
 
-(-> fullscreen-test--chunk-record (fullscreen-terminal-ui t) (option list))
+(-> fullscreen-test--chunk-record (terminal-ui t) (option list))
 (defun fullscreen-test--chunk-record (ui chunk)
   "Return the resident presentation record of CHUNK in UI, if there is one."
   (some (lambda (identifier)
-          (gethash identifier (fullscreen-terminal-ui-presentation-records ui)))
+          (gethash identifier (terminal-ui-presentation-records ui)))
         (clinedi::viewport-chunk-tag chunk)))
 
-(-> fullscreen-test--assert-markdown-replay (fullscreen-terminal-ui integer) null)
+(-> fullscreen-test--assert-markdown-replay (terminal-ui integer) null)
 (defun fullscreen-test--assert-markdown-replay (ui width)
   "Check resident Markdown against a fresh rendering at WIDTH."
-  (let* ((viewport (fullscreen-terminal-ui-viewport ui))
+  (let* ((viewport (terminal-ui-viewport ui))
          (chunks   (clinedi::transcript-viewport--chunks viewport)))
     (loop for chunk across chunks
           for index from 0
@@ -910,7 +910,7 @@
         (dolist (columns '(nil 105 49 170))
           (when columns
             (terminal-ui-resize active columns :rows 12))
-          (let* ((viewport (fullscreen-terminal-ui-viewport active))
+          (let* ((viewport (terminal-ui-viewport active))
                  (text     (clinedi:transcript-viewport-chunk-text viewport 0)))
             (test-assert (search "metadata" text)
                          "The client displays the recovery stage."))))))
@@ -966,7 +966,7 @@
       (with-terminal-ui (active ui)
         (setf (terminal-ui-completion-root active) (config :working-directory configuration))
         (fullscreen-test--present active (list presentation))
-        (let* ((viewport (fullscreen-terminal-ui-viewport active))
+        (let* ((viewport (terminal-ui-viewport active))
                (tag      (clinedi:transcript-viewport-last-tag viewport))
                (narrow   (clinedi:transcript-viewport-row-count viewport)))
           (terminal-ui-process-event active ':scroll-top)
@@ -1031,9 +1031,9 @@
        active (loop for identifier in '(:first :second)
                     collect (list identifier source (fullscreen-test--markdown-metadata source))))
       (terminal-ui-process-event active ':scroll-top)
-      (let* ((viewport (fullscreen-terminal-ui-viewport active))
+      (let* ((viewport (terminal-ui-viewport active))
              (text     (clinedi:transcript-viewport-chunk-text viewport 0))
-             (index    (fullscreen-terminal-ui-presentation-records active))
+             (index    (terminal-ui-presentation-records active))
              (top      (fullscreen-test--top active))
              (render   (symbol-function 'terminal-ui-fullscreen--record-content))
              (calls    0))
@@ -1054,7 +1054,7 @@
          (and (= 32 (clinedi:transcript-viewport-width viewport))
               (= 2 (fullscreen-test--chunk-count active))
               (string= text (clinedi:transcript-viewport-chunk-text viewport 0))
-              (eq index (fullscreen-terminal-ui-presentation-records active))
+              (eq index (terminal-ui-presentation-records active))
               (eql top (fullscreen-test--top active))
               (not (gethash ':retry (terminal-ui-finalized-identifiers active))))
          "failed reflow restores geometry, chunks, source index, anchor and deduplication state")
@@ -1069,9 +1069,9 @@
         (fullscreen-test--present
          active (loop for identifier below 50
                       collect (list identifier source (fullscreen-test--markdown-metadata source))))
-        (let* ((viewport (fullscreen-terminal-ui-viewport active))
+        (let* ((viewport (terminal-ui-viewport active))
                (chunks   (clinedi::transcript-viewport--chunks viewport))
-               (index    (fullscreen-terminal-ui-presentation-records active)))
+               (index    (terminal-ui-presentation-records active)))
           (test-assert
            (and (plusp (clinedi:transcript-viewport-evicted-count viewport))
                 (= (hash-table-count index) (length chunks))
@@ -1126,13 +1126,13 @@
            (fullscreen-test--present active (list (application--record-presentation application call 1)))
            (test-assert (plusp renders)
                         "the initial publication primes highlighted source")
-           (let* ((viewport       (fullscreen-terminal-ui-viewport active))
+           (let* ((viewport       (terminal-ui-viewport active))
                   (initial-weight (terminal-ui-fullscreen--record-source-characters
-                                   (gethash key (fullscreen-terminal-ui-presentation-records active))))
+                                   (gethash key (terminal-ui-presentation-records active))))
                   (initial-charge (clinedi:transcript-viewport-resident-characters viewport)))
              (labels ((resident ()
                         "Find the current copy-on-write presentation record."
-                        (gethash key (fullscreen-terminal-ui-presentation-records active)))
+                        (gethash key (terminal-ui-presentation-records active)))
 
                       (reflow (needle &key join-source-rows-p)
                         "Exercise width changes without highlighting retained source again."
@@ -1199,7 +1199,7 @@
                               :status ':error :output "A detailed failure whose source wraps under the call.")))
       (with-terminal-ui (active ui)
         (fullscreen-test--present active (list (application--record-presentation application call 1)))
-        (let* ((viewport (fullscreen-terminal-ui-viewport active))
+        (let* ((viewport (terminal-ui-viewport active))
                (wide     (clinedi:transcript-viewport-chunk-text viewport 0))
                (tag      (clinedi:transcript-viewport-last-tag viewport)))
           (test-assert (search " :value " wide)
@@ -1217,7 +1217,7 @@
                        "the outcome folds into the source-backed invocation")
           (loop for width in '(32 90 120)
                 do (terminal-ui-resize active width :rows 16)
-                   (let* ((index  (fullscreen-terminal-ui-presentation-records active))
+                   (let* ((index  (terminal-ui-presentation-records active))
                           (record (gethash (first tag) index)))
                      (multiple-value-bind (text display regions)
                          (terminal-ui-fullscreen--record-content active record width)
@@ -1282,7 +1282,7 @@
       (with-terminal-ui (active ui)
         (terminal-ui-set-input active "draft")
         (fullscreen-test--present active (list (application--record-presentation application call 1)))
-        (let* ((viewport (fullscreen-terminal-ui-viewport active))
+        (let* ((viewport (terminal-ui-viewport active))
                (tag      (clinedi:transcript-viewport-last-tag viewport))
                (key      (application--tool-outcome-key application ':call "expand-call"))
                (preview  (clinedi:transcript-viewport-chunk-text viewport 0)))
@@ -1310,7 +1310,7 @@
                          (long-column  (and long-line (search long-value long-line))))
                     (test-assert (and short-column long-column (= short-column long-column))
                                  (format nil "the expanded input aligns the binding values in ~A" short-line))))))
-            (let* ((record     (gethash key (fullscreen-terminal-ui-presentation-records active)))
+            (let* ((record     (gethash key (terminal-ui-presentation-records active)))
                    (entry      (funcall (getf record :expanded-entry-layout) 100))
                    (invocation (application--tool-call-invocation (rest call))))
               (test-assert (find ':syntax-keyword entry :key #'terminal-span-style)

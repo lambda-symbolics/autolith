@@ -294,7 +294,7 @@ The caller must hold the presentation lock of UI."
                                               :connection-id *channel-view-answer-connection-id*
                                               :fields        (list :interaction-id id :revision revision :action action :value value))))
           (terminal-ui-action-function ui) (lambda (action) (channel-view--transcript-action view action))
-          (fullscreen-terminal-ui-history-function ui)
+          (terminal-ui-history-function ui)
           (lambda (navigation) (channel-view--navigate-history view navigation)))
     view))
 
@@ -1380,7 +1380,7 @@ REQUESTS replaces the initial requests for mentions and paths."
         (with-terminal-ui-locked (ui)
           ;; Wider lines can expose older rows even at the same height.
           (when (and (or (> rows (terminal-rows pane)) (> columns (terminal-columns pane)))
-                     (clinedi:transcript-viewport-following-p (fullscreen-terminal-ui-viewport ui)))
+                     (clinedi:transcript-viewport-following-p (terminal-ui-viewport ui)))
             (setf (channel-view-history-fill-p view) t))
           (terminal-ui-resize ui columns :rows rows)
           (channel-view-interactions-paint (channel-view-interactions view))))))

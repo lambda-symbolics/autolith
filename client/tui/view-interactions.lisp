@@ -318,7 +318,7 @@
          (unless (channel-view-interactions-owns-display-p controller)
            (unless (terminal-ui-live-output-suspended-p ui)
              (setf (channel-view-interactions-saved-cursor-visible-p controller)
-                   (fullscreen-terminal-ui-cursor-visible-p ui)
+                   (terminal-ui-cursor-visible-p ui)
                    (channel-view-interactions-owns-display-p controller) t
                    (terminal-ui-live-output-suspended-p ui) t)))
          (when (channel-view-interactions-owns-display-p controller)
@@ -328,11 +328,11 @@
                        (fact-manager--frame manager)
                        (channel-view-interaction--frame entry (max 1 (terminal-columns terminal))
                                                               (max 1 (terminal-rows terminal))))
-               (setf (fullscreen-terminal-ui-cursor-visible-p ui) visible-p)
+               (setf (terminal-ui-cursor-visible-p ui) visible-p)
                (terminal-ui-fullscreen-paint ui :rows rows :cursor-row row :cursor-column column)))))
         (t
          (when (channel-view-interactions-owns-display-p controller)
-           (setf (fullscreen-terminal-ui-cursor-visible-p ui)
+           (setf (terminal-ui-cursor-visible-p ui)
                  (channel-view-interactions-saved-cursor-visible-p controller)
                  (channel-view-interactions-owns-display-p controller) nil
                  (terminal-ui-live-output-suspended-p ui) nil

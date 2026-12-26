@@ -37,8 +37,8 @@
                                                    :external-format ':utf-8)
                      (write-string (line-editor-text editor) stream))
                    (let ((terminal (terminal-ui-terminal ui))
-                         (resume-p (and started-p (fullscreen-terminal-ui-active-p ui))))
-                     (terminal-screen--require-editor-ready terminal (fullscreen-terminal-ui-screen-status ui))
+                         (resume-p (and started-p (terminal-ui-active-p ui))))
+                     (terminal-screen--require-editor-ready terminal (terminal-ui-screen-status ui))
                      (unwind-protect
                           (progn
                             (when resume-p

@@ -110,7 +110,7 @@
     (with-terminal-ui (ui (terminal-ui-create :terminal terminal))
       (terminal-ui-connect-transcript-actions ui)
       (terminal-channel-records-reset (terminal-channel-records-create ui) notices nil)
-      (let* ((viewport (fullscreen-terminal-ui-viewport ui))
+      (let* ((viewport (terminal-ui-viewport ui))
              (facts    (clinedi:transcript-viewport-row-display viewport 0))
              (cache    (loop for index below (clinedi:transcript-viewport-row-count viewport)
                              for row = (clinedi:transcript-viewport-row-display viewport index)
