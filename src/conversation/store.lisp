@@ -369,50 +369,39 @@ not yet been told that work from the previous process is gone.")
 
 (-> conversation-usage-totals-after-record (list list) list)
 (defun conversation-usage-totals-after-record (totals record)
-  "Return nonnegative usage TOTALS after a provider RECORD or durable checkpoint."
-  (let* ((metadata   (and (eq (first record) :provider)
-                          (getf (rest record) :metadata)))
-         (checkpoint (getf metadata :usage-checkpoint))
-         (usage      (getf metadata :usage)))
-    (cond
-      ((conversation--usage-totals-p checkpoint)
-       (copy-list checkpoint))
-      ((and usage (listp usage))
-       (flet ((field (key)
-                (let ((value (conversation--usage-field usage key)))
-                  (if (typep value '(integer 0)) value 0)))
+  "Return nonnegative usage TOTALS after a provider RECORD."
+  (let ((usage (and (eq (first record) :provider)
+                    (getf (getf (rest record) :metadata) :usage))))
+    (if (and usage (listp usage))
+        (flet ((field (key)
+                 (let ((value (conversation--usage-field usage key)))
+                   (if (typep value '(integer 0)) value 0)))
 
-              (present-p (key)
-                (typep (conversation--usage-field usage key) '(integer 0))))
-         (destructuring-bind (input output total cached created seen-p) totals
-           (list (+ input (field "input_tokens"))
-                 (+ output (field "output_tokens"))
-                 (+ total (field "total_tokens"))
-                 (+ cached (field "cached_input_tokens"))
-                 (+ created (field "cache_creation_input_tokens"))
-                 (or seen-p
-                     (present-p "cached_input_tokens")
-                     (present-p "cache_creation_input_tokens"))))))
-      (t
-       totals))))
+               (present-p (key)
+                 (typep (conversation--usage-field usage key) '(integer 0))))
+          (destructuring-bind (input output total cached created seen-p) totals
+            (list (+ input (field "input_tokens"))
+                  (+ output (field "output_tokens"))
+                  (+ total (field "total_tokens"))
+                  (+ cached (field "cached_input_tokens"))
+                  (+ created (field "cache_creation_input_tokens"))
+                  (or seen-p
+                      (present-p "cached_input_tokens")
+                      (present-p "cache_creation_input_tokens")))))
+        totals)))
 
 (-> conversation--note-usage-totals (conversation list) null)
 (defun conversation--note-usage-totals (conversation record)
-  "Apply RECORD's durable checkpoint or add its provider usage."
-  (let ((checkpoint (and (eq (first record) :provider)
-                         (getf (getf (rest record) :metadata) :usage-checkpoint))))
-    (cond
-      ((conversation--usage-totals-p checkpoint)
-       (setf (conversation-usage-totals conversation) (copy-list checkpoint)))
-      ((conversation-usage-totals conversation)
-       (setf (conversation-usage-totals conversation)
-             (conversation-usage-totals-after-record
-              (conversation-usage-totals conversation) record)))))
+  "Add the provider usage in RECORD to the totals of CONVERSATION if they are known."
+  (when (conversation-usage-totals conversation)
+    (setf (conversation-usage-totals conversation)
+          (conversation-usage-totals-after-record
+           (conversation-usage-totals conversation) record)))
   nil)
 
 (-> conversation--usage-totals-p (t) boolean)
 (defun conversation--usage-totals-p (totals)
-  "Recognize nonnegative portable usage totals in a header or migration checkpoint."
+  "Recognize nonnegative portable usage totals in a header."
   (handler-case
       (and (listp totals)
            (eql (list-length totals) 6)
@@ -654,10 +643,6 @@ a crash may leave one that a later lease acquisition can reuse safely."
   "Return the activity kind and timestamp without retaining RECORD's payload."
   (let ((properties (rest record)))
     (cond
-      ;; A migration checkpoint records accounting, not new provider work.
-      ((and (eq (first record) :provider)
-            (conversation--usage-totals-p (getf (getf properties :metadata) :usage-checkpoint)))
-       (cons :checkpoint nil))
       ((and (eq (first record) :message) (eq (getf properties :role) :user)
             (not (getf properties :automatic-p)))
        (cons :user (getf properties :time)))
