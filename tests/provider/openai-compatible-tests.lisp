@@ -993,7 +993,7 @@
                   (conversation-create provider-configuration :identifier
                                        "openai-compatible-compaction")))
              (conversation-append-user-message conversation "Compact this history.")
-             (test-compaction-request provider conversation)
+             (test-compaction-request provider conversation :forced-p nil)
              (multiple-value-bind (request delivery)
                  (provider-request-object provider conversation #() :compaction-p t)
                (let* ((messages       (json-get request "messages"))
