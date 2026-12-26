@@ -2,18 +2,12 @@
 
 ;;;; -- Mistral Provider Tests --
 
-(-> mistral-provider-test--configuration
-    (&key (:model non-empty-string) (:provider-endpoint non-empty-string))
-    configuration)
-(defun mistral-provider-test--configuration
-    (&key
-       (model "mistral-test")
-       (provider-endpoint *mistral-chat-completions-endpoint*))
+(-> mistral-provider-test--configuration () configuration)
+(defun mistral-provider-test--configuration ()
   "Return an isolated Mistral test configuration."
-  (declare (ignore provider-endpoint))
   (let ((configuration (configuration-copy (test-configuration))))
     (setf (configuration-validation-deferred-p configuration) t
-          (config :model configuration) model
+          (config :model configuration) "mistral-test"
           (config :reasoning-effort configuration) *default-reasoning-effort*)
     configuration))
 
@@ -56,28 +50,14 @@
       (platform-delete-directory-tree *platform* root :validate t :if-does-not-exist ':ignore)))
   nil)
 
-(-> mistral-provider-test--model-decoding () null)
-(defun mistral-provider-test--model-decoding ()
-  "Test Mistral model capability filtering."
-  (let ((body
-          (json-encode
-           (json-object
-            "data"
-            (json-array
-             (json-object
-                "id" "mistral-large-latest"
-                "max_context_length" 128000
-                "capabilities" (json-object "completion_chat" t))
-             (json-object
-              "id" "codestral-embed"
-              "capabilities" (json-object "completion_chat" (json-false))))))))
-      (test-assert
-       (equal (openai-compatible--decode-model-list
-               body
-               :entry-predicate #'mistral--chat-model-p)
-              '((:name "mistral-large-latest" :context-window 128000)))
-       "Mistral discovery exposes only chat-capable models"))
-  nil)
+(-> mistral-provider-test--model-entry (string &rest t) json-object)
+(defun mistral-provider-test--model-entry (name &rest capabilities)
+  "Return the entry for the model NAME, which supports CAPABILITIES, in a model list."
+  (json-object "id" name "max_context_length" 32000
+               "capabilities" (loop with object = (json-object "vision" (json-false))
+                                    for capability in capabilities
+                                    do (setf (gethash capability object) t)
+                                    finally (return object))))
 
 (-> mistral-provider-test--provider () null)
 (defun mistral-provider-test--provider ()
@@ -140,17 +120,21 @@
                        (json-object
                         "data"
                         (json-array
-                         (json-object
-                            "id" "mistral-small-latest"
-                            "max_context_length" 32000
-                            "capabilities" (json-object "completion_chat" t)))))
+                         (mistral-provider-test--model-entry
+                          "mistral-small-latest" "completion_chat" "function_calling" "reasoning")
+                         (mistral-provider-test--model-entry
+                          "mistral-tools" "completion_chat" "function_calling")
+                         (mistral-provider-test--model-entry "mistral-chat" "completion_chat")
+                         (mistral-provider-test--model-entry "codestral-embed")
+                         (json-object "id" "mistral-incomplete"))))
                       200
                       nil))))
             (lambda ()
                 (test-assert
                  (equal (mistral--fetch-models configuration)
-                        '((:name "mistral-small-latest" :context-window 32000)))
-                 "Mistral fetches chat-capable models")
+                        '((:name "mistral-small-latest" :context-window 32000)
+                          (:name "mistral-tools" :context-window 32000 :reasoning-efforts ("none"))))
+                 "Mistral fetches the models that support chat and function calls")
              (mistral-validate-api-key "mistral-validation-key")))
            (test-assert
             (and (= (length observed) 2)
@@ -194,7 +178,6 @@
             :factory  #'provider--mistral-registration-factory
             :source   ':runtime)
            (mistral-provider-test--credentials)
-           (mistral-provider-test--model-decoding)
            (mistral-provider-test--provider)
            (mistral-provider-test--endpoints-and-discovery))
       (provider--registry-restore registry-snapshot)))

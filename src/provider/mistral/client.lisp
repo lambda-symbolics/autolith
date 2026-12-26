@@ -52,29 +52,30 @@
 
 ;;;; -- Model Discovery --
 
-(-> mistral--chat-model-p (json-object) boolean)
-(defun mistral--chat-model-p (entry)
-  "Return true when Mistral model ENTRY supports Chat Completions."
+(-> mistral--agent-model-p (json-object) boolean)
+(defun mistral--agent-model-p (entry)
+  "Return true if the Mistral model in ENTRY supports Chat Completions and function calls."
   (let ((capabilities (json-get entry "capabilities")))
-    (unless (json-object-p capabilities)
-      (error 'configuration-error
-             :message
-             "The Mistral model response omitted a capabilities object."))
-    (multiple-value-bind (completion-chat present-p)
-        (json-get-present capabilities "completion_chat")
-      (unless (and present-p
-                   (or (eq completion-chat t) (null completion-chat)))
-        (error 'configuration-error
-               :message
-               "The Mistral model response contained an invalid chat capability."))
-      (if completion-chat t nil))))
+    (and (json-object-p capabilities)
+         (json-true-p (json-get capabilities "completion_chat"))
+         (json-true-p (json-get capabilities "function_calling")))))
+
+(-> mistral--model-properties (json-object) list)
+(defun mistral--model-properties (entry)
+  "Return the effort none for the Mistral model in ENTRY if the model does not reason.
+
+Mistral does not list the efforts of reasoning models. NIL is returned for these
+models."
+  (unless (json-true-p (json-get (json-get entry "capabilities") "reasoning"))
+    (list :reasoning-efforts (list "none"))))
 
 (-> mistral--fetch-models (configuration) list)
 (defun mistral--fetch-models (configuration)
-  "Discover Mistral models that support Chat Completions."
+  "Discover Mistral models that support Chat Completions and function calls."
   (openai-compatible--fetch-models
    configuration
    :provider-name      "Mistral"
    :endpoint           (mistral-models-endpoint)
    :credential-manager (mistral-credential-manager-create configuration)
-   :entry-predicate    #'mistral--chat-model-p))
+   :entry-predicate    #'mistral--agent-model-p
+   :entry-properties   #'mistral--model-properties))

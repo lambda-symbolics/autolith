@@ -198,14 +198,16 @@ Ignore CUSTOM overrides for Authorization, Content-Type, Accept and User-Agent."
       (copy-tree custom)))))
 
 (-> openai-compatible--decode-model-list
-    (string &key (:entry-predicate (option function)))
+    (string &key (:entry-predicate (option function)) (:entry-properties (option function)))
     list)
-(defun openai-compatible--decode-model-list (body &key entry-predicate)
+(defun openai-compatible--decode-model-list (body &key entry-predicate entry-properties)
   "Decode and optionally filter an OpenAI-compatible model-list response.
 
 Each kept entry becomes a property list with :NAME and, when the catalog
-advertises one, :CONTEXT-WINDOW."
-  (handler-case (model-list-decode body :entry-predicate entry-predicate)
+advertises one, :CONTEXT-WINDOW. The properties that ENTRY-PROPERTIES returns for
+an entry are added to the list."
+  (handler-case (model-list-decode body :entry-predicate  entry-predicate
+                                        :entry-properties entry-properties)
     (provider-model-list-error (condition)
       (error 'configuration-error
              :message (cl-llm-provider-api:provider-api-error-message condition)))))
@@ -234,15 +236,17 @@ advertises one, :CONTEXT-WINDOW."
                    (:endpoint non-empty-string)
                    (:headers list)
                    (:credential-manager (option credential-manager))
-                   (:entry-predicate (option function)))
+                   (:entry-predicate (option function))
+                   (:entry-properties (option function)))
     list)
 (defun openai-compatible--fetch-models
     (configuration &key provider-name endpoint headers credential-manager
-                        entry-predicate)
+                        entry-predicate entry-properties)
   "Fetch and optionally filter models from one OpenAI-compatible endpoint.
 
 When CREDENTIAL-MANAGER is supplied, use it instead of creating a default API-key
-manager from PROVIDER-NAME."
+manager from PROVIDER-NAME. ENTRY-PREDICATE selects the entries of the response, and
+ENTRY-PROPERTIES returns additional properties of an entry."
   (let ((manager
           (or credential-manager
               (api-key-credential-manager-create
@@ -293,7 +297,8 @@ manager from PROVIDER-NAME."
             provider-name manager status))
          (openai-compatible--decode-model-list
           body
-          :entry-predicate entry-predicate))))))
+          :entry-predicate  entry-predicate
+          :entry-properties entry-properties))))))
 
 
 ;;;; -- Provider Registration --
