@@ -900,6 +900,21 @@ generations, and the original pointer archived as
 - Removal condition: authenticated logs become reliably available or the Nix
   smoke path gains equivalent structured diagnostics elsewhere.
 
+** Exact local Nix store content comparison
+
+- Problem: a registered Nix store hash alone does not establish that local output
+  bytes match it.
+- Behavior: run =nix-store-verify-exact-content= with one direct =/nix/store= output
+  path to compare its actual SHA-256 NAR hash with its locally registered hash. A
+  mismatch exits 1.
+- Scope and location: the procedure is saved in this workspace. It compares local
+  bytes with the local store database, not signatures, provenance, or concurrent
+  immutability.
+- Verification: inspected the current procedure definition, catalog revision
+  =RF6C22098A36F04AE=.
+- Retirement: remove the procedure when an equivalent local content comparison is
+  available through the normal workflow.
+
 ** Bounded release-host container builds
 
 - Problem: repository checks inside release-builder containers repeatedly stopped
@@ -1250,6 +1265,24 @@ generations, and the original pointer archived as
   provides the same exact primary admission, named running-child resolution,
   bounded FIFO delivery, durable one-response promotion, stale-listener safety,
   and history-neutral primary presentation with less project-specific code.
+
+** Durable image attachment transcript records
+
+- Problem: native transcript history needs a safe public image descriptor alongside
+  the original message body.
+- Behavior: =IMAGE-ATTACHMENT-PUBLIC-RECORDS= and the complete
+  =APPLICATION-TRANSCRIPT--DURABLE= preserve public attachment records in durable
+  transcripts.
+- Scope and location: only these two definitions were privately installed and
+  tested in the active 0.79.2 image, in private image commit
+  =064c8fde-4596-4f07-b142-dc4f89113d07=, private Git
+  =28085411ae85be6b8b5c5fb5037979c27fdc5dba=.
+- Verification: clean replay passed and status reported zero pending changes.
+  Native history record =38301= contained one safe image descriptor and the
+  original body. The matching 129x575 image tile was verified separately in the
+  native UI.
+- Retirement: retire the private definitions when equivalent tracked behavior runs
+  in the base image.
 
 * Candidates
 
