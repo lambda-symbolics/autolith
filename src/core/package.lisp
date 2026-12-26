@@ -463,6 +463,7 @@
                 #:provider-model-description
                 #:provider-model-list-error
                 #:provider-model-name
+                #:provider-model-output-limit
                 #:provider-model-reasoning-efforts
                 #:provider-name-family
                 #:provider-registration

@@ -534,10 +534,10 @@ allowance."
 (-> provider-request-output-ceilings (model-provider hash-table) list)
 (defun provider-request-output-ceilings (provider request)
   "Combine positive wire limits with the caller's Autolith output allowance."
-  (append (when (and (integerp *provider-maximum-output-tokens*)
-                     (plusp *provider-maximum-output-tokens*))
-            (list *provider-maximum-output-tokens*))
-          (provider-request-output-limits provider request)))
+  (let ((ceiling (provider-output-ceiling provider)))
+    (append (when (and (integerp ceiling) (plusp ceiling))
+              (list ceiling))
+            (provider-request-output-limits provider request))))
 
 (-> provider-request-output-reserve (model-provider hash-table) (integer 1))
 (defun provider-request-output-reserve (provider request)
@@ -624,8 +624,9 @@ encoded request."
                 (when ceilings (reduce #'max ceilings))))
           (provider-context--admit-request provider request))
         (let* ((window    (provider-effective-context-window provider))
+               (limit     (provider--model-output-limit provider))
                (ceiling
-                 (reduce #'min ceilings
+                 (reduce #'min (if limit (cons limit ceilings) ceilings)
                          :initial-value
                          (min *provider-mission-output-allowance*
                               (- window (provider-request-input-token-estimate provider request)))))

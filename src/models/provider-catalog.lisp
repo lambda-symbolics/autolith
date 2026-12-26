@@ -67,7 +67,8 @@ Account-specific Copilot routing and providers absent from models.dev retain dis
       (maphash
        (lambda (identifier record)
          (let ((output (json-get (json-get record "modalities") "output"))
-               (window (json-get (json-get record "limit") "context")))
+               (window (json-get (json-get record "limit") "context"))
+               (limit  (json-get (json-get record "limit") "output")))
            (when (and (or (null allowed-models) (member identifier allowed-models :test #'string=))
                       (json-true-p (json-get record "tool_call"))
                       (vectorp output) (find "text" output :test #'equal)
@@ -80,6 +81,7 @@ Account-specific Copilot routing and providers absent from models.dev retain dis
                (push (list :name              (concatenate 'string prefix identifier)
                            :description       description
                            :context-window    window
+                           :output-limit      (when (typep limit '(integer 1)) limit)
                            :reasoning-efforts (unless subscription-p (provider-catalog--efforts record)))
                      result)))))
        models)

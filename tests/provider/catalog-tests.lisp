@@ -24,7 +24,7 @@
                    "reasoning" t "reasoning_options"
                    (vector (json-object "type" "effort" "values" #("low" "high")))
                    "modalities" (json-object "output" #("text"))
-                   "limit" (json-object "context" 123456))
+                   "limit" (json-object "context" 123456 "output" 4096))
       "lab/image"
       (json-object "id" "lab/image" "tool_call" nil
                    "modalities" (json-object "output" #("image"))
@@ -49,8 +49,9 @@
              (let ((metadata     (provider-model-for "openrouter/lab/new-agent"))
                    (registration (provider-registration-find "openrouter")))
                (test-assert (and metadata (= (provider-model-context-window metadata) 123456)
+                                 (= (provider-model-output-limit metadata) 4096)
                                  (equal (provider-model-reasoning-efforts metadata) '("low" "high")))
-                            "Public context and reasoning metadata reach configuration validation.")
+                            "Public context, output and reasoning metadata reach configuration validation.")
                (test-assert (equal (openrouter--wire-model-name "openrouter/lab/new-agent") "lab/new-agent")
                             "Picker names preserve exact provider wire identifiers.")
                (test-assert (and (eq (provider-registration-factory registration)

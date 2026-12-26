@@ -1727,6 +1727,8 @@ as shown above. If the server runs out of context, increase the context limit
 on the server first. Then set =:models= to a list of model property lists, for
 example ='((:name "qwen3:8b" :context-window 32768))= for a server configured
 with a 32,768-token window. The registration does not change the server limit.
+Add =:output-limit= to a model if the server limits the number of output tokens.
+Autolith does not request more output tokens than this limit.
 See the [[https://docs.ollama.com/api/openai-compatibility][Ollama API reference]] for supported endpoints.
 
 *** Add another OpenAI-compatible provider

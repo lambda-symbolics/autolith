@@ -433,7 +433,7 @@ be overridden. Model discovery uses only HEADERS."
                      (config :reasoning-effort configuration)
                      :maximum-output-tokens
                      (and (provider-output-ceiling-p provider)
-                          *provider-maximum-output-tokens*)
+                          (provider-output-ceiling provider))
                      :output-ceiling-field
                      (openai-compatible-provider-output-ceiling-field provider)
                      :cache-breakpoint-fields cache-fields

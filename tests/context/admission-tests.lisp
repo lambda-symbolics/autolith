@@ -544,6 +544,12 @@ admission."
           (provider-open-response-stream provider (json-object "max_output_tokens" 6))
           (test-assert (= 6 (context-admission-test-provider-last-ceiling provider))
                        "the effective ceiling is the conjunction of mission, caller and wire limits"))
+        (test-call-with-function-replacements
+         (list (list 'provider-model-output-limit-for (constantly 5)))
+         (lambda ()
+           (provider-open-response-stream provider (json-object))
+           (test-assert (= 5 (context-admission-test-provider-last-ceiling provider))
+                        "the mission allowance is reduced to the output limit of the model")))
         (let ((*provider-mission-output-allowance* nil))
           (provider-open-response-stream provider (json-object))
           (test-assert (null (context-admission-test-provider-last-ceiling provider))

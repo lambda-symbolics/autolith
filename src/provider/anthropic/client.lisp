@@ -142,7 +142,7 @@ Compaction requests use the durable history followed by compaction instructions.
                              :ephemeral-items       ephemeral-items
                              ;; Forced tools reject thinking on current Claude models.
                              :tool-choice           (unless compaction-p *provider-tool-choice*)
-                             :maximum-output-tokens *provider-maximum-output-tokens*
+                             :maximum-output-tokens (provider-output-ceiling provider)
                              :reasoning-effort      (configuration-wire-effort configuration)
                              :cache-ttl             (provider-prompt-cache-ttl configuration)
                              :failed-output-p       (partial #'conversation-item-failed-p

@@ -447,6 +447,25 @@ dramatically overrun the shared subtree budget.")
 Mission accounting retains this entire reservation in its ledger. Final request
 admission may lower the transport allowance to fit the encoded context.")
 
+(-> provider--model-output-limit (model-provider) (option (integer 1)))
+(defun provider--model-output-limit (provider)
+  "Return the output limit of the model that PROVIDER uses, or NIL if it is unknown."
+  (let ((configuration (provider-configuration provider)))
+    (provider-model-output-limit-for (config :model configuration)
+                                     :provider (config :model-provider configuration))))
+
+(-> provider-output-ceiling (model-provider) (option integer))
+(defun provider-output-ceiling (provider)
+  "Return the output token ceiling for a request of PROVIDER, or NIL if there is none.
+
+The ceiling is *PROVIDER-MAXIMUM-OUTPUT-TOKENS*. If the output limit of the model
+is smaller, the ceiling is that limit."
+  (when *provider-maximum-output-tokens*
+    (let ((limit (provider--model-output-limit provider)))
+      (if limit
+          (min limit *provider-maximum-output-tokens*)
+          *provider-maximum-output-tokens*))))
+
 (-> provider-web-search-tool (configuration) (option json-object))
 (defun provider-web-search-tool (configuration)
   "Return NIL because the subscription Responses endpoint does not execute web_search.

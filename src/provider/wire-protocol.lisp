@@ -780,7 +780,7 @@ provider placement policy. Compaction uses the compaction instructions instead."
                         (provider-responses-reasoning-context provider configuration)
                         :maximum-output-tokens
                         (and (provider-output-ceiling-p provider)
-                             *provider-maximum-output-tokens*)
+                             (provider-output-ceiling provider))
                         :fields
                         (provider-responses-request-fields provider conversation
                                                            :compaction-p compaction-p)))))

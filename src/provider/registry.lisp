@@ -458,6 +458,12 @@ contradictory provider prefixes still signal their selection errors."
   (let ((metadata (provider-model-for model :provider provider)))
     (and metadata (provider-model-context-window metadata))))
 
+(-> provider-model-output-limit-for (string &key (:provider (option string))) (option (integer 1)))
+(defun provider-model-output-limit-for (model &key provider)
+  "Return the output limit of MODEL from the selected provider, or NIL if it is unknown."
+  (let ((metadata (provider-model-for model :provider provider)))
+    (and metadata (provider-model-output-limit metadata))))
+
 (-> provider-model-reasoning-efforts-for (string &key (:provider (option string))) (option list))
 (defun provider-model-reasoning-efforts-for (model &key provider)
   "Return MODEL's reasoning efforts from the selected provider."
