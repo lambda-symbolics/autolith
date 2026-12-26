@@ -32,10 +32,8 @@
 
 (-> lsp-semantic-tests--apply (tool-context lsp-semantic-entry vector) list)
 (defun lsp-semantic-tests--apply (context entry approved)
-  "Retain ENTRY in a new state and apply it with the APPROVED annotation identifiers."
-  (let ((state (make-instance 'lsp-semantic-state)))
-    (lsp-semantic--store state context entry)
-    (lsp-semantic--apply state context entry :approved approved)))
+  "Apply ENTRY with the APPROVED annotation identifiers in a new state."
+  (lsp-semantic--apply (make-instance 'lsp-semantic-state) context entry :approved approved))
 
 (-> lsp-semantic-tests--text-edit (integer integer string) json-object)
 (defun lsp-semantic-tests--text-edit (start end text)
@@ -456,45 +454,5 @@
                 (test-assert (test-signals-p '(or lsp-error cl-resources:resource-error tool-error)
                               (lambda () (lsp-semantic-tests--apply context entry #()))) "one stale member rejects the complete proposal")
                 (test-assert (equal "new" (uiop:read-file-string outside)) "multi-resource validation precedes all writes"))))
-        (tool-registry-close-runtime-state registry))))
-  nil)
-
-(-> test-lsp-semantic-single-application () null)
-(defun test-lsp-semantic-single-application ()
-  "Test that a proposal without changes is applied once, also by two threads at the same time."
-  (with-test-configuration (configuration)
-    (setf configuration (lsp-semantic-tests--workspace configuration))
-    (let* ((registry (make-default-tool-registry :configuration configuration))
-           (context  (lsp-semantic-tests--context configuration registry "semantic-single"))
-           (client   (lsp-client-tests--client (config :working-directory configuration)))
-           (entry    (lsp-semantic-tests--proposal context client (json-object)))
-           (state    (make-instance 'lsp-semantic-state))
-           (ready    0)
-           (started  nil)
-           (lock     (make-lock "semantic proposal test barrier"))
-           (results  (make-array 2 :initial-element ':pending))
-           (threads  nil))
-      (unwind-protect
-           (progn
-             (lsp-semantic--store state context entry)
-             (dotimes (index 2)
-               (let ((index index))
-                 (push (bt:make-thread
-                        (lambda ()
-                          (with-lock-held (lock) (incf ready))
-                          (loop until (with-lock-held (lock) started)
-                                do (sleep 0.001))
-                          (setf (aref results index)
-                                (handler-case
-                                    (progn (lsp-semantic--apply state context entry) ':ok)
-                                  (condition () ':failed)))))
-                       threads)))
-             (loop until (= 2 (with-lock-held (lock) ready)) do (sleep 0.001))
-             (with-lock-held (lock) (setf started t))
-             (dolist (thread threads) (bt:join-thread thread))
-             (test-assert (and (= 1 (count ':ok results)) (= 1 (count ':failed results)))
-                          "one of two concurrent applications succeeds")
-             (test-assert (null (gethash (tool-context-conversation context) (lsp-semantic-state-entries state)))
-                          "an applied proposal is not retained"))
         (tool-registry-close-runtime-state registry))))
   nil)

@@ -31,9 +31,6 @@
   ((entries :initform      (make-hash-table :test #'eq :weakness :key)
             :reader        lsp-semantic-state-entries
             :documentation "The retained entries of each conversation, newest first. The table does not keep conversations alive.")
-   (lock :initform      (make-lock "LSP semantic entries")
-         :reader        lsp-semantic-state-lock
-         :documentation "Protects the retained entries and the state of their application.")
    (operation-lock :initform      (make-recursive-lock "LSP semantic operations")
                    :reader        lsp-semantic-state-operation-lock
                    :documentation "Serializes semantic operations independently of the server pool lock."))
@@ -49,10 +46,6 @@
                :documentation "The identifier of the entry in its conversation.")
    (snapshots :initarg :snapshots :reader lsp-semantic-entry-snapshots
               :documentation "A table from URIs to lists of a resource, an observation state and an optional version.")
-   (applying-p :initform nil :accessor lsp-semantic-entry-applying-p
-               :documentation "Whether a call is applying the entry.")
-   (consumed-p :initform nil :accessor lsp-semantic-entry-consumed-p
-               :documentation "Whether the entry was applied successfully.")
    (client :initarg :client :reader lsp-semantic-entry-client
            :documentation "Server that returned this choice.")
    (transport :initarg :transport :reader lsp-semantic-entry-transport
@@ -160,23 +153,21 @@
 (defun lsp-semantic--store (state context entry)
   "Retain ENTRY for the conversation of CONTEXT and return the identifier of ENTRY.
 
-The oldest entries that are not being applied are removed until the rest fits the
-retention limits. Signal an error if ENTRY does not fit."
+The oldest entries are removed until the rest fits the retention limits. Signal
+an error if ENTRY does not fit."
   (when (> (length (json-encode (lsp-semantic-entry-value entry)))
            *lsp-semantic-maximum-characters*)
     (lsp-semantic--fail "Semantic proposal exceeds the retained choice limit; narrow the request."))
   (when (> (hash-table-count (lsp-semantic-entry-snapshots entry))
            *lsp-semantic-maximum-snapshots-per-entry*)
     (lsp-semantic--fail "Semantic proposal addresses too many resources; narrow the request."))
-  (with-lock-held ((lsp-semantic-state-lock state))
-    (let* ((conversation (tool-context-conversation context))
-           (retained     (gethash conversation (lsp-semantic-state-entries state))))
-      (loop while (lsp-semantic--over-limit-p (cons entry retained))
-            do (let ((oldest (find-if-not #'lsp-semantic-entry-applying-p retained :from-end t)))
-                 (unless oldest
-                   (lsp-semantic--fail "The proposal does not fit the retention limits. Narrow the request."))
-                 (setf retained (remove oldest retained))))
-      (setf (gethash conversation (lsp-semantic-state-entries state)) (cons entry retained))))
+  (let* ((conversation (tool-context-conversation context))
+         (retained     (gethash conversation (lsp-semantic-state-entries state))))
+    (loop while (lsp-semantic--over-limit-p (cons entry retained))
+          do (unless retained
+               (lsp-semantic--fail "The proposal does not fit the retention limits. Narrow the request."))
+             (setf retained (butlast retained)))
+    (setf (gethash conversation (lsp-semantic-state-entries state)) (cons entry retained)))
   (lsp-semantic-entry-identifier entry))
 
 (-> lsp-semantic--find
@@ -184,9 +175,8 @@ retention limits. Signal an error if ENTRY does not fit."
     (values lsp-semantic-entry &rest t))
 (defun lsp-semantic--find (state context &key identifier kind)
   "Find an unexpired semantic choice of KIND in the current conversation."
-  (let ((entry (with-lock-held ((lsp-semantic-state-lock state))
-                 (find identifier (gethash (tool-context-conversation context) (lsp-semantic-state-entries state))
-                       :key #'lsp-semantic-entry-identifier :test #'equal))))
+  (let ((entry (find identifier (gethash (tool-context-conversation context) (lsp-semantic-state-entries state))
+                     :key #'lsp-semantic-entry-identifier :test #'equal)))
     (unless entry
       (lsp-semantic--fail "The proposal or choice is not available. Request a new one."))
     (unless (eq kind (lsp-semantic-entry-kind entry))
@@ -285,26 +275,12 @@ retention limits. Signal an error if ENTRY does not fit."
    (json-get (lsp-semantic-entry-value entry) "annotations"))
   nil)
 
-(-> lsp-semantic--reserve (lsp-semantic-state tool-context lsp-semantic-entry) null)
-(defun lsp-semantic--reserve (state context entry)
-  "Mark the retained ENTRY as being applied. Signal an error if it is not available."
-  (with-lock-held ((lsp-semantic-state-lock state))
-    (when (or (lsp-semantic-entry-consumed-p entry)
-              (not (member entry (gethash (tool-context-conversation context) (lsp-semantic-state-entries state)))))
-      (lsp-semantic--fail "The proposal is not available. Request a new one."))
-    (when (lsp-semantic-entry-applying-p entry)
-      (lsp-semantic--fail "The proposal is already being applied. Wait for that call."))
-    (setf (lsp-semantic-entry-applying-p entry) t))
-  nil)
-
-(-> lsp-semantic--consume (lsp-semantic-state tool-context lsp-semantic-entry) null)
-(defun lsp-semantic--consume (state context entry)
-  "Remove the applied ENTRY from the conversation of CONTEXT."
+(-> lsp-semantic--remove (lsp-semantic-state tool-context lsp-semantic-entry) null)
+(defun lsp-semantic--remove (state context entry)
+  "Remove ENTRY from the entries of the conversation of CONTEXT."
   (let ((conversation (tool-context-conversation context))
         (entries      (lsp-semantic-state-entries state)))
-    (with-lock-held ((lsp-semantic-state-lock state))
-      (setf (lsp-semantic-entry-consumed-p entry) t
-            (gethash conversation entries) (remove entry (gethash conversation entries)))))
+    (setf (gethash conversation entries) (remove entry (gethash conversation entries))))
   nil)
 
 (-> lsp-semantic--observations (tool-context lsp-semantic-entry) hash-table)
@@ -321,23 +297,17 @@ retention limits. Signal an error if ENTRY does not fit."
 (-> lsp-semantic--apply
     (lsp-semantic-state tool-context lsp-semantic-entry &key (:approved vector)) list)
 (defun lsp-semantic--apply (state context entry &key (approved #()))
-  "Write the changes of ENTRY once and return the published observations.
+  "Write the changes of ENTRY, remove ENTRY from STATE and return the published observations.
 
 APPROVED contains the identifiers of the approved annotations. If validation or
 publication fails, ENTRY can be applied again."
-  (sb-sys:without-interrupts
-    (lsp-semantic--reserve state context entry)
-    (unwind-protect
-         (let ((results
-                 (sb-sys:with-local-interrupts
-                   (lsp-semantic--approve context entry approved)
-                   (let ((*workspace-file-proposal-observations* (lsp-semantic--observations context entry))
-                         (requests                               (lsp-semantic--requests context entry)))
-                     (with-recursive-lock-held (*workspace-file-mutation-lock*)
-                       (lsp-semantic--validate context entry)
-                       (when requests
-                         (workspace-change-set-apply context requests)))))))
-           (lsp-semantic--consume state context entry)
-           results)
-      (with-lock-held ((lsp-semantic-state-lock state))
-        (setf (lsp-semantic-entry-applying-p entry) nil)))))
+  (lsp-semantic--approve context entry approved)
+  (let* ((*workspace-file-proposal-observations* (lsp-semantic--observations context entry))
+         (requests                               (lsp-semantic--requests context entry))
+         (results
+           (with-recursive-lock-held (*workspace-file-mutation-lock*)
+             (lsp-semantic--validate context entry)
+             (when requests
+               (workspace-change-set-apply context requests)))))
+    (lsp-semantic--remove state context entry)
+    results))
