@@ -29,7 +29,7 @@
 (defmethod provider-device-authentication-client ((provider nous-provider-mixin))
   "Return a fresh Nous Portal device authentication client."
   (declare (ignore provider))
-  (nous-device-authentication-client-create))
+  (make-instance 'nous-device-authentication-client))
 
 (-> nous-provider-authenticate
     (nous-provider-mixin &key (:stream stream) (:open-browser-p boolean))

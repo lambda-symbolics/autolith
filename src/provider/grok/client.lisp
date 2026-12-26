@@ -41,7 +41,7 @@
     ((provider grok-subscription-provider))
   "Return the Grok device authentication client."
   (declare (ignore provider))
-  (grok-device-authentication-client-create))
+  (make-instance 'grok-device-authentication-client))
 
 (-> grok-provider-create (configuration) grok-subscription-provider)
 (defun grok-provider-create (configuration)

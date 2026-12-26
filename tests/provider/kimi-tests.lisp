@@ -110,7 +110,7 @@
            "discovery uses the region of its credentials even if the override changes before HTTP"))
         (with-test-environment (("KIMI_CODE_REGION" "mainland-cn"))
           (test-assert
-           (and (string= (kimi-code-oauth-host configuration) "https://auth.kimi.com")
+           (and (string= (kimi-code--oauth-host-for-region (kimi-code-region configuration)) "https://auth.kimi.com")
                 (string= (kimi-code-messages-endpoint configuration)
                          "https://api.kimi.com/coding/v1/messages")
                 (string= (configuration--provider-endpoint-for "k3.1-pro" "kimi-code")

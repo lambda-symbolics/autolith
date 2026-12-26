@@ -65,8 +65,37 @@ The challenge must close successfully before credentials can be saved."
 
 ;;;; -- ChatGPT Device Authentication Methods --
 
-(defclass openai-device-authentication-client (device-authentication-client)
+(defclass device-authentication-prompt ()
+  ((service-name
+    :initarg       :service-name
+    :reader        device-authentication-prompt-service-name
+    :type          non-empty-string
+    :documentation "The printable name of the account service.")
+   (notice
+    :initarg       :notice
+    :reader        device-authentication-prompt-notice
+    :type          non-empty-string
+    :documentation "The advice that is displayed below the code."))
+  (:default-initargs
+   :notice "Continue only if you started this login in Autolith and the browser shows the same code.")
+  (:documentation "The text that a device authentication client displays for a login."))
+
+(defmethod device-authentication-display-code
+    ((client device-authentication-prompt) (authorization device-authorization) (stream stream))
+  "Display the verification URL and the one-time code of AUTHORIZATION."
+  (format stream "~&Sign in with ~A:~%  Open: ~A~%  Code: ~A~%~%~A~%"
+          (device-authentication-prompt-service-name client)
+          (device-authorization-verification-url authorization)
+          (device-authorization-user-code authorization)
+          (device-authentication-prompt-notice client))
+  (finish-output stream)
+  nil)
+
+(defclass openai-device-authentication-client (device-authentication-prompt device-authentication-client)
   ()
+  (:default-initargs
+   :service-name "ChatGPT"
+   :notice       "The code expires in 15 minutes. Continue only if you started this login in Autolith.")
   (:documentation
    "Client for OpenAI's proprietary ChatGPT device authorization."))
 
@@ -172,19 +201,6 @@ The challenge must close successfully before credentials can be saved."
                  :clock-function   clock-function
                  :browser-function browser-function
                  :poll-timeout     poll-timeout))
-
-(defmethod device-authentication-display-code
-    ((client openai-device-authentication-client)
-     (authorization device-authorization)
-     (stream stream))
-  "Display the ChatGPT verification URL and one-time code."
-  (declare (ignore client))
-  (format stream
-          "~&Sign in with ChatGPT:~%  Open: ~A~%  Code: ~A~%~%The code expires in 15 minutes. Continue only if you started this login in Autolith.~%"
-          (device-authorization-verification-url authorization)
-          (device-authorization-user-code authorization))
-  (finish-output stream)
-  nil)
 
 
 ;;;; -- Private ChatGPT Device Flow --

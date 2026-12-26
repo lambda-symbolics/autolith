@@ -44,11 +44,6 @@
   "Return the OAuth issuer for REGION."
   (if (eq region ':mainland-cn) "https://auth.kimi.com" "https://auth.kimi.ai"))
 
-(-> kimi-code-oauth-host (&optional (option configuration)) string)
-(defun kimi-code-oauth-host (&optional configuration)
-  "Return the OAuth issuer of the configured Kimi Code region."
-  (kimi-code--oauth-host-for-region (kimi-code-region configuration)))
-
 (-> kimi-code-messages-endpoint (&optional (option configuration)) string)
 (defun kimi-code-messages-endpoint (&optional configuration)
   "Return the Messages endpoint for the Kimi Code region in CONFIGURATION."

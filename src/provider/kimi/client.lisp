@@ -34,10 +34,9 @@
 
 (defmethod provider-device-authentication-client ((provider kimi-code-provider))
   "Return a device client for the credential region of PROVIDER."
-  (kimi-code-device-authentication-client-create
-   :oauth-host
-   (kimi-code--oauth-host-for-region
-    (kimi-code-credential-manager-region (provider-credential-manager provider)))))
+  (make-instance 'kimi-code-device-authentication-client
+                 :issuer (kimi-code--oauth-host-for-region
+                          (kimi-code-credential-manager-region (provider-credential-manager provider)))))
 
 (defmethod provider-authenticate ((provider kimi-code-provider) &key stream open-browser-p)
   "Authenticate PROVIDER through the Kimi Code device flow."

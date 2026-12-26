@@ -418,7 +418,6 @@
                 #:redact-exact-string-values
                 #:safe-redaction-marker
                 #:rfc8628-device-authentication-account-id
-                #:rfc8628-device-authentication-authorization-class
                 #:rfc8628-device-authentication-client
                 #:rfc8628-device-authentication-publish-credentials
                 #:rfc8628-device-authentication-validate-token-response

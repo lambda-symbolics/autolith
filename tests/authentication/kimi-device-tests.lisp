@@ -135,12 +135,12 @@
                (now ()
                  clock))
           (let* ((client
-                   (kimi-code-device-authentication-client-create
-                    :oauth-host       "https://auth.kimi.com"
-                    :request-function #'request
-                    :sleep-function   #'pause
-                    :clock-function   #'now
-                    :browser-function (constantly t)))
+                   (make-instance 'kimi-code-device-authentication-client
+                                  :issuer           "https://auth.kimi.com"
+                                  :request-function #'request
+                                  :sleep-function   #'pause
+                                  :clock-function   #'now
+                                  :browser-function (constantly t)))
                  (manager (kimi-code-credential-manager-create configuration :region ':mainland-cn))
                  (output  (make-string-output-stream)))
             (test-assert (eq (device-authentication-login client manager
@@ -178,13 +178,13 @@
 (defun kimi-code-device-test--reject-incomplete-authorization ()
   "Test that a device authorization without an expiry is rejected."
   (let ((client
-          (kimi-code-device-authentication-client-create
-           :oauth-host       "https://auth.kimi.com"
-           :request-function
-           (lambda (&key method url headers content)
-             (declare (ignore method url headers content))
-             (values (kimi-code-device-test--request-code-response :expires-in nil)
-                     200 nil)))))
+          (make-instance 'kimi-code-device-authentication-client
+                         :issuer           "https://auth.kimi.com"
+                         :request-function
+                         (lambda (&key method url headers content)
+                           (declare (ignore method url headers content))
+                           (values (kimi-code-device-test--request-code-response :expires-in nil)
+                                   200 nil)))))
     (device-authentication-test--signals
      (lambda () (device-authentication-request-code client)) ':request-code)))
 
@@ -195,9 +195,9 @@
     (with-test-environment (("KIMI_CODE_REGION" nil))
       (kimi-code-device-test--save-global-credentials configuration)
       (let* ((client
-               (kimi-code-device-authentication-client-create
-                :oauth-host       "https://auth.kimi.com"
-                :request-function (kimi-code-device-test--approving-request-function)))
+               (make-instance 'kimi-code-device-authentication-client
+                              :issuer           "https://auth.kimi.com"
+                              :request-function (kimi-code-device-test--approving-request-function)))
              (preference (kimi-code--region-pathname (config :state-root configuration)))
              (mainland   (configuration-kimi-code-auth-path configuration ':mainland-cn))
              (writer     (symbol-function 'snapshot-write)))

@@ -105,12 +105,12 @@
            (now ()
              clock))
       (let* ((client
-               (nous-device-authentication-client-create
-                :portal-url        "https://portal.test/"
-                :request-function  #'request
-                :sleep-function    #'pause
-                :clock-function    #'now
-                 :browser-function (constantly t)))
+               (make-instance 'nous-device-authentication-client
+                              :issuer           "https://portal.test/"
+                              :request-function #'request
+                              :sleep-function   #'pause
+                              :clock-function   #'now
+                              :browser-function (constantly t)))
              (output (make-string-output-stream))
              (result
                (nous-device-test--login
@@ -151,16 +151,16 @@
   "Reject malformed Nous credential data and tokens without inference scope."
   (labels ((client-for (responder)
              (let ((clock 0))
-               (nous-device-authentication-client-create
-                :portal-url       "https://portal.test"
-                :request-function responder
-                :sleep-function   (lambda (seconds)
-                                    (incf clock seconds))
-                :clock-function   (lambda () clock)
-                :browser-function (lambda (url)
-                                    (declare (ignore url))
-                                    t)
-                :poll-timeout     10)))
+               (make-instance 'nous-device-authentication-client
+                              :issuer           "https://portal.test"
+                              :request-function responder
+                              :sleep-function   (lambda (seconds)
+                                                  (incf clock seconds))
+                              :clock-function   (lambda () clock)
+                              :browser-function (lambda (url)
+                                                  (declare (ignore url))
+                                                  t)
+                              :poll-timeout     10)))
 
            (poll-responder (body status)
              (lambda (&key method url headers content)
@@ -201,29 +201,29 @@
   (let ((signaled-p nil))
     (handler-case
         (nous-device-test--login
-         (nous-device-authentication-client-create
-          :portal-url       "https://portal.test"
-          :request-function
-          (lambda (&key method url headers content)
-            (declare (ignore method headers content))
-            (if (uiop:string-suffix-p
-                 url
-                 "/api/oauth/device/code")
-                (values (nous-device-test--request-code-response) 200 nil)
-                (values
-                 (json-encode
-                  (json-object
-                   "error"
-                   "failure-nous-device-code-1-echo"))
-                 400
-                 nil)))
-          :sleep-function   (lambda (seconds) (declare (ignore seconds)))
-          :clock-function   (let ((clock 0))
-                              (lambda () (incf clock)))
-          :browser-function (lambda (url)
-                              (declare (ignore url))
-                              t)
-          :poll-timeout     10)
+         (make-instance 'nous-device-authentication-client
+                        :issuer           "https://portal.test"
+                        :request-function
+                        (lambda (&key method url headers content)
+                          (declare (ignore method headers content))
+                          (if (uiop:string-suffix-p
+                               url
+                               "/api/oauth/device/code")
+                              (values (nous-device-test--request-code-response) 200 nil)
+                              (values
+                               (json-encode
+                                (json-object
+                                 "error"
+                                 "failure-nous-device-code-1-echo"))
+                               400
+                               nil)))
+                        :sleep-function   (lambda (seconds) (declare (ignore seconds)))
+                        :clock-function   (let ((clock 0))
+                                            (lambda () (incf clock)))
+                        :browser-function (lambda (url)
+                                            (declare (ignore url))
+                                            t)
+                        :poll-timeout     10)
          :stream         (make-string-output-stream)
          :open-browser-p nil)
       (device-authentication-error (condition)
