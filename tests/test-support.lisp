@@ -353,6 +353,17 @@ and return all of BODY's values. Use process isolation for parallel execution."
     (list ,@(mapcar (lambda (binding) `(list ,@binding)) bindings))
     (lambda () ,@body)))
 
+(defmacro with-terminal-ui ((variable ui-form) &body body)
+  "Bind VARIABLE to the value of UI-FORM, start this terminal interface and evaluate BODY.
+The terminal interface is stopped on every exit. Returns the values of BODY."
+  `(let ((,variable ,ui-form))
+     (unwind-protect
+          (progn
+            (terminal-ui-start ,variable)
+            (locally
+                ,@body))
+       (terminal-ui-stop ,variable))))
+
 (-> test-configuration-for-source-root (pathname) configuration)
 (defun test-configuration-for-source-root (source-root)
   "Return an isolated configuration whose tracked source is SOURCE-ROOT."

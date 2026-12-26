@@ -422,13 +422,6 @@ Autolith publishes read-only lives below a private root anyway."
   (win32--call-metadata ':protect
                         (lambda () (ls-compat.posix:copy-file-permissions source target))))
 
-(defmethod platform-set-file-times ((platform win32-platform) pathname
-                                    universal-time)
-  "Set PATHNAME's access and write times."
-  (declare (ignore platform))
-  (win32--call-metadata ':times
-                        (lambda () (ls-compat.posix:set-file-times pathname universal-time))))
-
 (defmethod platform-executable-file-p ((platform win32-platform) pathname)
   "Check whether PATHNAME is a regular file with a PATHEXT suffix."
   (handler-case (ls-compat.posix:executable-path-p pathname)

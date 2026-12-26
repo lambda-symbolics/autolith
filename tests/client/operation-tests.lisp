@@ -429,7 +429,7 @@ Test that aggregate counts include other scopes and exclude internal operation w
 
 (-> test-client-operation-catalog-authority () null)
 (defun test-client-operation-catalog-authority ()
-  "Project registered choices and distinguish busy command admission from idle-only tools."
+  "Test that commands and their choices are offered during a turn, and that idle-only tools are not."
   (with-test-configuration (configuration)
     (let* ((registry    (make-instance 'tool-registry))
            (application (make-instance 'application :configuration configuration
@@ -445,12 +445,7 @@ Test that aggregate counts include other scopes and exclude internal operation w
                                        :application application :main-thread (current-thread))))
       (tool-registry-register registry tool)
       (setf (application-input-controller application) controller)
-      (flet ((name (item) (getf item :name))
-             (admit (operation arguments &key queue-p)
-               "Refuse idle-only work at the transport admission boundary."
-               (declare (ignore operation arguments))
-               (unless queue-p
-                 (error 'application-client-operation-busy))))
+      (flet ((name (item) (getf item :name)))
         (let* ((providers (application-client-dispatch application ':auth-providers nil))
                (items     (getf providers :items)))
           (test-assert (equal (getf providers :current) (configuration-model-provider-name configuration))
@@ -480,13 +475,7 @@ Test that aggregate counts include other scopes and exclude internal operation w
              (test-assert (equal (getf row :choices) (application-command-static-options command))
                           "choices are derived from command registration")
              (test-assert (not (getf (find tool-name items :key #'name :test #'equal) :admitted-p))
-                          "the tool is not admissible while busy")
-             (test-assert (eq ':busy (client-operation-tests--error-code
-                                      (lambda ()
-                                        (application-client-dispatch application ':invoke
-                                                                     (list :operation tool-name :arguments nil)
-                                                                     :admit-function #'admit))))
-                          "the tool requires idle-only admission")))))))
+                          "the tool is not admissible while busy")))))))
   nil)
 
 (-> test-client-image-content () null)

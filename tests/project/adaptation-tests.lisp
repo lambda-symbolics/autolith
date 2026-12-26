@@ -284,8 +284,7 @@
                      (conversation-create configuration
                                           :identifier "touched-short")))
                (conversation-append-user-message touched "still short")
-               (platform-set-file-times
-                *platform*
+               (ls-compat.posix:set-file-times
                 (conversation-log-pathname touched)
                 (+ (conversation-created-at touched)
                    *project-adaptation-substantial-seconds*))

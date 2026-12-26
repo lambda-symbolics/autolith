@@ -2371,16 +2371,6 @@ logical theme installed and the physical frame invalid for the next repaint."
         (terminal-stop (terminal-ui-terminal ui)))))
   ui)
 
-(defmacro with-terminal-ui ((variable ui-form) &body body)
-  "Bind VARIABLE to UI-FORM, run BODY, and always restore its terminal state."
-  `(let ((,variable ,ui-form))
-     (unwind-protect
-          (progn
-            (terminal-ui-start ,variable)
-            (locally
-                ,@body))
-       (terminal-ui-stop ,variable))))
-
 (-> terminal-ui--finalized-p (terminal-ui t) boolean)
 (defun terminal-ui--finalized-p (ui identifier)
   "Return true when UI recently emitted finalized IDENTIFIER."

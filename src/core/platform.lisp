@@ -410,12 +410,6 @@ The caller owns the returned stream. Signal PLATFORM-ERROR on creation failure."
 
 Signal PLATFORM-ERROR with operation :PROTECT when either file is unavailable."))
 
-(defgeneric platform-set-file-times (platform pathname universal-time)
-  (:documentation
-   "Set PATHNAME's access and modification times to UNIVERSAL-TIME.
-
-Signal PLATFORM-ERROR with operation :TIMES when the times cannot be set."))
-
 (defgeneric platform-publish-new-file (platform source target)
   (:documentation
    "Atomically make SOURCE's content appear at absent TARGET.

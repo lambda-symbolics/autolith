@@ -346,8 +346,6 @@
            (apply #'application-client-upload application upload-store channel-id arguments))
           (otherwise
            (world-mux-reject ':unsupported "This channel method is unavailable.")))
-      (application-client-operation-busy ()
-        (world-mux-reject ':busy "Another primary operation is active."))
       (application-client-operation-unavailable ()
         (world-mux-reject ':unsupported "This operation is unavailable on the channel."))
       (application-client-invalid-argument (condition)

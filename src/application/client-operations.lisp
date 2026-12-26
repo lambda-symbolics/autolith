@@ -9,13 +9,6 @@
              (declare (ignore condition))
              (write-string "This operation requires terminal ownership or has no headless adapter." stream))))
 
-(define-condition application-client-operation-busy (error)
-  ()
-  (:documentation "An operation cannot run during an active turn.")
-  (:report (lambda (condition stream)
-             (declare (ignore condition))
-             (write-string "The operation cannot run while the channel is busy." stream))))
-
 (-> application-client-operation-find (application string) application-operation)
 (defun application-client-operation-find (application name)
   "Find registered NAME and require at least one headless invocation form."

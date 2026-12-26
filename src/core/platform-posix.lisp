@@ -244,14 +244,6 @@
                (lambda ()
                  (ls-compat.posix:copy-file-permissions source target))))
 
-(defmethod platform-set-file-times ((platform posix-platform) pathname
-                                    universal-time)
-  "Set PATHNAME's access and modification times."
-  (declare (ignore platform))
-  (posix--call ':times pathname
-               (lambda ()
-                 (ls-compat.posix:set-file-times pathname universal-time))))
-
 (defmethod platform-executable-file-p ((platform posix-platform) pathname)
   "Probe PATHNAME for execute permission."
   (ls-compat.posix:executable-path-p pathname))
