@@ -92,10 +92,10 @@
              "Return recipient labels for channel IDENTIFIERS."
              (mapcar (lambda (identifier)
                        (let* ((channel (world-channel-find world identifier))
-                              (agents (remove-if-not
-                                       (lambda (participant)
-                                         (eq (participant-kind participant) ':agent))
-                                       (world-channel-residents world identifier))))
+                              (agents  (remove-if-not
+                                        (lambda (participant)
+                                          (eq (participant-kind participant) ':agent))
+                                        (world-channel-residents world identifier))))
                          (cond ((and channel (channel-inbox-p channel))
                                 "inbox")
                                (agents

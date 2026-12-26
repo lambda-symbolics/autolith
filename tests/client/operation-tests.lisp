@@ -467,7 +467,7 @@ Test that aggregate counts include other scopes and exclude internal operation w
        (json-object "type" "function_call" "call_id" "view-1"
                     "namespace" "fs" "name" "view-image" "arguments" "{}"))
       (conversation-append-tool-result tool-channel "view-1" :tool-name "fs.view-image"
-                                       :output "Viewed the image."
+                                       :output                          "Viewed the image."
                                        :image-attachments (list tool-image) :success-p t)
       (platform-delete-file *platform* source)
       (let* ((user-id         (getf user-image :id))
@@ -475,9 +475,9 @@ Test that aggregate counts include other scopes and exclude internal operation w
              (user-channel-id (conversation-identifier user-channel))
              (tool-channel-id (conversation-identifier tool-channel))
              (user-app        (make-instance 'application :configuration configuration
-                                             :conversation (conversation-load-by-id configuration user-channel-id)))
+                                             :conversation               (conversation-load-by-id configuration user-channel-id)))
              (tool-app        (make-instance 'application :configuration configuration
-                                             :conversation (conversation-load-by-id configuration tool-channel-id))))
+                                             :conversation               (conversation-load-by-id configuration tool-channel-id))))
         (labels ((read-content (application channel-id &rest fields)
                    "Read a chunk through native dispatch."
                    (application-client-dispatch application ':image-content fields :channel-id channel-id))
