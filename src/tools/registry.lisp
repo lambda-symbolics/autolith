@@ -943,14 +943,17 @@ so direct adapter calls never accumulate notes in the global value.")
     (push (apply #'format nil control arguments) *resource-tool-notes*))
   nil)
 
-(-> tool-result-append-notes (tool-result list) tool-result)
-(defun tool-result-append-notes (result notes)
-  "Append NOTES, oldest first, to RESULT's model-visible content."
+(-> tool-result-append-notes (tool-result list &key (:label string)) tool-result)
+(defun tool-result-append-notes (result notes &key (label "Note"))
+  "Append NOTES to the content and to the content blocks of RESULT. LABEL is printed before every note."
   (when notes
-    (setf (slot-value result 'content)
-          (format nil "~A~%~{Note: ~A~%~}" (tool-result-content result) notes)
-          (slot-value result 'native-value) nil
-          (slot-value result 'native-present-p) nil))
+    (let ((text (format nil "~%~{~A~%~}"
+                        (mapcar (lambda (note) (format nil "~A: ~A" label note)) notes))))
+      (setf (slot-value result 'content)          (concatenate 'string (tool-result-content result) text)
+            (slot-value result 'native-value)     nil
+            (slot-value result 'native-present-p) nil)
+      (when-let ((blocks (tool-result-content-blocks result)))
+        (setf (slot-value result 'content-blocks) (append blocks (list text))))))
   result)
 
 (defmethod tool-execute

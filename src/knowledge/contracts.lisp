@@ -301,61 +301,64 @@ Exact argument keys take precedence over dotted paths."
                                    (getf (rest contract) :effects))
                            environment schema-function)))))
 
-(-> knowledge-contract-refusal (configuration list &key (:view (option knowledge-view)))
-    (values (option string) list))
-(defun knowledge-contract-refusal (configuration matches &key view)
-  "Return a refusal and the admitted (CONTRACT ENVIRONMENT SUPPORTS) matches.
+(-> knowledge-contract-check (configuration list) (values list list))
+(defun knowledge-contract-check (configuration matches)
+  "Return warnings about unmet requirements and the checked MATCHES.
 
-Requirements must have exactly one distinct binding environment on accepted,
-undisputed facts. Multiple proof paths for that environment retain all their
-claim identities. Incomplete searches and ambiguous environments refuse the call."
-  (let ((view     (or view (knowledge-view-current configuration)))
-        (admitted nil))
-    (dolist (match matches (values nil (nreverse admitted)))
-      (destructuring-bind (contract environment &optional supports) match
-        (declare (ignore supports))
-        (let* ((accepted (or (getf (rest contract) :accepts) *knowledge-established-bases*))
-               (requires (mapcar (lambda (pattern)
-                                   (instantiate-pattern pattern environment))
-                                 (getf (rest contract) :requires))))
+The elements of MATCHES are (CONTRACT ENVIRONMENT). The requirements of a
+contract are met if accepted, undisputed facts give exactly one value to every
+variable. A checked match then is (CONTRACT ENVIRONMENT SUPPORTS), where
+ENVIRONMENT also contains these values and SUPPORTS contains the identifiers of
+the facts. A match is returned unchanged if the requirements are not met."
+  (let ((view     (knowledge-view-current configuration))
+        (warnings nil)
+        (checked  nil))
+    (dolist (match matches (values (nreverse warnings) (nreverse checked)))
+      (destructuring-bind (contract environment) match
+        (let ((accepted (or (getf (rest contract) :accepts) *knowledge-established-bases*))
+              (requires (mapcar (lambda (pattern)
+                                  (instantiate-pattern pattern environment))
+                                (getf (rest contract) :requires))))
           (multiple-value-bind (solutions cut-p)
               (view-solve view requires
-                                    :test (lambda (node)
-                                            (fact-admissible-p
-                                             view node :accepted accepted)))
+                          :test (lambda (node)
+                                  (fact-admissible-p view node :accepted accepted)))
             (let* ((environments (remove-duplicates (mapcar #'first solutions) :test #'equal))
-                   (reason       (cond
+                   (problem      (cond
                                    (cut-p
-                                    "could not be decided within the search limit")
+                                    "could not be checked within the search limit")
                                    ((rest environments)
-                                    "has ambiguous requirement bindings")
-                                   ((null solutions)
-                                    (if (view-solve view requires :limit 1)
-                                        (format nil "holds only on disputed facts or on bases it does not accept (it accepts ~{~(~A~)~^, ~})" accepted)
-                                        "does not hold")))))
-              (when reason
-                (return (values
-                         (format nil "Contract ~A requires ~{~A~^ and ~}, which ~A. The call was not made."
-                                 (getf (rest contract) :id)
-                                 (mapcar #'pattern-display requires) reason)
-                         nil)))
-              (push (list contract
-                          (append environment (first environments))
-                          (remove-duplicates
-                           (loop for solution in solutions
-                                append (mapcar #'node-identifier (rest solution)))
-                           :test #'equal))
-                    admitted))))))))
+                                    "are met by more than one set of facts")
+                                   (solutions
+                                    nil)
+                                   ((view-solve view requires :limit 1)
+                                    (format nil "are only met by facts that are disputed or do not have the basis ~{~(~A~)~^ or ~}"
+                                            accepted))
+                                   (t
+                                    "are not met"))))
+              (when problem
+                (push (format nil "The requirements of contract ~A ~A: ~{~A~^ and ~}."
+                              (getf (rest contract) :id) problem (mapcar #'pattern-display requires))
+                      warnings))
+              (push (if problem
+                        match
+                        (list contract
+                              (append environment (first environments))
+                              (remove-duplicates
+                               (loop for solution in solutions
+                                     append (mapcar #'node-identifier (rest solution)))
+                               :test #'equal)))
+                    checked))))))))
 
 (-> knowledge-contract-record
     (configuration list &key (:arguments hash-table) (:result t) (:tool string)
                    (:conversation (option string)))
     (values list list))
 (defun knowledge-contract-record (configuration matches &key arguments result tool conversation)
-  "Return asserted claim identifiers and structured mapping errors for a successful call.
+  "Record the effects and observations of a successful call of TOOL as facts.
 
-Requirement claim identities are retained in the evidence source. Mapping errors
-never change the external action's outcome and never disappear silently."
+Return the claim identifiers and a list of warnings about facts that could not
+be recorded. The evidence source contains the facts used by the requirements."
   (let* ((decoded   (if (tool-result-native-present-p result)
                         (tool-result-native-value result)
                         (handler-case (json-decode (tool-result-content result))
@@ -364,7 +367,7 @@ never change the external action's outcome and never disappear silently."
          (base      (knowledge-base-read configuration))
          (workspace (knowledge--workspace configuration))
          (claims    nil)
-         (errors    nil))
+         (warnings  nil))
     (dolist (match matches)
       (destructuring-bind (contract environment &optional supports) match
         (let* ((identifier (getf (rest contract) :id))
@@ -389,9 +392,9 @@ never change the external action's outcome and never disappear silently."
                            claims))
 
                    (failed (kind condition)
-                     (push (json-object "contract" identifier "mapping" kind
-                                        "message" (autolith-error-message condition))
-                           errors)))
+                     (push (format nil "The ~A of contract ~A was not recorded: ~A"
+                                   kind identifier (autolith-error-message condition))
+                           warnings)))
             (dolist (effect (getf (rest contract) :effects))
               (handler-case
                   (record (instantiate-pattern effect environment) ':model-proposal)
@@ -414,11 +417,11 @@ never change the external action's outcome and never disappear silently."
                                         (let ((binding (assoc argument environment :test #'string=)))
                                           (unless binding
                                             (knowledge--fail ':missing-value argument
-                                                             "~A has no admitted binding." argument))
+                                                             "~A has no value." argument))
                                           (rest binding)))
                                        (t
                                         argument)))
                                    (getf observation :arguments))))
                     (record (knowledge-make-proposition schema inputs) ':observation))
                 (knowledge-error (condition) (failed "observation" condition))))))))
-    (values (nreverse claims) (nreverse errors))))
+    (values (nreverse claims) (nreverse warnings))))

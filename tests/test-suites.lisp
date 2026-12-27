@@ -642,7 +642,8 @@
   test-contract-repeated-variables
   test-contract-resource-definitions
   test-contract-record-duplicate-properties
-  test-contract-replacement-replay)
+  test-contract-replacement-replay
+  test-contract-unreadable-log)
 
 (define-test-suite papercut
   test-papercuts)

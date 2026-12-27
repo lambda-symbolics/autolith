@@ -1320,18 +1320,6 @@ Return NIL if the pattern contains an escape that cannot be converted safely."
   (list :mcp-content        :sections (mcp-content-result-sections result)
         :structured-content (mcp-content-result-structured-content result)))
 
-(defmethod tool-contract--prefix-details ((result mcp-content-result) length)
-  "Keep MCP section ranges within the external prefix retained before a diagnostic."
-  (list :mcp-content        :sections
-        (loop for (kind start end) in (mcp-content-result-sections result)
-              when (<= start length)
-               collect (list kind start (min end length)))
-        :structured-content (when (some (lambda (section)
-                                          (and (eq (first section) ':structured)
-                                               (<= (third section) length)))
-                                        (mcp-content-result-sections result))
-                              (mcp-content-result-structured-content result))))
-
 (defparameter *mcp-image-encoded-maximum-characters* (* 48 1024 1024)
   "The maximum base64 characters accepted from one MCP image block.")
 

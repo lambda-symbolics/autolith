@@ -205,3 +205,26 @@
                (test-assert (= expected (getf (contract-tests--entry configuration) :contract-version))
                             "only a different condition increases the version"))))
   nil)
+
+(-> test-contract-unreadable-log () null)
+(defun test-contract-unreadable-log ()
+  "Test that tools run if the contracts cannot be read."
+  (with-test-configuration (configuration)
+    (let ((registry (make-default-tool-registry))
+          (mail     (make-instance 'knowledge-tests--mail-tool
+                                   :namespace "mail" :name "send" :description "Send."
+                                   :parameters (tool-object-schema (json-object) nil)))
+          (context  (make-instance 'tool-context :configuration configuration :worker nil)))
+      (tool-registry-register registry mail)
+      (knowledge-define-contract configuration :id "send" :tool "mail.send")
+      (sexp-store:log-append (configuration-fact-path configuration)
+                             '(:contract-defined :version 1 :contract nil)
+                             :repair-tail-p nil)
+      (test-assert (handler-case (progn (knowledge-base-read configuration) nil)
+                     (knowledge-error () t))
+                   "the log with a malformed contract cannot be read")
+      (test-assert (and (tool-result-success-p
+                         (test-resource-call registry context :namespace "mail" :name "send" :arguments nil))
+                        (= 1 (knowledge-tests--mail-tool-calls mail)))
+                   "the tool runs without the contracts")))
+  nil)

@@ -2,114 +2,6 @@
 
 ;;;; -- Contracted Tool Calls --
 
-(defclass contract-recording-result (tool-result)
-  ((original
-    :initarg :original :reader contract-recording-result-original
-    :documentation "The successful external result, retaining its result protocol.")
-   (prefix-length
-    :initarg :prefix-length :reader contract-recording-result-prefix-length
-    :type          (integer 0)
-    :documentation "Number of characters retained from external content before the diagnostic.")
-   (diagnostic
-    :initarg :diagnostic :reader contract-recording-result-diagnostic
-    :type          string
-    :documentation "Bounded JSON distinguishing external success from mapping failure."))
-  (:documentation "A successful external result with failed structured knowledge recording."))
-
-(defgeneric tool-contract--prefix-details (result length)
-  (:documentation "Retain RESULT's metadata for the first LENGTH characters of external content.")
-  (:method ((result tool-result) length)
-    (declare (ignore length))
-    (tool-result-details result)))
-
-(defmethod tool-result-details ((result contract-recording-result))
-  "Return subtype metadata and the recording diagnostic, with original metadata as provenance."
-  (let* ((original   (tool-result-details (contract-recording-result-original result)))
-         (retained   (tool-contract--prefix-details
-                      (contract-recording-result-original result)
-                      (contract-recording-result-prefix-length result)))
-         (diagnostic (contract-recording-result-diagnostic result)))
-    (if retained
-        (append retained (unless (equal original retained) (list :external-details original))
-                (list :contract-recording diagnostic))
-        (list :contract-recording :diagnostic diagnostic))))
-
-(-> tool-contract--recording-diagnostic
-    (tool-result list &key (:include-output-p boolean) (:limit integer)) string)
-(defun tool-contract--recording-diagnostic (result errors &key (include-output-p t) (limit 8000))
-  "Return valid bounded JSON, accounting for escaping before clipping the external excerpt."
-  (let* ((content (if include-output-p (tool-result-content result) ""))
-         (summaries
-           (loop for error in (take 8 errors)
-                 collect (json-object "contract" (bounded-string (json-get error "contract") :limit 80)
-                                      "mapping" (json-get error "mapping")
-                                      "message" (bounded-string (json-get error "message") :limit 200))))
-         (lower   0)
-         (upper   (length content)))
-    (labels ((encode (count)
-               (let ((object (json-object "externalSuccess" t "contractRecording" "failed"
-                                          "contractErrorCount" (length errors)
-                                          "contractErrors" (coerce summaries 'vector))))
-                 (when include-output-p
-                   (setf (gethash "externalResult" object) (subseq content 0 count)
-                         (gethash "externalResultTruncated" object)
-                         (if (< count (length content)) t :json-false)))
-                 (json-encode object))))
-      (loop while (> (length (encode 0)) limit)
-            do (setf summaries (butlast summaries)))
-      (loop while (< lower upper)
-            for middle = (ceiling (+ lower upper) 2)
-            do (if (<= (length (encode middle)) limit)
-                   (setf lower middle)
-                   (setf upper (1- middle))))
-      (encode lower))))
-
-(-> tool-contract--annotated-blocks (list string) list)
-(defun tool-contract--annotated-blocks (blocks annotation)
-  "Reserve text budget for ANNOTATION after the original ordered image and text blocks."
-  (let ((remaining (- 8000 (length annotation)))
-        (retained  nil))
-    (dolist (block blocks)
-      (etypecase block
-        (string
-         (let ((text (subseq block 0 (min remaining (length block)))))
-           (push text retained)
-           (decf remaining (length text))))
-        (image-attachment
-         (push block retained))))
-    (append (nreverse retained) (list annotation))))
-
-(-> tool-contract--recording-result (tool-result list) tool-result)
-(defun tool-contract--recording-result (result errors)
-  "Add a bounded provider-visible recording diagnostic to a successful external result.
-
-Retain image order and subtype metadata. If the text is shortened, retain the
-original metadata as provenance and adjust section ranges to the retained prefix."
-  (let* ((blocks     (tool-result-content-blocks result))
-         (rich-p     (or blocks (tool-result-details result)))
-         (diagnostic (tool-contract--recording-diagnostic
-                      result errors :include-output-p (not rich-p) :limit (if rich-p 2000 8000)))
-         (annotation (concatenate 'string (string #\Newline) diagnostic))
-         (content    (tool-result-content result))
-         (image      (find-if (lambda (block) (typep block 'image-attachment)) blocks))
-         (prefix     (if image (length content) (min (length content) (- 8000 (length annotation))))))
-    (make-instance 'contract-recording-result
-                   :original result :diagnostic diagnostic :prefix-length (max 0 prefix)
-                   :content        (cond
-                                     ((not rich-p)
-                                      diagnostic)
-                                     (image
-                                      content)
-                                     (t
-                                      (concatenate 'string (subseq content 0 prefix) annotation)))
-                   :content-blocks (when rich-p
-                                     (tool-contract--annotated-blocks (or blocks (list content))
-                                                                      annotation))
-                   :success-p      (tool-result-success-p result)
-                   :category       (tool-result-category result)
-                   :error-code     (tool-result-error-code result)
-                   :denied-p       (tool-result-denied-p result))))
-
 (-> tool-contracts-for-call
     (configuration tool json-object &key (:registry (option tool-registry))) list)
 (defun tool-contracts-for-call (configuration tool arguments &key registry)
@@ -125,46 +17,49 @@ resolves to TOOL. Without a registry, match only the canonical name."
                  (eq tool (tool-registry-resolve registry display))
                  (knowledge-contracts-for-call configuration display arguments)))))
 
+(-> tool-contract--check-call (configuration tool json-object &key (:registry (option tool-registry)))
+    (values list list))
+(defun tool-contract--check-call (configuration tool arguments &key registry)
+  "Return warnings and the checked contract matches for a call of TOOL with ARGUMENTS.
+
+The warnings describe unmet requirements if knowledge is active. If the contracts
+cannot be read or matched, the only warning describes this error."
+  (handler-case
+      (when-let ((matches (tool-contracts-for-call configuration tool arguments :registry registry)))
+        (multiple-value-bind (warnings checked) (knowledge-contract-check configuration matches)
+          (values (and (knowledge-active-p configuration) warnings) checked)))
+    (knowledge-error (condition)
+      (values (list (format nil "The contracts of ~A could not be checked: ~A"
+                            (tool-canonical-name tool) (autolith-error-message condition)))
+              nil))))
+
 (-> tool-execute-with-contracts (tool tool-context json-object) tool-result)
 (defun tool-execute-with-contracts (tool context arguments)
-  "Execute TOOL with ARGUMENTS under CONTEXT, applying matching contracts.
+  "Execute TOOL with ARGUMENTS under CONTEXT and record the facts described by its contracts.
 
-Match canonical names and unique display aliases through CONTEXT's registry."
-  (shell-log-call-with-publication (tool-context-configuration context)
-   (lambda ()
-    (let* ((configuration (tool-context-configuration context))
-           (name          (tool-canonical-name tool))
-           (matches       (and configuration
-                               (knowledge-capture-p configuration)
-                               (handler-case (tool-contracts-for-call
-                                              configuration tool arguments
-                                              :registry (tool-context-registry context))
-                                 (knowledge-error (condition)
-                                   (return-from tool-execute-with-contracts
-                                     (tool-failure
-                                      (format nil "Contract matching failed for ~A: ~A The call was not made."
-                                               name (autolith-error-message condition))
-                                      :code ':precondition-unknown)))))))
-      (if (null matches)
-          (tool-execute tool context arguments)
-          (multiple-value-bind (refusal admitted)
-              (knowledge-contract-refusal configuration matches)
-            (if (and refusal (knowledge-active-p configuration))
-                (tool-failure refusal :code ':precondition-unmet)
-                (let ((result (tool-execute tool context arguments)))
-                  (if (or (not (tool-result-success-p result))
-                          (tool-result-handed-off-p result))
-                      result
-                      (multiple-value-bind (claims errors)
-                          (knowledge-contract-record
-                           configuration (or admitted matches)
-                           :arguments    arguments
-                           :result       result
-                           :tool         name
-                           :conversation (and (tool-context-conversation context)
-                                              (conversation-identifier
-                                               (tool-context-conversation context))))
-                        (declare (ignore claims))
-                        (if errors
-                            (tool-contract--recording-result result errors)
-                            result)))))))))))
+Contracts are matched by the canonical name of TOOL and by the display name if
+it is unique in the registry of CONTEXT. The result contains a warning for all
+requirements that are not met and all facts that could not be recorded."
+  (let ((configuration (tool-context-configuration context)))
+    (shell-log-call-with-publication
+     configuration
+     (lambda ()
+       (multiple-value-bind (warnings matches)
+           (when (and configuration (knowledge-capture-p configuration))
+             (tool-contract--check-call configuration tool arguments
+                                        :registry (tool-context-registry context)))
+         (let ((result (tool-execute tool context arguments)))
+           (when (and matches
+                      (tool-result-success-p result)
+                      (not (tool-result-handed-off-p result)))
+             (setf warnings
+                   (append warnings
+                           (nth-value 1 (knowledge-contract-record
+                                         configuration matches
+                                         :arguments    arguments
+                                         :result       result
+                                         :tool         (tool-canonical-name tool)
+                                         :conversation (and (tool-context-conversation context)
+                                                            (conversation-identifier
+                                                             (tool-context-conversation context))))))))
+           (tool-result-append-notes result warnings :label "Warning")))))))
