@@ -1691,9 +1691,7 @@ For each interaction, call SELECT with the offered choices and answer by label."
       (dolist (case (list (list "shell" "run"
                                (json-object "command" "printf hello" "directory" "work"))
                          (list "lisp" "eval"
-                               (json-object "forms" (vector "(+ 1 2)") "repl" "sample"))
-                         (list "self" "set"
-                               (json-object "symbol" "*sample*" "value" "(list :x 1)"))))
+                               (json-object "forms" (vector "(+ 1 2)") "repl" "sample"))))
         (destructuring-bind (namespace name arguments) case
           (let* ((entry
                    (conversation-record-entry

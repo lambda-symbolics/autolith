@@ -7,7 +7,7 @@
     "shell.run" "lisp.eval" "lisp.load-system" "lisp.run-tests" "lisp.source"
     "lisp.apropos" "lisp.describe" "lisp.scratchpad-run" "lisp.repls" "lisp.images"
     "lisp.reset" "lisp.start" "lisp.stop" "lisp.save-image" "lisp.paren-check"
-    "self.eval" "self.define" "self.set" "self.exercise" "self.commit" "self.diff"
+    "self.eval" "self.define" "self.exercise" "self.commit" "self.diff"
     "self.discard" "self.status"
     "child.spawn" "job.get" "job.cancel" "job.list" "job.continuity"
     "child.worktree" "mcp.status"

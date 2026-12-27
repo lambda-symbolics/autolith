@@ -148,7 +148,7 @@
       (dolist (identifier identifiers)
         (mutation-journal-append
          configuration
-         (list :mutation :kind ':set :result ':installed :id identifier
+         (list :mutation :kind ':definition :result ':installed :id identifier
                :lineage *active-image-lineage-identifier*
                :target (format nil "*test-~A*" identifier) :proposed "1")))
       (test-assert (string= (third identifiers)

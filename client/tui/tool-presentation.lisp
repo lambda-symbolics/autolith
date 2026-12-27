@@ -1222,28 +1222,6 @@ use the line numbers in OPERATION."
   "Present the call's Lisp source as bounded, highlighted source and its other arguments above it."
   (application--lisp-call-entry application call (tool-layout (getf call :name) ':source-argument)))
 
-(defmethod application-tool-call-entry
-    ((layout (eql ':self-set)) (application transcript-presenter) (call list))
-  "Present a self.set binding and syntax-highlighted value form."
-  (declare (ignore layout))
-  (let* ((arguments (getf call :arguments))
-         (value
-           (application--presentation-value
-            (or (and arguments (json-get arguments "value")) ""))))
-    (application--tool-entry
-     application
-     :style  ':tool
-     :header "▸ self.set"
-     :rows   (append
-              (application--generic-argument-rows
-               application arguments :excluded-keys '("value" "restart-value"))
-              (application--source-preview-rows
-               value
-               :language              *application-common-lisp-language*
-               :rainbow-parentheses-p t)
-              (application--restart-value-rows arguments)))))
-
-
 ;;; Tool result layout
 
 (-> application--tool-result-success-p (list) boolean)

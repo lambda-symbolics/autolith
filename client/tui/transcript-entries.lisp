@@ -158,7 +158,6 @@ MENTIONS are the bindings of the mentions in TEXT."
     ("self.eval"           :layout :lisp-input :source-argument "forms" :compact-visible-p t)
     ("self.define"         :layout :lisp-input :source-argument "definition")
     ("self.exercise"       :layout :lisp-input :source-argument "form")
-    ("self.set"            :layout :self-set)
     ("self.diff"           :layout :self-diff))
   "The transcript layouts of tools by canonical name.
 

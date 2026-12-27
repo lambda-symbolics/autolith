@@ -115,10 +115,6 @@
   ()
   (:documentation "Compile and install a new or replacement top-level definition."))
 
-(defclass self-set-tool (mutable-self-tool)
-  ()
-  (:documentation "Set one active global binding to an evaluated value."))
-
 (defclass self-status-tool (self-tool)
   ()
   (:documentation "Summarize active-image mutation and recovery state."))

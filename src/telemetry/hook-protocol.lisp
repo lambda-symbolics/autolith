@@ -76,8 +76,6 @@ Evaluation events require an explicit incident link; ordinary probes are not rep
                 :repair-kind        (or (getf context :repair-kind)
                                         (case kind (:definition
                                                     ':redefine-function)
-                                                   (:set
-                                                    ':change-setting)
                                                    (otherwise
                                                     ':other)))
                 :outcome outcome :verified (and check-p (member result '(:passed :checked)) t)

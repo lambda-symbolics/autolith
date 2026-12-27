@@ -276,7 +276,9 @@
 
 (-> image-commit--entry-p (t) boolean)
 (defun image-commit--entry-p (entry)
-  "Return true when ENTRY is one complete portable replay entry."
+  "Return true when ENTRY is one complete portable replay entry.
+
+Entries of the kind :SET are only contained in older commits."
   (and (listp entry)
        (member (getf entry :kind) '(:definition :set) :test #'eq)
        (non-empty-string-p (getf entry :id))
@@ -513,7 +515,7 @@ The next commit leaves them out, so dropping them is a change worth committing."
   "Return true when RECORD is a successful reconstructible LINEAGE mutation."
   (and (listp record)
        (eq (first record) :mutation)
-       (member (getf (rest record) :kind) '(:definition :set) :test #'eq)
+       (eq (getf (rest record) :kind) ':definition)
        (eq (getf (rest record) :result) :installed)
        (non-empty-string-p (getf (rest record) :id))
        (string= (or (getf (rest record) :lineage) "") lineage)

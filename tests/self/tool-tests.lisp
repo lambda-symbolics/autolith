@@ -1030,7 +1030,6 @@
                                  :worker        nil
                                  :conversation  conversation))
                 (registry      (make-default-tool-registry))
-                (set-tool      (tool-registry-find registry "self" "set"))
                 (diff-tool     (tool-registry-find registry "self" "diff"))
                 (exercise-tool (tool-registry-find registry "self" "exercise"))
                 (discard-tool  (tool-registry-find registry "self" "discard")))
@@ -1039,9 +1038,7 @@
                  *active-image-history-commit* nil
                  *active-image-lineage-identifier* nil)
            (image-state-load configuration)
-           (tool-execute set-tool context
-                         (json-object "symbol" "*test-discard-setting*"
-                                      "value" ":first"))
+           (self-install-definition configuration "(defparameter *test-discard-setting* :first)")
            (let ((result
                    (tool-execute
                     exercise-tool
@@ -1075,9 +1072,7 @@
                              exercise-records)
                      '(:pending :passed :pending :failed))
               "focused exercise evidence is append-only and records outcomes"))
-           (tool-execute set-tool context
-                         (json-object "symbol" "*test-discard-setting*"
-                                      "value" ":second"))
+           (self-install-definition configuration "(defparameter *test-discard-setting* :second)")
            (let ((diff (tool-execute diff-tool context (json-object))))
              (test-assert
               (and (search "Installed mutations: 2"
@@ -1096,19 +1091,6 @@
            (tool-execute discard-tool context (json-object))
            (test-assert (eq *test-discard-setting* :baseline)
                         "discarding the first set restores its baseline binding")
-           (tool-execute set-tool context
-                         (json-object "symbol" "*test-discard-setting*"
-                                      "value" ":temporary"))
-           (tool-execute set-tool context
-                         (json-object "symbol" "*test-discard-setting*"
-                                      "value" ":baseline"))
-           (test-assert
-            (search "no effective change"
-                    (tool-result-content
-                     (tool-execute diff-tool context (json-object))))
-            "self.diff recognizes a mutation stack returned to its baseline")
-           (tool-execute discard-tool context (json-object))
-           (tool-execute discard-tool context (json-object))
            (self-install-definition
             configuration
             "(defun test-self-target () \"Return first discard layer.\" 1)")
@@ -1292,7 +1274,6 @@
                                    :worker        nil
                                    :conversation  conversation))
                   (registry    (make-default-tool-registry))
-                  (set-tool    (tool-registry-find registry "self" "set"))
                   (diff-tool   (tool-registry-find registry "self" "diff"))
                   (commit-tool (tool-registry-find registry "self" "commit")))
               (setf *image-state-initialized-p* nil
@@ -1372,27 +1353,15 @@
                   (self-discard-mutation configuration
                                          (getf (rest record) :id)))
                 (test-assert (= (test-self-target) 10)
-                             "discard restores the committed definition"))
-             (let ((failed-result
-                     (handler-case
-                         (progn
-                           (tool-execute
-                            set-tool
-                            context
-                            (json-object
-                             "symbol" "*test-self-setting*"
-                             "value" "(error \"Rejected setting.\")"))
-                           nil)
-                       (error ()
-                         t))))
-               (test-assert failed-result
-                            "a failed self.set operation escapes as a failure"))
-             (tool-execute
-              set-tool
-              context
-              (json-object
-               "symbol" "*test-self-setting*"
-               "value" ":committed-setting"))
+                             "discard restores the committed definition")
+                (self-install-definition configuration "(defun test-self-target () 12)")
+                (self-install-definition configuration current-source)
+                (test-assert (null (image-commit-effective-diff-records configuration))
+                             "a stack of mutations that ends with the committed definition has no effect")
+                (self-discard-mutation configuration nil)
+                (self-discard-mutation configuration nil))
+             (self-install-definition
+              configuration "(defparameter *test-self-setting* :committed-setting)")
              (self-install-definition
               configuration
               "(defun test-self-target () \"Return the staged value.\" 86)")
@@ -2036,16 +2005,7 @@
                            "failed foreign installation propagates its condition")
                           (test-assert (and (eq (observe) ':replacement)
                                             (sb-ext:package-locked-p package))
-                                       "failed installation restores value and lock")
-                          (let* ((context (make-instance 'tool-context :configuration configuration))
-                                 (tool    (tool-registry-find (make-default-tool-registry) "self" "set")))
-                            (tool-execute tool context
-                                          (json-object "symbol" (write-to-string symbol)
-                                                       "value" ":set"))
-                            (test-assert (eq (observe) ':set) "self.set accepts foreign variables")
-                            (self-discard-mutation configuration nil)
-                            (test-assert (eq (observe) ':replacement)
-                                         "self.set discard restores foreign variables"))))
+                                       "failed installation restores value and lock")))
                    (call-with-package-unlocked
                     package
                     (lambda ()

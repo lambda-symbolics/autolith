@@ -44,10 +44,10 @@
                    (setf incident (papercut-identifier report))
                    (test-assert (equal explanation (papercut-diagnostic report))
                                 "The explicit report explanation survives durable replay."))
-                 (call "self" "set"
-                       (json-object "symbol" "*test-telemetry-repair-setting*" "value" ":changed"
+                 (call "self" "define"
+                       (json-object "definition" "(defparameter *test-telemetry-repair-setting* :changed)"
                                     "incident" incident "diagnostic" "Changed the setting to test the retry hypothesis."))
-                 (setf mutation (getf (rest (test-telemetry-hooks--latest-set configuration)) :id))))
+                 (setf mutation (getf (rest (test-telemetry-hooks--latest-definition configuration)) :id))))
               (telemetry-shutdown)
               (telemetry-attach configuration)
               (telemetry-call-with-run

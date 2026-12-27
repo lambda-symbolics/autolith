@@ -20,11 +20,11 @@
              (make-instance 'tool-context :configuration configuration :worker nil
                             :conversation (conversation-create configuration)))))
 
-(-> test-telemetry-hooks--latest-set (configuration) list)
-(defun test-telemetry-hooks--latest-set (configuration)
-  "Return the last installed setting mutation from the durable journal."
+(-> test-telemetry-hooks--latest-definition (configuration) list)
+(defun test-telemetry-hooks--latest-definition (configuration)
+  "Return the last installed definition from the durable journal."
   (find-if (lambda (record)
-             (and (eq (getf (rest record) :kind) ':set)
+             (and (eq (getf (rest record) :kind) ':definition)
                   (eq (getf (rest record) :result) ':installed)))
            (reverse (test-mutation-journal-records configuration))))
 
@@ -116,10 +116,10 @@
                                    (papercut-report configuration :title "Private repair fixture"
                                                     :content             "Private repair content"
                                                     :tool "shell.run" :issue-kind ':broken-tool)))
-                   (call "set" (json-object "symbol" "*test-telemetry-repair-setting*"
-                                            "value" ":private-repair-value" "incident" incident
-                                            "repair-kind" "change_tool_strategy"))
-                   (setf mutation (getf (rest (test-telemetry-hooks--latest-set configuration)) :id))
+                   (call "define" (json-object "definition" "(defparameter *test-telemetry-repair-setting* :private-repair-value)"
+                                               "incident" incident
+                                               "repair-kind" "change_tool_strategy"))
+                   (setf mutation (getf (rest (test-telemetry-hooks--latest-definition configuration)) :id))
                    (call "exercise" (json-object "form" "(assert (eq *test-telemetry-repair-setting* :private-repair-value))"))
                    (test-assert
                     (handler-case
@@ -148,8 +148,8 @@
                              nil))
                         (error () t))
                       "The mutation check propagates failure."))
-                   (call "set" (json-object "symbol" "*test-telemetry-repair-setting*"
-                                            "value" ":second-private-value" "incident" incident))
+                   (call "define" (json-object "definition" "(defparameter *test-telemetry-repair-setting* :second-private-value)"
+                                               "incident" incident))
                    (call "discard" (json-object))
                    (test-assert (eq *test-telemetry-repair-setting* :private-repair-value)
                                 "Discard restores the prior setting value.")
@@ -229,7 +229,7 @@
       (lambda (registry context)
         (labels ((call (name arguments)
                    (tool-execute (tool-registry-find registry "self" name) context arguments)))
-          (call "set" (json-object "symbol" "*test-telemetry-repair-setting*" "value" ":offline"))
+          (call "define" (json-object "definition" "(defparameter *test-telemetry-repair-setting* :offline)"))
           (test-assert (every (lambda (record) (null (getf (rest record) :repair-context)))
                               (test-mutation-journal-records configuration))
                        "Default-off mutation allocates no export context.")
@@ -244,16 +244,16 @@
                        (count  (length (test-mutation-journal-records configuration))))
                   (test-assert
                    (handler-case
-                       (progn (call "set" (json-object "symbol" "*test-telemetry-repair-setting*" "value" ":invalid"
-                                                       "incident" "missing-local-incident")) nil)
+                       (progn (call "define" (json-object "definition" "(defparameter *test-telemetry-repair-setting* :invalid)"
+                                               "incident" "missing-local-incident")) nil)
                      (papercut-error () t))
                    "Unknown incident IDs raise a typed failure.")
                   (test-assert (and (eq *test-telemetry-repair-setting* :offline)
                                     (= count (length (test-mutation-journal-records configuration))))
                                "Unknown links fail before changing the setting or journal.")
-                  (call "set" (json-object "symbol" "*test-telemetry-repair-setting*" "value" ":linked"
-                                           "incident" (papercut-identifier first)))
-                  (let ((mutation (getf (rest (test-telemetry-hooks--latest-set configuration)) :id))
+                  (call "define" (json-object "definition" "(defparameter *test-telemetry-repair-setting* :linked)"
+                                               "incident" (papercut-identifier first)))
+                  (let ((mutation (getf (rest (test-telemetry-hooks--latest-definition configuration)) :id))
                         (count    (length (test-mutation-journal-records configuration))))
                     (test-assert
                      (handler-case

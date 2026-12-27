@@ -316,8 +316,9 @@ Find names with =lisp.apropos= or =search.content= before exact source lookup.
 Read matching tracked, dependency or SBCL source with =lisp.source=.
 
 Use =self.eval= for questions and instrumentation. Install complete definitions
-with =self.define= and journal global values with =self.set=. Prototype uncertain
-techniques in workers. Use facts or configuration for declarative preferences.
+with =self.define=. Change global variables with a =defparameter= form in
+=self.define=. Prototype uncertain techniques in workers. Use facts or
+configuration for declarative preferences.
 Inspect =self.diff= at natural stopping points after changes. Report whether
 changes are exploratory, discarded or committed. Discard unwanted changes with
 =self.discard=. Commit a focused group with =self.commit=. Private commits
