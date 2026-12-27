@@ -642,8 +642,7 @@ them."
          (properties (json-get (fifth specification) "properties")))
     (when (subtypep class 'mutable-self-tool)
       (setf (gethash "diagnostic" properties) (papercut-diagnostic-property)))
-    (when (member class '(self-eval-tool self-define-tool self-set-tool
-                          self-exercise-tool))
+    (when (member class '(self-eval-tool self-define-tool self-exercise-tool))
       (setf (gethash "incident" properties)
             (tool-string-property "The papercut ID for this repair.")
             (gethash "repair-kind" properties)
@@ -683,7 +682,7 @@ them."
           (list
            'self-define-tool
            "self" "define"
-            "Compile and install a complete top-level definition in the active image."
+            "Compile and install a complete top-level definition in the active image. Use a DEFPARAMETER form to change the value of a global variable."
            (tool-object-schema
             (json-object
              "definition" (tool-string-property
@@ -694,17 +693,6 @@ them."
              "restart-value" (tool-restart-value-property))
             '("definition")))
           (list
-           'self-set-tool
-           "self" "set"
-           "Set one active global binding to the value of a Common Lisp form."
-           (tool-object-schema
-            (json-object
-             "symbol" (tool-string-property "The active global symbol name.")
-             "value" (tool-string-property "A Common Lisp value form.")
-             "restart" (tool-restart-property)
-             "restart-value" (tool-restart-value-property))
-            '("symbol" "value")))
-          (list
            'self-status-tool
            "self" "status"
             "Summarize live and selected image state and pending mutations."
@@ -712,7 +700,7 @@ them."
           (list
            'self-discard-tool
            "self" "discard"
-            "Restore the prior definition or value and discard the effective mutation."
+            "Restore the prior definition and discard the effective mutation."
            (tool-object-schema
             (json-object
              "mutation" (tool-string-property
@@ -732,7 +720,7 @@ them."
           (list
            'self-diff-tool
            "self" "diff"
-            "Show effective pending definitions and settings."
+            "Show effective pending definitions."
            empty-schema)
           (list
            'self-commit-tool

@@ -977,8 +977,7 @@
                 #:symbol-definition-pathname
                 #:symbol-documentation-line
                 #:symbol-label
-                #:symbol-lambda-list
-                #:value-binding-restore)
+                #:symbol-lambda-list)
   (:import-from #:sbcl-workers
                 #:sbcl-worker-manager-change-working-directory
                 #:sbcl-worker-manager-render
@@ -1012,7 +1011,6 @@
                 #:sbcl-worker-pool-create
                 #:sbcl-worker-pool-stop-all
                 #:sbcl-worker-request
-                #:sbcl-worker-render-value
                 #:sbcl-worker-running-p
                 #:sbcl-worker-runtime-configure
                 #:sbcl-worker-save-image

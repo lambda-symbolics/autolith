@@ -115,11 +115,11 @@ workspace repository.
 | =self.eval=                                    | Questions and instrumentation.                                                                                   |
 | =lisp.*= workers                               | Prototype workspace Lisp, uncertain techniques, and SBCL internals before trying them on yourself.               |
 | =self.define=                                  | Trial a complete definition, new or replacing. Accepts an explicit package, restores package locks, journals it. |
-| =self.set=                                     | Journaled global value change.                                                                                   |
+| =self.define= with =defparameter=                | Change the value of a global variable.                                                                           |
 | =self.diff=                                    | Collapse repeated edits into the effective changes awaiting persistence.                                         |
 | =self.exercise=                                | Narrow assertion-style check against one change.                                                                 |
 | =self.discard=                                 | Discard unwanted changes.                                                                                        |
-| =self.commit=                                  | One focused group of pending definitions and settings.                                                           |
+| =self.commit=                                  | One focused group of pending definitions.                                                                        |
 
 Private commits are clean-process replay-probed before selection.
 Use facts or configuration for declarative preferences and self-modification
@@ -137,7 +137,7 @@ work.
 Use defparameter for live state/defaults that should adopt a new
 definition on reload, reserve defvar for state that must survive
 reload.
-At a natural stopping point after self.define or self.set, inspect
+At a natural stopping point after self.define, inspect
 self.diff and report whether the change remains exploratory, was
 discarded, or was committed.
 When an active-image operation signals a correctable condition, the
@@ -165,7 +165,7 @@ Distinguish between users asking you to self-modify and asking you to
 develop the Autolith repo. Unless specifically requested, it's
 probably the former.
 self.commit never changes a workspace repository, it checks and
-persists all pending self.define and self.set changes as a commit
+persists all pending self.define changes as a commit
 with a complete Lisp replay script under the Autolith data directory,
 records that snapshot in AL's separate mutation-history Git
 repository, and writes an atomic selection pointer under the state

@@ -24,21 +24,13 @@
 
 (-> self-discard--reapply (list) t)
 (defun self-discard--reapply (record)
-  "Reapply RECORD's proposed state after an incomplete discard."
-  (let ((properties (rest record)))
-    (case (getf properties :kind)
-      (:definition
-       (let* ((package
-                (self-resolve-package (getf properties :package)))
-              (source (getf properties :proposed)))
-         (self--install-definition
-          (self-read-form source :read-eval nil :package package)
-          source
-          :package package)))
-      (:set
-       (let ((symbol (self-resolve-symbol (getf properties :target))))
-         (setf (symbol-value symbol)
-               (eval (self-read-form (getf properties :proposed)))))))))
+  "Install the definition proposed by RECORD."
+  (let* ((properties (rest record))
+         (package    (self-resolve-package (getf properties :package)))
+         (source     (getf properties :proposed)))
+    (self--install-definition (self-read-form source :read-eval nil :package package)
+                              source
+                              :package package)))
 
 (-> self-discard--synchronize-definition-source (configuration list) null)
 (defun self-discard--synchronize-definition-source (configuration record)
@@ -48,9 +40,7 @@
          (preceding
            (find-if
             (lambda (candidate)
-              (let ((candidate-properties (rest candidate)))
-                (and (eq (getf candidate-properties :kind) :definition)
-                     (string= (getf candidate-properties :target) target))))
+              (string= (getf (rest candidate) :target) target))
             (reverse (image-commit-pending-records configuration)))))
     (if preceding
         (setf (gethash target *exploratory-definitions*)
@@ -91,10 +81,7 @@
                    :lineage *active-image-lineage-identifier*
                    :target  (getf properties :target)
                    :result  ':discarded))
-            (when (eq (getf properties :kind) :definition)
-              (self-discard--synchronize-definition-source
-               configuration
-               record))
+            (self-discard--synchronize-definition-source configuration record)
             (remhash mutation-identifier *exploratory-undo-actions*)
             record)
         (error (condition)

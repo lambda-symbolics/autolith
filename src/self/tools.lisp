@@ -206,8 +206,6 @@ symbol itself."
             (case kind
               (:definition
                ':redefine-function)
-              (:set
-               ':change-setting)
               (otherwise
                ':other))))
     (let ((scope (case kind
@@ -874,72 +872,6 @@ authoritative; entries without the record are judged by source revision."
     (tool-success
      (format nil "The definition was compiled and installed in package ~A."
              (package-name package)))))
-
-(defmethod tool-execute ((tool self-set-tool)
-                         (context tool-context)
-                         (arguments hash-table))
-  "Set one active global binding after journaling its previous value."
-  (declare (ignore tool))
-  (with-live-mutation
-    (let* ((identifier       (make-identifier))
-           (symbol           (self-resolve-symbol
-                              (tool-argument arguments "symbol" :required t)))
-           (value-source     (tool-argument arguments "value" :required t))
-           (configuration    (tool-context-configuration context))
-           (previous         (and (boundp symbol)
-                                  (sbcl-worker-render-value (symbol-value symbol))))
-           (previous-bound-p (boundp symbol))
-           (previous-value   (and (boundp symbol) (symbol-value symbol))))
-      (mutation-journal-append
-       configuration
-       (list :mutation
-             :kind :set
-             :id identifier
-             :lineage  *active-image-lineage-identifier*
-             :target   (write-to-string symbol)
-             :previous previous
-             :proposed value-source
-             :result   ':pending))
-      (handler-case
-          (let ((value (self-call-with-restarts
-                        (lambda ()
-                          (let ((evaluated (eval (self-read-form value-source))))
-                            (setf (symbol-value symbol) evaluated)
-                            evaluated))
-                        :restart-name         (tool-argument arguments "restart")
-                        :restart-value-source (tool-argument arguments
-                                                             "restart-value"))))
-            (mutation-journal-append
-             configuration
-             (list :mutation
-                   :kind :set
-                   :id identifier
-                   :lineage  *active-image-lineage-identifier*
-                   :target   (write-to-string symbol)
-                   :previous previous
-                   :proposed value-source
-                   :result   ':installed))
-            (setf (gethash identifier *exploratory-undo-actions*)
-                  (lambda ()
-                    (value-binding-restore symbol
-                                           (list previous-bound-p previous-value))))
-            (tool-success
-             (format nil "~S is now ~A."
-                     symbol
-                     (sbcl-worker-render-value value))))
-        (error (condition)
-          (mutation-journal-append
-           configuration
-           (list :mutation
-                 :kind :set
-                 :id identifier
-                 :lineage   *active-image-lineage-identifier*
-                 :target    (write-to-string symbol)
-                 :previous  previous
-                 :proposed  value-source
-                 :result    ':failed
-                 :condition (bounded-string condition :limit 2000)))
-          (error condition))))))
 
 
 ;;;; -- Form-Aware Source Persistence --

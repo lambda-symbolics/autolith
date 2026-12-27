@@ -570,8 +570,7 @@
               (and (tool-registry-find immutable-registry "lisp" "describe")
                    (tool-registry-find immutable-registry "lisp" "source"))
               "immutable mode retains active-image inspection through Lisp targets")
-             (dolist (name '("eval" "define" "set"
-                             "discard" "exercise" "commit"))
+             (dolist (name '("eval" "define" "discard" "exercise" "commit"))
                (test-assert
                 (null (tool-registry-find immutable-registry "self" name))
                 (format nil "immutable mode omits self.~A" name))))

@@ -2137,9 +2137,9 @@ Remove a command with =(unregister-application-command 'my-version-command)=.
 ** Live definitions
 
 Use =self.define= to add or replace a loaded Lisp definition. Qualify the
-symbol or set =package= to choose the reader package. Use qualified symbols
-with =self.set= when changing global bindings in other packages. Autolith
-restores package locks after installation, discard or replay.
+symbol or set =package= to choose the reader package. Use a =defparameter= form
+to change the value of a global variable. Autolith restores package locks after
+installation, discard or replay.
 
 Use =self.eval= to evaluate Lisp in the server image. Set =target= to
 =client= to evaluate Lisp in the client that owns the interaction. For

@@ -680,7 +680,7 @@ The caller owns termination. Keep startup stderr beside READY-PATH for failures.
                                  :summary-function (lambda () (incf reads) "raw-summary-fixture"))
             (telemetry-note-repair :report-id report-id :target "self.define" :repair-kind "redefine_function" :outcome "applied")))
          (telemetry-call-with-run configuration
-                                  (lambda () (telemetry-note-repair :target "self.set" :outcome "proposed"))))
+                                  (lambda () (telemetry-note-repair :target "self.define" :outcome "proposed"))))
        (test-assert (zerop reads) "Metadata-only consent never reads a summary.")
        (test-assert (= (length bodies) 2) "Exactly one bounded snapshot per root.")
        (let* ((spans              (test-telemetry--spans (second bodies)))
