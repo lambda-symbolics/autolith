@@ -790,9 +790,7 @@ Review the complete =contract.admit= request before enabling a new version.
 Imported contracts also need local approval. A tool result marked
 =externalSuccess: true= and =contractRecording: "failed"= means the action
 succeeded and only the evidence recording failed. Check the result before
-retrying. If damaged contracts block ordinary calls, ask the agent to call
-=contracts.reset=. This archives the original log and clears all contracts and
-saved diagnoses without clearing facts.
+retrying.
 
 *** Procedures
 

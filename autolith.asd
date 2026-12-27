@@ -527,7 +527,6 @@
                                           (:file "contracts/binding-tests")
                                           (:file "fact/manager/model-tests")
                                           (:file "contracts/tests")
-                                          (:file "contracts/recovery-tests")
                                           (:file "knowledge/fixture-tests")
                                           (:file "procedure/tests")
                                           (:file "annealing/experience-tests")

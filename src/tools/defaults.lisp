@@ -769,11 +769,6 @@ Omit mutable self tools when IMMUTABLE-P is true."
     (default-tools--register-web registry configuration)
     (default-tools--register-search registry search-worker)
     (default-tools--register-shell registry)
-    (default-tools--register
-     registry
-     (list 'contracts-reset-tool "contracts" "reset"
-            "Abandon all tool contracts and saved diagnosis probes, including unreadable contract state. Preserve facts and rules; archive the original log. This recovery call bypasses contract preconditions."
-           (tool-object-schema (json-object) nil)))
     (default-tools--register-papercut registry)
     (lode-register-tools registry)
     (lode-change-register-tools registry)
