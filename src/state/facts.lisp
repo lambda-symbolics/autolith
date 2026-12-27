@@ -316,14 +316,14 @@ relative to it; every other file path becomes absolute."
                         (:source-conversation (option string)) (:sources list) (:premises list)
                         (:proposition (option list)) (:evidence list) (:basis t)
                         (:valid-from (option timestamp)) (:valid-until (option timestamp))
-                        (:guard (option function)) (:contract (option list)))
+                        (:guard (option function)))
     fact)
 (defun fact-remember
     (configuration &key identifier (title nil title-p) (content nil content-p) scope
                         (tags nil tags-p) source-conversation
                         (sources nil sources-p) (premises nil premises-p)
                         (proposition nil proposition-p) (evidence nil evidence-p) basis
-                        (valid-from nil valid-from-p) (valid-until nil valid-until-p) guard contract)
+                        (valid-from nil valid-from-p) (valid-until nil valid-until-p) guard)
   "Remember or replace one fact atomically, retaining omitted provenance snapshots."
   (knowledge-transact
    configuration
@@ -355,12 +355,6 @@ relative to it; every other file path becomes absolute."
           (when (and duplicate (not (string= identifier (getf duplicate :id))))
             (knowledge--fail ':duplicate-fact (getf duplicate :id)
                              "This proposition already belongs to fact ~A." (getf duplicate :id)))))
-      (when contract
-        (unless (member contract (knowledge-base-contracts base (getf (rest contract) :tool)
-                                                           :workspace (knowledge--workspace configuration))
-                        :test #'equal)
-          (knowledge--fail ':invalid-contract (getf (rest contract) :id)
-                           "The contract mapping is no longer admitted.")))
       (when selected-proposition
         (let ((schema (knowledge-base-schema base (proposition-predicate selected-proposition)
                                               :workspace (and (not (eq selected-scope ':global))

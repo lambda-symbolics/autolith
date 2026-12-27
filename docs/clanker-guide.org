@@ -741,7 +741,7 @@ after a day. Observe it again to renew it.
 With active knowledge, read =fact:predicates=, =fact:rules=, =fact:contracts=,
 =fact:procedures=, =fact:diagnoses= and =fact:changes=. Define vocabulary with
 =predicate-define= on =fact:relevant=. During ordinary requests, the agent receives
-alphabetical catalogs of procedures, active rules, predicates, admitted tool preconditions and saved diagnoses.
+alphabetical catalogs of procedures, active rules, predicates, tool contracts and saved diagnoses.
 
 To retire one definition, use =predicate-retire= (with =predicate=),
 =contract-retire= (with =id=), or =diagnosis-retire= (with =id=) on
@@ -750,8 +750,7 @@ workspace definition, or set it to =global= for the global definition.
 Retirement removes the definition from lookup and catalogs and records the
 change in the log. Before retiring a predicate, remove references from rules,
 contracts, saved diagnoses and facts with unretracted supports. Historical
-references alone do not block retirement. Approve =contract.retire= to remove
-an admitted contract and stop applying its requirements and effects.
+references alone do not block retirement.
 
 Set =knowledge-mode= in =(settings)= or through =AUTOLITH_KNOWLEDGE=. Use
 =active= to record and recall knowledge, =passive= to record without giving
@@ -783,10 +782,8 @@ step is flagged if its recorded facts later stop holding.
   report. If the prerequisite fails, the tool is not called. A predicted
   effect only counts if the contract explicitly accepts it.
 
-Agents propose contracts with =contract-define= on =fact:relevant=. Inspect
-contracts in =fact:contracts=.
-Review the complete =contract.admit= request before enabling a new version.
-Imported contracts also need local approval. A tool result marked
+Agents define contracts with =contract-define= on =fact:relevant=. Read
+=fact:contracts= to inspect the contracts. A tool result marked
 =externalSuccess: true= and =contractRecording: "failed"= means the action
 succeeded and only the evidence recording failed. Check the result before
 retrying.

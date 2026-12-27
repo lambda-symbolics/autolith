@@ -143,15 +143,14 @@ Read the signature of an existing procedure before calling procedure.run."
 
 (-> knowledge-catalog--contract-rows (knowledge-base (option string)) list)
 (defun knowledge-catalog--contract-rows (base workspace)
-  "Return rows for all admitted contracts visible from WORKSPACE."
+  "Return rows for all contracts visible from WORKSPACE."
   (sort (loop for entry being the hash-values of (knowledge-base-contracts-table base)
-              for admission = (getf entry :admission)
-              for contract = (rest (getf admission :contract))
+              for contract = (rest (getf entry :contract))
               for scope = (getf entry :scope)
-              when (and contract (knowledge-visible-p scope (getf entry :workspace) workspace))
+              when (knowledge-visible-p scope (getf entry :workspace) workspace)
                 collect (knowledge-catalog--row
-                         (format nil "~A ~(~A~) v~D admitted"
-                                 (getf contract :id) scope (getf admission :contract-version))
+                         (format nil "~A ~(~A~) v~D"
+                                 (getf contract :id) scope (getf entry :contract-version))
                          (format nil "~A~@[ may require ~{~A~^ and ~}~]~:[~; predicts effects~]~:[~; records observations~]~@[. ~A~]"
                                  (getf contract :tool)
                                  (mapcar #'pattern-display (getf contract :requires))
@@ -160,7 +159,7 @@ Read the signature of an existing procedure before calling procedure.run."
 
 (-> symbolic-knowledge-catalog-context (request-context) list)
 (defun symbolic-knowledge-catalog-context (request)
-  "Return nonempty catalogs of active rules, predicates, diagnoses and admitted contracts."
+  "Return nonempty catalogs of active rules, predicates, diagnoses and contracts."
   (when-let ((base (knowledge-catalog--base request)))
     (let* ((workspace (knowledge--workspace (request-context-configuration request)))
            (catalogs  (list (list "rule-catalog" "## Active rules" "fact:rules"
@@ -169,7 +168,7 @@ Read the signature of an existing procedure before calling procedure.run."
                                   (knowledge-catalog--predicate-rows base workspace))
                             (list "diagnosis-catalog" "## Saved diagnoses" "fact:diagnoses"
                                   (knowledge-catalog--diagnosis-rows base workspace))
-                            (list "contract-catalog" "## Admitted tool contracts" "fact:contracts"
+                            (list "contract-catalog" "## Tool contracts" "fact:contracts"
                                   (knowledge-catalog--contract-rows base workspace))))
            (limit     (knowledge-catalog--description-budget
                        (apply #'append (mapcar #'fourth catalogs)) *symbolic-knowledge-catalog-character-budget*)))

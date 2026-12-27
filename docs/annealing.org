@@ -33,7 +33,7 @@ Annealing is a background review for improving *workspace procedures and rules*.
    - Consume no evidence if every decision is rejected or the review fails,
      conflicts or is disabled.
 7. *Reuse.* During requests, the agent receives alphabetical catalogs of
-   procedures, active rules, predicates, admitted requirement contracts and
+   procedures, active rules, predicates, tool contracts and
    saved diagnoses.
 
 * Scheduling

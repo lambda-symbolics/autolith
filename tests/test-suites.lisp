@@ -640,11 +640,9 @@
 (define-test-suite contracts
   test-contract-json-value-semantics
   test-contract-repeated-variables
-  test-contract-resource-admission
-  test-contract-admission-reload
+  test-contract-resource-definitions
   test-contract-record-duplicate-properties
-  test-contract-replacement-replay
-  test-contract-record-supersession)
+  test-contract-replacement-replay)
 
 (define-test-suite papercut
   test-papercuts)

@@ -172,22 +172,12 @@ allow predicted effects from earlier calls to satisfy requirements."
     (t
      (equal left right))))
 
-(-> knowledge-contract-admitted-p (list) boolean)
-(defun knowledge-contract-admitted-p (entry)
-  "Return true when ENTRY's exact current contract has an admission receipt."
-  (let ((admission (getf entry :admission)))
-    (and admission
-         (knowledge--contract-data-equal-p (getf admission :contract) (getf entry :contract))
-         (eql (getf admission :contract-version) (getf entry :contract-version))
-         t)))
-
 (-> knowledge-base-contracts (knowledge-base string &key (:workspace (option string))) list)
 (defun knowledge-base-contracts (base tool &key workspace)
-  "Return admitted contracts describing TOOL visible from WORKSPACE."
+  "Return the contracts of TOOL that are visible from WORKSPACE."
   (loop for entry being the hash-values of (knowledge-base-contracts-table base)
-        for contract = (getf (getf entry :admission) :contract)
-        when (and contract
-                  (knowledge-visible-p (getf entry :scope) (getf entry :workspace) workspace)
+        for contract = (getf entry :contract)
+        when (and (knowledge-visible-p (getf entry :scope) (getf entry :workspace) workspace)
                   (string= (getf (rest contract) :tool) tool))
           collect contract))
 
@@ -195,17 +185,15 @@ allow predicted effects from earlier calls to satisfy requirements."
     (configuration &key (:id string) (:tool string) (:when t) (:requires t)
                         (:effects t) (:observes t) (:accepts t)
                         (:description (option string)) (:scope knowledge-scope)
-                        (:source-conversation (option string)) (:admit boolean))
+                        (:source-conversation (option string)))
     (values string boolean integer))
 (defun knowledge-define-contract
     (configuration &key id tool when requires effects observes accepts description
-                        (scope ':workspace) source-conversation (admit t))
-  "Validate and record contract ID in SCOPE.
+                        (scope ':workspace) source-conversation)
+  "Validate contract ID and record it in SCOPE.
 
-This trusted Lisp entry point admits the exact definition by default. Pass
-:ADMIT NIL to propose an inactive definition for separate authorization.
-Until admitted, a replacement leaves the earlier admitted version active.
-Return its ID, whether content changed, and its version."
+An earlier definition of the contract is replaced. Return the ID, whether the
+content changed, and the version."
   (let ((workspace (knowledge--owner configuration scope))
         (viewer    (knowledge--workspace configuration)))
     (values-list
@@ -225,53 +213,19 @@ Return its ID, whether content changed, and its version."
                (version   (+ (or (getf existing :contract-version)
                                  (gethash (cons ':contract-retired key)
                                           (knowledge-base-retired-definition-versions base) 0))
-                             (if changed-p 1 0)))
-               (time      (get-universal-time)))
-          (if (and (not changed-p) (or (not admit) (knowledge-contract-admitted-p existing)))
-              (values nil (list id nil version) nil)
+                             (if changed-p 1 0))))
+          (if changed-p
               (values (list (list :contract-defined
                                   :version *knowledge-format-version*
                                   :scope               scope
                                   :workspace           workspace
                                   :contract            contract
                                   :contract-version    version
-                                  :admission           (if admit
-                                                           (list :contract contract :contract-version version
-                                                                 :by ':trusted-lisp :time time)
-                                                           (getf existing :admission))
-                                  :time                time
+                                  :time                (get-universal-time)
                                   :source-conversation source-conversation))
-                      (list id changed-p version)
-                      t))))))))
-
-(-> knowledge-admit-contract
-    (configuration string &key (:scope knowledge-scope) (:contract list)
-                               (:version integer) (:by knowledge-admitter))
-    integer)
-(defun knowledge-admit-contract (configuration id &key (scope ':workspace) contract version by)
-  "Admit exactly CONTRACT and VERSION of ID after authorization, returning VERSION.
-
-Refuse if a concurrent edit replaced the proposed definition."
-  (let ((workspace (knowledge--owner configuration scope)))
-    (knowledge-transact
-     configuration
-     (lambda (base)
-       (let ((entry (gethash (list scope workspace id) (knowledge-base-contracts-table base))))
-         (unless (and entry contract (knowledge--contract-data-equal-p contract (getf entry :contract))
-                      (eql version (getf entry :contract-version)))
-           (knowledge--fail ':invalid-contract id
-                            "Contract ~A changed before admission; review its current version." id))
-         (if (knowledge-contract-admitted-p entry)
-             (values nil version nil)
-             (let ((time (get-universal-time)))
-               (values (list (list :contract-defined
-                                   :version *knowledge-format-version*
-                                   :scope scope :workspace workspace
-                                   :contract contract :contract-version version
-                                   :admission (list :contract contract :contract-version version
-                                                    :by by :time time)
-                                   :time      time))
-                       version t))))))))
+                      (list id t version)
+                      t)
+              (values nil (list id nil version) nil))))))))
 
 
 ;;;; -- Calls --
@@ -431,7 +385,7 @@ never change the external action's outcome and never disappear silently."
                                        :digest  (fact-source-text-digest (tool-result-content result))
                                        :excerpt (tool-result-content result)
                                        :adapter (format nil "contract/~A/~(~A~)" identifier basis))
-                            :basis basis :source-conversation conversation :contract contract)
+                            :basis basis :source-conversation conversation)
                            claims))
 
                    (failed (kind condition)
