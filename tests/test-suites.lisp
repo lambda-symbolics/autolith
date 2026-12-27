@@ -1133,6 +1133,7 @@
   test-openai-compatible-provider-discovery
   test-openai-compatible-provider-registration-identity
   test-openai-compatible-provider-request-headers
+  test-openai-compatible-provider-responses
   test-openai-compatible-provider)
 
 (define-test-suite anthropic-provider

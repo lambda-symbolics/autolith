@@ -1736,8 +1736,10 @@ Use the same registration form for a local or hosted service. Change these
 fields in =init.lisp= and restart Autolith:
 
 - *Provider name:* Set =:name= to a unique name for Autolith.
-- *Endpoint:* Set =:endpoint= to the full streaming Chat Completions URL,
-  typically ending in =/v1/chat/completions=.
+- *API type:* Use the default =:chat-completions=, or set =:type :responses-api=
+  for a Responses endpoint. The URL does not select the API type.
+- *Endpoint:* Set =:endpoint= to the full streaming URL for the selected API,
+  such as =/v1/chat/completions= or =/v1/responses=.
 - *Models:* Set =:models= to the IDs you want to use, =:models-endpoint= to the
   full model-list URL, or both. Use static IDs if you want to select a model on
   the first launch. Inside Autolith, use =(models :provider "my-provider")=
@@ -1746,6 +1748,17 @@ fields in =init.lisp= and restart Autolith:
   that contains the service key, or run =autolith auth my-provider= to store
   the key privately. A nonempty environment value takes precedence. Replace
   =my-provider= with your registration name.
+
+For example, register a service that implements the Responses API:
+
+#+begin_src lisp
+(register-openai-compatible-provider
+ :name                         "example-responses"
+ :type                         ':responses-api
+ :endpoint                     "https://provider.example/v1/responses"
+ :models                       '("model-id")
+ :api-key-environment-variable "EXAMPLE_API_KEY")
+#+end_src
 
 Optional =:headers= adds non-secret HTTP headers. For headers that depend on the
 conversation, set =:request-headers= to a function of one conversation argument.
@@ -1764,12 +1777,12 @@ static headers with the same name, ignoring case. Model discovery uses only stat
 headers. Authentication, content type, accepted response type and user agent are
 set by Autolith.
 
-If the server supports the streaming usage chunk, you can omit =:stream-usage-p=
-to request it.
+For Chat Completions, omit =:stream-usage-p= to request a streaming usage chunk
+if the server supports it. The =:stream-usage-p= and =:reasoning-parameter=
+options apply only to Chat Completions and cannot be supplied for Responses.
 
 For a different wire protocol, use the Lisp extension point =register-provider=
-with a factory that returns a =model-provider=. The Chat Completions helper
-always uses Chat Completions. Remove a registered provider with
+with a factory that returns a =model-provider=. Remove a registered provider with
 =(unregister-provider "NAME")=.
 
 Select a model with =(model "glm-5.3-flash" :provider "neuralwatt")= or

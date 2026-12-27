@@ -1331,3 +1331,142 @@
                      "invalid callback headers signal a configuration error"))))))
         (provider--registry-restore snapshot))))
   nil)
+
+(-> test-openai-compatible-provider-responses () null)
+(defun test-openai-compatible-provider-responses ()
+  "Test registration and streaming through an OpenAI-compatible Responses endpoint."
+  (with-test-configuration (configuration)
+    (let ((snapshot           (provider--registry-snapshot))
+          (endpoint           "https://provider.invalid/custom/chat/completions")
+          (models-endpoint    "https://provider.invalid/custom/models")
+          (request-headers    (lambda (conversation)
+                                (list (cons "X-Session" (conversation-identifier conversation))
+                                      (cons "Authorization" "ignored"))))
+          (observed-endpoint  nil)
+          (observed-headers   nil)
+          (observed-discovery nil))
+      (unwind-protect
+           (progn
+             (dolist (options '((:type :unknown) (:type :responses-api :reasoning-parameter "effort")
+                                (:type :responses-api :reasoning-parameter nil)
+                                (:type :responses-api :stream-usage-p nil)
+                                (:type :responses-api :stream-usage-p t)))
+               (test-assert
+                (handler-case
+                    (progn
+                      (apply #'register-openai-compatible-provider
+                             :name "invalid-responses" :models '("invalid/model")
+                             :endpoint endpoint options)
+                      nil)
+                  (configuration-error () t))
+                "invalid protocol selections and incompatible options are rejected"))
+             (register-openai-compatible-provider
+              :name "implicit-chat" :models '("implicit-chat/model")
+              :endpoint "https://provider.invalid/custom/responses")
+             (let ((chat (provider-create (configuration-copy configuration :model "implicit-chat/model"))))
+               (test-assert
+                (and (typep chat 'openai-compatible-provider)
+                     (eq (provider-wire-protocol chat) ':chat-completions))
+                "the default selects Chat Completions independently of the endpoint"))
+             (register-openai-compatible-provider
+              :type ':responses-api :name "responses-compatible"
+              :models '("responses-compatible/model") :endpoint endpoint
+              :models-endpoint models-endpoint :family ':responses-fixture
+              :headers         '(("X-Static" . "fixed") ("X-Session" . "old"))
+              :request-headers request-headers)
+             (let* ((selected     (configuration-copy configuration :model "responses-compatible/model"))
+                    (provider     (provider-create selected))
+                    (conversation (conversation-create selected :identifier "responses-session"))
+                    (reconfigured (provider-with-configuration provider selected))
+                    (tools        (json-array
+                                   (json-object "type" "namespace" "name" "fs" "tools"
+                                                (json-array
+                                                 (json-object "type" "function" "name" "read"
+                                                              "description" "Read." "parameters"
+                                                              (json-object "type" "object")))))))
+               (openai-compatible-provider-tests--save-key selected "responses-compatible" "fixture-key")
+               (test-assert
+                (and (typep provider 'registered-openai-compatible-responses-provider)
+                     (eq (provider-wire-protocol provider) ':responses-api)
+                     (eq (provider-family provider) ':responses-fixture)
+                     (equal (config :provider-endpoint (provider-configuration provider)) endpoint))
+                "explicit Responses registration selects its custom endpoint and family")
+               (test-assert
+                (and (eq (class-of provider) (class-of reconfigured))
+                     (eq (provider-credential-manager provider) (provider-credential-manager reconfigured))
+                     (equal (provider-session-id provider) (provider-session-id reconfigured))
+                     (eq (openai-compatible-provider-request-headers reconfigured) request-headers)
+                     (equal (openai-compatible-provider-headers provider)
+                            (openai-compatible-provider-headers reconfigured)))
+                "reconfiguration preserves compatible credentials, session and headers")
+               (conversation-append-user-message conversation "Read the file.")
+               (let* ((request (provider-request-object provider conversation tools))
+                      (name    (provider-wire-tool-name provider "fs" "read"))
+                      (source  (concatenate
+                                'string
+                                (format nil "data: ~A~%~%"
+                                        (json-encode (json-object "type" "response.output_text.delta"
+                                                                  "delta" "hello")))
+                                (format nil "data: ~A~%~%"
+                                        (json-encode (json-object "type" "response.output_item.done" "item"
+                                                                  (json-object "type" "function_call"
+                                                                               "call_id" "call-1" "name" name
+                                                                               "arguments" "{}"))))
+                                (format nil "data: ~A~%~%"
+                                        (json-encode (json-object "type" "response.completed" "response"
+                                                                  (json-object "id" "response-1" "usage"
+                                                                               (json-object "input_tokens" 7)))))))
+                      (events  nil))
+                 (test-assert
+                  (and (vectorp (json-get request "input"))
+                       (not (nth-value 1 (gethash "messages" request)))
+                       (search "Read the file" (json-encode (json-get request "input")))
+                       (equal (json-get (aref (json-get request "tools") 0) "name") name))
+                  "the product request uses Responses input and compatible tool names")
+                 (test-call-with-function-replacements
+                  (list (list 'provider-post-event-stream
+                              (lambda (url body &key headers &allow-other-keys)
+                                (declare (ignore body))
+                                (setf observed-endpoint url observed-headers headers)
+                                (values (make-string-input-stream source) 200 nil))))
+                  (lambda ()
+                    (with-credentials (credentials (provider-credential-manager reconfigured))
+                      (with-open-stream (stream (provider-open-response-stream
+                                                 reconfigured request
+                                                 :credentials  credentials
+                                                 :conversation conversation))
+                        (let* ((result (provider-consume-stream reconfigured stream
+                                                                (lambda (event) (push event events))))
+                               (call   (first (provider-result-tool-calls result)))
+                               (replay (provider-wire-input-item reconfigured call)))
+                          (test-assert
+                           (and (equal (json-get call "namespace") "fs")
+                                (equal (json-get call "name") "read")
+                                (equal (json-get replay "name") name)
+                                (= (json-get (provider-result-usage result) "input_tokens") 7)
+                                (some (lambda (event) (typep event 'assistant-delta-event)) events))
+                           "streamed tool calls, text, usage and replay use the Responses codec"))))))
+                 (test-assert
+                  (and (equal observed-endpoint endpoint)
+                       (equal (rest (assoc "Authorization" observed-headers :test #'string-equal))
+                              "Bearer fixture-key")
+                       (equal (rest (assoc "X-Session" observed-headers :test #'string-equal))
+                              "responses-session")
+                       (equal (rest (assoc "X-Static" observed-headers :test #'string-equal)) "fixed"))
+                  "the Responses request uses the custom endpoint and shared authentication headers"))
+               (test-call-with-function-replacements
+                (list (list 'dexador:get
+                            (lambda (url &rest arguments)
+                              (setf observed-discovery (list url (getf arguments :headers)))
+                              (values "{\"data\":[{\"id\":\"discovered/model\"}]}" 200 nil nil))))
+                (lambda ()
+                  (test-assert (null (provider-refresh-models selected :provider-name "responses-compatible"))
+                               "Responses providers support model discovery")))
+               (test-assert
+                (and (equal (first observed-discovery) models-endpoint)
+                     (equal (rest (assoc "Authorization" (second observed-discovery) :test #'string-equal))
+                            "Bearer fixture-key")
+                     (member "discovered/model" (provider-model-identifiers) :test #'equal))
+                "model discovery uses the configured endpoint and bearer key")))
+        (provider--registry-restore snapshot))))
+  nil)

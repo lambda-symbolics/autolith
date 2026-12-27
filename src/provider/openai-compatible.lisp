@@ -1,9 +1,8 @@
 (in-package #:autolith)
 
-;;;; -- OpenAI-Compatible Chat Completions Provider --
+;;;; -- OpenAI-Compatible Providers --
 
-(defclass openai-compatible-provider
-    (session-preserving-provider-mixin chat-completions-provider)
+(defclass openai-compatible-provider-mixin ()
   ((display-name
     :initarg       :display-name
     :reader        openai-compatible-provider-display-name
@@ -44,8 +43,30 @@
     :reader        openai-compatible-provider-api-key-environment-variable
     :type          (option string)
     :documentation "The optional environment variable preferred for this provider's API key."))
-  (:documentation
-   "A provider for the streaming OpenAI Chat Completions wire protocol."))
+  (:documentation "Shared metadata for registered OpenAI-compatible providers."))
+
+(defclass openai-compatible-provider
+    (session-preserving-provider-mixin openai-compatible-provider-mixin chat-completions-provider)
+  ()
+  (:documentation "A registered OpenAI-compatible Chat Completions provider."))
+
+(defclass registered-openai-compatible-responses-provider
+    (session-preserving-provider-mixin openai-compatible-provider-mixin
+     cl-llm-provider-api:openai-compatible-responses-provider)
+  ()
+  (:documentation "A registered OpenAI-compatible Responses provider."))
+
+(defmethod provider-output-ceiling-p
+    ((provider registered-openai-compatible-responses-provider))
+  "Responses accepts max_output_tokens."
+  (declare (ignore provider))
+  t)
+
+(defmethod provider-responses-wire-effort
+    ((provider registered-openai-compatible-responses-provider) (configuration configuration))
+  "Leave reasoning effort at the service default."
+  (declare (ignore provider configuration))
+  nil)
 
 (defmethod provider-output-ceiling-p ((provider openai-compatible-provider))
   "Chat Completions accepts max_completion_tokens."
@@ -75,16 +96,17 @@ repeats. NIL leaves caching to the provider's own placement."))
   (declare (ignore provider configuration))
   nil)
 
-(defmethod provider-account-label ((provider openai-compatible-provider))
+(defmethod provider-account-label ((provider openai-compatible-provider-mixin))
   "Return the configured OpenAI-compatible provider name."
   (openai-compatible-provider-display-name provider))
 
-(defmethod provider-family ((provider openai-compatible-provider))
+(defmethod provider-family ((provider openai-compatible-provider-mixin))
   "Return the configured OpenAI-compatible conversation family."
   (openai-compatible-provider-family provider))
 
 (-> openai-compatible-provider-create
     (configuration &key
+                   (:type keyword)
                    (:name non-empty-string)
                    (:family keyword)
                    (:headers list)
@@ -92,14 +114,18 @@ repeats. NIL leaves caching to the provider's own placement."))
                    (:reasoning-parameter (option string))
                    (:api-key-environment-variable (option string))
                    (:stream-usage-p boolean))
-    openai-compatible-provider)
+    openai-compatible-provider-mixin)
 (defun openai-compatible-provider-create
-    (configuration &key name family headers request-headers reasoning-parameter
-                        api-key-environment-variable
+    (configuration &key (type ':chat-completions) name family headers request-headers
+                        reasoning-parameter api-key-environment-variable
                         (stream-usage-p t))
   "Create one OpenAI-compatible provider from registered endpoint metadata."
   (make-instance
-   'openai-compatible-provider
+   (ecase type
+     (:chat-completions
+      'openai-compatible-provider)
+     (:responses-api
+      'registered-openai-compatible-responses-provider))
    :configuration                configuration
    :credential-manager
    (api-key-credential-manager-create
@@ -116,7 +142,7 @@ repeats. NIL leaves caching to the provider's own placement."))
    :stream-usage-p               stream-usage-p))
 
 (defmethod provider-reconfiguration-initargs append
-    ((provider openai-compatible-provider))
+    ((provider openai-compatible-provider-mixin))
   "Preserve PROVIDER's display, family, headers, reasoning, key, and usage options."
   (list :display-name    (openai-compatible-provider-display-name provider)
         :family          (openai-compatible-provider-family provider)
@@ -159,7 +185,7 @@ repeats. NIL leaves caching to the provider's own placement."))
              "~A API key was saved in Autolith's private credential store."
              provider-name))))
 
-(defmethod provider-authenticate ((provider openai-compatible-provider)
+(defmethod provider-authenticate ((provider openai-compatible-provider-mixin)
                                   &key stream open-browser-p)
   "Authenticate PROVIDER with its private API key."
   (openai-compatible--authenticate provider
@@ -305,6 +331,7 @@ ENTRY-PROPERTIES returns additional properties of an entry."
 
 (-> register-openai-compatible-provider
     (&key
+     (:type keyword)
      (:name non-empty-string)
      (:description (option string))
      (:family (option keyword))
@@ -319,21 +346,29 @@ ENTRY-PROPERTIES returns additional properties of an entry."
      (:source keyword))
     string)
 (defun register-openai-compatible-provider
-    (&key name description family models models-endpoint endpoint
-      headers request-headers reasoning-parameter api-key-environment-variable
-      (stream-usage-p t)
+    (&key (type ':chat-completions) name description family models models-endpoint endpoint
+      headers request-headers (reasoning-parameter nil reasoning-parameter-p)
+      api-key-environment-variable (stream-usage-p t stream-usage-supplied-p)
       (source (provider--current-registration-source)))
-  "Register an OpenAI-compatible Chat Completions provider.
+  "Register an OpenAI-compatible Chat Completions or Responses provider.
 
 The provider resolves its bearer key from API-KEY-ENVIRONMENT-VARIABLE when that
 is nonempty, then from Autolith's private API-key store using NAME. MODELS contains
 optional static strings or model property lists accepted by REGISTER-PROVIDER.
 MODELS-ENDPOINT discovers additional model identifiers and advertised context
-windows. STREAM-USAGE-P controls whether streaming requests ask for a final usage
-chunk. REQUEST-HEADERS is an optional function called with the conversation before
-each HTTP completion request. It returns an alist of non-secret headers that
-override HEADERS case-insensitively. Authentication and wire-format headers cannot
-be overridden. Model discovery uses only HEADERS."
+windows. TYPE selects :CHAT-COMPLETIONS by default or :RESPONSES-API.
+REASONING-PARAMETER and STREAM-USAGE-P apply only to Chat Completions.
+REQUEST-HEADERS is an optional function called with the conversation before
+each HTTP request. It returns an alist of non-secret headers that override
+HEADERS case-insensitively. Authentication and wire-format headers cannot be
+overridden. Model discovery uses only HEADERS."
+  (unless (member type '(:chat-completions :responses-api))
+    (error 'configuration-error :message
+           (format nil "Provider ~A has an unsupported OpenAI-compatible type ~S." name type)))
+  (when (and (eq type ':responses-api)
+             (or reasoning-parameter-p stream-usage-supplied-p))
+    (error 'configuration-error :message
+           (format nil "Provider ~A uses Chat Completions options with Responses." name)))
   (unless (or models models-endpoint)
     (error 'configuration-error
            :message
@@ -374,7 +409,7 @@ be overridden. Model discovery uses only HEADERS."
      :models                   models
      :model-discovery          model-discovery
      :model-discovery-endpoint models-endpoint
-     :protocol                 ':chat-completions
+     :protocol                 type
      :endpoint                 endpoint
      :authenticator            #'openai-compatible--authenticate
      :factory
@@ -382,6 +417,7 @@ be overridden. Model discovery uses only HEADERS."
        (declare (ignore reasoning-summaries-p))
        (openai-compatible-provider-create
         configuration
+        :type                         type
         :name                         name
         :family                       effective-family
         :headers                      headers
@@ -448,7 +484,7 @@ be overridden. Model discovery uses only HEADERS."
     (values request (and (not compaction-p) delivery))))
 
 
-;;;; -- Chat Completions Transport --
+;;;; -- OpenAI-Compatible Transport --
 
 (-> openai-compatible--validate-headers (string t) list)
 (defun openai-compatible--validate-headers (name headers)
@@ -465,7 +501,7 @@ be overridden. Model discovery uses only HEADERS."
   headers)
 
 (-> openai-compatible--request-headers
-    (openai-compatible-provider oauth-credentials conversation)
+    (openai-compatible-provider-mixin oauth-credentials conversation)
     list)
 (defun openai-compatible--request-headers (provider credentials conversation)
   "Return authenticated headers with per-request additions for CONVERSATION."
@@ -484,10 +520,10 @@ be overridden. Model discovery uses only HEADERS."
      :custom       custom)))
 
 (defmethod provider-open-response-stream
-    ((provider openai-compatible-provider)
+    ((provider openai-compatible-provider-mixin)
      (request hash-table)
      &key credentials conversation)
-  "Open one authenticated streaming Chat Completions request."
+  "Open one authenticated streaming OpenAI-compatible request."
   (declare (type oauth-credentials credentials)
            (type conversation conversation))
   (provider-post-event-stream
