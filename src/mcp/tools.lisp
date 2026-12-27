@@ -1258,22 +1258,20 @@ Return NIL if the pattern contains an escape that cannot be converted safely."
 
 (-> mcp-provider-tool-authorization-decision
     (mcp-provider-tool tool-context json-object)
-    keyword)
+    (values keyword &optional list))
 (defun mcp-provider-tool-authorization-decision (tool context arguments)
-  "Return :ALLOW or :DENY for TOOL under its policy and live callback."
+  "Return :ALLOW or :DENY for TOOL and any denial details from its policy or callback."
   (let ((policy (mcp-provider-tool-approval-policy tool)))
     (cond
       ((eq policy :allow)
        :allow)
-      ((eq policy :deny)
-       :deny)
       ((and (eq policy :read-only)
             (mcp-provider-tool-read-only-p tool))
        :allow)
       ((mcp-provider-tool-approval-required-p tool)
        (tool-context-authorize-tool context tool arguments))
       (t
-       :deny))))
+       (values ':deny '(:denial-source :server-policy))))))
 
 
 ;;;; -- MCP Content Projection --
@@ -1640,13 +1638,18 @@ Return NIL if the pattern contains an escape that cannot be converted safely."
   "Authorize and execute TOOL only on the client generation that advertised it."
   (when (mcp-provider-tool-stale-p tool)
     (return-from tool-execute (mcp-tools--stale-call-result tool)))
-  (if (eq (mcp-provider-tool-authorization-decision tool context arguments)
-          :deny)
-      (tool-failure
-       (if (mcp-provider-tool-approval-required-p tool)
-           "This MCP call requires approval, but approval was not granted."
-           "This MCP call is denied by its server policy.")
-       :code ':permission-denied)
+  (multiple-value-bind (decision denial)
+      (mcp-provider-tool-authorization-decision tool context arguments)
+    (if (eq decision ':deny)
+        (tool-failure
+         (case (getf denial :denial-source)
+           (:classifier
+            (tool-classifier-denial-message denial))
+           (:server-policy
+            "This MCP call is denied by its server policy.")
+           (otherwise
+            "This MCP call requires approval, but approval was not granted."))
+         :details denial :code ':permission-denied)
       (let ((runtime (mcp-provider-tool-runtime tool)))
         (handler-case
             (mcp-tools--call-runtime
@@ -1669,7 +1672,7 @@ Return NIL if the pattern contains an escape that cannot be converted safely."
                         tool :attempted-p (eq (mcp-stale-tool-discovery-reason condition) ':session-expired))))
                    (mcp-tools--stale-call-result tool))))
           (mcp-server-startup-error (condition)
-            (tool-failure (autolith-error-message condition)))))))
+            (tool-failure (autolith-error-message condition))))))))
 
 (-> mcp-tools--server-list-result
     (mcp-manager

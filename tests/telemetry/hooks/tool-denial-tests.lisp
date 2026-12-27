@@ -250,7 +250,9 @@
             (*tool-execution-blocking-grace-seconds* 90)
             (observer                                (callback-agent-observer-create
                                                       :command-authorization-callback
-                                                      (lambda (command directory) (declare (ignore command directory)) ':deny))))
+                                                      (lambda (command directory)
+                                                        (declare (ignore command directory))
+                                                        (values ':deny '(:denial-source :user))))))
        (unwind-protect
             (progn
               (tool-registry-register registry

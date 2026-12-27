@@ -401,11 +401,23 @@ For each interaction, call SELECT with the offered choices and answer by label."
                      application "git status" root)
                     ':sandboxed)
                 "auto mode allows safe inspection inside the sandbox")
-               (test-assert
-                (eq (application-authorize-command
-                     application "sudo ls" root)
-                    ':deny)
-                "auto mode refuses privilege-escalation commands")
+               (let* ((registry (make-default-tool-registry))
+                      (shell    (tool-registry-find registry "shell" "run"))
+                      (context  (make-instance 'tool-context :registry registry :configuration configuration
+                                               :conversation conversation :worker nil
+                                               :command-authorization-function
+                                               (lambda (command directory)
+                                                 (application-authorize-command application command directory)))))
+                 (dolist (arguments (cons (json-object "command" "printf example")
+                                          (when (platform-shell-sessions-p *platform*)
+                                            (list (json-object "command" "printf example" "session" "example")))))
+                   (let* ((result  (tool-execute shell context arguments))
+                          (details (tool-result-details result)))
+                     (test-assert (and (tool-result-denied-p result)
+                                       (eq (getf details :denial-source) ':classifier)
+                                       (equal (getf details :denial-reason) "privilege escalation")
+                                       (search "privilege escalation" (tool-result-content result)))
+                                  "The shell returns the classifier denial and reason for fresh and cached requests."))))
                (test-call-with-function-replacements
                 (list
                  (list 'permissions-model-classify-command

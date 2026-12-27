@@ -212,16 +212,16 @@ Other paths require full access through WORKSPACE-TOOL-AUTHORIZE-OUTSIDE-PATH."
     (unless (non-empty-string-p command)
       (error 'tool-error
              :message "shell.run requires a non-empty command."))
-    (let ((authorization
-            (handler-case
-                (tool-context-authorize-command context command directory)
-              (command-authorization-unavailable (condition)
-                (return-from tool-execute
-                  (tool-failure (princ-to-string condition)
-                                :denied-p t
-                                :details  (list :shell-invocation-diagnostic-p t)))))))
+    (multiple-value-bind (authorization denial)
+        (handler-case
+            (tool-context-authorize-command context command directory)
+          (command-authorization-unavailable (condition)
+            (return-from tool-execute
+              (tool-failure (princ-to-string condition)
+                            :denied-p t
+                            :details  (list :shell-invocation-diagnostic-p t)))))
       (if (eq authorization ':deny)
-          (shell-command-denial-result)
+          (shell-command-denial-result denial)
           (let ((configuration (tool-context-configuration context))
                 (output-limit  *shell-maximum-output-characters*))
             (when (eq authorization ':sandboxed)

@@ -288,8 +288,10 @@
                       "once does not change session policy")
          (dolist (rejected '(:deny :sandbox :allow nil))
            (setf choice rejected)
-           (test-assert (eq (application-authorize-tool application tool arguments) ':deny)
-                        "cancelled, stale, and sandbox choices deny external calls"))
+           (multiple-value-bind (result denial) (application-authorize-tool application tool arguments)
+             (test-assert (and (eq result ':deny)
+                               (eq (getf denial :denial-source) (and (eq choice ':deny) ':user)))
+                          "Only an explicit refusal counts as a user denial.")))
          (setf choice ':always)
          (test-assert (eq (application-authorize-tool application tool arguments) ':allow)
                       "always persists the exact external call")
@@ -327,8 +329,10 @@
                         "automatic external decisions reuse the normal classification cache"))
          (clrhash (application-command-classifications application))
          (setf decision ':sandboxed)
-         (test-assert (eq (application-authorize-tool application tool arguments) ':deny)
-                      "a classifier cannot grant a remote call a local sandbox")
+         (multiple-value-bind (result denial) (application-authorize-tool application tool arguments)
+           (test-assert (and (eq result ':deny) (eq (getf denial :denial-source) ':classifier)
+                             (non-empty-string-p (getf denial :denial-reason)))
+                        "An unavailable sandbox grant produces an automatic refusal for external calls."))
          (setf (application-permission-mode application) ':sandboxed choice ':deny)
          (test-assert (eq (application-authorize-tool application tool arguments) ':deny)
                       "local sandbox mode requires separate external approval")))))
@@ -336,13 +340,14 @@
 
 (-> test-command-classification-cache-bounds () null)
 (defun test-command-classification-cache-bounds ()
-  "Reuse decisions under one instruction and drop them when the instruction changes."
+  "Test that the cache bounds decisions and distinguishes instructions and classifier policies."
   (with-test-configuration (configuration root)
     (let ((application    (make-instance 'application :configuration configuration
                                          :permission-state           (permissions-load configuration)
                                          :provider                   (make-instance 'rlm-inference-test-provider
                                                                                     :results nil)))
           (instructions   "Build the project.")
+          (decision       ':deny)
           (classify-count 0))
       (test-call-with-function-replacements
        (list (list 'application--current-user-instructions
@@ -353,17 +358,21 @@
                      (declare (ignore command directory provider configuration
                                       sandbox-available-p user-instructions))
                      (incf classify-count)
-                     (values ':sandboxed "test policy"))))
+                     (values decision "test policy"))))
        (lambda ()
          (flet ((classify (command)
                   (application--model-command-permission application command root
                                                          :sandbox-available-p t)))
-           (classify "make")
-           (classify "make")
-           (test-assert (= 1 classify-count) "one instruction reuses a command's decision")
+           (test-assert (eq (classify "make") ':deny) "The initial policy denies the operation.")
+           (setf decision ':sandboxed)
+           (test-assert (and (eq (classify "make") ':deny) (= 1 classify-count))
+                        "The same policy reuses the refusal.")
+           (let ((*permissions-model-decision-guidance* "Reassess the build."))
+             (test-assert (and (eq (classify "make") ':sandboxed) (= 2 classify-count))
+                          "A policy change invalidates the cached denial for the same operation."))
            (setf instructions "Run the tests.")
            (classify "make")
-           (test-assert (= 2 classify-count) "a new instruction asks again")
+           (test-assert (= 3 classify-count) "A new instruction requires fresh classification.")
            (let ((*application-command-classification-limit* 4))
              (dotimes (index 10)
                (classify (format nil "command-~D" index)))

@@ -313,36 +313,33 @@
 
 (-> tool-context-authorize-command
     (tool-context string pathname)
-    keyword)
+    (values keyword list))
 (defun tool-context-authorize-command (context command directory)
-  "Return :DENY, :SANDBOXED, or :FULL-ACCESS for COMMAND in DIRECTORY."
-  (let* ((*tool-authorization-context* context)
-         (function                     (tool-context-command-authorization-function context))
-         (decision                     (if function
-                                           (funcall function command directory)
-                                           ':deny)))
-    (unless (member decision '(:deny :sandboxed :full-access))
-      (error 'tool-error
-             :message (format nil "Command authorization returned invalid decision ~S."
-                              decision)))
-    decision))
+  "Return the execution permission for COMMAND in DIRECTORY and any denial details."
+  (let ((*tool-authorization-context* context)
+        (function                     (tool-context-command-authorization-function context)))
+    (multiple-value-bind (decision denial)
+        (if function (funcall function command directory) ':deny)
+      (unless (member decision '(:deny :sandboxed :full-access))
+        (error 'tool-error
+               :message (format nil "Command authorization returned invalid decision ~S."
+                                decision)))
+      (values decision (and (eq decision ':deny) denial)))))
 
 (-> tool-context-authorize-tool
     (tool-context tool json-object)
-    keyword)
+    (values keyword list))
 (defun tool-context-authorize-tool (context tool arguments)
-  "Return :ALLOW or :DENY for externally implemented TOOL and ARGUMENTS."
-  (let* ((*tool-authorization-context* context)
-         (function                     (tool-context-tool-authorization-function context))
-         (decision                     (if function
-                                           (funcall function tool arguments)
-                                           ':deny)))
-    (unless (member decision '(:allow :deny))
-      (error 'tool-error
-             :message
-             (format nil "Tool authorization returned invalid decision ~S."
-                     decision)))
-    decision))
+  "Return :ALLOW or :DENY for external TOOL and ARGUMENTS and any denial details."
+  (let ((*tool-authorization-context* context)
+        (function                     (tool-context-tool-authorization-function context)))
+    (multiple-value-bind (decision denial)
+        (if function (funcall function tool arguments) ':deny)
+      (unless (member decision '(:allow :deny))
+        (error 'tool-error
+               :message (format nil "Tool authorization returned invalid decision ~S."
+                                decision)))
+      (values decision (and (eq decision ':deny) denial)))))
 
 (defclass tool-result ()
   ((content
@@ -498,6 +495,12 @@ is unavailable. Without a URI, the result's tail is discarded.")
                  :category   ':failure
                  :error-code code
                  :denied-p   denied-p))
+
+(-> tool-classifier-denial-message (list) string)
+(defun tool-classifier-denial-message (denial)
+  "Describe the automatic refusal in DENIAL and the scope of a fresh assessment."
+  (format nil "The automatic permission classifier denied this operation: ~A~%You may submit a narrower or safer operation within the user's request for a new assessment. Do not bypass the restriction."
+          (getf denial :denial-reason)))
 
 (-> tool-mechanics (t &key (:code (option keyword))) tool-result)
 (defun tool-mechanics (content &key code)

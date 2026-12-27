@@ -1708,9 +1708,9 @@ Publish the outcome if INPUT has a submission and the work was not deferred."
 
 (-> application--apply-classified-command-permission
     (application &key (:decision keyword) (:reason string))
-    keyword)
+    (values keyword &optional list))
 (defun application--apply-classified-command-permission (application &key decision reason)
-  "Apply DECISION, revalidating any sandbox grant."
+  "Revalidate sandbox grants. Return DECISION and any classifier denial details."
   (when (and (eq decision ':sandboxed) (not (application--command-sandbox-available-p)))
     (setf decision ':deny
           reason "the workspace sandbox became unavailable"))
@@ -1726,7 +1726,9 @@ Publish the outcome if INPUT has a submission and the work was not deferred."
                              (format nil "deny: ~A" reason))))
                   :subject ':permission-decision)
    :denied-p (eq decision ':deny))
-  decision)
+  (if (eq decision ':deny)
+      (values decision (list :denial-source ':classifier :denial-reason (single-line-excerpt reason 512)))
+      decision))
 
 (defparameter *application-permission-instructions-maximum-records* 512
   "The maximum number of durable records considered for one permission decision.")
@@ -1824,8 +1826,8 @@ user messages."
       (return-from application--model-command-permission
         (values ':deny "the complete user instructions are unavailable")))
     (let* ((cache  (application--command-classification-cache application user-instructions))
-           (key    (format nil "sandbox=~:[unavailable~;available~]~%~A~%~A"
-                           sandbox-available-p command (namestring directory)))
+           (key    (list (copy-seq *permissions-model-decision-guidance*) sandbox-available-p
+                         (copy-seq command) (namestring directory)))
            (cached (gethash key cache)))
       (if cached
           (let ((decision
@@ -1863,10 +1865,10 @@ user messages."
 (-> application--apply-command-authorization-choice
     (application string pathname
      &key (:choice (option keyword)) (:kind keyword) (:request (option string)))
-    keyword)
+    (values keyword &optional list))
 (defun application--apply-command-authorization-choice
     (application command directory &key choice (kind ':command) request)
-  "Apply a shared permission CHOICE, rejecting unavailable grants."
+  "Return the permission for CHOICE and any denial source and reason."
   (case choice
     (:auto
      (application-set-channel-permission-mode application ':auto)
@@ -1896,14 +1898,16 @@ user messages."
            (application-set-channel-permission-mode application ':sandboxed)
            ':sandboxed)
          ':deny))
+    (:deny
+     (values ':deny '(:denial-source :user)))
     (otherwise
      ':deny)))
 
 (-> application--ask-command-permission
     (application string pathname)
-    keyword)
+    (values keyword &optional list))
 (defun application--ask-command-permission (application command directory)
-  "Ask interactively how COMMAND may run in DIRECTORY or signal an explicit failure."
+  "Ask how COMMAND may run in DIRECTORY. Return the permission and any denial source and reason."
   (block nil
     (let ((controller (application-input-controller application)))
       (unless (application-approval-possible-p application)
@@ -1934,14 +1938,13 @@ user messages."
         (application--apply-command-authorization-choice
          application command directory :choice choice)))))
 
-(-> application-authorize-command (application string pathname) keyword)
 (-> application--authorize-operation
     (application string pathname
      &key (:kind keyword) (:request (option string)) (:ask function))
-    keyword)
+    (values keyword &optional list))
 (defun application--authorize-operation
     (application key directory &key (kind ':command) request ask)
-  "Resolve the shared session, saved-rule, automatic, and interactive policy.
+  "Return the effective permission and any denial source and reason.
 
 KEY identifies the exact operation within KIND. REQUEST is its classifier view.
 External tools cannot receive a local command sandbox grant. ASK owns the UI."
@@ -1978,8 +1981,9 @@ External tools cannot receive a local command sandbox grant. ASK owns the UI."
         (otherwise
          ':deny)))))
 
+(-> application-authorize-command (application string pathname) (values keyword &optional list))
 (defun application-authorize-command (application command directory)
-  "Return the session, saved, classified, or interactively selected permission."
+  "Return the permission for COMMAND and any denial source and reason."
   (with-lock-held ((application-command-authorization-lock application))
     (application--authorize-operation
      application command directory
@@ -2042,9 +2046,9 @@ External tools cannot receive a local command sandbox grant. ASK owns the UI."
 
 (-> application--ask-tool-permission
     (application tool json-object)
-    keyword)
+    (values keyword &optional list))
 (defun application--ask-tool-permission (application tool arguments)
-  "Use the normal permission picker for an unsandboxed external call."
+  "Ask about an external call. Return the permission and any denial source and reason."
   (unless (application-approval-possible-p application)
     (return-from application--ask-tool-permission ':deny))
   (let* ((controller (application-input-controller application))
@@ -2070,21 +2074,22 @@ External tools cannot receive a local command sandbox grant. ASK owns the UI."
      :kind    ':external-tool
      :request (application--tool-authorization-request tool arguments))))
 
-(-> application-authorize-tool (application tool json-object) keyword)
+(-> application-authorize-tool (application tool json-object) (values keyword &optional list))
 (defun application-authorize-tool (application tool arguments)
-  "Apply shared session and saved permissions to one exact external tool call."
+  "Return :ALLOW or :DENY for the external call and any denial source and reason."
   (with-lock-held ((application-command-authorization-lock application))
-    (if (eq (application--authorize-operation
-             application
-             (application--tool-permission-key tool arguments)
-             (config :working-directory (application-configuration application))
-             :kind    ':external-tool
-             :request (application--tool-authorization-request tool arguments)
-             :ask     (lambda ()
-                        (application--ask-tool-permission application tool arguments)))
-            ':full-access)
-        ':allow
-        ':deny)))
+    (multiple-value-bind (decision denial)
+        (application--authorize-operation
+         application
+         (application--tool-permission-key tool arguments)
+         (config :working-directory (application-configuration application))
+         :kind    ':external-tool
+         :request (application--tool-authorization-request tool arguments)
+         :ask     (lambda ()
+                    (application--ask-tool-permission application tool arguments)))
+      (if (eq decision ':full-access)
+          ':allow
+          (values ':deny denial)))))
 
 (-> application-input-controller-create
     (application

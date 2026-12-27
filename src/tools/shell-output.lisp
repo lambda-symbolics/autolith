@@ -26,11 +26,17 @@
                  :denied-p   denied-p
                  :success-p  success-p))
 
-(-> shell-command-denial-result () tool-result)
-(defun shell-command-denial-result ()
-  "Retain the exact generic refusal so presentation can distinguish added diagnostics."
-  (let ((message "The user denied this command."))
-    (tool-failure message :denied-p t :details (list :shell-command-denial message))))
+(-> shell-command-denial-result (list) tool-result)
+(defun shell-command-denial-result (denial)
+  "Return a command refusal with the source and reason from DENIAL when known."
+  (let ((message (case (getf denial :denial-source)
+                   (:classifier
+                    (tool-classifier-denial-message denial))
+                   (:user
+                    "The user denied this command.")
+                   (otherwise
+                    "Command approval was not granted."))))
+    (tool-failure message :denied-p t :details (list* :shell-command-denial message denial))))
 
 (define-condition shell-command-error (tool-error)
   ((result
