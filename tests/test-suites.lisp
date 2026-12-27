@@ -1197,6 +1197,20 @@
 (define-test-suite mistral-provider
   test-mistral-provider)
 
+(define-test-suite ollama-provider
+  test-ollama-provider-authentication
+  test-ollama-provider-models
+  test-ollama-provider-stream-and-replay)
+
+(define-test-suite ollama-account
+  test-ollama-account-api
+  test-ollama-account-reports
+  test-ollama-account-commands)
+
+(define-test-suite ollama-web
+  test-ollama-web-requests
+  test-ollama-web-policy)
+
 (define-test-suite resource
   test-resource-protocol
   test-resource-tool-descriptions-follow-registry)

@@ -132,6 +132,22 @@
            (api-key--invalid-store pathname))))
     credentials))
 
+(-> api-key-credential-source-forget (api-key-credential-source) boolean)
+(defun api-key-credential-source-forget (source)
+  "Remove the saved API key for SOURCE and return true if a key was present."
+  (let ((pathname (credential-source-pathname source)))
+    (and (probe-file pathname)
+         (handler-case
+             (sexp-store:store-transact
+              (api-key--store pathname)
+              (lambda (entries)
+                (let ((entry (api-key--entry-for (api-key-credential-source-provider-name source) entries)))
+                  (if entry
+                      (values (remove entry entries :test #'eq) t t)
+                      (values entries nil nil)))))
+           (sexp-store:store-error ()
+             (api-key--invalid-store pathname))))))
+
 
 ;;;; -- Interactive API-Key Input --
 (defparameter *api-key-input-echo-disabled-p* nil

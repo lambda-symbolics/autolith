@@ -1279,6 +1279,7 @@
    #:request-context-tool-namespaces
    #:unregister-context-contributor
    ;; Providers and MCP servers
+   #:ollama-cloud-provider
    #:register-mcp-server
    #:register-openai-compatible-provider
    #:register-provider

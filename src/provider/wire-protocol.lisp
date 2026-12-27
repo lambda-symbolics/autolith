@@ -384,15 +384,18 @@ adjacent source items into one message. Do not move items in the sent request."
   "Return true if the current request to PROVIDER declares hosted search."
   (provider-hosted-web-search-tools-p (provider-request-hosted-tools provider)))
 
-(-> provider--standalone-web-search-base (configuration) (option string))
-(defun provider--standalone-web-search-base (configuration)
-  "Return the base of the configured Responses endpoint, or NIL if search is disabled or the endpoint is not a Responses URL."
-  (unless (eq (config :web-search-mode configuration) ':disabled)
-    (let ((endpoint (config :provider-endpoint configuration)))
-      (when (non-empty-string-p endpoint)
-        (let ((trimmed (string-right-trim '(#\/) endpoint)))
-          (when (uiop:string-suffix-p trimmed "/responses")
-            (subseq trimmed 0 (- (length trimmed) (length "/responses")))))))))
+(defgeneric provider--standalone-web-search-base (provider)
+  (:documentation "Return the base URL for standalone search on PROVIDER, or NIL."))
+
+(defmethod provider--standalone-web-search-base ((provider model-provider))
+  "Derive the standalone search base from a configured Responses endpoint."
+  (let ((configuration (provider-configuration provider)))
+    (unless (eq (config :web-search-mode configuration) ':disabled)
+      (let ((endpoint (config :provider-endpoint configuration)))
+        (when (non-empty-string-p endpoint)
+          (let ((trimmed (string-right-trim '(#\/) endpoint)))
+            (when (uiop:string-suffix-p trimmed "/responses")
+              (subseq trimmed 0 (- (length trimmed) (length "/responses"))))))))))
 
 (-> provider-standalone-web-search-endpoint
     (model-provider &key (:hosted-web-search-p boolean))
@@ -402,8 +405,16 @@ adjacent source items into one message. Do not move items in the sent request."
   "Return the usable standalone search URL for PROVIDER, or NIL."
   (unless hosted-web-search-p
     (when-let ((path (provider-standalone-web-search-path provider)))
-      (when-let ((base (provider--standalone-web-search-base (provider-configuration provider))))
+      (when-let ((base (provider--standalone-web-search-base provider)))
         (concatenate 'string base path)))))
+
+(defgeneric provider-request-web-run-schema (provider declaration)
+  (:documentation "Return the web.run DECLARATION to expose to PROVIDER."))
+
+(defmethod provider-request-web-run-schema ((provider model-provider) declaration)
+  "Use the existing web.run declaration for PROVIDER."
+  (declare (ignore provider))
+  declaration)
 
 (-> provider-request--without-web-run-namespaces (vector) vector)
 (defun provider-request--without-web-run-namespaces (tool-namespaces)
@@ -415,9 +426,10 @@ adjacent source items into one message. Do not move items in the sent request."
     vector)
 (defun provider-request-tool-namespaces
     (provider tool-namespaces &key (hosted-web-search-p (provider-request-hosted-web-search-p provider)))
-  "Return TOOL-NAMESPACES without web.run if standalone search is unavailable on PROVIDER."
+  "Project web.run for PROVIDER or omit it when standalone search is unavailable."
   (if (provider-standalone-web-search-endpoint provider :hosted-web-search-p hosted-web-search-p)
-      tool-namespaces
+      (provider-request--map-web-run
+       tool-namespaces (lambda (declaration) (provider-request-web-run-schema provider declaration)))
       (provider-request--without-web-run-namespaces tool-namespaces)))
 
 (-> provider-system-prompt ((option model-provider) configuration) string)

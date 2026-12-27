@@ -1820,8 +1820,8 @@ on =localhost:1455= or =localhost:1457= by default. Use
 =autolith auth chatgpt device= to select the device-code flow instead. The
 browser authorization URL is always printed for manual use. Grok and Nous
 Research use browser device flows.
-Use an API key for Anthropic, OpenCode, OpenRouter, Mistral, OpenAI API and
-custom OpenAI-compatible providers. If you sign in with =(auth)= in an
+Use an API key for Anthropic, OpenCode, OpenRouter, Mistral, OpenAI API,
+Ollama Cloud and custom OpenAI-compatible providers. If you sign in with =(auth)= in an
 interactive terminal and no model is selected, you can choose a model from
 that provider.
 
@@ -2027,6 +2027,42 @@ do not reason only have the effort =none=. =MISTRAL_API_KEY= takes precedence
 over Autolith's private Mistral key. =AUTOLITH_MISTRAL_PROVIDER_ENDPOINT= and
 =AUTOLITH_MISTRAL_MODELS_ENDPOINT= override the chat and discovery endpoints
 independently.
+
+Ollama Cloud uses the hosted [[https://docs.ollama.com/cloud][Ollama API]] at =https://ollama.com/api=.
+Run =autolith auth ollama-cloud= or =(auth "ollama-cloud")= to validate and save a
+key in the private credential store. =OLLAMA_API_KEY= takes precedence over a
+saved key. Run =(logout "ollama-cloud")= to remove the saved key. If you also set
+=OLLAMA_API_KEY=, unset it to stop using that key.
+
+Run =(models :provider :ollama-cloud)= to refresh the Cloud catalog. The picker
+excludes models whose advertised capabilities lack chat completion or tools.
+If Ollama omits the capabilities, the model can still appear in the picker.
+For models that advertise thinking controls, choose an effort in the picker.
+Choose =default= to leave the setting to Ollama. Ollama Cloud does not support
+structured outputs.
+
+To use Ollama Cloud for native =web.run= search and open, select an Ollama Cloud
+model and run =(settings :web-search-mode :live)=. The default mode is =:cached=.
+In live mode, Autolith sends search queries and opened URLs to Ollama. Use
+=web_extra.gist= to retrieve a known HTML, Markdown or plain-text page directly
+with a MIME type check.
+
+Use =(account-usage :provider :ollama-cloud)= for the last seven days of service
+usage. You can omit =:provider= if you have selected an Ollama Cloud model. Set
+=:range "24h" :group-by "model"= for a breakdown by model, or set
+=:range "30d" :scope "team"= if you are a team administrator. The
+[[https://docs.ollama.com/api/cloud-usage][usage report]] uses UTC. Each period includes its start and excludes its end.
+The current bucket can be partial, and reporting may lag. Ollama may omit
+legacy token counts and costs. Cached input tokens are part of input tokens.
+The reported USD usage includes usage paid for with included credits.
+
+Use =(account-balance :provider :ollama-cloud)= for your [[https://docs.ollama.com/api/balance][service balance]].
+The report can separate the included USD allowance and its period from unexpired
+purchased USD credits. A legacy plan reports session and weekly percentages and
+reset times instead. These reports are separate from local =(usage)= and
+=(status)=. Each endpoint allows 10 requests per minute per user across keys
+and devices. Ollama can return HTTP 429 with =Retry-After= or HTTP 503. Autolith
+does not poll either endpoint.
 
 OpenRouter models come from the public model catalog and use
 =openrouter/<vendor>/<model>= identifiers locally. The picker includes models

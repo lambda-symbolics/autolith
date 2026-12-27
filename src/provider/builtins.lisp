@@ -278,6 +278,19 @@ efforts until upstream publishes its entry.")
  :source                            ':builtin)
 
 (register-provider
+ "ollama-cloud"
+ :description              "Ollama Cloud"
+ :family                   ':ollama-cloud
+ :protocol                 ':ollama-cloud
+ :endpoint                 (concatenate 'string *ollama-cloud-api-base-url* "/chat")
+ :factory                  (lambda (configuration &key reasoning-summaries-p)
+                             (declare (ignore reasoning-summaries-p))
+                             (provider-family-create ':ollama-cloud configuration))
+ :model-discovery          #'ollama-cloud--fetch-models
+ :model-discovery-endpoint (concatenate 'string *ollama-cloud-api-base-url* "/tags")
+ :source                   ':builtin)
+
+(register-provider
  "vertex-gemini"
  :description "Gemini on Google Vertex AI"
  :family      ':gemini

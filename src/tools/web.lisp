@@ -377,40 +377,52 @@ commit ba42e6866cef4baed7ad92c73e6be8cd42e49d8b."
       "external_web_access" (web--external-web-access configuration))
      "max_output_tokens" 4000)))
 
+(-> web--context-provider (tool-context) (option model-provider))
+(defun web--context-provider (context)
+  "Return the active or configured provider for a standalone web tool."
+  (let ((agent         (tool-context-agent context))
+        (configuration (tool-context-configuration context)))
+    (if agent
+        (agent-provider agent)
+        (handler-case
+            (and (configuration-model-selected-p configuration)
+                 (provider-create configuration))
+          (configuration-error ()
+            nil)))))
+
 (-> web--search-route (tool-context) (values model-provider string))
 (defun web--search-route (context)
   "Return the provider and standalone search URL for CONTEXT, or signal TOOL-ERROR."
-  (let* ((configuration (tool-context-configuration context))
-         (agent         (tool-context-agent context))
-         (provider      (if agent
-                            (agent-provider agent)
-                            (handler-case
-                                (and (configuration-model-selected-p configuration)
-                                     (provider--standalone-web-search-base configuration)
-                                     (provider-create configuration))
-                              (configuration-error () nil))))
-         (endpoint      (and provider (provider-standalone-web-search-endpoint provider))))
+  (let* ((provider (web--context-provider context))
+         (endpoint (and provider (provider-standalone-web-search-endpoint provider))))
     (unless endpoint
       (error 'tool-error
              :message "Standalone web search is unavailable for the selected provider and search mode."))
     (values provider endpoint)))
 
+(defgeneric provider-web-run (provider &key context endpoint commands)
+  (:documentation "Execute a standalone web command batch for PROVIDER."))
+
+(defmethod provider-web-run ((provider model-provider) &key context endpoint commands)
+  "Execute a Codex standalone web command batch via the Responses side endpoint."
+  (with-credentials (credentials (provider-credential-manager provider))
+    (let ((conversation (tool-context-conversation context)))
+      (multiple-value-bind (body status headers)
+          (dexador:post endpoint
+                        :headers (provider-web-search-request-headers provider credentials conversation)
+                        :content (json-encode (web--search-request context provider commands)))
+        (declare (ignore headers))
+        (unless (= status 200)
+          (error 'tool-error
+                 :message (format nil "Provider web search returned HTTP ~D." status)))
+        (let ((output (json-get (json-decode body) "output")))
+          (unless (non-empty-string-p output)
+            (error 'tool-error
+                   :message "Provider web search returned no text output."))
+          (tool-success output))))))
+
 (defmethod tool-execute ((tool web-run-tool) (context tool-context) (arguments hash-table))
   "Run one standalone web command batch on the selected provider."
   (declare (ignore tool))
   (multiple-value-bind (provider endpoint) (web--search-route context)
-    (with-credentials (credentials (provider-credential-manager provider))
-      (let ((conversation (tool-context-conversation context)))
-        (multiple-value-bind (body status headers)
-            (dexador:post endpoint
-                          :headers (provider-web-search-request-headers provider credentials conversation)
-                          :content (json-encode (web--search-request context provider arguments)))
-          (declare (ignore headers))
-          (unless (= status 200)
-            (error 'tool-error
-                   :message (format nil "Provider web search returned HTTP ~D." status)))
-          (let ((output (json-get (json-decode body) "output")))
-            (unless (non-empty-string-p output)
-              (error 'tool-error
-                     :message "Provider web search returned no text output."))
-            (tool-success output)))))))
+    (provider-web-run provider :context context :endpoint endpoint :commands arguments)))
