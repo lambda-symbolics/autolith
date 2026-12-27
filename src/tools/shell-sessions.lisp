@@ -298,33 +298,31 @@
          (explicit-directory (tool-argument arguments "directory"))
          (directory          (if (and session (null explicit-directory))
                                  (tool-path-blacklist-check (shell-session-directory session))
-                                 (workspace-tool-resolve-path context explicit-directory)))
-         (authorization
-           (multiple-value-bind (decision denial)
-               (tool-context-authorize-command context command directory)
-             (when (eq decision ':deny)
-               (return-from shell-session-run (shell-command-denial-result denial)))
-             decision)))
+                                (workspace-tool-resolve-path context explicit-directory))))
     (unless (and (non-empty-string-p name) (non-empty-string-p command))
       (shell-session--fail "Named shells require a nonempty session name and command."))
-    (when (eq authorization ':sandboxed)
-      (workspace-tool-confined-path context (uiop:native-namestring directory)))
-    (with-lock-held (*shell-session-lock*)
-      (setf session
-            (values (ensure-gethash (shell-session--key context name) *shell-sessions*
-                                 (make-instance 'shell-session :name name :directory directory
-                                                :scope (shell-session--scope context authorization))))))
-    (tool-execution-invoke
-     (tool-context-execution-runtime context) (tool-context-agent context)
-     :tool-name "shell.run" :description (tool-argument arguments "description")
-     :summary (format nil "~A in shell ~A" command name)
-     :operation-function
-     (lambda ()
-      (shell-session--execute session context command :directory directory :authorization authorization
-                               :merge-output-p     (not (tool-boolean-argument arguments "separate-output"))
-                               :output-limit       *shell-maximum-output-characters*
-                               :change-directory-p (not (null explicit-directory))))
-     :async-p (tool-boolean-argument arguments "async"))))
+    (multiple-value-bind (authorization denial)
+        (tool-context-authorize-command context command directory)
+      (when (eq authorization ':deny)
+        (return-from shell-session-run (shell-command-denial-result denial)))
+      (when (eq authorization ':sandboxed)
+        (workspace-tool-confined-path context (uiop:native-namestring directory)))
+      (with-lock-held (*shell-session-lock*)
+        (setf session
+              (values (ensure-gethash (shell-session--key context name) *shell-sessions*
+                                      (make-instance 'shell-session :name name :directory directory
+                                                     :scope (shell-session--scope context authorization))))))
+      (tool-execution-invoke
+       (tool-context-execution-runtime context) (tool-context-agent context)
+       :tool-name "shell.run" :description (tool-argument arguments "description")
+       :summary (format nil "~A in shell ~A" command name)
+       :operation-function
+       (lambda ()
+         (shell-session--execute session context command :directory directory :authorization authorization
+                                 :merge-output-p     (not (tool-boolean-argument arguments "separate-output"))
+                                 :output-limit       *shell-maximum-output-characters*
+                                 :change-directory-p (not (null explicit-directory))))
+       :async-p (tool-boolean-argument arguments "async")))))
 
 (defmethod tool-execute ((tool shell-session-tool) (context tool-context) (arguments hash-table))
   "Inspect shells or explicitly close/reset one owned shell."

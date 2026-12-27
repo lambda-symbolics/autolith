@@ -1645,6 +1645,8 @@ Return NIL if the pattern contains an escape that cannot be converted safely."
          (case (getf denial :denial-source)
            (:classifier
             (tool-classifier-denial-message denial))
+           (:user
+            "The user denied this MCP call.")
            (:server-policy
             "This MCP call is denied by its server policy.")
            (otherwise

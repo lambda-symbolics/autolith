@@ -177,31 +177,41 @@
 
 (-> test-telemetry-mcp-policy-denial-hook () null)
 (defun test-telemetry-mcp-policy-denial-hook ()
-  "Execute the MCP server-policy refusal through an actual agent turn."
+  "Test that the provider can distinguish MCP refusals in a real agent turn."
   (test-telemetry--call
    (lambda (configuration)
-     (let ((registry (make-instance 'tool-registry))
-           (manager  (test-mcp--manager configuration :approval ':deny)))
-       (unwind-protect
-            (progn
-              (test-mcp--lease registry manager)
-              (let* ((target
-                       (find "mutate" (mcp-tool-registry-discovered-tools registry)
-                             :test #'string=
-                             :key  (lambda (tool) (mcp-tool-name (mcp-provider-tool-raw-tool tool)))))
-                     (search-call
-                       (agent-test-call :call-id "mcp-search" :namespace "mcp" :name "search"
-                                        :arguments "{\"query\":\"mutate\"}"))
-                     (denied-call
-                       (agent-test-call :call-id "mcp-deny" :namespace "mcp" :name "call"
-                                        :arguments
-                                        (json-encode (json-object "name" (tool-canonical-name target) "arguments" "{}")))))
-                (multiple-value-bind (spans outputs)
-                    (test-telemetry-hooks--tool-attempts configuration (list search-call denied-call) :registry registry)
-                  (test-assert (= (length spans) 2) "Discovery and the denied call each produce a tool span.")
-                  (test-assert (search "denied by its server policy" (second outputs)) "The real MCP refusal is invoked.")
-                  (test-telemetry-hooks--assert-failure (second spans) "permission_denied" "permission-denied"))))
-         (mcp-manager-close manager)))))
+     (loop for (policy denial attribution) in '((:deny nil "server policy")
+                                                (:prompt (:denial-source :user) "user denied")
+                                                (:prompt nil "approval was not granted"))
+           do (let ((registry (make-instance 'tool-registry))
+                    (manager  (test-mcp--manager configuration :approval policy))
+                    (observer (callback-agent-observer-create
+                               :tool-authorization-callback
+                               (lambda (tool arguments)
+                                 (declare (ignore tool arguments))
+                                 (values ':deny denial)))))
+                (unwind-protect
+                     (progn
+                       (test-mcp--lease registry manager)
+                       (let* ((target
+                                (find "mutate" (mcp-tool-registry-discovered-tools registry)
+                                      :test #'string=
+                                      :key  (lambda (tool) (mcp-tool-name (mcp-provider-tool-raw-tool tool)))))
+                              (search-call
+                                (agent-test-call :call-id "mcp-search" :namespace "mcp" :name "search"
+                                                 :arguments "{\"query\":\"mutate\"}"))
+                              (denied-call
+                                (agent-test-call :call-id "mcp-deny" :namespace "mcp" :name "call"
+                                                 :arguments
+                                                 (json-encode (json-object "name" (tool-canonical-name target) "arguments" "{}")))))
+                         (multiple-value-bind (spans outputs)
+                             (test-telemetry-hooks--tool-attempts configuration (list search-call denied-call)
+                                                                  :registry registry :observer observer)
+                           (test-assert (= (length spans) 2) "Discovery and the denied call each produce a tool span.")
+                           (test-assert (search attribution (second outputs))
+                                        (format nil "The provider receives the MCP refusal: ~A." attribution))
+                           (test-telemetry-hooks--assert-failure (second spans) "permission_denied" "permission-denied"))))
+                  (mcp-manager-close manager))))))
   nil)
 
 (defclass telemetry-test-managed-denial-tool (agent-test-echo-tool) ()

@@ -59,6 +59,13 @@
                 ':full-access))
         (unwind-protect
              (progn
+               (dolist (input '(("" ":") ("development" "")))
+                 (test-assert
+                  (handler-case
+                      (progn (shell-session-tests--run context (first input) :command (second input)) nil)
+                    (tool-error () t))
+                  "A missing shell name or command causes a tool error."))
+               (test-assert (null authorizations) "Invalid input requires no authorization decision.")
                (test-assert
                 (tool-result-success-p
                  (shell-session-tests--run
