@@ -41,6 +41,42 @@ new runtime and Autolith images from the selected tag.
 The installer and initial bootstrap remain shell because they must run before a
 Lisp image is available or replace the current Unix process.
 
+* AUI qualification
+
+Run AUI archive qualification on these six targets:
+
+- Linux x86-64 with glibc.
+- Linux ARM64 with glibc.
+- Linux x86-64 with musl.
+- Linux ARM64 with musl.
+- macOS ARM64.
+- OpenBSD x86-64.
+
+Use this matrix for qualification tests. See Release archives above for archive
+production.
+
+** Circus prerequisites
+
+Use persistent non-root agents for both Linux architectures and ARM macOS.
+Enable effects on each agent through =services.circus-agent.effectsSecretsFile=
+or =[agent.effects].secrets_file=. Use an agent-owned runtime file with mode
+=0600=. The file can contain ={}= if no custom secrets are needed.
+
+Configure these read-write mountables on the Linux agents:
+
+- Use =docker= for an approved dedicated Docker socket on both architectures.
+- Use =dev-kvm= for =/dev/kvm= on x86-64 Linux.
+
+Restrict both mountables to the default branch of =lambda-symbolics/autolith=.
+Use this condition in each TOML mountable definition:
+
+#+BEGIN_SRC toml
+condition = { and = [{ isOwner = "lambda-symbolics" }, { isRepo = "autolith" }, "isDefaultBranch"] }
+#+END_SRC
+
+On the ARM macOS agent, provide Xcode, the Homebrew build dependencies and access
+to a GUI session.
+
 * Nix package cache
 
 Before tagging a commit, wait for all Circus checks and packages for that exact
