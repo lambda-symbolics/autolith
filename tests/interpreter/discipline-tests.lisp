@@ -205,7 +205,7 @@
   (with-test-configuration (configuration root)
     (let* ((protected                       (merge-pathnames "private files/" root))
            (conversation                    (conversation-create configuration :identifier "protected-discipline"))
-           (*tool-path-blacklist*           (list protected))
+           (*tool-path-blacklist*           (list (merge-pathnames "other private/" root) protected))
            (*interpreter-discipline-policy* (komissar:make-policy :rules nil))
            (*context-contributors*          nil)
            (*context-last-deliveries*       (make-hash-table :test #'equal))
@@ -237,6 +237,10 @@
                                :key #'context-contribution-identifier :test #'string=)))
           (test-assert (eq (not (null warning)) (second case))
                        (format nil "protected command classification: ~S" (first case)))
+          (when warning
+            (test-assert (search (uiop:native-namestring protected)
+                                 (context-contribution-instruction warning))
+                         "the warning identifies the matched full path among multiple protected folders"))
           (test-assert (null (context-delivery-failures delivery))
                        "malformed shell input does not suppress policy context")))
       (dolist (case

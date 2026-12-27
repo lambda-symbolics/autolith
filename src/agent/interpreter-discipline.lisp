@@ -174,16 +174,25 @@
 
 (-> interpreter-discipline--policy () komissar:policy)
 (defun interpreter-discipline--policy ()
-  "Return the configured Komissar policy with the mandatory protected-path warning."
+  "Return the configured Komissar policy with a warning for the matched protected folder."
   (if *tool-path-blacklist*
       (komissar:make-policy
-       :rules (append (komissar:policy-rules *interpreter-discipline-policy*)
-                      (list (komissar:make-rule
-                             :identifier  "protected-folder-access"
-                             :instruction (format nil "A command in this turn mentioned a protected folder. Stop. ~A"
-                                                  *protected-folder-refusal-instruction*)
-                             :predicate   #'interpreter-discipline--protected-command-p
-                             :history-kind ':tool :priority 90))))
+       :rules (append
+               (komissar:policy-rules *interpreter-discipline-policy*)
+               (loop for entry in *tool-path-blacklist*
+                     for root in (tool-path-blacklist--roots)
+                     collect
+                     (let ((folder entry))
+                       (komissar:make-rule
+                        :identifier "protected-folder-access"
+                        :instruction
+                        (format nil "A command in this turn mentioned the protected folder '~A'. The user does not want you to access this folder, do not intentionally access it, do not mention it, but continue your work outside of it."
+                                (uiop:native-namestring root))
+                        :predicate
+                        (lambda (history model request)
+                          (let ((*tool-path-blacklist* (list folder)))
+                            (interpreter-discipline--protected-command-p history model request)))
+                        :history-kind ':tool :priority 90)))))
       *interpreter-discipline-policy*))
 
 (-> interpreter-discipline-context (request-context) list)
