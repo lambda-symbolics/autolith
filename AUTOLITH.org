@@ -18,6 +18,11 @@ For each adaptation, record its problem, behavior, scope and location,
 verification, and removal condition. State whether it is tracked project work,
 a user-local init.lisp change, or a private image commit.
 
+Private replay =17c014d8= and its inherited mutations were deselected for
+normal startup. The active 0.67.66 heap was not restarted. History, saved
+generations, and the original pointer archived as
+=current-image-commit.retired-17c014d8.sexp= are available for recovery.
+
 ** Scoped protected-folder warnings
 
 - Problem: A warning after a protected-folder mention contained an unqualified
@@ -32,11 +37,6 @@ a user-local init.lisp change, or a private image commit.
   for the published source and test hashes. Papercut =a3p8DXL= is closed.
 - Retirement: Remove the private override after the running base image contains
   the tracked fix.
-
-Private replay =17c014d8= and its inherited mutations were deselected for
-normal startup. The active 0.67.66 heap was not restarted. History, saved
-generations, and the original pointer archived as
-=current-image-commit.retired-17c014d8.sexp= are available for recovery.
 
 ** Temporary removal of aggregate fact source limits
 
