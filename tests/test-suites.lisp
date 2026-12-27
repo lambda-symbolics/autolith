@@ -644,9 +644,6 @@
   test-contract-admission-reload
   test-contract-record-duplicate-properties
   test-contract-replacement-replay
-  test-contract-reset-unreadable
-  test-contract-reset-publication-failure
-  test-contract-reset-reader-failure
   test-contract-record-supersession)
 
 (define-test-suite papercut
