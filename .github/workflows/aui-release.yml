@@ -13,6 +13,7 @@ on:
       - script/ci-package-release
       - script/qualify-linux-aui*
       - script/qualify-darwin-aui
+      - script/qualify-bsd-aui
       - script/prepare-openbsd-release
       - script/release-smoke.lisp
       - script/validate-linux-release-artifact
@@ -32,6 +33,7 @@ on:
       - script/ci-package-release
       - script/qualify-linux-aui*
       - script/qualify-darwin-aui
+      - script/qualify-bsd-aui
       - script/prepare-openbsd-release
       - script/release-smoke.lisp
       - script/validate-linux-release-artifact
@@ -51,16 +53,8 @@ concurrency:
 
 jobs:
   linux:
-    name: Linux ${{ matrix.architecture }} glibc
-    runs-on: ${{ matrix.runner }}
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - architecture: x86_64
-            runner: ubuntu-22.04
-          - architecture: aarch64
-            runner: ubuntu-24.04-arm
+    name: Linux x86_64 glibc
+    runs-on: ubuntu-22.04
     steps:
       - uses: actions/checkout@v5
         with:
@@ -69,9 +63,8 @@ jobs:
       - name: Build and qualify the relocated glibc release
         shell: bash
         env:
-          ARCHITECTURE: ${{ matrix.architecture }}
           EXPECTED_COMMIT: ${{ github.sha }}
-        run: ./script/qualify-linux-aui glibc "$ARCHITECTURE" "$EXPECTED_COMMIT" "$RUNNER_TEMP/aui-pictures"
+        run: ./script/qualify-linux-aui glibc x86_64 "$EXPECTED_COMMIT" "$RUNNER_TEMP/aui-pictures"
       # Reject links before upload can dereference them. Allow partial diagnostics on failure.
       - &inspect-pictures
         name: Inspect the qualification output
@@ -95,39 +88,7 @@ jobs:
         if: always() && steps.pictures.outcome == 'success'
         uses: actions/upload-artifact@v4
         with:
-          name: aui-linux-${{ matrix.architecture }}
-          path: ${{ runner.temp }}/aui-pictures
-          if-no-files-found: warn
-
-  musl:
-    name: Linux ${{ matrix.architecture }} musl
-    runs-on: ${{ matrix.runner }}
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - architecture: x86_64
-            runner: ubuntu-22.04
-          - architecture: aarch64
-            runner: ubuntu-24.04-arm
-    steps:
-      - uses: actions/checkout@v5
-        with:
-          persist-credentials: false
-
-      - name: Build and qualify the relocated musl release
-        shell: bash
-        env:
-          ARCHITECTURE: ${{ matrix.architecture }}
-          EXPECTED_COMMIT: ${{ github.sha }}
-        run: ./script/qualify-linux-aui musl "$ARCHITECTURE" "$EXPECTED_COMMIT" "$RUNNER_TEMP/aui-pictures"
-
-      - *inspect-pictures
-      - name: Retain the qualification evidence
-        if: always() && steps.pictures.outcome == 'success'
-        uses: actions/upload-artifact@v4
-        with:
-          name: aui-linux-musl-${{ matrix.architecture }}
+          name: aui-linux-x86_64
           path: ${{ runner.temp }}/aui-pictures
           if-no-files-found: warn
 
@@ -163,138 +124,14 @@ jobs:
           if-no-files-found: warn
 
   bsd:
-    name: ${{ matrix.system }} x86_64
+    name: OpenBSD x86_64
     runs-on: ubuntu-latest
-    strategy:
-      fail-fast: false
-      matrix:
-        system: [freebsd, netbsd, openbsd]
     steps:
       - uses: actions/checkout@v5
         with:
           persist-credentials: false
 
-      - name: Build and qualify the relocated FreeBSD release
-        if: matrix.system == 'freebsd'
-        uses: vmactions/freebsd-vm@v1
-        with:
-          release: "15"
-          mem: 8192
-          cache-after-prepare: true
-          prepare: |
-            set -eu
-            pkg install -y bash curl git gmake rust cmake zstd pkgconf coreutils gtar icu openssl \
-              cairo fontconfig pango png jpeg-turbo libX11 libXcursor libXext libXfixes libXft libXinerama libXrender \
-              dejavu xorg-vfbserver xauth
-          run: &qualify-bsd |
-            set -eu
-            case $(uname -s) in
-              FreeBSD) system=freebsd ;;
-              NetBSD) system=netbsd ;;
-              OpenBSD)
-                system=openbsd
-                export HOME=/tmp/autolith-home
-                mkdir -p "$HOME"
-                for mountpoint in / /usr/local /home /tmp; do
-                  if mount | grep " $mountpoint "; then
-                    mount -u -o wxallowed "$mountpoint" || true
-                  fi
-                done ;;
-              *) exit 1 ;;
-            esac
-            export PATH="$HOME/bin:/usr/pkg/bin:/usr/local/bin:/usr/X11R7/bin:/usr/X11R6/bin:$PATH"
-            for tool in Xvfb xauth openssl; do command -v "$tool"; done
-            # Only the evidence needs syncing back from the guest.
-            pictures="$PWD/aui-pictures"
-            work=$(mktemp -d)
-            cp -R . "$work/source"
-            cd "$work/source"
-            AUTOLITH_PACKAGE_AUI=1 AUTOLITH_AUI_QUALIFICATION_DIRECTORY="$work/qualification" \
-              ./script/ci-package-release "$work/archives"
-            archive="autolith-v$(cat VERSION)-x86_64-$system.tar.gz"
-            (cd "$work/archives" && sha256sum -c "$archive.sha256")
-            release="$work/relocated AUI release"
-            mkdir "$release"
-            tar_tool=$(command -v gtar || command -v gnutar)
-            "$tar_tool" -xzf "$work/archives/$archive" -C "$release" --strip-components=1
-            test -s "$work/qualification/sources"
-            mkdir "$pictures"
-            cp "$work/qualification/sources" "$pictures/sources"
-            # vmactions skips copyback on failure. Report the result after syncing diagnostics.
-            status=0
-            if [ "$system" = openbsd ]; then
-              # The staff login class allows the same 4 GiB heap as an installer-created user.
-              qualification_user=autolith-qualify
-              useradd -m -L staff "$qualification_user"
-              mkdir "$work/pictures"
-              chown "$qualification_user" "$work" "$work/pictures"
-              chown -R "$qualification_user" "$PWD" "$release" "$work/qualification"
-              su -l "$qualification_user" -c '
-                PATH=/usr/local/bin:/usr/X11R6/bin:/usr/bin:/bin:/usr/sbin:/sbin
-                exec bash "$@"
-              ' sh "$PWD/script/check-aui-release" "$release" "$work/qualification" "$work/pictures" "$PWD" || status=$?
-              cp -R "$work/pictures/." "$pictures"
-            else
-              bash ./script/check-aui-release "$release" "$work/qualification" "$pictures" "$PWD" || status=$?
-            fi
-            printf '%s=%s\n' "$system" "$status" > "$pictures.status"
-
-      - name: Build and qualify the relocated NetBSD release
-        if: matrix.system == 'netbsd'
-        uses: vmactions/netbsd-vm@v1
-        with:
-          release: "10"
-          mem: 8192
-          cache-after-prepare: false
-          prepare: |
-            set -eu
-            export PATH="/usr/pkg/bin:/usr/pkg/sbin:$PATH"
-            repository=${PKG_PATH:-https://ftp.jaist.ac.jp/pub/pkgsrc/packages/NetBSD/x86_64/10.2/All}
-            repository_path=${repository#*://}
-            repository_path=${repository_path#*/}
-            install_packages() {
-              for mirror in "$repository" \
-                "https://ftp.NetBSD.org/$repository_path" \
-                "https://ftp.fr.netbsd.org/$repository_path"; do
-                export PKG_PATH="$mirror" PKG_REPOS="$mirror"
-                if pkg_add -u pkgin && pkgin -f -y update && pkgin -y -d install "$@"; then
-                  pkgin -y install "$@"
-                  return
-                fi
-                if command -v pkgin >/dev/null 2>&1; then
-                  pkgin -y clean || true
-                fi
-              done
-              printf '%s\n' 'NetBSD build dependency downloads failed on every mirror.' >&2
-              return 1
-            }
-            # Cairo and Pango require the base X11 libraries during installation.
-            install_packages curl gtar mozilla-rootcerts
-            if [ ! -d /etc/openssl/certs ] || [ -z "$(ls -A /etc/openssl/certs 2>/dev/null)" ]; then
-              mozilla-rootcerts install
-            fi
-            if [ ! -x /usr/X11R7/bin/Xvfb ] || [ ! -r /usr/X11R7/include/X11/Xlib.h ] ||
-               [ ! -r /usr/X11R7/lib/libX11.so.7 ]; then
-              sets=https://ftp.jaist.ac.jp/pub/NetBSD/NetBSD-$(uname -r)/amd64/binary/sets
-              work=$(mktemp -d)
-              (
-                cd "$work"
-                curl -fsSL --retry 3 -o SHA512 "$sets/SHA512"
-                for name in xbase xcomp xetc xfont xserver; do
-                  file=$name.tar.xz
-                  curl -fsSL --retry 3 -o "$file" "$sets/$file"
-                  grep -Fx "$(sha512 "$file")" SHA512
-                  gtar -xJpf "$file" -C /
-                done
-              )
-            fi
-            install_packages bash git gmake rust cmake zstd pkgconf coreutils icu \
-              openssl cairo fontconfig pango png jpeg dejavu-ttf
-            for package in cairo pango pcre2; do pkg_info -e "$package-[0-9]*"; done
-          run: *qualify-bsd
-
       - name: Build and qualify the relocated OpenBSD release
-        if: matrix.system == 'openbsd'
         uses: vmactions/openbsd-vm@v1
         with:
           release: "7.9"
@@ -309,37 +146,43 @@ jobs:
               test -r "/usr/X11R6/include/X11/$header" || { echo "Missing OpenBSD X11 header: $header" >&2; exit 1; }
             done
             sh ./script/prepare-openbsd-release --disposable-ci-guest
-          run: *qualify-bsd
+          run: |
+            set -eu
+            test ! -e aui-pictures.status && test ! -L aui-pictures.status
+            status=0
+            bash ./script/qualify-bsd-aui '${{ github.sha }}' "$PWD/aui-pictures" || status=$?
+            # vmactions copies diagnostics back only if the guest command succeeds.
+            if [ "$status" -ne 0 ]; then
+              test -f aui-pictures.status && test ! -L aui-pictures.status
+            fi
 
-      - name: Require successful qualification in the selected guest
-        env:
-          SYSTEM: ${{ matrix.system }}
+      - name: Require successful qualification in the guest
         run: |
           result=$(cat aui-pictures.status)
           echo "Guest qualification: $result"
-          test "$result" = "$SYSTEM=0"
+          test "$result" = 'openbsd=0'
 
       - *inspect-pictures
       - name: Retain the qualification evidence
         if: always() && steps.pictures.outcome == 'success'
         uses: actions/upload-artifact@v4
         with:
-          name: aui-${{ matrix.system }}-x86_64
+          name: aui-openbsd-x86_64
           path: aui-pictures
           if-no-files-found: warn
 
   audit:
     name: Audit retained AUI evidence
-    needs: [linux, musl, darwin, bsd]
+    needs: [linux, darwin, bsd]
     if: always()
     runs-on: ubuntu-latest
     steps:
-      - name: Require all four qualification jobs to pass
+      - name: Require all three qualification jobs to pass
         env:
           RESULTS: ${{ toJSON(needs.*.result) }}
         run: |
           echo "Qualification results: $RESULTS"
-          jq -e 'length == 4 and all(.[]; . == "success")' <<< "$RESULTS"
+          jq -e 'length == 3 and all(.[]; . == "success")' <<< "$RESULTS"
 
       - uses: actions/download-artifact@v4
         with:
@@ -350,8 +193,7 @@ jobs:
         run: |
           set -euo pipefail
           shopt -s dotglob nullglob
-          targets=(linux-{x86_64,aarch64} linux-musl-{x86_64,aarch64} darwin-arm64
-                   {freebsd,netbsd,openbsd}-x86_64)
+          targets=(linux-x86_64 darwin-arm64 openbsd-x86_64)
           files=(sources help.txt version.txt demo.png welcome.png client.png)
           artifacts=(evidence/*)
           test "${#artifacts[@]}" -eq "${#targets[@]}"

@@ -19,7 +19,9 @@ pictures_argument=$3
   exit 64
 }
 
-source_root=$(CDPATH='' cd -P -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
+script_path=${BASH_SOURCE[0]}
+case $script_path in /*) ;; *) script_path=$PWD/$script_path ;; esac
+source_root=$(CDPATH='' cd -P -- "$(dirname "$script_path")/.." && pwd)
 export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 GIT_TERMINAL_PROMPT=0 GIT_OPTIONAL_LOCKS=0
 unset GIT_CONFIG_COUNT GIT_CONFIG_PARAMETERS GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE
 actual_commit=$(git -c "safe.directory=$source_root" -C "$source_root" rev-parse --verify 'HEAD^{commit}')
@@ -32,8 +34,8 @@ case $pictures_argument in
   /*) ;;
   *) pictures_argument=$PWD/$pictures_argument ;;
 esac
-pictures_parent=$(CDPATH='' cd -P -- "$(dirname -- "$pictures_argument")" && pwd)
-pictures=$pictures_parent/$(basename -- "$pictures_argument")
+pictures_parent=$(CDPATH='' cd -P -- "$(dirname "$pictures_argument")" && pwd)
+pictures=$pictures_parent/$(basename "$pictures_argument")
 case "$pictures/" in
   "$source_root/"*) echo 'The pictures directory must be outside the source checkout.' >&2; exit 64 ;;
 esac
@@ -51,10 +53,10 @@ case "$temporary_parent/" in
   "$source_root/"*) echo 'TMPDIR must be outside the source checkout.' >&2; exit 64 ;;
 esac
 work=$(mktemp -d "$temporary_parent/autolith-aui-darwin.XXXXXXXX")
-trap 'rm -rf -- "$work"' EXIT
+trap 'rm -rf "$work"' EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
-mkdir -- "$work/template" "$pictures"
+mkdir "$work/template" "$pictures"
 git init --quiet --template="$work/template" "$work/source"
 git -C "$work/source" -c protocol.file.allow=always fetch --quiet --depth=1 --no-tags "$source_root" "$expected_commit"
 git -C "$work/source" checkout --quiet --detach "$expected_commit"

@@ -1,0 +1,112 @@
+#!/usr/bin/env bash
+# Build and qualify an AUI release in a prepared OpenBSD guest.
+set -euo pipefail
+
+if [[ $# -ne 2 ]]; then
+  echo 'Usage: qualify-bsd-aui COMMIT PICTURES' >&2
+  exit 64
+fi
+
+expected_commit=$1
+pictures_argument=$2
+[[ $(uname -s) == OpenBSD && $(uname -r) == 7.9 && $(uname -m) == amd64 && $(id -u) == 0 ]] || {
+  echo 'Qualification requires a prepared OpenBSD 7.9 amd64 guest running as root.' >&2
+  exit 1
+}
+[[ $expected_commit =~ ^[0-9a-f]{40}$ ]] || {
+  echo 'The expected commit must be a full lowercase Git SHA.' >&2
+  exit 64
+}
+
+script_path=${BASH_SOURCE[0]}
+case $script_path in /*) ;; *) script_path=$PWD/$script_path ;; esac
+source_root=$(CDPATH='' cd -P -- "$(dirname "$script_path")/.." && pwd)
+export HOME=/tmp/autolith-home
+mkdir -p "$HOME"
+export PATH="$HOME/bin:/usr/local/bin:/usr/X11R6/bin:$PATH"
+export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 GIT_TERMINAL_PROMPT=0 GIT_OPTIONAL_LOCKS=0
+unset GIT_CONFIG_COUNT GIT_CONFIG_PARAMETERS GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE
+actual_commit=$(git -c "safe.directory=$source_root" -C "$source_root" rev-parse --verify 'HEAD^{commit}')
+[[ $actual_commit == "$expected_commit" ]] || {
+  echo 'The checkout does not match the expected commit.' >&2
+  exit 1
+}
+
+case $pictures_argument in
+  /*) ;;
+  *) pictures_argument=$PWD/$pictures_argument ;;
+esac
+pictures_parent=$(CDPATH='' cd -P -- "$(dirname "$pictures_argument")" && pwd)
+pictures=$pictures_parent/$(basename "$pictures_argument")
+status_file=$pictures.status
+[[ ! -e $pictures && ! -L $pictures && ! -e $status_file && ! -L $status_file ]] || {
+  echo 'The pictures directory and status file must not already exist.' >&2
+  exit 1
+}
+case ${TMPDIR:-/tmp} in
+  /*) ;;
+  *) echo 'TMPDIR must be absolute.' >&2; exit 64 ;;
+esac
+temporary_parent=$(CDPATH='' cd -P -- "${TMPDIR:-/tmp}" && pwd)
+case "$temporary_parent/" in
+  "$source_root/"*) echo 'TMPDIR must be outside the source checkout.' >&2; exit 64 ;;
+esac
+work=$(mktemp -d "$temporary_parent/autolith-aui-openbsd.XXXXXXXX")
+trap 'rm -rf "$work"' EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+mkdir "$work/template"
+git init --quiet --template="$work/template" "$work/source"
+git -C "$work/source" -c protocol.file.allow=always fetch --quiet --depth=1 --no-tags "$source_root" "$expected_commit"
+git -C "$work/source" checkout --quiet --detach "$expected_commit"
+[[ $(git -C "$work/source" rev-parse --verify 'HEAD^{commit}') == "$expected_commit" ]]
+
+for mountpoint in / /usr/local /home /tmp; do
+  if mount | grep " $mountpoint "; then
+    mount -u -o wxallowed "$mountpoint" || true
+  fi
+done
+for tool in Xvfb xauth openssl; do command -v "$tool"; done
+cd "$work/source"
+AUTOLITH_PACKAGE_AUI=1 AUTOLITH_AUI_QUALIFICATION_DIRECTORY="$work/qualification" \
+  ./script/ci-package-release "$work/archives"
+archive=autolith-v$(cat VERSION)-x86_64-openbsd.tar.gz
+(cd "$work/archives" && sha256sum -c "$archive.sha256")
+release="$work/relocated AUI release"
+mkdir "$release"
+tar_tool=$(command -v gtar || command -v gnutar)
+"$tar_tool" -xzf "$work/archives/$archive" -C "$release" --strip-components=1
+sources=$work/qualification/sources
+[[ -f $sources && ! -L $sources && -s $sources ]]
+mkdir "$pictures" "$work/pictures"
+cp "$sources" "$pictures/sources"
+
+# The staff login class permits the heap used by an installer-created user.
+qualification_user=autolith-qualify
+useradd -m -L staff "$qualification_user"
+chown "$qualification_user" "$work" "$work/pictures"
+chown -R "$qualification_user" "$PWD" "$release" "$work/qualification"
+status=0
+su -l "$qualification_user" -c '
+  PATH=/usr/local/bin:/usr/X11R6/bin:/usr/bin:/bin:/usr/sbin:/sbin
+  unset XDG_CONFIG_HOME XDG_DATA_HOME XDG_CACHE_HOME XDG_STATE_HOME
+  exec bash "$@"
+' sh "$PWD/script/check-aui-release" "$release" "$work/qualification" "$work/pictures" "$PWD" || status=$?
+cp -R "$work/pictures/." "$pictures"
+if [[ $status -eq 0 ]]; then
+  for name in sources help.txt version.txt demo.png welcome.png client.png; do
+    if [[ ! -f $pictures/$name || -L $pictures/$name || ! -s $pictures/$name ]]; then
+      echo "Invalid qualification output: $pictures/$name" >&2
+      status=1
+    fi
+  done
+  grep -Fx "autolith=$expected_commit" "$pictures/sources" || status=1
+  shopt -s dotglob nullglob
+  entries=("$pictures"/*)
+  if [[ ${#entries[@]} -ne 6 ]]; then
+    echo 'The qualification output must contain exactly six files.' >&2
+    status=1
+  fi
+fi
+printf 'openbsd=%s\n' "$status" > "$status_file"
+exit "$status"
