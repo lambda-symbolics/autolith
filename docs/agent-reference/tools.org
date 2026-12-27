@@ -165,7 +165,7 @@ knowledge.
   values, =?var=, =$arg.NAME= or =$result.PATH= in those arguments. Supply
   admissible bases for =requires= in =accepts=. The default is =observation=
   and =user-assertion=. Add =model-proposal= to use predicted effects in later
-  calls. Admission and retirement of an admitted contract require approval.
+  calls.
 - Definition scopes, except for workspace-only rules, are =global= and
   =workspace=. The default is =workspace=.
 

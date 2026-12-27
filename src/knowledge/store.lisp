@@ -25,10 +25,6 @@
 (defparameter *knowledge-retracted-support-limit* 1024
   "The most retracted supports a folded base keeps resident before archiving the oldest.")
 
-(deftype knowledge-admitter ()
-  "Who admitted a contract: the person, trusted Lisp, or the permission its tool call was granted."
-  '(member :user :trusted-lisp :sandboxed :full-access))
-
 (deftype knowledge-basis ()
   "Why a support is believed."
   '(member :observation :user-assertion :assumption :model-proposal))
@@ -342,16 +338,6 @@ Without a configuration, as in standalone tool registries, knowledge is active."
                                            (getf properties :workspace))
                  (knowledge-contract-p (getf properties :contract))
                  (typep (getf properties :contract-version) '(integer 1))
-                 (let ((admission (getf properties :admission)))
-                   (or (null admission)
-                       (and (knowledge--properties-p admission)
-                            (knowledge-contract-p (getf admission :contract))
-                            (equal (getf (rest (getf admission :contract)) :id)
-                                   (getf (rest (getf properties :contract)) :id))
-                            (typep (getf admission :contract-version) '(integer 1))
-                            (<= (getf admission :contract-version)
-                                (getf properties :contract-version))
-                            (typep (getf admission :time) 'timestamp))))
                  (typep (getf properties :time) 'timestamp))))
          (:experience-trace-recorded
           (experience-trace-record-valid-p record))
@@ -539,26 +525,17 @@ Without a configuration, as in standalone tool registries, knowledge is active."
            (setf (getf entry :active) nil
                  (gethash key (knowledge-base-rules base)) entry)))
         (:contract-defined
-         (let* ((contract  (getf properties :contract))
-                (key       (list (getf properties :scope) (getf properties :workspace)
-                                 (getf (rest contract) :id)))
-                (previous  (gethash key (knowledge-base-contracts-table base)))
-                ;; An unadmitted proposal cannot retire a local authorization or
-                ;; move the local version backwards when importing older history.
-                (version   (max (getf properties :contract-version)
-                                (getf previous :contract-version 1)
-                                (1+ (gethash (cons ':contract-retired key)
-                                             (knowledge-base-retired-definition-versions base) 0))))
-                (admission (or (getf properties :admission)
-                               (getf previous :admission))))
-           (unless (or (null admission)
-                       (and (eql version (getf admission :contract-version))
-                            (knowledge--contract-data-equal-p contract (getf admission :contract)))
-                       (knowledge--contract-data-equal-p admission (getf previous :admission)))
-             (fail "A contract proposal carries an admission for an unknown earlier definition."))
+         (let* ((contract (getf properties :contract))
+                (key      (list (getf properties :scope) (getf properties :workspace)
+                                (getf (rest contract) :id)))
+                (previous (gethash key (knowledge-base-contracts-table base)))
+                ;; Records imported from an older history cannot decrease the version.
+                (version  (max (getf properties :contract-version)
+                               (getf previous :contract-version 1)
+                               (1+ (gethash (cons ':contract-retired key)
+                                            (knowledge-base-retired-definition-versions base) 0)))))
            (setf (gethash key (knowledge-base-contracts-table base))
                  (list :contract contract :contract-version version
-                       :admission admission
                        :scope     (getf properties :scope)
                        :workspace (getf properties :workspace)
                        :time      (getf properties :time)))))
@@ -1210,9 +1187,7 @@ predicate is refused, because those claims would no longer fit."
                   return (format nil "rule ~A" (getf entry :id)))
           (loop for entry being the hash-values of (knowledge-base-contracts-table base)
                 for contract = (getf entry :contract)
-                when (and (uses-schema-p (getf entry :workspace))
-                          (or (contract-uses-p contract)
-                              (contract-uses-p (getf (getf entry :admission) :contract))))
+                when (and (uses-schema-p (getf entry :workspace)) (contract-uses-p contract))
                   return (format nil "contract ~A" (getf (rest contract) :id)))
           (loop for entry being the hash-values of (knowledge-base-diagnoses-table base)
                 for diagnosis = (rest (getf entry :diagnosis))
@@ -1222,27 +1197,24 @@ predicate is refused, because those claims would no longer fit."
                   return (format nil "diagnosis ~A" (getf diagnosis :id)))))))
 
 (-> knowledge-retire-definition
-    (configuration keyword string &key (:scope knowledge-scope) (:source-conversation (option string))
-                                     (:guard (option function)))
+    (configuration keyword string &key (:scope knowledge-scope) (:source-conversation (option string)))
     string)
-(defun knowledge-retire-definition (configuration kind id &key (scope ':workspace) source-conversation guard)
-  "Retire the exact scoped definition ID. GUARD checks an observed entry at publication."
+(defun knowledge-retire-definition (configuration kind id &key (scope ':workspace) source-conversation)
+  "Retire the definition ID of KIND in SCOPE and return ID."
   (let* ((workspace (knowledge--owner configuration scope))
          (key       (list scope workspace id)))
     (knowledge-transact
      configuration
      (lambda (base)
-       (let ((entry (gethash key (knowledge--retirement-table base kind))))
-         (when guard (funcall guard entry))
-         (unless entry
-           (knowledge--fail ':unknown-definition id "No ~(~A~) definition named ~A exists for ~(~A~)."
-                            scope id kind))
-         (when (eq kind ':schema-retired)
-           (when-let ((dependency (knowledge--schema-dependency base key)))
-             (knowledge--fail ':schema-in-use id "Cannot retire predicate ~A: ~A uses it." id dependency)))
-         (values (list (list kind :version *knowledge-format-version* :scope scope :workspace workspace
-                                 :id id :time (get-universal-time) :source-conversation source-conversation))
-                 id t))))))
+       (unless (gethash key (knowledge--retirement-table base kind))
+         (knowledge--fail ':unknown-definition id "No ~(~A~) definition named ~A exists for ~(~A~)."
+                          scope id kind))
+       (when (eq kind ':schema-retired)
+         (when-let ((dependency (knowledge--schema-dependency base key)))
+           (knowledge--fail ':schema-in-use id "Cannot retire predicate ~A: ~A uses it." id dependency)))
+       (values (list (list kind :version *knowledge-format-version* :scope scope :workspace workspace
+                               :id id :time (get-universal-time) :source-conversation source-conversation))
+               id t)))))
 
 (-> knowledge-make-evidence
     (&key (:source list) (:workspace (option string)) (:digest (option string))
@@ -1299,18 +1271,18 @@ same observation recorded twice is one piece of evidence."
     (configuration list
      &key (:scope knowledge-scope) (:evidence (option list)) (:basis knowledge-basis)
           (:valid-from (option timestamp)) (:valid-until (option timestamp))
-          (:source-conversation (option string)) (:contract (option list)))
+          (:source-conversation (option string)))
     (values string string))
 (defun knowledge-assert
     (configuration proposition
-     &key (scope ':workspace) evidence basis valid-from valid-until source-conversation contract)
+     &key (scope ':workspace) evidence basis valid-from valid-until source-conversation)
   "Support PROPOSITION through the common fact transaction and return its fact and support IDs."
   (unless (typep basis 'knowledge-basis)
     (knowledge--fail ':invalid-claim basis "A support needs an explicit evidence basis."))
   (let* ((fact        (fact-remember configuration :proposition proposition :scope scope
                                                   :evidence (and evidence (list evidence)) :basis basis
                                                   :valid-from valid-from :valid-until valid-until
-                                                  :source-conversation source-conversation :contract contract))
+                                                  :source-conversation source-conversation))
          (evidence-id (and evidence (getf (rest evidence) :id)))
          (support     (find-if (lambda (item)
                                  (and (null (getf item :retracted-at))

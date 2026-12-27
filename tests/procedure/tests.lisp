@@ -164,8 +164,6 @@
         (knowledge-define-contract configuration :id "a-pending" :tool "procedure.run"
                                    :when     (json-object "id" "send")
                                    :requires '(("report.pending" "monthly")))
-        (knowledge-define-contract configuration :id "a-pending" :tool "procedure.run"
-                                   :requires '(("report.draft" "monthly")) :admit nil)
         (knowledge-define-contract configuration :id "z-sendable" :tool "procedure.run"
                                    :requires '(("report.sendable" "monthly")))
         (knowledge-define-contract other :id "a-foreign-sendable" :tool "procedure.run"
@@ -177,8 +175,7 @@
                            ("report.draft global v1" "report.pending global v1" "report.sendable global v1"))
                           ("diagnosis-catalog" "fact:diagnoses" ("a-pending workspace" "z-sendable workspace"))
                           ("contract-catalog" "fact:contracts"
-                           ("a-observe workspace v1 admitted" "a-pending workspace v1 admitted"
-                            "z-sendable workspace v1 admitted")
+                           ("a-observe workspace v1" "a-pending workspace v1" "z-sendable workspace v1")
                            "report.pending")))
             (destructuring-bind (identifier resource expected &optional requirement) case
               (let* ((catalog (find identifier selected :test #'string= :key #'context-contribution-identifier))

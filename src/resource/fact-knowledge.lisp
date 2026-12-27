@@ -188,8 +188,9 @@ the number of definitions. Otherwise return all definitions."
 (defun fact-knowledge--write-contract (entry stream)
   "Write the complete contract in ENTRY to STREAM."
   (destructuring-bind (name scope version state contract) entry
-    (format stream "~%~A ~(~A~) v~D [~(~A~)]: ~A~@[ when ~{~A~^, ~}~]~@[~%  requires ~{~A~^ and ~}~]~@[ on ~{~(~A~)~^, ~}~]~@[~%  predicts ~{~A~^ and ~}~]~@[~%  observes ~{~A~^ and ~}~]~@[~%  ~A~]~%"
-            name scope version state (getf contract :tool)
+    (declare (ignore state))
+    (format stream "~%~A ~(~A~) v~D: ~A~@[ when ~{~A~^, ~}~]~@[~%  requires ~{~A~^ and ~}~]~@[ on ~{~(~A~)~^, ~}~]~@[~%  predicts ~{~A~^ and ~}~]~@[~%  observes ~{~A~^ and ~}~]~@[~%  ~A~]~%"
+            name scope version (getf contract :tool)
             (mapcar (lambda (condition)
                       (format nil "~A = ~A" (first condition)
                               (fact-knowledge--catalog-value (rest condition))))
@@ -208,20 +209,13 @@ the number of definitions. Otherwise return all definitions."
     (knowledge-base (option string) &key (:query (option string)) (:maximum-results (option integer)))
     string)
 (defun fact-knowledge--render-contracts (base workspace &key query maximum-results)
-  "Return visible proposed contracts and the effective admitted definitions."
+  "Return the complete definitions of the contracts visible from WORKSPACE."
   (let ((entries
           (loop for entry being the hash-values of (knowledge-base-contracts-table base)
                 for scope = (getf entry :scope)
+                for contract = (rest (getf entry :contract))
                 when (knowledge-visible-p scope (getf entry :workspace) workspace)
-                  append (let* ((current   (rest (getf entry :contract)))
-                                (name      (getf current :id))
-                                (admission (getf entry :admission)))
-                           (if (knowledge-contract-admitted-p entry)
-                               (list (list name scope (getf entry :contract-version) ':admitted current))
-                               (cons (list name scope (getf entry :contract-version) ':proposed current)
-                                     (when admission
-                                       (list (list name scope (getf admission :contract-version) ':admitted
-                                                   (rest (getf admission :contract)))))))))))
+                  collect (list (getf contract :id) scope (getf entry :contract-version) nil contract))))
     (fact-knowledge--render-catalog "contracts" entries #'fact-knowledge--write-contract
                                     :query query :maximum-results maximum-results
                                     :empty-message "No contracts are defined.")))
@@ -895,50 +889,26 @@ results after validating the full history to avoid retaining their output."
 
 (-> fact-knowledge--define-contract (tool-context hash-table) string)
 (defun fact-knowledge--define-contract (context operation)
-  "Propose a contract and admit its exact content only after command authorization."
+  "Define the contract described by OPERATION and return a report of the version."
   (fact-knowledge--fields operation "contract-define"
                             :allowed  '("op" "id" "tool" "when" "requires" "effects" "observes"
                                         "accepts" "description" "scope")
                             :required '("id" "tool"))
-  (let* ((configuration (tool-context-configuration context))
-         (scope         (fact-knowledge--scope operation))
-         (workspace     (knowledge--owner configuration scope)))
-    (multiple-value-bind (identifier changed-p version)
-        (knowledge-define-contract configuration
-                                   :id                  (gethash "id" operation)
-                                   :tool                (gethash "tool" operation)
-                                   :when                (gethash "when" operation)
-                                   :requires            (gethash "requires" operation #())
-                                   :effects             (gethash "effects" operation #())
-                                   :observes            (gethash "observes" operation #())
-                                   :accepts             (gethash "accepts" operation #())
-                                   :description         (gethash "description" operation)
-                                   :scope scope :admit nil
-                                   :source-conversation (conversation-identifier
-                                                         (tool-context-conversation context)))
-      (let* ((entry    (gethash (list scope workspace identifier)
-                               (knowledge-base-contracts-table (knowledge-base-read configuration))))
-             (contract (getf entry :contract))
-             (active-p (knowledge-contract-admitted-p entry))
-             (decision
-               (unless active-p
-                 (tool-context-authorize-command
-                  context
-                  (with-standard-io-syntax
-                    (format nil "contract.admit -- ~(~A~) ~A v~D: ~S"
-                            scope identifier version contract))
-                  (config :working-directory configuration)))))
-        (cond
-          (active-p
-           (format nil "Contract ~A version ~D is unchanged and active." identifier version))
-          ((eq decision ':deny)
-           (format nil "~:[Contract ~A version ~D is unchanged~;Proposed contract ~A version ~D~]; admission was declined, so that version has no runtime effects."
-                   changed-p identifier version))
-          (t
-           (knowledge-admit-contract configuration identifier :scope scope
-                                     :contract contract :version version
-                                     :by                             decision)
-           (format nil "Admitted contract ~A version ~D." identifier version)))))))
+  (multiple-value-bind (identifier changed-p version)
+      (knowledge-define-contract (tool-context-configuration context)
+                                 :id                  (gethash "id" operation)
+                                 :tool                (gethash "tool" operation)
+                                 :when                (gethash "when" operation)
+                                 :requires            (gethash "requires" operation #())
+                                 :effects             (gethash "effects" operation #())
+                                 :observes            (gethash "observes" operation #())
+                                 :accepts             (gethash "accepts" operation #())
+                                 :description         (gethash "description" operation)
+                                 :scope               (fact-knowledge--scope operation)
+                                 :source-conversation (conversation-identifier
+                                                       (tool-context-conversation context)))
+    (format nil "~:[Contract ~A version ~D is unchanged~;Defined contract ~A version ~D~]."
+            changed-p identifier version)))
 
 (-> fact-knowledge--define-rule (tool-context hash-table) string)
 (defun fact-knowledge--define-rule (context operation)
@@ -962,7 +932,7 @@ results after validating the full history to avoid retaining their output."
 
 (-> fact-knowledge--retire (tool-context hash-table string) string)
 (defun fact-knowledge--retire (context operation name)
-  "Retire one named definition in its exact scope, authorizing removal of an admitted contract."
+  "Retire the definition described by OPERATION and return a report. NAME is the operation name."
   (let* ((kind  (cond
                   ((string= name "predicate-retire")
                    ':schema-retired)
@@ -975,25 +945,11 @@ results after validating the full history to avoid retaining their output."
     (let* ((id            (gethash field operation))
            (scope         (fact-knowledge--scope operation))
            (configuration (tool-context-configuration context))
-           (conversation  (tool-context-conversation context))
-           (guard         nil))
+           (conversation  (tool-context-conversation context)))
       (unless (funcall (if (eq kind ':schema-retired) #'predicate-name-p #'rule-name-p) id)
         (fact-resource--fail "~A needs a valid ~A." name field))
-      (when (eq kind ':contract-retired)
-        (let* ((key   (list scope (knowledge--owner configuration scope) id))
-               (entry (copy-tree (gethash key (knowledge-base-contracts-table (knowledge-base-read configuration))))))
-          (when-let ((admission (getf entry :admission)))
-            (when (eq ':deny (tool-context-authorize-command
-                              context
-                              (with-standard-io-syntax
-                                (format nil "contract.retire -- ~(~A~) ~A v~D: ~S"
-                                        scope id (getf entry :contract-version) (getf admission :contract)))
-                              (config :working-directory configuration)))
-              (error 'tool-authority-denied :message "Contract retirement was declined.")))
-          (setf guard (lambda (current)
-                        (unless (knowledge--contract-data-equal-p entry current)
-                          (fact-resource--fail "Contract ~A changed before retirement. Try again." id))))))
-      (knowledge-retire-definition configuration kind id :scope scope :guard guard
+      (knowledge-retire-definition configuration kind id
+                                   :scope               scope
                                    :source-conversation (conversation-identifier conversation))
       (format nil "Retired ~(~A~) ~A ~A." scope
               (ecase kind
@@ -1007,7 +963,7 @@ results after validating the full history to avoid retaining their output."
 
 (-> fact-resource--apply-collection (fact-resource tool-context hash-table) string)
 (defun fact-resource--apply-collection (resource context operation)
-  "Apply one assertion or admitted definition in RESOURCE's scope."
+  "Apply one assertion or definition in the scope of RESOURCE."
   (let ((name          (gethash "op" operation))
         (definitions-p (and (fact-resource-knowledge-p resource) (eq (fact-resource-kind resource) ':relevant))))
     (cond
