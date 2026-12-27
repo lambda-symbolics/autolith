@@ -2274,7 +2274,10 @@
              (conversation-append-user-message conversation (make-string 1000 :initial-element #\q))
              (test-assert (null (world-channel-find (world-load configuration) identifier))
                           "Fixture history precedes durable channel registration.")
-             (test-assert (world-channel-find (application-world application) identifier)
+             (test-assert (world-channel-find
+                           (world-channel-catalogue configuration
+                                                    :server (application-world-server application))
+                           identifier)
                           "The hosted channel is already visible in the presentation catalogue.")
              (test-assert (application-world-agent-present-p application)
                           "A hosted-only projection does not refuse agent admission.")

@@ -210,17 +210,6 @@ letters in order. Without a TOKEN, offer active participants by name."
         (world-mention-completion-entries (world-load configuration) token)
       (autolith-error () nil))))
 
-(-> world-presented (configuration &key (:server (option world-server))) world)
-(defun world-presented (configuration &key server)
-  "Return CONFIGURATION's channel catalogue, or an empty world when unreadable."
-  (handler-case (world-channel-catalogue configuration :server server)
-    (autolith-error () (make-instance 'world))))
-
-(-> application-world (application) world)
-(defun application-world (application)
-  "Return APPLICATION's world for presentation, empty when it cannot be read."
-  (world-presented (application-configuration application) :server (application-world-server application)))
-
 (-> application--durable-presentation-world (application) world)
 (defun application--durable-presentation-world (application)
   "Read the durable participant catalogue without querying channel status."

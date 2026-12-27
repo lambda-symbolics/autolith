@@ -1105,8 +1105,10 @@
              (folds       0))
         (flet ((name ()
                  "Return the agent's name as the application presents it."
-                 (participant-name (world-participant-find (application-world application)
-                                                           identifier))))
+                 (participant-name
+                  (world-participant-find
+                   (world-channel-catalogue configuration :server (application-world-server application))
+                   identifier))))
           (name)
           (test-call-with-function-replacements
            (list (list 'world--reduce-record
