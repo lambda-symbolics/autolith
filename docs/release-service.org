@@ -38,6 +38,25 @@ Run AUI archive qualification on these three targets:
 Use this matrix for qualification tests. See Release archives above for archive
 production.
 
+** Circus jobset and evidence
+
+Use a separate flake jobset with =nix_expression= set to =herculesCI=. Run it on
+source changes to =refs/heads/master=. The output contains these effects:
+
+- =aui.linux-x86_64=.
+- =aui.darwin-arm64=.
+- =aui.openbsd-x86_64=.
+
+Each successful target stores its six evidence files in Circus project state as
+=aui-REVISION-TARGET.tar.gz=. Use the full 40-character revision for =REVISION=.
+Use the effect name without the =aui.= prefix for =TARGET=. The six files are at
+the archive root. The uploaded archive is read back and checked with SHA-256
+before the effect succeeds. A retry replaces the state file for that revision
+and target. Uploads are subject to =server.max_body_size=.
+
+Disable the GitHub AUI qualification workflow after the Circus jobset has
+successfully retained evidence for all three targets.
+
 ** Circus prerequisites
 
 Use persistent non-root agents for x86-64 Linux and ARM macOS.
