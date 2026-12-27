@@ -236,12 +236,12 @@ success, or =nil= and a failure status.
 The skill namespace selects Autolith Skills for the current logical
 turn.
 Configured MCP servers appear as exact mcp__* namespaces.
+Autolith updates MCP discovery automatically.
 
 | Tool                              | Use                                                                                  |
 |-----------------------------------+--------------------------------------------------------------------------------------|
 | =skill.load=                        | Exact catalog name. Instructions are injected into subsequent requests in this turn. |
 | =mcp.status=                        | Inspect connections.                                                                 |
-| =mcp.refresh=                       | When discovery may be stale or a server recovered.                                   |
 | =mcp.resources= / =mcp.read-resource= | Resources.                                                                           |
 | =mcp.prompts= / =mcp.get-prompt=      | Prompts.                                                                             |
 

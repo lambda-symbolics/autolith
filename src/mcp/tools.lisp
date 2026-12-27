@@ -1189,10 +1189,6 @@ Return NIL if the pattern contains an escape that cannot be converted safely."
   ()
   (:documentation "Show configured MCP server states without credentials."))
 
-(defclass mcp-refresh-tool (mcp-resource-tool)
-  ()
-  (:documentation "Refresh MCP discovery and provider tool schemas."))
-
 (defclass mcp-search-tool (mcp-managed-tool tool)
   ()
   (:documentation "Search discovered MCP tools and activate the matching ones."))
@@ -2057,25 +2053,6 @@ Return NIL if the pattern contains an escape that cannot be converted safely."
   (tool-success
    (mcp-manager-render-status (mcp-managed-tool-manager tool))))
 
-(defmethod tool-execute
-    ((tool mcp-refresh-tool)
-     (context tool-context)
-     (arguments hash-table))
-  "Reconnect configured MCP servers and atomically refresh provider tools."
-  (declare (ignore arguments))
-  (let ((registry (tool-context-registry context)))
-    (unless (typep registry 'tool-registry)
-      (error 'tool-error
-             :message "mcp.refresh requires the active tool registry."))
-    (handler-case
-        (progn
-          (mcp-tool-registry-refresh registry)
-          (tool-success
-           (mcp-manager-render-status
-            (mcp-managed-tool-manager tool))))
-      (error (condition)
-        (tool-failure (format nil "MCP refresh failed: ~A" condition))))))
-
 (-> mcp-tool-registry-bind-manager
     (tool-registry mcp-manager)
     mcp-registry-binding)
@@ -2526,7 +2503,7 @@ With ONLY-DIRTY-P, only wait for required servers that need a new discovery."
   "Register the helpers, the tool search and the discovered tools of MANAGER in REGISTRY."
   (tool-registry-describe-namespace
    registry "mcp"
-   "MCP server status, discovery refresh, tool search, resources, and prompts.")
+   "MCP server status, tool search, resources, and prompts.")
   (let ((optional-server-schema
           (tool-object-schema
            (json-object
@@ -2541,15 +2518,6 @@ With ONLY-DIRTY-P, only wait for required servers that need a new discovery."
       :name       "status"
       :description
       "Show configured MCP servers, transports, connection states, and tool counts."
-      :parameters (tool-object-schema (json-object) nil)
-      :manager    manager :binding binding))
-    (tool-registry-register
-     registry
-     (mcp-tools--make-helper
-      'mcp-refresh-tool
-      :name       "refresh"
-      :description
-      "Reconnect configured MCP servers and atomically refresh their provider tools."
       :parameters (tool-object-schema (json-object) nil)
       :manager    manager :binding binding))
     (tool-registry-register

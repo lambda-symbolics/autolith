@@ -142,7 +142,7 @@ workspace and effective server configuration. Permissions apply per channel.
 - Required servers are checked before startup or reload completes.
   Initialization or discovery failures cause the operation to fail.
 - Pending and failed optional servers are visible in =mcp.status=.
-- Retry failed servers with =mcp.refresh= or =(mcp :refresh)=.
+- Retry failed servers with =(mcp :refresh)=.
 
 Servers without tools may still provide resources or prompts. Autolith
 validates advertised tool names and schemas before showing them to the
@@ -155,7 +155,6 @@ visible. Text and structured content sections share one bounded preview.
 
 #+BEGIN_SRC lisp
 (mcp.status)
-(mcp.refresh)
 (mcp.resources          :server "configured-server-name")
 (mcp.resource-templates :server "configured-server-name")
 (mcp.read-resource      :server "configured-server-name"
@@ -167,7 +166,6 @@ visible. Text and structured content sections share one bounded preview.
 
 - =mcp.status= reports source, transport, state, requirement, failure,
   and tool count, without credentials
-- =mcp.refresh= reconnects where needed and refreshes advertised tools
 - Resource and prompt helpers use the exact configured server name
 - =mcp.get-prompt= accepts an optional object of string arguments
 

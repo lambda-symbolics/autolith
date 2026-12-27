@@ -346,7 +346,7 @@ Use =self.status=, =self.diff=, and =lisp.apropos=,
 
 Load exact skill catalog names with =skill.load=. Skill instructions apply only
 to the current logical turn. Use configured exact =mcp__*= namespaces. Inspect
-connections with =mcp.status= and refresh stale discovery with =mcp.refresh=.
+connections with =mcp.status=. MCP discovery updates automatically.
 Read the tool reference for MCP resources and prompts.
 
 ** Images

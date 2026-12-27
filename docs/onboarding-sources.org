@@ -630,12 +630,13 @@ Agents can each have up to 32 children.
 * Connect external tools and services
 :PROPERTIES:
 :ID: mcp
-:VERSION: 4
+:VERSION: 5
 :END:
 Connect external servers through *Model Context Protocol (MCP)* to use their tools, resources, and reusable prompts.
 
 =(mcp.status)=  inspect connections
-=(mcp.refresh)= refresh discovery
+
+Tool discovery updates automatically.
 
 Configure servers in =<config-root>/mcp.sexp=.
 For trusted projects, use =.autolith/mcp.sexp=.
