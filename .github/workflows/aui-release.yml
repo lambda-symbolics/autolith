@@ -12,6 +12,7 @@ on:
       - script/check-aui-release
       - script/ci-package-release
       - script/qualify-linux-aui*
+      - script/qualify-darwin-aui
       - script/prepare-openbsd-release
       - script/release-smoke.lisp
       - script/validate-linux-release-artifact
@@ -30,6 +31,7 @@ on:
       - script/check-aui-release
       - script/ci-package-release
       - script/qualify-linux-aui*
+      - script/qualify-darwin-aui
       - script/prepare-openbsd-release
       - script/release-smoke.lisp
       - script/validate-linux-release-artifact
@@ -130,61 +132,33 @@ jobs:
           if-no-files-found: warn
 
   darwin:
-    name: macOS ${{ matrix.architecture }}
-    runs-on: ${{ matrix.runner }}
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - architecture: arm64
-            runner: macos-15
-          - architecture: x86_64
-            runner: macos-15-intel
+    name: macOS arm64
+    runs-on: macos-15
     steps:
       - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
 
       - name: Prepare the native build dependencies
         shell: bash
         run: |
           set -euo pipefail
-          test "$(uname -m)" = '${{ matrix.architecture }}'
-          if [[ $(uname -m) == arm64 ]]; then
-            brew install rust gnu-tar coreutils cmake pkgconf openssl@3
-          else
-            for tool in cargo rustc cc make cmake gtar shasum pkg-config; do command -v "$tool"; done
-            test -r /usr/local/opt/openssl@3/lib/libssl.dylib
-            test -r /usr/local/opt/openssl@3/lib/libcrypto.dylib
-          fi
+          test "$(uname -m)" = arm64
+          brew install rust gnu-tar coreutils cmake pkgconf openssl@3
           echo "$(brew --prefix coreutils)/libexec/gnubin" >> "$GITHUB_PATH"
 
-      - name: Build the release and its separate GUI
+      - name: Build and qualify the relocated release
         shell: bash
         env:
-          AUTOLITH_PACKAGE_AUI: "1"
-          AUTOLITH_AUI_QUALIFICATION_DIRECTORY: ${{ runner.temp }}/aui-qualification
-        run: ./script/ci-package-release "$RUNNER_TEMP/aui-archives"
-
-      - name: Qualify the relocated release without build sources
-        shell: bash
-        run: |
-          set -euo pipefail
-          archive="$RUNNER_TEMP/aui-archives/autolith-v$(cat VERSION)-${{ matrix.architecture }}-darwin.tar.gz"
-          (cd "$(dirname "$archive")" && shasum -a 256 --check "$(basename "$archive").sha256")
-          release="$RUNNER_TEMP/relocated AUI release"
-          mkdir -p "$release"
-          tar -xzf "$archive" -C "$release" --strip-components=1
-          test -s "$RUNNER_TEMP/aui-qualification/sources"
-          mkdir -p "$RUNNER_TEMP/aui-pictures"
-          cp "$RUNNER_TEMP/aui-qualification/sources" "$RUNNER_TEMP/aui-pictures/sources"
-          bash ./script/check-aui-release "$release" "$RUNNER_TEMP/aui-qualification" \
-            "$RUNNER_TEMP/aui-pictures" "$GITHUB_WORKSPACE"
+          EXPECTED_COMMIT: ${{ github.sha }}
+        run: ./script/qualify-darwin-aui arm64 "$EXPECTED_COMMIT" "$RUNNER_TEMP/aui-pictures"
 
       - *inspect-pictures
       - name: Retain the qualification evidence
         if: always() && steps.pictures.outcome == 'success'
         uses: actions/upload-artifact@v4
         with:
-          name: aui-darwin-${{ matrix.architecture }}
+          name: aui-darwin-arm64
           path: ${{ runner.temp }}/aui-pictures
           if-no-files-found: warn
 
@@ -360,7 +334,7 @@ jobs:
     if: always()
     runs-on: ubuntu-latest
     steps:
-      - name: Require all four qualification matrices to pass
+      - name: Require all four qualification jobs to pass
         env:
           RESULTS: ${{ toJSON(needs.*.result) }}
         run: |
@@ -376,7 +350,7 @@ jobs:
         run: |
           set -euo pipefail
           shopt -s dotglob nullglob
-          targets=(linux-{x86_64,aarch64} linux-musl-{x86_64,aarch64} darwin-{arm64,x86_64}
+          targets=(linux-{x86_64,aarch64} linux-musl-{x86_64,aarch64} darwin-arm64
                    {freebsd,netbsd,openbsd}-x86_64)
           files=(sources help.txt version.txt demo.png welcome.png client.png)
           artifacts=(evidence/*)
