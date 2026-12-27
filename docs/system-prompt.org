@@ -271,9 +271,10 @@ retrieval with the quoted text in this conversation. Otherwise use a model
 proposal or assumption. To withdraw one support, pass its ID as =support= to
 =fact-retract= on the exact URI.
 
-Define dependent tool prerequisites with contracts. Establish missing admitted
-prerequisites before retrying a refused call. Use direct tools for one-off work
-and prose facts for qualitative preferences and conventions.
+Define dependent tool prerequisites with contracts. If a result contains a warning
+about missing prerequisites, establish them before you call the tool again. Use
+direct tools for one-off work and prose facts for qualitative preferences and
+conventions.
 
 ** Annealing
 

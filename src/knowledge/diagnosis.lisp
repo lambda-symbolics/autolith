@@ -489,29 +489,17 @@ These weights rank probes; they are not outcome probabilities."
       (t
        0))))
 
-(-> knowledge--probe-admissible-p (tool-context list) boolean)
-(defun knowledge--probe-admissible-p (context probe)
-  "Return true when PROBE's contracted requirements permit its call now."
-  (handler-case
-      (not (knowledge-contract-refusal
-            (tool-context-configuration context)
-            (knowledge--probe-contracts context probe)))
-    (knowledge-error ()
-      nil)))
-
 (-> knowledge--best-probe
     (tool-context knowledge-view &key (:hypotheses list) (:probes list)) (option list))
 (defun knowledge--best-probe (context view &key hypotheses probes)
-  "Return the eligible probe with the highest positive score per unit cost, or NIL.
+  "Return the probe with the highest positive score per unit cost, or NIL.
 
 For each hypothesis pair, use its largest `knowledge--pair-separation' weight
 across the probe's unknown observations. Sum these weights and divide by cost.
-Skip unavailable tools, known observations, and calls refused by contracts."
+Skip unavailable tools and known observations."
   (let ((best       nil)
         (best-score 0))
-    (dolist (probe (remove-if-not (lambda (candidate)
-                                   (knowledge--probe-admissible-p context candidate))
-                                probes))
+    (dolist (probe probes)
       (let* ((keys  (loop for observation in (handler-case
                                                  (knowledge--probe-observations context probe)
                                                (knowledge-error ()

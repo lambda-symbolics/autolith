@@ -780,14 +780,13 @@ step is flagged if its recorded facts later stop holding.
 
 - A tool /contract/ can require facts before a call and record facts from its
   result. For example, require a verified destination before publishing a
-  report. If the prerequisite fails, the tool is not called. A predicted
-  effect only counts if the contract explicitly accepts it.
+  report. If a required fact is missing, the tool is called and the result
+  contains a warning. A predicted effect only counts if the contract explicitly
+  accepts it.
 
 Agents define contracts with =contract-define= on =fact:relevant=. Read
-=fact:contracts= to inspect the contracts. A tool result marked
-=externalSuccess: true= and =contractRecording: "failed"= means the action
-succeeded and only the evidence recording failed. Check the result before
-retrying.
+=fact:contracts= to inspect the contracts. The result also contains a warning if
+the facts of a contract could not be recorded.
 
 *** Procedures
 

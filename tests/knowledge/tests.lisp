@@ -1505,7 +1505,7 @@
 
 (-> test-knowledge-cross-scope-conflicts () null)
 (defun test-knowledge-cross-scope-conflicts ()
-  "Test visible opposites across scopes at fact gates and action dispatch."
+  "Test visible opposites across scopes at fact gates and contract requirements."
   (dolist (global-negated '(nil t))
     (with-test-configuration (base root)
       (let* ((configuration (configuration-copy base :working-directory root))
@@ -1515,16 +1515,9 @@
              (context       (make-instance 'tool-context :configuration configuration :worker nil
                                                         :conversation (conversation-create configuration)))
              (other-context (make-instance 'tool-context :configuration other :worker nil))
-             (registry      (make-default-tool-registry :configuration configuration))
-             (mail          (make-instance 'knowledge-tests--mail-tool
-                                           :namespace "mail" :name "send" :description "Send a report."
-                                           :parameters (tool-object-schema
-                                                        (json-object "report" (tool-string-property "Report."))
-                                                        '("report"))))
              (positive      '("report.ready" "q3"))
              (negative      '(:not ("report.ready" "q3")))
              (global        (if global-negated negative positive)))
-        (tool-registry-register registry mail)
         (dolist (predicate '("report.ready" "report.eligible" "report.blocked" "report.known"))
           (knowledge-define-schema
            configuration
@@ -1567,13 +1560,10 @@
                        "neither disputed premise nor its conclusion satisfies a fact gate")
           (knowledge-define-contract configuration :id "send-report" :tool "mail.send"
                                      :requires (list pattern))
-          (test-assert (and (not (tool-result-success-p
-                                  (test-resource-call registry context
-                                                               :namespace "mail"
-                                                               :name      "send"
-                                                               :arguments (list "report" "q3"))))
-                            (zerop (knowledge-tests--mail-tool-calls mail)))
-                       "a contract refuses the disputed requirement before the action"))
+          (test-assert (knowledge-contract-check
+                        configuration
+                        (knowledge-contracts-for-call configuration "mail.send" (json-object "report" "q3")))
+                       "a disputed fact does not meet the requirement of a contract"))
         (test-assert (mission--fact-gate-support
                       (list :kind :fact :pattern global
                             :accepted '(:observation :user-assertion)) other-context)
@@ -1865,7 +1855,7 @@
 
 (-> test-knowledge-action-contracts () null)
 (defun test-knowledge-action-contracts ()
-  "Test contracts refusing calls on unmet requirements and recording predictions and observations."
+  "Test that contracts check requirements and record predictions and observations."
   (dolist (mode '(:active :passive))
     (with-test-configuration (base root)
       (let* ((configuration (configuration-copy base :working-directory root :knowledge-mode mode))
@@ -1904,25 +1894,20 @@
                                               :name      "send"
                                               :arguments (list "report" "q3")))
 
+               (unmet-p ()
+                 (and (knowledge-contract-check
+                       configuration
+                       (knowledge-contracts-for-call configuration "mail.send" (json-object "report" "q3")))
+                      t))
+
                (holding (pattern)
                  (view-holds (knowledge-view-current configuration) pattern)))
-          (let ((first-call (send)))
-            (if (eq mode ':active)
-                (test-assert (and (not (tool-result-success-p first-call))
-                                  (search "Contract send-report requires report.ready(q3), which does not hold. The call was not made."
-                                          (tool-result-content first-call))
-                                  (zerop (knowledge-tests--mail-tool-calls mail)))
-                             "an unmet requirement refuses the call before it runs")
-                (test-assert (and (tool-result-success-p first-call)
-                                  (= 1 (knowledge-tests--mail-tool-calls mail)))
-                             "passive mode never refuses a call")))
+          (test-assert (and (tool-result-success-p (send))
+                            (= 1 (knowledge-tests--mail-tool-calls mail))
+                            (unmet-p))
+                       "the call runs if a required fact is missing")
           (knowledge-assert configuration '("report.ready" "q3") :basis ':model-proposal)
-          (when (eq mode ':active)
-            (let ((refused (send)))
-              (test-assert (and (not (tool-result-success-p refused))
-                                (search "holds only on disputed facts or on bases it does not accept (it accepts observation, user-assertion)"
-                                        (tool-result-content refused)))
-                           "a requirement resting only on the model's proposal does not admit the call")))
+          (test-assert (unmet-p) "a proposal of the model does not meet the requirement")
           (knowledge-define-schema configuration
                                    (knowledge-make-schema
                                     :predicate "report.drafted"
@@ -1933,14 +1918,16 @@
                             :conclusion '("report.ready" "?report"))
           (knowledge-tests--said configuration "report.drafted" '("q3") :quote "q3 is drafted")
           (knowledge-tests--said configuration "report.drafted" '("q3") :quote "q3 is not drafted" :negated t)
-          (when (eq mode ':active)
-            (test-assert (and (not (tool-result-success-p (send)))
-                              (zerop (knowledge-tests--mail-tool-calls mail)))
-                         "a conflicted premise cannot satisfy the contract through a derivation"))
-          (knowledge-tests--said configuration "report.ready" '("q3") :quote "the q3 report is ready")
-          (when (eq mode ':active)
-            (test-assert (tool-result-success-p (send))
-                         "the call runs once its requirement holds on the user's statement"))
+          (test-assert (unmet-p) "a fact derived from a disputed premise does not meet the requirement")
+          (let ((warned (send)))
+            (knowledge-tests--said configuration "report.ready" '("q3") :quote "the q3 report is ready")
+            (let ((result (send)))
+              (test-assert (and (not (unmet-p))
+                                (tool-result-success-p result)
+                                (eq (eq mode ':active)
+                                    (> (length (tool-result-content warned))
+                                       (length (tool-result-content result)))))
+                           "only calls with an unmet requirement have a warning, and only in active mode")))
           (let ((sent    (first (holding '("report.sent" "q3"))))
                 (message (first (holding '("mail.message" "q3" "?m")))))
             (test-assert (and sent (not (fact-observed-p sent)))

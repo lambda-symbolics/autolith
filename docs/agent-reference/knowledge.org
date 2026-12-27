@@ -89,8 +89,9 @@ Procedures are workspace Lisp functions. Call tools as functions with keyword
 arguments in the body, and call saved procedures with =procedure.run=.
 
 Read =fact:contracts= and use =contract-define= on =fact:relevant= to define
-a contract. A tool call is refused if the admitted prerequisites do not hold.
-Establish the missing fact instead of retrying the call unchanged.
+a contract. If the requirements of a contract are not met, the tool is called
+and the result contains a warning. Establish the missing facts before you call
+the tool again.
 
 For terminal views of rules, procedures or diagnoses, suggest =(rules)=,
 =(procedures)= or =(diagnoses)=.
