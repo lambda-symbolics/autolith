@@ -43,12 +43,9 @@ Lisp image is available or replace the current Unix process.
 
 * AUI qualification
 
-Run AUI archive qualification on these six targets:
+Run AUI archive qualification on these three targets:
 
 - Linux x86-64 with glibc.
-- Linux ARM64 with glibc.
-- Linux x86-64 with musl.
-- Linux ARM64 with musl.
 - macOS ARM64.
 - OpenBSD x86-64.
 
@@ -57,15 +54,15 @@ production.
 
 ** Circus prerequisites
 
-Use persistent non-root agents for both Linux architectures and ARM macOS.
+Use persistent non-root agents for x86-64 Linux and ARM macOS.
 Enable effects on each agent through =services.circus-agent.effectsSecretsFile=
 or =[agent.effects].secrets_file=. Use an agent-owned runtime file with mode
 =0600=. The file can contain ={}= if no custom secrets are needed.
 
-Configure these read-write mountables on the Linux agents:
+Configure these read-write mountables on the x86-64 Linux agent:
 
-- Use =docker= for an approved dedicated Docker socket on both architectures.
-- Use =dev-kvm= for =/dev/kvm= on x86-64 Linux.
+- Use =docker= for an approved dedicated Docker socket.
+- Use =dev-kvm= for =/dev/kvm=.
 
 Restrict both mountables to the default branch of =lambda-symbolics/autolith=.
 Use this condition in each TOML mountable definition:
