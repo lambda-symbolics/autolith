@@ -787,6 +787,7 @@
   test-client-operation-catalog-authority
   test-client-image-content
   test-client-upload-scope
+  test-client-file-uploads
   test-client-setting-revision
   test-client-setting-values
   test-client-model-credentials

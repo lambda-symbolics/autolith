@@ -578,9 +578,9 @@ Test that aggregate counts include other scopes and exclude internal operation w
                  (catch 'acceptance-failed
                    (application-client-upload-handoff
                     owner "owner" (list id)
-                    :function (lambda (pathnames)
-                                (application-client-upload-drop owner "owner" (list id))
-                                (test-assert (probe-file (first pathnames)) "drop cannot discard a reserved image")
+                     :function (lambda (entries)
+                                 (application-client-upload-drop owner "owner" (list id))
+                                 (test-assert (probe-file (application-client-upload-entry-pathname (first entries))) "drop cannot discard a reserved image")
                                 (test-assert (eq ':busy (client-operation-tests--error-code
                                                          (lambda () (handoff owner "owner" (list id)))))
                                              "a concurrent handoff cannot use a reserved reference")
@@ -589,8 +589,8 @@ Test that aggregate counts include other scopes and exclude internal operation w
                          (application-client-upload-handoff
                           owner "owner" (list id)
                           :function
-                          (lambda (pathnames)
-                            (let ((source (first pathnames)))
+                          (lambda (entries)
+                            (let ((source (application-client-upload-entry-pathname (first entries))))
                               (with-open-file (stream source :element-type '(unsigned-byte 8))
                                 (let ((actual (make-array (file-length stream) :element-type '(unsigned-byte 8))))
                                   (read-sequence actual stream)
@@ -620,14 +620,73 @@ Test that aggregate counts include other scopes and exclude internal operation w
                  (catch 'disconnect
                    (application-client-upload-handoff
                     owner "owner" (list id)
-                    :function (lambda (pathnames)
-                                (application-client-upload-store-close owner)
-                                (test-assert (and (probe-file (first pathnames)) (= 1 (length (uiop:directory-files spool))))
+                     :function (lambda (entries)
+                                 (application-client-upload-store-close owner)
+                                 (test-assert (and (probe-file (application-client-upload-entry-pathname (first entries))) (= 1 (length (uiop:directory-files spool))))
                                              "disconnect discards unreserved sources but retains the active handoff")
                                 (throw 'disconnect nil))))
                  (test-assert (null (uiop:directory-files spool)) "unwinding after disconnect discards the active source")))
           (application-client-upload-store-close owner)
           (application-client-upload-store-close stranger)))))
+  nil)
+
+(-> test-client-file-uploads () null)
+(defun test-client-file-uploads ()
+  "Test that uploaded files survive submission and reopening as paths without their contents."
+  (with-test-configuration (configuration root)
+    (let* ((conversation (conversation-create configuration))
+           (application  (make-instance 'application :configuration configuration :conversation conversation))
+           (store        (application-client-upload-store-create :configuration configuration))
+           (original     (merge-pathnames "client-only/notes.md" root))
+           (markdown     (format nil "# Uploaded document~%The body is only in the file.~%"))
+           (saved        nil))
+      (ensure-directories-exist original)
+      (with-open-file (stream original :direction ':output :external-format ':utf-8)
+        (write-string markdown stream))
+      (platform-delete-file *platform* original)
+      (unwind-protect
+           (let ((identifiers nil))
+             (dolist (fixture (list (list "notes.md" markdown) (list "notes.md" "Another file.") (list "empty.txt" "")))
+               (destructuring-bind (name content) fixture
+                 (let* ((bytes   (utf8-string-to-octets content))
+                        (split   (min 5 (length bytes)))
+                        (partial (application-client-dispatch
+                                  application ':upload
+                                  (list :name name :kind ':file :mime "text/markdown"
+                                        :content (usb8-array-to-base64-string (subseq bytes 0 split))
+                                        :more-p  (< split (length bytes)))
+                                  :channel-id "files" :upload-store store))
+                        (id      (getf partial :resource-id)))
+                   (when (< split (length bytes))
+                     (application-client-dispatch
+                      application ':upload
+                      (list :resource-id id :offset split :content (usb8-array-to-base64-string (subseq bytes split)))
+                      :channel-id "files" :upload-store store))
+                   (push id identifiers))))
+             (application-client-upload-handoff
+              store "files" (nreverse identifiers)
+              :function (lambda (entries)
+                          (let* ((input (application-client-upload-input configuration "Read the attachments." entries))
+                                 (text  (user-message-input-text input)))
+                            (setf saved (mapcar #'application-client-upload-entry-pathname entries))
+                            (test-assert (and (every (lambda (path) (search (namestring path) text)) saved)
+                                              (not (search markdown text))
+                                              (not (search (namestring original) text)))
+                                         "The message contains server paths instead of file contents or a client path.")
+                            (conversation-append-user-message conversation input))))
+             (application-client-upload-store-close store)
+             (let* ((reopened (conversation-load-by-id configuration (conversation-identifier conversation)))
+                    (record   (find ':message (test-conversation-records (conversation-pathname reopened)) :key #'first))
+                    (text     (getf (rest record) :content)))
+               (test-assert (= 3 (length (remove-duplicates saved :test #'equal)))
+                            "Equal original filenames have distinct stored paths.")
+               (loop for path in saved
+                     for expected in (list markdown "Another file." "")
+                     do (test-assert (and (uiop:subpathp path (merge-pathnames "attachments/" (config :data-root configuration)))
+                                          (search (namestring path) text)
+                                          (string= expected (uiop:read-file-string path :external-format ':utf-8)))
+                                     "The reopened message has a readable path to the exact saved bytes."))))
+        (application-client-upload-store-close store))))
   nil)
 
 (-> test-client-setting-revision () null)

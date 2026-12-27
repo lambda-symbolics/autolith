@@ -114,7 +114,7 @@
                        ((:arguments :before)
                         '(satisfies proper-list-p))
                        (:kind
-                        'keyword)
+                        (if (eq method ':upload) '(member :image :file) 'keyword))
                        (:more-p
                         'boolean)
                        (:output

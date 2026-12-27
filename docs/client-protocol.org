@@ -547,17 +547,30 @@ it for the agent.
    returns no values. For =:aborted= and =:error=, put the message in
    =:text=. The server adds the =:output= record and stores the operation.
 
-** Upload images
+** Upload attachments
 
 1. Send =:upload= with a file name in =:name=, optional =:mime= and
-   base64 data in =:content=. Limit each chunk to 2 MiB before encoding.
-   Limit each image to 1 GiB. Set =:more-p t= if more bytes follow.
-2. For each subsequent chunk, use a new operation identifier. Omit =:name=
-   and =:mime=. Include the returned =:resource-id= and set =:offset= to the
-   cumulative =:size= in the previous reply. Omit =:more-p= on the final chunk.
+   base64 data in =:content=. Add =:kind :file= for general files. Omit
+   =:kind= for image validation and previews. Limit each chunk to 2 MiB
+   before encoding and general files to 1 GiB. Set =:more-p t= if more bytes
+   follow. For an empty file, send =:content ""= without =:more-p=.
+2. For each subsequent chunk, use a new operation identifier. Omit =:name=,
+   =:mime= and =:kind=. Include the returned =:resource-id= and set =:offset=
+   to the cumulative =:size= in the previous reply. Omit =:more-p= on the
+   final chunk.
 3. Pass the identifiers of completed uploads in =:uploads= on =:submit=.
-   Use each identifier once on the same connection and channel. For images
-   alone, include =:text ""=. Send Lisp input without attachments.
+   Use each identifier once on the same connection and channel. For
+   attachments alone, include =:text ""=. Send Lisp input without attachments.
+
+The server saves general files beneath =attachments/= in its XDG data
+folder and adds their absolute paths to the message text. Read the stored
+paths with ordinary file tools. The paths are also present after reopening
+the channel. File contents are not inserted into the prompt.
+
+Older servers reject the initial =:kind :file= request with
+=:code :invalid-arguments=, =:message "Invalid world request fields."= and
+=:details nil=. Treat that exact error as unsupported file uploads only for
+an otherwise valid initial request. Report other errors normally.
 
 * Mutation identifiers
 

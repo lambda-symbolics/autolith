@@ -1,9 +1,12 @@
 (in-package #:autolith)
 
-;;;; -- Connection Image Uploads --
+;;;; -- Connection File Uploads --
 
 (defparameter *application-client-upload-chunk-limit* (* 2 1024 1024)
   "The maximum decoded size of one upload request.")
+
+(defparameter *application-client-upload-byte-limit* (* 1024 1024 1024)
+  "The maximum decoded size of one uploaded file.")
 
 (defparameter *application-client-upload-store-limit* 8
   "The maximum number of partial and ready uploads per connection.")
@@ -15,8 +18,8 @@
   "The lock used to reserve room in the shared upload spool.")
 
 (defstruct application-client-upload-entry
-  "A partial, ready or reserved image upload for one connection."
-  channel pathname name mime (size 0) more-p reserved-p)
+  "A partial, ready or reserved upload for one connection."
+  channel pathname name mime (kind ':image) (size 0) more-p reserved-p)
 
 (defclass application-client-upload-store ()
   ((configuration
@@ -82,9 +85,12 @@
                  entries))))
   nil)
 
-(-> application-client-upload--decode (string) (vector (unsigned-byte 8)))
-(defun application-client-upload--decode (content)
-  "Decode strict base64 within the per-request byte limit."
+(-> application-client-upload--decode (string &key (:empty-p boolean)) (vector (unsigned-byte 8)))
+(defun application-client-upload--decode (content &key empty-p)
+  "Decode strict base64 within the per-request byte limit, optionally accepting zero bytes."
+  (when (and empty-p (zerop (length content)))
+    (return-from application-client-upload--decode
+      (make-array 0 :element-type '(unsigned-byte 8))))
   (unless (and (plusp (length content))
                (<= (length content) (* 4 (ceiling *application-client-upload-chunk-limit* 3)))
                (zerop (mod (length content) 4)))
@@ -148,14 +154,16 @@
 (-> application-client-upload
     (application (option application-client-upload-store) (option string)
      &key (:name (option string)) (:mime (option string)) (:content string)
-          (:resource-id (option string)) (:offset (option integer)) (:more-p boolean)) list)
-(defun application-client-upload (application store channel-id &key name mime content resource-id offset more-p)
-  "Accept one image chunk and return upload metadata, including :SIZE and :MORE-P."
+          (:kind (member nil :image :file)) (:resource-id (option string))
+          (:offset (option integer)) (:more-p boolean)) list)
+(defun application-client-upload (application store channel-id &key name mime content kind resource-id offset more-p)
+  "Accept one file chunk and return its upload identity, kind and cumulative byte count."
   (unless (and store channel-id)
     (world-mux-reject ':unsupported "This connection does not accept uploads."))
   (unless (if resource-id
-              (and (null name) (null mime) (typep offset '(integer 1)))
-              (and (non-empty-string-p name) (<= (length name) 255) (null offset)))
+              (and (null name) (null mime) (null kind) (typep offset '(integer 1)))
+              (and (non-empty-string-p name) (<= (length name) 255) (null offset)
+                   (member kind '(nil :image :file))))
     (world-mux-reject ':invalid-arguments "Start an upload with a name, or continue it with a resource ID and offset."))
   (with-lock-held ((application-client-upload-store-lock store))
     (when (application-client-upload-store-closed-p store)
@@ -174,30 +182,35 @@
                                 (list :size (application-client-upload-entry-size entry)))))
           (unless (< (hash-table-count entries) *application-client-upload-store-limit*)
             (world-mux-reject ':busy "There are too many unclaimed uploads on this connection.")))
-      (let* ((bytes  (application-client-upload--decode content))
+      (let* ((file-p (eq (if entry (application-client-upload-entry-kind entry) kind) ':file))
+             (bytes  (application-client-upload--decode content :empty-p (and file-p (not resource-id) (not more-p))))
              (size   (+ (or offset 0) (length bytes)))
              (kept-p nil))
-        (unless (<= size (- *image-input-maximum-source-bytes* (if more-p 1 0)))
-          (world-mux-reject ':invalid-arguments "The image exceeds the upload size limit."))
+        (unless (<= size (- (if file-p *application-client-upload-byte-limit* *image-input-maximum-source-bytes*)
+                           (if more-p 1 0)))
+          (world-mux-reject ':invalid-arguments "The file exceeds the upload size limit."))
         (unwind-protect
              (progn
                (if entry
                    (application-client-upload--append entry bytes)
                    (setf entry (make-application-client-upload-entry
-                                :channel channel-id :name name :mime mime
+                                :channel channel-id :name name :mime mime :kind (or kind ':image)
                                 :pathname (application-client-upload--stage
                                            (or (application-client-upload-store-configuration store)
                                                (application-configuration application))
                                            identifier (lambda (stream) (write-sequence bytes stream))))))
                (unless more-p
                  (setf (application-client-upload-entry-mime entry)
-                       (application-client-upload--mime (application-client-upload-entry-pathname entry)
-                                                        (application-client-upload-entry-mime entry))))
+                       (if file-p
+                           (or (application-client-upload-entry-mime entry) "application/octet-stream")
+                           (application-client-upload--mime (application-client-upload-entry-pathname entry)
+                                                            (application-client-upload-entry-mime entry)))))
                (setf (application-client-upload-entry-size entry)   size
                      (application-client-upload-entry-more-p entry) more-p
                      (gethash identifier entries)                   entry
                      kept-p                                         t)
                (list :resource-id identifier :name (application-client-upload-entry-name entry)
+                     :kind (application-client-upload-entry-kind entry)
                      :mime (application-client-upload-entry-mime entry) :size size :more-p more-p))
           (unless kept-p
             (remhash identifier entries)
@@ -207,7 +220,7 @@
 (-> application-client-upload-handoff
     ((option application-client-upload-store) string list &key (:function function)) *)
 (defun application-client-upload-handoff (store channel-id uploads &key function)
-  "Call FUNCTION with the source paths for UPLOADS and return the values of that call.
+  "Call FUNCTION with the reserved entries for UPLOADS and return its values.
 Delete the staged files on normal return. If the call unwinds, make the uploads
 available again unless the store is closed."
   (block nil
@@ -238,7 +251,7 @@ available again unless the store is closed."
                (dolist (entry reserved)
                  (setf (application-client-upload-entry-reserved-p entry) t)))
              (multiple-value-prog1
-                 (funcall function (mapcar #'application-client-upload-entry-pathname reserved))
+                  (funcall function reserved)
                (setf accepted-p t)))
         (when reserved
           (with-lock-held ((application-client-upload-store-lock store))
@@ -253,25 +266,72 @@ available again unless the store is closed."
 
 (-> application-client-upload--copy (pathname stream) null)
 (defun application-client-upload--copy (pathname output)
-  "Copy one queued image using bounded memory."
+  "Copy one queued attachment using bounded memory."
   (handler-case
       (with-open-file (input pathname :element-type '(unsigned-byte 8))
         (let ((size   (file-length input))
               (buffer (make-array 65536 :element-type '(unsigned-byte 8))))
-          (unless (<= 1 size *image-input-maximum-source-bytes*)
-            (world-mux-reject ':invalid-arguments "A queued image exceeds the upload limit or is empty."))
+          (unless (<= 0 size *application-client-upload-byte-limit*)
+            (world-mux-reject ':invalid-arguments "A queued file exceeds the upload limit."))
           (loop with copied = 0
                 for count = (read-sequence buffer input)
                 while (plusp count)
                 do (incf copied count)
                    (when (> copied size)
-                     (world-mux-reject ':conflict "The queued image changed during the copy."))
+                     (world-mux-reject ':conflict "The queued file changed during the copy."))
                    (write-sequence buffer output :end count)
                 finally (unless (= copied size)
-                           (world-mux-reject ':conflict "The queued image changed during the copy.")))))
+                          (world-mux-reject ':conflict "The queued file changed during the copy.")))))
     (file-error ()
-      (world-mux-reject ':not-found "A queued image is no longer available.")))
+      (world-mux-reject ':not-found "A queued file is no longer available.")))
   nil)
+
+(-> application-client-upload--retain (configuration application-client-upload-entry) pathname)
+(defun application-client-upload--retain (configuration entry)
+  "Save ENTRY beneath the durable attachment directory and return its pathname."
+  (let* ((root      (merge-pathnames "attachments/" (config :data-root configuration)))
+         (source    (application-client-upload-entry-pathname entry))
+         (extension (pathname-type (uiop:parse-native-namestring (application-client-upload-entry-name entry))))
+         (target    (merge-pathnames
+                     (make-pathname :name (make-identifier)
+                                    :type (and (stringp extension) (every #'alphanumericp extension) extension))
+                     root))
+         (created-p nil)
+         (kept-p    nil))
+    (when (uiop:subpathp source root)
+      (return-from application-client-upload--retain source))
+    (ensure-directories-exist target)
+    (platform-make-private *platform* root)
+    (unwind-protect
+         (progn
+           (with-open-file (stream target :direction ':output :if-exists ':error
+                                          :element-type '(unsigned-byte 8))
+             (setf created-p t)
+             (platform-make-private *platform* target)
+             (application-client-upload--copy source stream))
+           (setf (application-client-upload-entry-pathname entry) target
+                 kept-p t)
+           (application-client-upload-release-pathnames (list source))
+           target)
+      (when (and created-p (not kept-p))
+        (platform-delete-file *platform* target)))))
+
+(-> application-client-upload-input (configuration string list &key (:submission list)) user-message-input)
+(defun application-client-upload-input (configuration text entries &key submission)
+  "Create user input from TEXT and ENTRIES, with saved file paths in the message."
+  (let ((images nil))
+    (let ((content
+            (with-output-to-string (stream)
+              (write-string text stream)
+              (dolist (entry entries)
+                (if (eq (application-client-upload-entry-kind entry) ':file)
+                    (format stream "~%~%Attached file ~S (~S, ~D bytes): ~S"
+                            (application-client-upload-entry-name entry)
+                            (application-client-upload-entry-mime entry)
+                            (application-client-upload-entry-size entry)
+                            (namestring (application-client-upload--retain configuration entry)))
+                    (push (application-client-upload-entry-pathname entry) images))))))
+      (user-message-input-create :text content :image-pathnames (nreverse images) :submission submission))))
 
 (-> application-client-upload-reinstate-pathnames
     ((option application-client-upload-store) string list &key (:configuration configuration)) list)

@@ -188,7 +188,7 @@ pending Lisp execution for IDENTIFIER."
 
 (-> application-client-submit (application list t) list)
 (defun application-client-submit (application fields upload-store)
-  "Admit text and uploaded images as channel input."
+  "Admit text and uploaded attachments as channel input."
   (application-client--check-fields fields '(:text :uploads :steer-p :source :cancel-on-disconnect-p :operation-id))
   (unless (typep (getf fields :cancel-on-disconnect-p) 'boolean)
     (world-mux-reject ':invalid-arguments ":cancel-on-disconnect-p must be a boolean."))
@@ -201,7 +201,7 @@ pending Lisp execution for IDENTIFIER."
       (world-mux-reject ':invalid-arguments "Only non-steering submissions accept :source :queue."))
     (unless (and (stringp text) (proper-list-p uploads) (every #'non-empty-string-p uploads)
                  (typep steer-p 'boolean) (or (non-empty-string-p text) uploads))
-      (world-mux-reject ':invalid-arguments "A submission requires text or uploaded images."))
+      (world-mux-reject ':invalid-arguments "A submission requires text or uploaded attachments."))
     (when (and steer-p (getf fields :cancel-on-disconnect-p))
       (world-mux-reject ':invalid-arguments ":cancel-on-disconnect-p t cannot be combined with :steer-p t."))
     (when (or (input-lisp-p text) (input-async-lisp-p text))
@@ -218,14 +218,13 @@ pending Lisp execution for IDENTIFIER."
          (application-world-terminal-resume application)
          (application-client-upload-handoff
           upload-store (world-mux-route-channel-id *application-client-route*) uploads
-          :function (lambda (paths)
-                      (application-world-send
-                       application :input             (user-message-input-create
-                                                       :text            text
-                                                       :image-pathnames paths
-                                                       :submission      (application-client--submission identifier (getf metadata :source)))
-                                   :prefer-steering-p (eq (getf metadata :source) ':steering)
-                                   :deliver-p         nil)))
+           :function (lambda (entries)
+                       (application-world-send
+                        application :input             (application-client-upload-input
+                                                        (application-configuration application) text entries
+                                                        :submission (application-client--submission identifier (getf metadata :source)))
+                                    :prefer-steering-p (eq (getf metadata :source) ':steering)
+                                    :deliver-p         nil)))
          ;; If this attempt fails, the outbox will retry the durable message.
          (handler-case (application-world-deliver application)
            (error ()
