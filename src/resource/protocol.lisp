@@ -172,9 +172,7 @@ observation preserves its alias and makes it the newest state in its family."
 (defun resource-readable-snapshot-digest (key snapshot)
   "Return a keyed digest for the printed exact SNAPSHOT structure.
 
-Strings print the same whatever their element type: SBCL's readable syntax
-sets base strings apart, and Windows namestrings and environment values are
-often base strings while the same text built elsewhere is not."
+Print strings uniformly because SBCL distinguishes base strings in readable output."
   (resource-snapshot-digest
    key
    (with-standard-io-syntax

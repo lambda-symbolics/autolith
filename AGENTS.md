@@ -32,16 +32,14 @@ Do not leave TODOs, FIXMEs, stubs, placeholders, or knowingly partial
 implementations. If a requirement is genuinely too broad or conflicts with
 another requirement, stop and ask.
 
-Develop for Linux x86-64, macOS arm64, and Windows x86-64 on SBCL. The
+Develop for Linux x86-64 and macOS arm64 on SBCL. The
 interface is a terminal with one primary agent. See the guide for installation
 and platform support.
 Use the exact SBCL version in `sbcl.version` for development and tests.
 Do not add qualification gates for other SBCL versions.
 
 Put host differences behind the platform protocol in `src/core/platform.lisp`.
-Use one adapter per host family. Use `#+win32` only in those adapters, in
-`autolith.asd` feature expressions, and in standalone scripts that run before
-the system loads.
+Use one adapter per host family.
 
 Use the fixture protocol in `tests/test-support.lisp` for checks that require
 POSIX facilities. Record a skipped check if the host lacks the facility.
@@ -54,9 +52,7 @@ In source and tests, use:
   backslashes.
 
 Avoid direct calls to `sb-posix`, `truename`, and
-`uiop:delete-directory-tree`. On Windows, the Lisp and native environments
-are separate. The standard `truename` does not resolve links, and read-only
-files require special handling during deletion.
+`uiop:delete-directory-tree`.
 
 ## Upstream References
 

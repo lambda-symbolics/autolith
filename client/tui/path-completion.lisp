@@ -157,9 +157,7 @@ submit."
   (let ((root (uiop:ensure-directory-pathname root)))
     (unless (uiop:directory-exists-p root)
       (return-from terminal-path-completion-entries (values nil nil t)))
-    ;; Directory listings come back canonical, so ROOT must be canonical too
-    ;; before children are made relative to it: a Windows temporary root spelt
-    ;; with an 8.3 short name never prefixes its own long-named children.
+    ;; Resolve links in ROOT before computing relative names from canonical listings.
     (setf root (uiop:ensure-directory-pathname (platform-truename *platform* root)))
     (let* ((relative (terminal-path--relative token))
            (slash    (position #\/ relative :from-end t))

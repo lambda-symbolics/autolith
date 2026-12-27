@@ -2,10 +2,6 @@
 
 ;;; Runtime preparation shared by standalone build scripts.
 
-#+win32
-(load (merge-pathnames "windows-stat.lisp"
-                      (uiop:pathname-directory-pathname *load-truename*)))
-
 (defun autolith-require-pinned-runtime (version-pathname)
   "Signal an error unless this process runs the SBCL version in the file VERSION-PATHNAME."
   (let ((version (string-trim '(#\Space #\Tab #\Newline #\Return)

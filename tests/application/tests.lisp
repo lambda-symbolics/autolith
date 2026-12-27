@@ -408,9 +408,8 @@ For each interaction, call SELECT with the offered choices and answer by label."
                                                :command-authorization-function
                                                (lambda (command directory)
                                                  (application-authorize-command application command directory)))))
-                 (dolist (arguments (cons (json-object "command" "printf example")
-                                          (when (platform-shell-sessions-p *platform*)
-                                            (list (json-object "command" "printf example" "session" "example")))))
+                (dolist (arguments (list (json-object "command" "printf example")
+                                         (json-object "command" "printf example" "session" "example")))
                    (let* ((result  (tool-execute shell context arguments))
                           (details (tool-result-details result)))
                      (test-assert (and (tool-result-denied-p result)
@@ -1364,7 +1363,7 @@ For each interaction, call SELECT with the offered choices and answer by label."
 (defun test-search-source-highlighting ()
   "Highlight retained source snippets while preserving match locations and text."
   (let ((application (application-tests--presenter :columns 100)))
-    (dolist (path '("src/demo.lisp" "C:\\work\\demo.lisp"))
+    (dolist (path '("src/demo.lisp" "src/work:demo.lisp"))
       (let* ((source "(defun greet () \"hello\")")
              (output (format nil "1 match~%~A:12:3 [git:clean]~%  > 12  ~A" path source))
              (entry  (application-tests--render-tool-result

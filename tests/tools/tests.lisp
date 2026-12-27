@@ -1014,9 +1014,7 @@
                 (search "1x1, image/png" (tool-result-content result))
                 "fs.view-image reports the prepared image metadata"))
              (let ((result (run "shell" "run"
-                               "command" (test-fixture-shell-command
-                                          *platform* "echo autolith-shell-works && exit 3"
-                                          "Write-Output autolith-shell-works; exit 3"))))
+                               "command" "echo autolith-shell-works && exit 3")))
                (test-assert (and (not (tool-result-success-p result))
                                  (eq (tool-result-error-code result) ':nonzero-exit))
                             "shell.run reports a nonzero command completion as failure")
@@ -1027,9 +1025,7 @@
                             "shell.run captures combined output"))
              (let* ((result
                       (run "shell" "run"
-                           "command" (test-fixture-shell-command
-                                      *platform* "printf '\\374\\022\\023\\265\\n'"
-                                      "$s=[Console]::OpenStandardOutput(); $s.Write([byte[]](252,18,19,181,10),0,5); $s.Flush()")))
+                           "command" "printf '\\374\\022\\023\\265\\n'"))
                     (content (tool-result-content result)))
                (test-assert (tool-result-success-p result)
                             "shell.run completes after invalid UTF-8 output")
@@ -1079,11 +1075,9 @@
                                    (json-object
                                     "command"
                                     (format nil
-                                            (test-fixture-shell-command
-                                             *platform* "printf ok > ~A; printf blocked > ~A"
-                                             "[IO.File]::WriteAllText(~A,'ok'); [IO.File]::WriteAllText(~A,'blocked')")
-                                            (test-fixture-shell-quote *platform* (namestring inside))
-                                            (test-fixture-shell-quote *platform* (namestring outside))))))
+                                            "printf ok > ~A; printf blocked > ~A"
+                                            (uiop:escape-shell-token (namestring inside))
+                                            (uiop:escape-shell-token (namestring outside))))))
                                  (make-instance
                                   'tool-context
                                   :configuration sandbox-configuration

@@ -6,10 +6,7 @@
     (pathname &key (:transport keyword) (:address string) (:port integer))
     configuration)
 (defun management-repl-test-configuration
-    (root &key (transport (if (platform-supports-p *platform* ':local-sockets)
-                              ':unix
-                              ':tcp))
-               (address "127.0.0.1") (port 4141))
+    (root &key (transport ':unix) (address "127.0.0.1") (port 4141))
   "Return a management configuration rooted under ROOT."
   (configuration-create
    :source-root                      (asdf:system-source-directory :autolith)
@@ -123,13 +120,6 @@
 (-> test-management-repl-unix-lifecycle () null)
 (defun test-management-repl-unix-lifecycle ()
   "Test Unix authentication, active-image evaluation and shutdown."
-  (with-platform-capability (':local-sockets "the Unix management transport")
-    (management-repl-tests--unix-lifecycle))
-  nil)
-
-(-> management-repl-tests--unix-lifecycle () null)
-(defun management-repl-tests--unix-lifecycle ()
-  "Drive the Unix management transport through its application lifecycle."
   (let* ((root          (test-make-temporary-root))
          (configuration (management-repl-test-configuration root))
          (token         "test-management-token")

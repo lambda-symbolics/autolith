@@ -101,11 +101,7 @@ BODY...), or (:fetch (specification revision &key configuration) BODY...)."
 (-> lode-file-digest (pathname) string)
 (defun lode-file-digest (pathname)
   "Return the SHA-256 hex digest of PATHNAME's bytes."
-  ;; Use a heap buffer because the default stack buffer can exceed Windows guard pages.
-  (let ((buffer (make-array (* 128 1024) :element-type '(unsigned-byte 8))))
-    (string-downcase
-     (ironclad:byte-array-to-hex-string
-      (ironclad:digest-file ':sha256 pathname :buffer buffer)))))
+  (string-downcase (ironclad:byte-array-to-hex-string (ironclad:digest-file ':sha256 pathname))))
 
 (-> lode--directory-manifests (pathname) list)
 (defun lode--directory-manifests (directory)

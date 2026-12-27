@@ -1,42 +1,11 @@
 ;;;; -- Stable Launcher --
 
-;;; The stable launcher for hosts without Bash.
+;;; Launch the daemon or a session through SBCL.
 
 ;; Load the SBCL contrib before ASDF can search the caller's source registry.
 (require :sb-posix)
 (require :asdf)
 (load (merge-pathnames "roots.lisp" (uiop:pathname-directory-pathname *load-truename*)))
-
-#+win32
-(defparameter *launcher-sandbox-default-p*
-  (let ((value (uiop:getenv "CL_EXEC_SANDBOX_WINDOWS_HELPER")))
-    (not (and value (plusp (length value)))))
-  "Whether this launcher owns the sandbox helper default, rather than a user override.")
-
-#+win32
-(defparameter *launcher-sandbox-script*
-  (merge-pathnames "windows-sandbox.ps1"
-                   (uiop:pathname-directory-pathname *load-truename*))
-  "Standalone bundle resolver beside this launcher.")
-
-(defun launcher-refresh-sandbox ()
-  "Resolve one complete Windows bundle, refreshing only a launcher-owned default."
-  #+win32
-  (when *launcher-sandbox-default-p*
-    (let ((root (merge-pathnames "native/sandbox/" (autolith-application-root ':data))))
-      (unless (probe-file (merge-pathnames "selected" root))
-        (error "The Windows sandbox bundle is missing; run script/bootstrap.ps1."))
-      (autolith-script-setenv
-       "CL_EXEC_SANDBOX_WINDOWS_HELPER"
-       (string-trim '(#\Return #\Newline)
-                    (uiop:run-program
-                     (list (or (uiop:getenv "POWERSHELL") "powershell.exe")
-                           "-NoProfile" "-ExecutionPolicy" "Bypass" "-File"
-                           (uiop:native-namestring *launcher-sandbox-script*)
-                           "-Action" "Resolve" "-Root" (uiop:native-namestring root))
-                     :output ':string :error-output ':interactive
-                     :external-format ':utf-8)))))
-  nil)
 
 
 ;;;; -- Launcher Options --
@@ -63,9 +32,7 @@ Pristine recovery keeps the default.")
 
 (defun launcher-bootstrap-command-name (source-root)
   "Return the bootstrap command to show the user for SOURCE-ROOT."
-  (if (uiop:os-windows-p)
-      (uiop:native-namestring (merge-pathnames "script/bootstrap.ps1" source-root))
-      (uiop:native-namestring (merge-pathnames "script/bootstrap" source-root))))
+  (uiop:native-namestring (merge-pathnames "script/bootstrap" source-root)))
 
 (defun launcher-update-usage ()
   "Print the update sub-command usage to standard error."
@@ -73,7 +40,7 @@ Pristine recovery keeps the default.")
 
 (defun launcher-update-help ()
   "Print the update sub-command help to standard output."
-  (format t "Usage: autolith update [--help]~%~%Install the latest packaged release and exit without starting a session.~%Source checkouts: update the checkout, then run script/bootstrap.ps1.~%"))
+  (format t "Usage: autolith update [--help]~%~%Install the latest packaged release and exit without starting a session.~%Source checkouts: update the checkout, then run script/bootstrap.~%"))
 
 (defun launcher-uninstall-usage ()
   "Print the uninstall sub-command usage to standard error."
@@ -84,9 +51,9 @@ Pristine recovery keeps the default.")
   (format t "Usage: autolith uninstall [--yes] [--help]~%~%Remove the Autolith installation, managed runtimes, built images, and caches~%without starting a session. User data stays: conversations, memories, agendas,~%image commits, settings, credentials, and configuration.~%"))
 
 (defun launcher-uninstall-instructions ()
-  "Tell callers to use the packaged Windows launcher for uninstall."
+  "Explain how to remove the packaged installation."
   (format *error-output*
-          "Run autolith uninstall from the installed Windows command, not the source launcher.~%Remove source checkouts separately.~%"))
+          "Run autolith uninstall from the installed command.~%Remove source checkouts separately.~%"))
 
 (defun launcher-parse (arguments)
   "Return the LAUNCHER-REQUEST for ARGUMENTS, exiting on a malformed update or uninstall."
@@ -168,112 +135,23 @@ Pristine recovery keeps the default.")
         (when (= (length operands) 2)
           (launcher-update-help)
           (uiop:quit 0))
-        (format *error-output* "Update the source checkout, then run script/bootstrap.ps1.~%")
+        (format *error-output* "Update the source checkout, then run script/bootstrap.~%")
         (uiop:quit 64)))
     request))
 
 
 ;;;; -- Console State --
 
-#+win32
-(progn
-  (sb-alien:define-alien-routine ("GetStdHandle" launcher--get-std-handle)
-      (sb-alien:signed 64)
-    (which (sb-alien:unsigned 32)))
-  (sb-alien:define-alien-routine ("GetConsoleMode" launcher--get-console-mode)
-      sb-alien:int
-    (handle (sb-alien:signed 64))
-    (mode (* (sb-alien:unsigned 32))))
-  (sb-alien:define-alien-routine ("SetConsoleMode" launcher--set-console-mode)
-      sb-alien:int
-    (handle (sb-alien:signed 64))
-    (mode (sb-alien:unsigned 32)))
-  (sb-alien:define-alien-routine ("GetConsoleCP" launcher--get-console-cp)
-      (sb-alien:unsigned 32))
-  (sb-alien:define-alien-routine ("GetConsoleOutputCP" launcher--get-console-output-cp)
-      (sb-alien:unsigned 32))
-  (sb-alien:define-alien-routine ("SetConsoleCP" launcher--set-console-cp)
-      sb-alien:int
-    (code-page (sb-alien:unsigned 32)))
-  (sb-alien:define-alien-routine ("SetConsoleOutputCP" launcher--set-console-output-cp)
-      sb-alien:int
-    (code-page (sb-alien:unsigned 32))))
-
-(defparameter *launcher-standard-input-handle* #xFFFFFFF6
-  "STD_INPUT_HANDLE.")
-
-(defparameter *launcher-standard-output-handle* #xFFFFFFF5
-  "STD_OUTPUT_HANDLE.")
-
-(defparameter *launcher-standard-error-handle* #xFFFFFFF4
-  "STD_ERROR_HANDLE.")
-
-(defparameter *launcher-virtual-terminal-processing* #x4
-  "ENABLE_VIRTUAL_TERMINAL_PROCESSING for console output.")
-
-(defun launcher-console-mode (which)
-  "Return the console mode of standard handle WHICH, or NIL off a console."
-  #+win32
-  (sb-alien:with-alien ((mode (sb-alien:unsigned 32)))
-    (let ((handle (launcher--get-std-handle which)))
-      (and (not (zerop (launcher--get-console-mode handle (sb-alien:addr mode))))
-           mode)))
-  #-win32
-  (progn which nil))
-
-(defun launcher-set-console-mode (which mode)
-  "Set the console mode of standard handle WHICH to MODE."
-  #+win32
-  (launcher--set-console-mode (launcher--get-std-handle which) mode)
-  #-win32
-  (progn which mode nil))
-
 (defun launcher-capture-console ()
   "Capture the console state to restore after a session, or NIL off a console."
-  #+win32
-  (let ((input (launcher-console-mode *launcher-standard-input-handle*))
-        (output (launcher-console-mode *launcher-standard-output-handle*)))
-    (when (or input output)
-      (list :input            input
-            :output           output
-            :error            (launcher-console-mode *launcher-standard-error-handle*)
-            :input-code-page  (launcher--get-console-cp)
-            :output-code-page (launcher--get-console-output-cp))))
-  #-win32
   (let ((state (ignore-errors
                 (uiop:run-program '("stty" "-g") :input :interactive :output :string
                                                  :error-output nil))))
     (and state (plusp (length state)) (string-trim '(#\Newline #\Return) state))))
 
-(defun launcher-enable-console-styling (state)
-  "Let the launcher's own output use escape sequences while STATE is captured."
-  #+win32
-  (dolist (which (list *launcher-standard-output-handle* *launcher-standard-error-handle*))
-    (let ((mode (launcher-console-mode which)))
-      (when mode
-        (launcher-set-console-mode which (logior mode *launcher-virtual-terminal-processing*)))))
-  #-win32
-  nil
-  state)
-
 (defun launcher-restore-console (state)
   "Restore the console STATE captured before a session ran."
   (when state
-    #+win32
-    (progn
-      (let ((current (launcher-console-mode *launcher-standard-output-handle*)))
-        (when (and current (logtest current *launcher-virtual-terminal-processing*))
-          (format *error-output* "~C[?2004l~C[?25h~C[0m" #\Escape #\Escape #\Escape)
-          (finish-output *error-output*)))
-      (when (getf state :input)
-        (launcher-set-console-mode *launcher-standard-input-handle* (getf state :input)))
-      (when (getf state :output)
-        (launcher-set-console-mode *launcher-standard-output-handle* (getf state :output)))
-      (when (getf state :error)
-        (launcher-set-console-mode *launcher-standard-error-handle* (getf state :error)))
-      (launcher--set-console-cp (getf state :input-code-page))
-      (launcher--set-console-output-cp (getf state :output-code-page)))
-    #-win32
     (ignore-errors
      (uiop:run-program (list "stty" state) :input :interactive :output nil :error-output nil)
      (format *error-output* "~C[?2004l~C[?25h~C[0m" #\Escape #\Escape #\Escape)
@@ -433,18 +311,13 @@ Pristine recovery keeps the default.")
 (defun launcher-bootstrap (context)
   "Run the bootstrap and return 0, or 64 when no usable image results."
   (let ((status (launcher-run-diagnostic
-                 (launcher-script-command
-                  context "script/runtime.lisp" "--install" "--script"
-                  (uiop:native-namestring
-                   (merge-pathnames "script/bootstrap.lisp"
-                                    (launcher-context-source-root context)))))))
+                 (list (launcher-bootstrap-command-name (launcher-context-source-root context))))))
     (cond
       ((not (zerop status))
        (launcher-note "~A" (launcher-style "31;1" (format nil "Autolith bootstrap failed with status ~D." status)))
        (launcher-note "Run autolith --pristine to start a pristine session.")
        64)
       (t
-       (launcher-refresh-sandbox)
        (if (launcher-active-image-valid-p context)
            0
            (progn
@@ -475,11 +348,9 @@ Pristine recovery keeps the default.")
                           (uiop:native-namestring (launcher-context-source-root context)))
   (let ((arguments (launcher-request-arguments request)))
     (flet ((run-core ()
-             (launcher-refresh-sandbox)
              (launcher-run (apply #'launcher-active-core-command context
                                   (launcher-context-active-core context) arguments)))
            (run-source ()
-             (launcher-refresh-sandbox)
              (launcher-run (apply #'launcher-active-source-command context arguments))))
       (cond
         ((launcher-request-from-source-p request)
@@ -513,7 +384,7 @@ Pristine recovery keeps the default.")
          (client-p    (launcher-request-client-p request))
          (daemon-p    (launcher-request-daemon-p request))
          (console     (unless (or daemon-p client-p)
-                        (launcher-enable-console-styling (launcher-capture-console)))))
+                        (launcher-capture-console))))
     (when daemon-p
       (return-from launcher-main (launcher-run-active context request)))
     (when client-p

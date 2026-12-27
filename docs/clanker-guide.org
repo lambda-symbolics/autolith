@@ -46,7 +46,7 @@ The shell installer selects a package for your operating system and CPU:
 - macOS: Intel and Apple silicon
 - FreeBSD, NetBSD, and OpenBSD: x86-64
 
-Unix release packages include the AUI graphical client. Run =aui= to start it,
+Release packages include the AUI graphical client. Run =aui= to start it,
 or =autolith= to use the terminal client.
 
 On Apple silicon, use the native arm64 release even when installing from a
@@ -57,18 +57,6 @@ Make sure that =~/.local/bin= is on your =PATH= if you use the default command
 location. Install OpenSSL before running the script. On Linux, also install
 Bubblewrap (=bwrap=) for filesystem and network isolation.
 
-** Windows
-
-On Windows x86-64, inspect the [[https://sh.lambda-symbolics.com/autolith.ps1][PowerShell installer]] before you run it:
-
-#+BEGIN_SRC powershell
-Invoke-RestMethod https://sh.lambda-symbolics.com/autolith.ps1 | Invoke-Expression
-#+END_SRC
-
-Restart Windows Terminal so that you can use the updated =PATH=. Sandboxed
-commands run in an AppContainer without network access. They can write to
-the workspace and a private temporary directory.
-
 The SHA-256 of the release archive is verified before extraction on all
 platforms. See [[file:release-service.org][Release service]] for how archives are published.
 
@@ -78,7 +66,7 @@ For a packaged installation, run =autolith update= and then start Autolith
 again. Use =autolith update --help= to see the command syntax. Automatic
 update checks run at most once every 20 hours.
 
-On Unix, a successful installation keeps the selected release and up to two
+A successful installation keeps the selected release and up to two
 older installations. Older release directories and their contents are
 removed. Close sessions from older releases before updating; those sessions
 may still use files from their original installation.
@@ -160,39 +148,16 @@ the Autolith source. Autolith is not built or tested with it.
 
 See [[#source-development][Source development]] for checks and development commands.
 
-** Windows source checkout
-
-1. Install Git for Windows, Rust with the MSVC toolchain, and Quicklisp under
-   =%USERPROFILE%\quicklisp=. Put =clang= on =PATH= for ColorLisp. You can use
-   OpenSSL 3 from Git for Windows or set =AUTOLITH_OPENSSL_DIRECTORY= to the
-   directory that contains it.
-2. From PowerShell in the checkout, run =.\script\bootstrap.ps1=. The SBCL
-   version in =sbcl.version= is downloaded and verified against the checksum
-   in =sbcl-windows-releases.sha256=.
-3. Use =.\script\check.ps1= to check the build. It accepts the same selectors
-   as =./script/check=.
-4. In Windows Terminal, start =.\bin\autolith.cmd= or =.\bin\autolith.ps1=.
-
-Windows supports supervised detached sessions. Fork-based image saves and
-filesystem sockets are unavailable.
-
 ** Uninstall
 
 1. Close running Autolith sessions and leave any Autolith installation directory.
 2. Run =autolith uninstall=. Review the paths and enter =y= to confirm, or use
    =autolith uninstall --yes= to confirm without a prompt.
 3. If you used Nix, remove Autolith from the flake or profile. If you built a
-   checkout or unpacked a Windows ZIP yourself, remove that directory separately.
+   checkout, remove that directory separately.
 
 The command removes the managed installation, runtimes, built images, and caches.
 It keeps your conversations, facts, image commits, configuration, and credentials.
-
-On Windows, the command removes unmodified shims and the user =Path= entries
-recorded by the installer. To uninstall an older installation without a record,
-install again into the same location with the current installer. Review any older
-release directories or =Path= entries that the installer could not record. If a
-file is in use, close the process that holds it and retry. If the launcher was
-already removed, use the PowerShell retry command printed by the uninstall.
 
 * Source development
 :PROPERTIES:
@@ -293,29 +258,6 @@ For a delimiter check before loading edited Lisp, use:
 (lisp.paren-check :path "src")
 (lisp.paren-check :path "recovery")
 (lisp.paren-check :path "tests")
-#+END_SRC
-
-** Windows fixtures
-
-Run the OpenSSL discovery fixtures before bootstrapping Lisp:
-
-#+BEGIN_SRC powershell
-powershell -NoProfile -File script/check-windows-openssl.ps1
-pwsh -NoProfile -File script/check-windows-openssl.ps1
-#+END_SRC
-
-Run the Qlot temporary-checkout cleanup fixtures in either PowerShell:
-
-#+BEGIN_SRC powershell
-powershell -NoProfile -File script/check-windows-qlot-cleanup.ps1
-pwsh -NoProfile -File script/check-windows-qlot-cleanup.ps1
-#+END_SRC
-
-After bootstrap, run the ColorLisp packaging fixtures:
-
-#+BEGIN_SRC powershell
-powershell -NoProfile -File script/check-windows-colorlisp.ps1
-pwsh -NoProfile -File script/check-windows-colorlisp.ps1
 #+END_SRC
 
 * First session
@@ -1058,12 +1000,12 @@ channel. In both cases, you also delete all channels nested in that channel.
 For local backups or diagnostics, these are the default roots. An absolute
 value for the corresponding XDG variable overrides each default.
 
-| Purpose | XDG variable | POSIX default | Windows default |
-|---------+--------------+---------------+-----------------|
-| Configuration | =XDG_CONFIG_HOME= | =~/.config/autolith/= | =%APPDATA%\autolith\= |
-| Durable data | =XDG_DATA_HOME= | =~/.local/share/autolith/= | =%LOCALAPPDATA%\autolith\data\= |
-| Process state | =XDG_STATE_HOME= | =~/.local/state/autolith/= | =%LOCALAPPDATA%\autolith\state\= |
-| Cache | =XDG_CACHE_HOME= | =~/.cache/autolith/= | =%LOCALAPPDATA%\autolith\cache\= |
+| Purpose | XDG variable | Default |
+|---------+--------------+---------|
+| Configuration | =XDG_CONFIG_HOME= | =~/.config/autolith/= |
+| Durable data | =XDG_DATA_HOME= | =~/.local/share/autolith/= |
+| Process state | =XDG_STATE_HOME= | =~/.local/state/autolith/= |
+| Cache | =XDG_CACHE_HOME= | =~/.cache/autolith/= |
 
 Packagers can set =AUTOLITH_DIRECTORY_NAME= to replace =autolith= in the
 per-user roots. See [[*Configure Autolith][Configure Autolith]].
@@ -1410,7 +1352,7 @@ The following environment variables configure newly created applications:
 
 | Variable | Default | Meaning |
 |-
-| =AUTOLITH_MANAGEMENT_REPL_TRANSPORT= | =unix=, or =tcp= on Windows | =unix= or =tcp=. |
+| =AUTOLITH_MANAGEMENT_REPL_TRANSPORT= | =unix= | =unix= or =tcp=. |
 | =AUTOLITH_MANAGEMENT_REPL_UNIX_SOCKET= | =${XDG_STATE_HOME:-~/.local/state}/autolith/management/repl.sock= | Unix socket pathname. |
 | =AUTOLITH_MANAGEMENT_REPL_TCP_ADDRESS= | =127.0.0.1= | IPv4 loopback listener address. |
 | =AUTOLITH_MANAGEMENT_REPL_TCP_PORT= | =4141= | TCP listener port. |
@@ -1422,8 +1364,8 @@ Evaluation and authentication deadlines are 10 seconds. Frames are bounded to
 *Trust boundary.* TCP is restricted to IPv4 loopback and uses no TLS. Use
 trusted local clients. Evaluation results can contain secrets.
 
-On Unix, Autolith uses a mode-0700 directory and a mode-0600 socket. Startup
-can replace a stale socket owned by the current user. On Windows, use TCP.
+For Unix sockets, Autolith uses a mode-0700 directory and a mode-0600 socket.
+At startup, Autolith can replace a stale socket owned by the current user.
 
 *** Wire protocol
 
@@ -2178,7 +2120,7 @@ configuration root. Source checkouts are stored in
 =plugins/checkouts/= below the data root. Autolith stores local source changes
 in =lodes/= below the data root.
 
-On Unix, these roots follow =XDG_CONFIG_HOME=, =XDG_DATA_HOME= and
+These roots follow =XDG_CONFIG_HOME=, =XDG_DATA_HOME= and
 =XDG_CACHE_HOME=. Unset, empty or relative values use the standard home-directory
 defaults. Explicit Autolith root settings take precedence.
 
@@ -2471,14 +2413,7 @@ Use =description= to label the live row. Shell commands have no execution deadli
 
 The runtime stops its shells and descendants on shutdown. Reset does not
 replay commands. Keep temporary storage outside writable workspace roots for
-sandboxed sessions. On Windows, or for an independent POSIX command, omit
-=session=. Use native PowerShell on Windows.
-
-On Windows, add existing read-only tool directories with
-=*win32-sandbox-read-roots*=. Sandboxed commands run serially while the
-helper applies temporary access rules. Use local directories without
-reparse points or hard-linked files. Unsupported scopes or a missing
-helper cause the command to fail.
+sandboxed sessions. Omit =session= to run an independent command.
 
 ** Retained command output
 

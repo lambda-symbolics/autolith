@@ -26,7 +26,7 @@ Account-specific Copilot routing and providers absent from models.dev retain dis
 (defmethod model-catalog-context-fetch ((context provider-catalog-context) source)
   "Fetch SOURCE without provider credentials."
   (declare (ignore context))
-  (model-catalog--worker-fetch source))
+  (model-catalog--http-fetch source))
 
 (-> provider-catalog--source (provider-registration) list)
 (defun provider-catalog--source (registration)

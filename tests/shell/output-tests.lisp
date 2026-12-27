@@ -33,12 +33,8 @@
 (-> shell-output-tests--emit-command (pathname &key (:fail-p boolean)) string)
 (defun shell-output-tests--emit-command (path &key fail-p)
   "Return the host command emitting PATH as raw stdout and a trailing stderr diagnostic."
-  (let ((quoted (test-fixture-shell-quote *platform* (namestring path))))
-    (test-fixture-shell-command
-     *platform*
-     (format nil "cat ~A; printf 'FINAL-DIAGNOSTIC\\n' >&2; exit ~D" quoted (if fail-p 7 0))
-     (format nil "$bytes=[IO.File]::ReadAllBytes(~A); $stdout=[Console]::OpenStandardOutput(); $stdout.Write($bytes,0,$bytes.Length); $stdout.Flush(); [Console]::Error.Write('FINAL-DIAGNOSTIC'+[char]10); exit ~D"
-             quoted (if fail-p 7 0)))))
+  (let ((quoted (uiop:escape-shell-token (namestring path))))
+    (format nil "cat ~A; printf 'FINAL-DIAGNOSTIC\\n' >&2; exit ~D" quoted (if fail-p 7 0))))
 
 (-> test-shell-retained-preview-and-ranges () null)
 (defun test-shell-retained-preview-and-ranges ()

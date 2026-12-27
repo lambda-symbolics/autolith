@@ -457,7 +457,7 @@
                       (test-model-catalog--refresh controller epoch
                                                    (lambda (run source)
                                                      (declare (ignore run))
-                                                     (model-catalog--worker-fetch source configuration))))
+                                                     (model-catalog--http-fetch source))))
                     (test-assert (gethash "cached-model" (model-catalog-identifiers controller))
                                  "Network failure retains cached membership.")
                     (test-assert (= fetched-at (model-catalog-fetched-at controller))

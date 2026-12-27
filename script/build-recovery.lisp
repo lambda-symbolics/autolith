@@ -41,7 +41,6 @@
              (let* ((paths      '("script/build-recovery"
                                   "script/build-recovery.lisp"
                                   "script/runtime-requirement.lisp"
-                                  "script/windows-stat.lisp"
                                   "recovery/runtime.lisp"
                                   "recovery/launcher.lisp"
                                   "bin/autolith"
@@ -70,7 +69,6 @@
                        :builder-blob                (file-identity "script/build-recovery")
                        :builder-source-blob         (file-identity "script/build-recovery.lisp")
                        :runtime-requirement-blob    (file-identity "script/runtime-requirement.lisp")
-                       :windows-stat-blob           (file-identity "script/windows-stat.lisp")
                        :source-launcher-blob        (file-identity "recovery/launcher.lisp")
                        :stable-launcher-blob        (file-identity "bin/autolith")
                        :daemon-launcher-blob        (file-identity "bin/autolithd")

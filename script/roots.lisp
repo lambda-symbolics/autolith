@@ -117,97 +117,23 @@ output translations must then map the source root."
     (when (probe-file directory)
       (pushnew directory (symbol-value directories) :test #'equal))))
 
-(defun autolith-script-configure-locked-cffi ()
-  "Configure CFFI and apply the selected OpenSSL DLL paths on Windows."
-  (autolith-script-configure-cffi)
-  (when (uiop:os-windows-p)
-    (let* ((crypto-variable "AUTOLITH_OPENSSL_CRYPTO_LIBRARY")
-           (ssl-variable    "AUTOLITH_OPENSSL_SSL_LIBRARY")
-           (crypto          (uiop:getenvp crypto-variable))
-           (ssl             (uiop:getenvp ssl-variable)))
-      (when (or crypto ssl)
-        (unless (and crypto ssl)
-          (error "Set both ~A and ~A to select the OpenSSL DLLs." crypto-variable ssl-variable))
-        (unless (and (uiop:absolute-pathname-p (uiop:parse-native-namestring crypto))
-                     (uiop:absolute-pathname-p (uiop:parse-native-namestring ssl)))
-          (error "Set ~A and ~A to absolute paths to the OpenSSL DLLs." crypto-variable ssl-variable))
-        (autolith-script-load-system :cl+ssl/config)
-        ;; CL+SSL/CONFIG requires literal path strings and is loaded above.
-        (eval `(,(find-symbol "DEFINE-LIBCRYPTO-PATH" "CL+SSL/CONFIG") ,crypto))
-        (eval `(,(find-symbol "DEFINE-LIBSSL-PATH" "CL+SSL/CONFIG") ,ssl))))))
-
 (defun autolith-script-setenv (name value)
-  "Set environment variable NAME to VALUE for this process and its children.
-
-Windows keeps two environments: sb-posix:setenv updates the C runtime's copy,
-while children and uiop:getenv see the process block, which the runtime only
-updates for variables this process did not inherit. The block is set through
-SetEnvironmentVariableW, found at run time so POSIX hosts never reference it."
+  "Set environment variable NAME to VALUE for this process and its children."
   (sb-posix:setenv name value 1)
-  (when (uiop:os-windows-p)
-    (let ((address (sb-sys:find-foreign-symbol-address "SetEnvironmentVariableW")))
-      (when address
-        (sb-alien:alien-funcall
-         (sb-alien:sap-alien (sb-sys:int-sap address)
-                             (function sb-alien:int
-                                       (sb-alien:c-string :external-format :ucs-2le)
-                                       (sb-alien:c-string :external-format :ucs-2le)))
-         name value))))
   nil)
 
 (defun autolith-script-unsetenv (name)
   "Remove environment variable NAME for this process and its children."
   (sb-posix:unsetenv name)
-  (when (uiop:os-windows-p)
-    (let ((address (sb-sys:find-foreign-symbol-address "SetEnvironmentVariableW")))
-      (when address
-        (sb-alien:alien-funcall
-         (sb-alien:sap-alien (sb-sys:int-sap address)
-                             (function sb-alien:int
-                                       (sb-alien:c-string :external-format :ucs-2le)
-                                       (sb-alien:c-string :external-format :ucs-2le)))
-         name nil))))
-  nil)
-
-(defun autolith-script-clear-read-only (pathname)
-  "Clear the Windows read-only attribute of PATHNAME when it carries one.
-
-A file an older build protected with chmod carries the attribute, and Windows
-then refuses to rename over or delete it whatever its directory allows. POSIX
-hosts have no such attribute and return at once."
-  (when (and (uiop:os-windows-p) (probe-file pathname))
-    (let ((get-address (sb-sys:find-foreign-symbol-address "GetFileAttributesW"))
-          (set-address (sb-sys:find-foreign-symbol-address "SetFileAttributesW"))
-          (native      (uiop:native-namestring pathname)))
-      (when (and get-address set-address)
-        (let ((attributes
-                (sb-alien:alien-funcall
-                 (sb-alien:sap-alien (sb-sys:int-sap get-address)
-                                     (function (sb-alien:unsigned 32)
-                                               (sb-alien:c-string :external-format :ucs-2le)))
-                 native)))
-          (when (and (/= attributes #xFFFFFFFF) (logtest attributes 1))
-            (sb-alien:alien-funcall
-             (sb-alien:sap-alien (sb-sys:int-sap set-address)
-                                 (function sb-alien:int
-                                           (sb-alien:c-string :external-format :ucs-2le)
-                                           (sb-alien:unsigned 32)))
-             native (logandc2 attributes 1)))))))
   nil)
 
 (defun autolith-script-replace-file (source target)
-  "Rename SOURCE over TARGET, first clearing a Windows read-only attribute on TARGET."
-  (autolith-script-clear-read-only target)
+  "Rename SOURCE over TARGET."
   (uiop:rename-file-overwriting-target source target))
 
 (defun autolith-script-set-file-mode (pathname mode)
-  "Give PATHNAME POSIX MODE where modes exist.
-
-Windows keeps the access list the private data root gives its files: chmod
-there only sets the read-only attribute, which would block the replacement the
-next build performs."
-  (unless (uiop:os-windows-p)
-    (sb-posix:chmod (uiop:native-namestring pathname) mode))
+  "Set the permissions of PATHNAME to MODE."
+  (sb-posix:chmod (uiop:native-namestring pathname) mode)
   nil)
 
 (defun autolith-script-environment-directory (variable)
@@ -215,21 +141,12 @@ next build performs."
   (let ((value (uiop:getenv variable)))
     (when (and value (plusp (length value)))
       (let ((pathname
-              (if (uiop:os-windows-p)
-                  (uiop:ensure-directory-pathname
-                   (uiop:parse-native-namestring value))
-                  (uiop:parse-native-namestring
-                   (if (char= (char value (1- (length value))) #\/)
-                       value
-                       (concatenate 'string value "/"))))))
+              (uiop:parse-native-namestring
+               (if (char= (char value (1- (length value))) #\/)
+                   value
+                   (concatenate 'string value "/")))))
         (when (uiop:absolute-pathname-p pathname)
           pathname)))))
-
-(defun autolith-script-known-folder (variable)
-  "Return the Windows shell folder that environment VARIABLE names."
-  (or (autolith-script-environment-directory variable)
-      (error "The ~A environment variable does not name an absolute directory."
-             variable)))
 
 (defun autolith-script-application-directory ()
   "Return the relative directory pathname named by AUTOLITH_DIRECTORY_NAME.
@@ -267,18 +184,6 @@ if the value does not match the ASCII pattern ^[A-Za-z0-9][A-Za-z0-9._-]*$."
     (cond
       (xdg
        (merge-pathnames directory xdg))
-      ((and (uiop:os-windows-p) (eq kind :config))
-       (merge-pathnames directory (autolith-script-known-folder "APPDATA")))
-      ((uiop:os-windows-p)
-       (merge-pathnames (merge-pathnames (ecase kind
-                                           (:data
-                                            "data/")
-                                           (:state
-                                            "state/")
-                                           (:cache
-                                            "cache/"))
-                                         directory)
-                        (autolith-script-known-folder "LOCALAPPDATA")))
       (t
        (merge-pathnames directory
                         (merge-pathnames (ecase kind

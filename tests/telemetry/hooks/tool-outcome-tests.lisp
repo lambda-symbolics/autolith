@@ -59,9 +59,7 @@
                                                (list (agent-test-call
                                                       :call-id "shell" :namespace "shell" :name "run"
                                                       :arguments (json-encode
-                                                                  (json-object "command"
-                                                                               (test-fixture-shell-command
-                                                                                *platform* "exit 7" "exit 7"))))))
+                                                                  (json-object "command" "exit 7")))))
                                               (agent-test-result "done" (list (agent-test-message "done"))))))
             (agent        (agent-create :configuration configuration :conversation conversation
                                         :provider provider :tool-registry registry :worker :unused))

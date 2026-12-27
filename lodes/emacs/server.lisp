@@ -19,7 +19,6 @@ characters, encoded as base64 UTF-8 JSON.")
   "Return true when CONFIGURATION names an Emacs server socket that exists here."
   (let ((socket (and configuration (config :emacs-server-socket configuration))))
     (and socket
-         (platform-supports-p *platform* ':local-sockets)
          (probe-file socket)
          t)))
 

@@ -417,31 +417,15 @@ output."
 (deftype test-fixture-kind ()
   "A host facility the tests may depend on.
 
-:EMPTY-ENVIRONMENT-VALUES distinguishes an empty variable from an absent one,
 :WILDCARD-FILE-NAMES allows * ? and [ in file names, :PERMISSION-DENIALS requires
 mode bits to restrict this process, and :POSIX-ADAPTER provides the POSIX adapter."
   '(member :symbolic-links :fifos :device-nodes :file-modes :permission-denials :fork
-           :pseudo-terminals :posix-shell :empty-environment-values
+           :pseudo-terminals :posix-shell
            :wildcard-file-names :posix-adapter))
 
 (defgeneric test-fixture-available-p (platform fixture)
   (:documentation
    "Return true when PLATFORM provides FIXTURE, a TEST-FIXTURE-KIND."))
-
-(defgeneric test-fixture-shell-command (platform posix powershell)
-  (:documentation "Select the host shell's spelling of one test command."))
-
-(defmethod test-fixture-shell-command ((platform platform) posix powershell)
-  "Use the POSIX command on the default test platform."
-  (declare (ignore powershell))
-  posix)
-
-(defgeneric test-fixture-shell-quote (platform text)
-  (:documentation "Quote TEXT as one literal in the host shell."))
-
-(defmethod test-fixture-shell-quote ((platform platform) text)
-  "Quote a literal for the POSIX test shell."
-  (uiop:escape-shell-token text))
 
 (-> test-withheld (keyword string) null)
 (defun test-withheld (facility description)
@@ -457,12 +441,6 @@ FACILITY is a TEST-FIXTURE-KIND or a platform capability."
   `(if (test-fixture-available-p *platform* ,fixture)
        (progn ,@body)
        (test-withheld ,fixture ,description)))
-
-(defmacro with-platform-capability ((capability description) &body body)
-  "Run BODY when *PLATFORM* supports CAPABILITY, else record DESCRIPTION as skipped."
-  `(if (platform-supports-p *platform* ,capability)
-       (progn ,@body)
-       (test-withheld ,capability ,description)))
 
 (defgeneric test-fixture-make-symbolic-link (platform target link)
   (:documentation
@@ -484,9 +462,8 @@ FACILITY is a TEST-FIXTURE-KIND or a platform capability."
   (:documentation
    "Return true when PATHNAME carries PERMISSIONS, a TEST-FILE-PERMISSIONS.
 
-:PRIVATE-FILE and :PRIVATE-DIRECTORY mean POSIX modes #o600 and #o700, or an
-owner-only access control list on Windows. :READ-ONLY means POSIX mode #o444,
-or the read-only attribute on Windows."))
+:PRIVATE-FILE and :PRIVATE-DIRECTORY mean POSIX modes #o600 and #o700.
+:READ-ONLY means mode #o444."))
 
 (defgeneric test-fixture-file-mode (platform pathname)
   (:documentation "Return PATHNAME's POSIX permission bits."))

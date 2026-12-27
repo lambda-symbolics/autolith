@@ -43,7 +43,6 @@ Autolith supports the following platforms
 - FreeBSD (x86_64)
 - NetBSD (x86_64)
 - OpenBSD (x86_64)
-- Windows (x86_64)
 
 Join us to discuss Autolith on the [[https://zulip.lambda-symbolics.com][Lambda Symbolics Zulip]],
 and report bugs in the[[https://fossil.lambda-symbolics.com][Fossil bug tracker]].
@@ -65,7 +64,7 @@ Email Lukáš at [[mailto:lukas@lambda-symbolics.com][lukas@lambda-symbolics.com
 
 * Install
 
-Standalone binary releases are available for Linux, MacOS, the BSDs and Windows.
+Standalone binary releases are available for Linux, macOS and the BSDs.
 Nix packages are also available and, for many, preferred.
 
 On Linux, MacOS and the BSDs, the curl-into-sh installer installs or updates the
@@ -76,12 +75,6 @@ hehe.
 Good systems:
 #+BEGIN_SRC sh
 curl -fsSL https://sh.lambda-symbolics.com/autolith | sh
-#+END_SRC
-
-
-Windows:
-#+BEGIN_SRC sh
-irm https://sh.lambda-symbolics.com/autolith.ps1 | iex
 #+END_SRC
 
 Best systems:

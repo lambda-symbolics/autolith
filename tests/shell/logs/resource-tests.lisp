@@ -446,8 +446,7 @@
             (handler-case
                 (progn
                   (workspace-tool-run-shell-command
-                   (test-fixture-shell-command *platform* "exit 0" "exit 0")
-                   (config :working-directory configuration)
+                   "exit 0"                    (config :working-directory configuration)
                    :policy       ':invalid-policy
                    :output-limit 32
                    :context      context)

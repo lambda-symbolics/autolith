@@ -84,10 +84,9 @@ explicit permission when the user's requested task implies ordinary consent."
 
 (-> application--command-sandbox-unavailable-message () string)
 (defun application--command-sandbox-unavailable-message ()
-  "Return an actionable platform-specific command sandbox diagnostic."
-  (if (string-equal (software-type) "Linux")
-      "The workspace command sandbox is unavailable. On Linux, install Bubblewrap (the bwrap executable) to provide filesystem and network isolation. Until it is available, sandbox mode is disabled and command approval choices run with full user privileges."
-      "The workspace command sandbox is unavailable. On Windows, rebuild or reinstall the native cl-exec-sandbox helper. Sandbox mode is disabled and command approval choices run with full user privileges."))
+  "Explain the effect of running without a command sandbox."
+  (format nil "The workspace command sandbox is unavailable. ~:[~;Install Bubblewrap (bwrap) for filesystem and network isolation. ~]Sandbox mode is disabled. Approved commands run with full user privileges."
+          (string-equal (software-type) "Linux")))
 
 (-> permissions--model-decision-keyword (t) (option keyword))
 (defun permissions--model-decision-keyword (decision)

@@ -1452,16 +1452,6 @@
   test-worker-host-capabilities
   test-worker-host-persistent-transport)
 
-(when (find-class 'win32-platform nil)
-  (define-test-suite windows-sandbox
-    test-windows-sandbox-bundle-installation
-      test-windows-sandbox-profile-cleanup-helper
-    test-windows-shell-sandbox-integration
-    test-windows-shell-sandbox-git-null
-    test-windows-shell-sandbox-async
-    test-windows-shell-sandbox-network
-    test-windows-shell-sandbox-missing-helper-fails-closed))
-
 (define-test-suite terminal
   test-terminal-external-editor
   test-terminal-external-editor-command
@@ -1518,21 +1508,18 @@
   test-client-initial-attach-boot
   test-client-boot-linger-setting)
 
-(when (test-fixture-available-p *platform* ':posix-shell)
-  (define-test-suite release-script
-    test-build-sandbox-packaged-helpers
-    test-release-runtime-openbsd-linker
-    test-prepare-openbsd-release
-    test-installer-checksum-verification
-    test-release-scripts
-    test-release-archive-system-registration))
+(define-test-suite release-script
+  test-build-sandbox-packaged-helpers
+  test-release-runtime-openbsd-linker
+  test-prepare-openbsd-release
+  test-installer-checksum-verification
+  test-release-scripts)
 
-(when (test-fixture-available-p *platform* ':posix-shell)
-  (define-test-suite release-aui
-    test-aui-release-native-producer
-    test-aui-release-stage-validation
-    test-aui-release-archive
-    test-aui-release-qualification-lifecycle))
+(define-test-suite release-aui
+  test-aui-release-native-producer
+  test-aui-release-stage-validation
+  test-aui-release-archive
+  test-aui-release-qualification-lifecycle)
 
 (define-test-suite application
   test-provider-exhaustion-presentation

@@ -10,7 +10,6 @@ on:
       - script/build-active.lisp
       - script/build-recovery.lisp
       - script/roots.lisp
-      - script/windows-stat.lisp
       - script/install
       - script/ci-package-release
       - script/release-smoke.lisp
@@ -23,7 +22,6 @@ on:
       - script/build-active.lisp
       - script/build-recovery.lisp
       - script/roots.lisp
-      - script/windows-stat.lisp
       - script/install
       - script/ci-package-release
       - script/release-smoke.lisp

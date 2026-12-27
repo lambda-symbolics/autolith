@@ -45,10 +45,6 @@
       (format *error-output* "~&~A: ~A~%"
               (product-name) (application--command-sandbox-unavailable-message))
       (force-output *error-output*))
-    (unless (platform-supports-p *platform* ':detached-sessions)
-      (error 'platform-capability-unavailable
-             :capability ':detached-sessions
-             :message    "Starting a world server requires detached-session support."))
     (if (main--interactive-input-p)
         (main--run-world-client
          configuration

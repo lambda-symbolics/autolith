@@ -68,8 +68,7 @@
    "One observation of a filesystem object's kind, identity, size, times, and privacy."))
 
 
-;;;; -- Capabilities and Processes --
-
+;;;; -- Processes --
 
 (defgeneric platform-process-resident-bytes (platform process-id)
   (:documentation
@@ -81,17 +80,6 @@ A measured zero is distinct from an unavailable or disappeared process."))
    "Return two values: an alist of (PID . PARENT-PID) and availability.
 An available empty snapshot returns NIL and T. Failed snapshots return NIL and
 NIL; process creation, exit and reparenting can race with this observation."))
-
-(defgeneric platform-supports-p (platform capability)
-  (:documentation
-   "Return true when PLATFORM provides CAPABILITY.
-
-The capabilities are :LOCAL-SOCKETS, stream sockets addressed by a filesystem
-pathname; :PROCESS-GROUPS, signalling every process of a group at once;
-:DETACHED-SESSIONS, leaving the controlling session so a process outlives its
-terminal; and :FORKED-IMAGE-SAVER, saving an image from a forked copy of this
-process. Operations behind an absent capability signal
-PLATFORM-CAPABILITY-UNAVAILABLE."))
 
 (defgeneric platform-process-alive-p (platform process-id)
   (:documentation
@@ -223,40 +211,20 @@ libraries that read the environment, and to processes started afterwards."))
 
 KIND is :CONFIG, :DATA, :STATE, or :CACHE. An absolute XDG_CONFIG_HOME,
 XDG_DATA_HOME, XDG_STATE_HOME, or XDG_CACHE_HOME variable places the root under
-that base on every host; otherwise the host convention applies. The
-subdirectories below each root are the same on every host."))
-
-(defgeneric platform-parse-namestring (platform string)
-  (:documentation
-   "Parse STRING, a pathname a user or configuration supplied, into a pathname.
-
-POSIX hosts read it as a Unix namestring, in which * ? and [ are wild; Windows
-hosts read it natively, so drive letters and backslashes are understood and no
-character is wild."))
+that base. Otherwise use the XDG default below the home directory."))
 
 (defgeneric platform-truename (platform pathname)
   (:documentation
-   "Return PATHNAME's canonical name with every symbolic link resolved.
-
-This is TRUENAME's contract on POSIX hosts, where TRUENAME resolves links
-itself; SBCL's Windows TRUENAME leaves links in place, so that adapter asks the
-kernel for the final path. Signal PLATFORM-ERROR with operation :RESOLVE and
-reason :MISSING when PATHNAME does not exist."))
+   "Return the canonical name of PATHNAME with all symbolic links resolved.
+Signal PLATFORM-ERROR with operation :RESOLVE and reason :MISSING if PATHNAME
+does not exist."))
 
 (-> platform-pathname ((or string pathname)) pathname)
 (defun platform-pathname (designator)
-  "Return DESIGNATOR as a pathname, parsing a string through PLATFORM-PARSE-NAMESTRING."
+  "Return DESIGNATOR as a pathname. Parse strings as Unix namestrings."
   (if (stringp designator)
-      (platform-parse-namestring *platform* designator)
+      (uiop:parse-unix-namestring designator)
       designator))
-
-(-> platform-path-comparison-key (string) string)
-(defun platform-path-comparison-key (text)
-  "Return TEXT in the case used for lexical path comparisons on this host."
-  (if (uiop:os-windows-p)
-      (string-upcase text)
-      text))
-
 (defparameter *platform-application-directory-name* "autolith"
   "This is the per-user directory name if AUTOLITH_DIRECTORY_NAME is unset or empty.")
 
@@ -345,11 +313,8 @@ unless READ-ONLY-P, owner-writable. Signal PLATFORM-ERROR with operation
 
 (defgeneric platform-make-read-only (platform pathname)
   (:documentation
-   "Apply the host's read-only file permissions to PATHNAME.
-
-POSIX uses mode 0444; Windows withholds owner write access and keeps the file
-private. Signal PLATFORM-ERROR with operation :PROTECT when the change cannot
-be applied."))
+   "Set mode 0444 on PATHNAME. Signal PLATFORM-ERROR with operation :PROTECT
+if the mode cannot be set."))
 
 (defgeneric platform-file-uri-pathname (platform decoded-path)
   (:documentation "Parse a decoded local file-URI path using the host's pathname syntax."))
@@ -362,13 +327,6 @@ be applied."))
   (:method ((platform platform) code)
     (declare (ignore code))
     nil))
-
-(defgeneric platform-append-conversation-form (platform pathname form)
-  (:documentation
-   "Append FORM to a serialized conversation log at PATHNAME and return PATHNAME.
-The caller must have verified the existing log tail.")
-  (:method ((platform platform) pathname form)
-    (log-append pathname form :repair-tail-p nil)))
 
 (defgeneric platform-open-new-file (platform pathname)
   (:documentation
@@ -441,9 +399,7 @@ Signal PLATFORM-ERROR with operation :CREATE when no directory could be made."))
   (:documentation
    "Delete the directory tree at PATHNAME as UIOP:DELETE-DIRECTORY-TREE does.
 
-VALIDATE and IF-DOES-NOT-EXIST keep their UIOP meanings. Windows first clears
-the read-only attribute that git and other tools leave on files, since deleting
-such a file is refused there while POSIX consults only the directory."))
+VALIDATE and IF-DOES-NOT-EXIST keep their UIOP meanings."))
 
 
 ;;;; -- Terminal and Shell --
@@ -462,13 +418,6 @@ interrupt context and must do no more than record the event."))
 (defgeneric platform-shell-command-line (platform command)
   (:documentation
    "Return the program and arguments that run shell COMMAND on this host."))
-
-(defgeneric platform-shell-sessions-p (platform)
-  (:documentation "Return whether this host supports supervised reusable shell sessions."))
-
-(defmethod platform-shell-sessions-p ((platform platform))
-  "Withhold reusable shells where the bounded pipe transport is unavailable."
-  nil)
 
 (defgeneric platform-shell-session-programs (platform)
   (:documentation "Resolve all reusable shell executables once, before entering its sandbox."))
@@ -491,13 +440,6 @@ interrupt context and must do no more than record the event."))
 (defgeneric platform-shell-session-reader-command (platform directory &key merge-output-p programs)
   (:documentation "Return the trusted command draining session pipes into retained bounded capture."))
 
-(defmethod platform-shell-session-start-command ((platform platform) directory &key programs)
-  "Refuse reusable shells before allocating host resources."
-  (declare (ignore directory programs))
-  (error 'platform-capability-unavailable
-         :capability ':shell-sessions
-         :message    "Reusable shell sessions are unavailable on this host."))
-
 (defgeneric platform-open-url (platform url)
   (:documentation
    "Hand web URL to the host's default browser without waiting for it.
@@ -518,20 +460,17 @@ validate that URL is an http or https URL before asking."))
     (error ()
       nil)))
 
-(defgeneric platform-call-with-command-sandbox (platform workspace function &key writable-roots read-roots)
+(defgeneric platform-call-with-command-sandbox (platform workspace function &key writable-roots)
   (:documentation
    "Call FUNCTION with a workspace sandbox policy and optional child environment.
 
-Own temporary scopes and serialize overlapping host ACL changes until FUNCTION
-returns or unwinds. Nonempty WRITABLE-ROOTS replace the default workspace write
-scope with explicit owned directories. READ-ROOTS add existing read-only directories
-on hosts that confine reads. FUNCTION accepts POLICY and ENVIRONMENT and must wait
-for its command and descendants before returning."))
+If WRITABLE-ROOTS is nonempty, allow writes to those directories and a private
+scratch directory instead of WORKSPACE. FUNCTION must wait for the command and
+its descendants before returning."))
 
 (defmethod platform-call-with-command-sandbox ((platform platform) workspace function
-                                               &key writable-roots read-roots)
+                                             &key writable-roots)
   "Use explicit POSIX write scopes and private scratch space for owned operations."
-  (declare (ignore read-roots))
   (if writable-roots
       (let ((temporary (platform-make-temporary-directory
                         platform (uiop:temporary-directory) "autolith-command-")))
@@ -554,8 +493,7 @@ for its command and descendants before returning."))
   (:documentation
    "Bind a private listening stream socket to filesystem PATHNAME.
 
-Return the socket after it accepts up to BACKLOG pending connections. Signal
-PLATFORM-CAPABILITY-UNAVAILABLE without the :LOCAL-SOCKETS capability."))
+Return the socket with a queue of up to BACKLOG pending connections."))
 
 
 ;;;; -- Status Comparison --
@@ -659,14 +597,6 @@ PLATFORM-CAPABILITY-UNAVAILABLE without the :LOCAL-SOCKETS capability."))
   (:documentation "Open an anonymous GET of SOURCE, returning a binary stream and status.
 Disable redirects, credentials, cookies, proxies and connection reuse. The caller
 owns the response stream and must bound its body before allocating it."))
-
-(defgeneric platform-http-supervision-required-p (platform)
-  (:documentation "Return true when native HTTP calls require a supervised child for cancellation."))
-
-(defmethod platform-http-supervision-required-p ((platform platform))
-  "Use the portable socket transport in the calling process."
-  (declare (ignore platform))
-  nil)
 
 (defmethod platform-public-http-response ((platform platform) source)
   "Open the streaming Dexador response without ambient authentication or proxies."

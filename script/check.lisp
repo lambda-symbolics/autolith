@@ -19,15 +19,7 @@
   (error 'check-error :message (apply #'format nil control arguments)))
 
 (defun check--processor-count ()
-  "Return the available logical CPU count, falling back to one worker.
-
-Prefer the Windows NUMBER_OF_PROCESSORS variable, then affinity-aware nproc,
-then the online CPU count from getconf or sysctl."
-  (let ((environment-count (ignore-errors
-                            (parse-integer
-                             (or (uiop:getenv "NUMBER_OF_PROCESSORS") "")))))
-    (when (typep environment-count '(integer 1 *))
-      (return-from check--processor-count environment-count)))
+  "Return the available logical CPU count, falling back to one worker."
   (loop for command in '(("nproc") ("getconf" "_NPROCESSORS_ONLN")
                          ("sysctl" "-n" "hw.ncpu"))
         for count = (handler-case
@@ -176,27 +168,16 @@ every case, and the recovery checks. Selectors and --list run only cases.
   environment)
 
 (defun check--runtime-command (source-root)
-  "Return the command prefix that runs a Lisp script under the checked runtime.
-
-POSIX hosts go through the stable runtime launcher; Windows runs the SBCL
-that is running this check, since the launcher is a Bash script."
-  #-win32
-  (list (namestring (merge-pathnames "bin/autolith-runtime" source-root)) "--script")
-  #+win32
-  (progn
-    source-root
-    (list (autolith-script-sbcl-command) "--noinform" "--script")))
+  "Return the command prefix that runs a Lisp script under the checked runtime."
+  (list (namestring (merge-pathnames "bin/autolith-runtime" source-root)) "--script"))
 
 (defun check--kill-process-group (process)
-  "Kill PROCESS's process group where the host has process groups."
-  #-win32
+  "Kill the process group led by PROCESS."
   (let ((pid (uiop:process-info-pid process)))
     (handler-case (sb-posix:kill (- pid) sb-posix:sigkill)
       (sb-posix:syscall-error (condition)
         (unless (= (sb-posix:syscall-errno condition) sb-posix:esrch)
           (error condition)))))
-  #+win32
-  process
   nil)
 
 (defun check--stop-process (entry)
@@ -558,7 +539,7 @@ that start fresh Autolith processes. Private XDG roots isolate user preferences.
   "Load the test system of SOURCE-ROOT, and first build the sandbox helpers with BUILD-SANDBOX."
   (when build-sandbox
     (load (merge-pathnames "script/build-sandbox.lisp" source-root)))
-  (autolith-script-configure-locked-cffi)
+  (autolith-script-configure-cffi)
   (asdf:load-asd (merge-pathnames "autolith.asd" source-root))
   (check--load-test-system source-root))
 

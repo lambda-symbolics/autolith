@@ -243,8 +243,7 @@
         (destructuring-bind (directory name instructions) fixture
           (skill-tests--write directory (format nil "~A/SKILL.sexp" name)
                               (skill-tests--definition name "Extra-root fixture." instructions))))
-      (with-test-environment (("HOME" (namestring home))
-                              ("USERPROFILE" (namestring home)))
+      (with-test-environment (("HOME" (namestring home)))
         (let ((standard-roots (skill-roots configuration)))
           (setf (config :extra-skill-roots configuration)
                 (list "~/extra-a/" extra-a extra-a (namestring extra-a) bundled extra-b))

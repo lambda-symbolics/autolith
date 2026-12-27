@@ -43,7 +43,7 @@
   (unless (autolith-script-load-dependencies project-setup)
     (error "Active-image builds need locked dependencies; run ./script/bootstrap."))
   (load (merge-pathnames "script/build-sandbox.lisp" source-root))
-  (autolith-script-configure-locked-cffi)
+  (autolith-script-configure-cffi)
   (asdf:load-asd (merge-pathnames "autolith.asd" source-root))
   (autolith-script-register-repository-lodes source-root)
   (asdf:load-system :autolith/clients)
