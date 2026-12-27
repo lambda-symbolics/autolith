@@ -410,9 +410,8 @@ or set =AUTOLITH_BOOT_LINGER= to =off= for one launch.
 
 Type a request in plain text to send it to the current channel. For example,
 ask Autolith to review a change and name the file or test you want it to check.
-Terminal prose and prose sent with =(tell "CHANNEL" "TEXT")= use the same
-channel delivery path. Direct human messages are ordinary user input, with
-editable pending input and recovery under the channel message's receipt.
+Direct human messages are ordinary user input, with editable pending input
+and recovery under the channel message's receipt.
 Type =@= to complete a workspace path or a participant handle. A token that
 contains a slash is treated as a path.
 
@@ -1087,7 +1086,7 @@ and sent to the agents that you mention, such as =@researcher=.
 
 #+BEGIN_SRC lisp
 (open "inbox")
-(tell "@researcher" "Check the release notes.")
+(channel.send :channel "@researcher" :text "Check the release notes.")
 (open ":/researcher/reviewer")
 (rename ":/researcher/reviewer" "critic")
 #+END_SRC
@@ -1100,15 +1099,14 @@ agent name.
 
 Copy the displayed path from =(open)= or =channel:list=, including case and
 percent escapes. Use a full ID in a bookmark or script if the names may change.
-Use =(tell)= to pick a recipient and prepare a message. To rename a participant,
-use =(rename "WHO" "NAME")=. Handles accept letters, digits, hyphens and
-underscores. They are matched without regard to case.
+To rename a participant, use =(rename "WHO" "NAME")=. Handles accept letters,
+digits, hyphens and underscores. They are matched without regard to case.
 
 Use a mention such as =@researcher please check this= to send a copy to a
 participant from your current conversation. A mention starts a word, so the
-=@= inside a mail address does not count. To send directly, use =(tell "ID"
-"text")=. Agents use =channel.send=. Use =@parent= to reach the nearest active
-ancestor or, if there is none, the person.
+=@= inside a mail address does not count. To send directly, use
+=(channel.send :channel "ID" :text "text")=. Use =@parent= to reach the nearest
+active ancestor or, if there is none, the person.
 
 Use =channel.subscribe= to receive one wakeup each time an agent finishes
 working and becomes idle. An agent with unfinished jobs is still working.
@@ -2353,7 +2351,7 @@ missions, and spent budgets can prevent automatic turns.
 
 ** Task inspection and continuity
 
-Use =channel.send= or =(tell "CHILD" "text")= to message a child. Use
+Use =channel.send= to message a child. Use
 =job.continuity= with =action= set to =list= or =get= to see which jobs your
 channel owns and which are live, complete, recoverable or need a decision.
 Lists default to 20 records (maximum 100). Pass =offset= to page and read

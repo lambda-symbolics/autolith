@@ -1407,62 +1407,6 @@
                        "cold reconciliation retains conversations without warming their sidecars")))))
   nil)
 
-(-> test-world-ambiguous-channel () null)
-(defun test-world-ambiguous-channel ()
-  "Test a command given a part of several channels' identifiers lists them, one per line, instead of signaling."
-  (with-test-configuration (configuration)
-    (world-tests--persisted-conversation configuration "bsame1" 1000)
-    (world-tests--persisted-conversation configuration "bsame2" 2000)
-    (let ((application (make-instance 'application
-                                      :configuration configuration
-                                      :conversation  (conversation-load-by-id configuration "bsame1")
-                                      :world-server  (test-world-server configuration)))
-          (presented   nil))
-      (test-call-with-function-replacements
-       (list (list 'application-present-document
-                   (lambda (candidate document &rest options)
-                     (declare (ignore candidate options))
-                     (push document presented))))
-       (lambda ()
-         (test-assert (eq (application--builtin-tell-command application "bsame" "hello") ':continue)
-                      "an ambiguous channel does not signal")))
-      (let ((lines (uiop:split-string (document-text (first presented)) :separator '(#\Newline))))
-        (test-assert (and (search "\"bsame\" matches 2 channels" (first lines))
-                          (= (length lines) 3)
-                          (every (lambda (identifier)
-                                   (= 1 (count-if (lambda (line) (search identifier line)) (rest lines))))
-                                 (loop for channel in (remove-if #'channel-inbox-p
-                                                                 (world-channels (world-load configuration)))
-                                       collect (world-channel-path (world-load configuration) channel))))
-                     "the matching channels are listed one per line"))))
-  nil)
-
-(-> test-world-tell-prefill () null)
-(defun test-world-tell-prefill ()
-  "Test that typing after (tell CHANNEL) fills in the message in the calling terminal."
-  (world-server-tests--call
-   (lambda (server configuration root)
-     (let* ((workspace  (world-tests--workspace root "tell"))
-            (identifier (getf (world-server-open server (list :directory workspace)) :channel-id)))
-       (world-server-tests--call-with-terminal-client
-        configuration identifier
-        (lambda (type-event await-exit view)
-          (declare (ignore await-exit))
-          (let ((ui (channel-view-ui view)))
-            (flet ((draft-p (message)
-                     "Return true if the draft contains MESSAGE in the last argument."
-                     (with-terminal-ui-locked (ui)
-                       (equal (line-editor-text (terminal-ui-editor ui))
-                              (format nil "(tell ~S ~S)" identifier message)))))
-              (funcall type-event (list ':insert (format nil "(tell ~S)" identifier)))
-              (funcall type-event ':submit)
-              (test-assert (task-tests--wait-until (lambda () (draft-p "")) 10)
-                           "The terminal received a draft for the selected channel.")
-              (funcall type-event '(:insert "hello"))
-              (test-assert (task-tests--wait-until (lambda () (draft-p "hello")) 10)
-                           "The message was inserted between the quotes."))))))))
-  nil)
-
 (-> test-world-channel-designation-and-list () null)
 (defun test-world-channel-designation-and-list ()
   "Test channel tools name a channel by its agent, channel:list stays bounded, and a send says what happened."
@@ -1508,98 +1452,86 @@
 
 (-> test-world-channel-paths () null)
 (defun test-world-channel-paths ()
-  "Exercise canonical addresses through durable rename, discovery, commands and ambiguity."
+  "Test canonical addresses through durable rename, discovery and ambiguity."
   (with-test-configuration (configuration)
-    (let ((root (world-tests--persisted-conversation configuration "broot11" 1000)))
-      (world-tests--child-conversation configuration "bkid11" :root "broot11" :parent "broot11"
-                                                           :name "helper" :created-at 1500)
-      (world-tests--child-conversation configuration "bpeer11" :root "broot11" :parent "broot11"
-                                                            :name "peer" :created-at 1600)
-      (world-participant-rename configuration "broot11" "lead")
-      (labels ((resolve (address identifier)
-                 "Assert ADDRESS resolves to the same stable IDENTIFIER."
-                 (test-assert (string= identifier
-                                      (channel-identifier (world-channel-designated
-                                                           (world-load configuration) address)))
-                              "a human address resolves to its durable channel"))
+    (world-tests--persisted-conversation configuration "broot11" 1000)
+    (world-tests--child-conversation configuration "bkid11" :root "broot11" :parent "broot11"
+                                                         :name "helper" :created-at 1500)
+    (world-tests--child-conversation configuration "bpeer11" :root "broot11" :parent "broot11"
+                                                          :name "peer" :created-at 1600)
+    (world-participant-rename configuration "broot11" "lead")
+    (labels ((resolve (address identifier)
+               "Assert ADDRESS resolves to the same stable IDENTIFIER."
+               (test-assert (string= identifier
+                                    (channel-identifier (world-channel-designated
+                                                         (world-load configuration) address)))
+                            "a human address resolves to its durable channel"))
 
-               (legacy-name (identifier name)
-                 "Append a valid legacy name record, including names no longer accepted by rename."
-                 (world--transact
-                  configuration
-                  (lambda (world)
-                    (let ((participant (world--copy-participant
-                                        (world-participant-find world identifier) :name name)))
-                      (values (list (world--participant-record participant)) participant)))))
+             (legacy-name (identifier name)
+               "Append a valid legacy name record, including names no longer accepted by rename."
+               (world--transact
+                configuration
+                (lambda (world)
+                  (let ((participant (world--copy-participant
+                                      (world-participant-find world identifier) :name name)))
+                    (values (list (world--participant-record participant)) participant)))))
 
-               (reject (address &rest details)
-                 "Refuse ADDRESS and, for ambiguity, report the candidate paths in DETAILS."
-                 (let ((condition (handler-case
-                                      (progn (world-channel-designated (world-load configuration) address) nil)
-                                    (world-error (condition) condition))))
-                   (test-assert (and condition
-                                     (every (lambda (detail) (search detail (autolith-error-message condition)))
-                                            details))
-                               "an invalid address selects no channel and ambiguity lists the candidates"))))
-        (resolve ":/inbox" (channel-identifier (world-inbox-channel (world-load configuration))))
-        (dolist (address '((":/lead" . "broot11") (":/lead/helper" . "bkid11")
-                           ("lead/helper" . "bkid11")))
-          (test-assert (equal (getf (world-catalogue-resolve (world-catalogue-create configuration) (first address))
-                                    :channel-id)
-                              (rest address))
-                       "Catalogue resolution accepts durable channel paths."))
-        (dolist (address '(":/helper" ":/lead/help" ":/lead/helper/" ":/LEAD/helper" ":/lead/../helper"))
-          (reject address))
-        (let* ((world       (world-load configuration))
-               (application (make-instance 'application :configuration configuration :conversation root
-                                                        :world-server  (test-world-server configuration)))
-               (sent        nil))
-          (test-assert (eq (world-channel-designated world "@parent" :sender (world-participant-find world "bkid11"))
-                           (world-channel-find world "broot11"))
-                       "the child's @parent address resolves to the parent channel")
-          (test-assert (search ":/lead/helper" (channel-resource--list-text world nil :query ":/lead/helper"))
-                       "The channel list contains the ancestry path of an unloaded agent.")
-          (test-call-with-function-replacements
-           (list (list 'application-world-send
-                       (lambda (candidate &key channel text mentions)
-                         (declare (ignore candidate text mentions)) (setf sent channel)
-                         (list :channels (list channel)))))
-           (lambda ()
-             (application--builtin-tell-command application ":/lead/helper" "hello")
-             (test-assert (equal sent "bkid11")
-                          "Tell uses the stable channel ID."))))
-        (legacy-name "bpeer11" "lead/helper")
-        (resolve "lead/helper" "bpeer11")
-        (resolve ":/lead/helper" "bkid11")
-        (world-participant-rename configuration "broot11" "captain")
-        (reject ":/lead/helper")
-        (resolve ":/captain/helper" "bkid11")
-        (legacy-name "bpeer11" "helper")
-        (let* ((world (world-load configuration))
-               (kid   (world-channel-path world (world-channel-find world "bkid11")))
-               (peer  (world-channel-path world (world-channel-find world "bpeer11"))))
-          (test-assert (and (not (string= kid peer))
-                            (string= kid (format nil ":/captain/~A" (conversation-identifier-display "bkid11"))))
-                       "sibling name collisions use distinct stable fallback components")
-          (resolve kid "bkid11")
-          (resolve peer "bpeer11")
-          (reject "helper" kid peer)
-          (dolist (address (list kid (subseq kid 2)))
-            (test-assert (string= (participant-identifier (world-participant-designated world address)) "bkid11")
-                         "each path spelling addresses the sole resident agent")))
-        (world-participant-rename configuration "bpeer11" "peer")
-        (legacy-name "broot11" "ops/team%lead")
-        (resolve ":/ops%2Fteam%25lead/helper" "bkid11")
-        (reject ":/ops/team%lead/helper")
-        (reject ":/ops%2fteam%25lead/helper")
-        (world-participant-rename configuration "bkid11" (conversation-identifier-display "bpeer11"))
-        (let* ((world (world-load configuration))
-               (paths (world-channel-paths world)))
-          (test-assert (string= (gethash "bkid11" paths)
-                               (format nil ":/ops%2Fteam%25lead/~A" (conversation-identifier-display "bkid11")))
-                       "an agent name cannot shadow a sibling's unnamed fallback component")
-          (dolist (channel (world-channels world))
-            (resolve (world-channel-path world channel :paths paths) (channel-identifier channel)))))))
+             (reject (address &rest details)
+               "Refuse ADDRESS and, for ambiguity, report the candidate paths in DETAILS."
+               (let ((condition (handler-case
+                                    (progn (world-channel-designated (world-load configuration) address) nil)
+                                  (world-error (condition) condition))))
+                 (test-assert (and condition
+                                   (every (lambda (detail) (search detail (autolith-error-message condition)))
+                                          details))
+                              "an invalid address selects no channel and ambiguity lists the candidates"))))
+      (resolve ":/inbox" (channel-identifier (world-inbox-channel (world-load configuration))))
+      (dolist (address '((":/lead" . "broot11") (":/lead/helper" . "bkid11")
+                         ("lead/helper" . "bkid11")))
+        (test-assert (equal (getf (world-catalogue-resolve (world-catalogue-create configuration) (first address))
+                                 :channel-id)
+                            (rest address))
+                     "Catalogue resolution accepts durable channel paths."))
+      (dolist (address '(":/helper" ":/lead/help" ":/lead/helper/" ":/LEAD/helper" ":/lead/../helper"))
+        (reject address))
+      (let ((world (world-load configuration)))
+        (test-assert (eq (world-channel-designated world "@parent" :sender (world-participant-find world "bkid11"))
+                         (world-channel-find world "broot11"))
+                    "the child's @parent address resolves to the parent channel")
+        (test-assert (search ":/lead/helper" (channel-resource--list-text world nil :query ":/lead/helper"))
+                    "The channel list contains the ancestry path of an unloaded agent."))
+      (legacy-name "bpeer11" "lead/helper")
+      (resolve "lead/helper" "bpeer11")
+      (resolve ":/lead/helper" "bkid11")
+      (world-participant-rename configuration "broot11" "captain")
+      (reject ":/lead/helper")
+      (resolve ":/captain/helper" "bkid11")
+      (legacy-name "bpeer11" "helper")
+      (let* ((world (world-load configuration))
+             (kid   (world-channel-path world (world-channel-find world "bkid11")))
+             (peer  (world-channel-path world (world-channel-find world "bpeer11"))))
+        (test-assert (and (not (string= kid peer))
+                          (string= kid (format nil ":/captain/~A" (conversation-identifier-display "bkid11"))))
+                     "sibling name collisions use distinct stable fallback components")
+        (resolve kid "bkid11")
+        (resolve peer "bpeer11")
+        (reject "helper" kid peer)
+        (dolist (address (list kid (subseq kid 2)))
+          (test-assert (string= (participant-identifier (world-participant-designated world address)) "bkid11")
+                       "each path spelling addresses the sole resident agent")))
+      (world-participant-rename configuration "bpeer11" "peer")
+      (legacy-name "broot11" "ops/team%lead")
+      (resolve ":/ops%2Fteam%25lead/helper" "bkid11")
+      (reject ":/ops/team%lead/helper")
+      (reject ":/ops%2fteam%25lead/helper")
+      (world-participant-rename configuration "bkid11" (conversation-identifier-display "bpeer11"))
+      (let* ((world (world-load configuration))
+             (paths (world-channel-paths world)))
+        (test-assert (string= (gethash "bkid11" paths)
+                             (format nil ":/ops%2Fteam%25lead/~A" (conversation-identifier-display "bkid11")))
+                     "an agent name cannot shadow a sibling's unnamed fallback component")
+        (dolist (channel (world-channels world))
+          (resolve (world-channel-path world channel :paths paths) (channel-identifier channel))))))
   (with-test-configuration (configuration)
     (world-tests--persisted-conversation configuration "broot11" 1000)
     (let* ((world (world-load configuration))

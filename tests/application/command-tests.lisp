@@ -1296,8 +1296,7 @@
                     ("(compact)" :apply)
                     ("(cwd \"elsewhere\")" :apply)
                     ("(cwd)" :execute)
-                    ("(cwd (read-line))" :defer)
-                    ("(tell (read-line) \"message\")" :defer)))
+                    ("(cwd (read-line))" :defer)))
       (destructuring-bind (source expected) case
         (test-assert (eq (application-operation-source-active-turn-action application source) expected)
                      (format nil "~A has channel admission ~S" source expected)))))

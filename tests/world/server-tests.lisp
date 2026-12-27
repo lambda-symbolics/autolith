@@ -3438,75 +3438,51 @@ the version the client says it is, when it says one."
 
 (-> test-world-channel-command-admission () null)
 (defun test-world-channel-command-admission ()
-  "Inspect status, navigate and send messages from a native route during an active turn."
+  "Test that a native route returns status during an active turn."
   (world-server-tests--call
    (lambda (server configuration root)
-     (flet ((open-channel (name)
-              "Open NAME in the fixture root and return its channel ID."
-              (getf (world-server-open server (list :directory (namestring (world-tests--workspace root name))))
-                    :channel-id)))
-       (let* ((id-a         (open-channel "a"))
-              (id-b         (open-channel "b"))
-              (app-a        (world-host-application (world-server--find-host server id-a)))
-              (app-b        (world-host-application (world-server--find-host server id-b)))
-              (conversation (application-conversation app-a))
-              (controller   (application-input-controller app-a))
-              (event-lock   (make-lock "Command admission events"))
-              (events       nil))
-         (dolist (application (list app-a app-b))
-           (let ((conversation (application-conversation application)))
-             (conversation-append-user-message conversation "working")
-             (world-register-conversation configuration conversation)))
-         (world-server-tests--call-with-mux
-          server
-          (lambda (connection)
-            (let ((route (world-mux-subscribe
-                          connection :channel-id id-a
-                                     :topics     '(:state :work-finished)
-                                     :event-function
-                                     (lambda (event)
-                                       (with-lock-held (event-lock)
-                                         (push (rest event) events))))))
-              (test-input-controller-begin-external-work controller)
-              (unwind-protect
-                   (test-call-with-function-replacements
-                    (list (list 'world-message-notify (constantly nil)))
-                    (lambda ()
-                      (flet ((submit (source)
-                               "Submit SOURCE through the native input route without queuing work."
-                                (let ((reply (world-mux-call connection ':submit :route route
-                                                             :fields                    (list :channel-id id-a :text source))))
-                                 (test-assert (and (eq (getf reply :status) ':admitted)
-                                                   (application-input-controller-turn-active-p controller)
-                                                   (deque-empty-p (application-input-controller-work-items controller))
-                                                   (deque-empty-p (application-input-controller-pending-apply-items controller))
-                                                   (eq (application-conversation app-a) conversation))
-                                              (format nil "~A executes while A keeps working." source)))))
-                        (let* ((reply      (world-mux-call connection ':invoke :channel-id id-a
-                                                           :route route :fields '(:input "(status)")))
-                               (identifier (getf reply :submission-id)))
-                          (test-assert (eq (getf reply :status) ':admitted)
-                                       "Status is admitted without queuing behind the turn.")
-                          (test-assert (task-tests--wait-until
-                                        (lambda ()
-                                          (with-lock-held (event-lock)
-                                            (some (lambda (event)
-                                                    (let ((data (getf event :data)))
-                                                      (and (eq (getf event :topic) ':work-finished)
-                                                           (equal identifier (getf data :submission-id))
-                                                           (eq (getf data :kind) ':client-operation)
-                                                           (eq (getf data :outcome) ':done)
-                                                           (get-properties data '(:result)))))
-                                                  events))) 10)
-                                       "The route receives the result of Status before the turn finishes.")
-                          (test-assert (and (application-input-controller-turn-active-p controller)
-                                            (deque-empty-p (application-input-controller-work-items controller)))
-                                       "Status finished without running the FIFO."))
-                        (submit (format nil "(tell ~S ~S)" id-b "busy message"))
-                        (test-assert (find "busy message" (world-inbox-deliveries configuration id-b)
-                                           :key #'world-delivery-text :test #'string=)
-                                     "Tell reaches the durable inbox for B before A finishes."))))
-               (test-input-controller-finish-external-work controller)))))))))
+     (let* ((channel      (getf (world-server-open server (list :directory (world-tests--workspace root "admission")))
+                                :channel-id))
+            (application  (world-host-application (world-server--find-host server channel)))
+            (conversation (application-conversation application))
+            (controller   (application-input-controller application))
+            (event-lock   (make-lock "Command admission events"))
+            (events       nil))
+       (conversation-append-user-message conversation "working")
+       (world-register-conversation configuration conversation)
+       (world-server-tests--call-with-mux
+        server
+        (lambda (connection)
+          (let ((route (world-mux-subscribe
+                        connection :channel-id channel
+                                   :topics     '(:state :work-finished)
+                                   :event-function
+                                   (lambda (event)
+                                     (with-lock-held (event-lock)
+                                       (push (rest event) events))))))
+            (test-input-controller-begin-external-work controller)
+            (unwind-protect
+                 (let* ((reply      (world-mux-call connection ':invoke :channel-id channel
+                                                    :route route :fields '(:input "(status)")))
+                        (identifier (getf reply :submission-id)))
+                   (test-assert (eq (getf reply :status) ':admitted)
+                                "Status is admitted without queuing behind the turn.")
+                   (test-assert (task-tests--wait-until
+                                 (lambda ()
+                                   (with-lock-held (event-lock)
+                                     (some (lambda (event)
+                                             (let ((data (getf event :data)))
+                                               (and (eq (getf event :topic) ':work-finished)
+                                                    (equal identifier (getf data :submission-id))
+                                                    (eq (getf data :kind) ':client-operation)
+                                                    (eq (getf data :outcome) ':done)
+                                                    (get-properties data '(:result)))))
+                                           events))) 10)
+                                "The route receives the result of Status before the turn finishes.")
+                   (test-assert (and (application-input-controller-turn-active-p controller)
+                                     (deque-empty-p (application-input-controller-work-items controller)))
+                                "Status finished without running the FIFO."))
+              (test-input-controller-finish-external-work controller))))))))
   nil)
 
 (-> test-world-channel-interrupt-turn () null)

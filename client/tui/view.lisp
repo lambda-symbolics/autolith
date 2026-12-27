@@ -999,8 +999,6 @@ REQUESTS replaces the initial requests for mentions and paths."
      (lambda () (channel-view--finish view (list ':detached))))
     ((equal form '(rename))
      (lambda () (channel-view--draft-call view "rename" (channel-view--pick-target view ':rename))))
-    ((and (eq (first form) 'tell) (or (null (rest form)) (and (= (length form) 2) (stringp (second form)))))
-     (lambda () (channel-view--draft-call view "tell" (or (second form) (channel-view--pick-target view ':tell)))))
     ((equal form '(model))
      (lambda () (channel-view-pick-model view :effort-p t)))
     ((equal form '(effort))
@@ -1145,8 +1143,6 @@ REQUESTS replaces the initial requests for mentions and paths."
                                         :title   (ecase purpose
                                                   (:open
                                                     "switch channel")
-                                                  (:tell
-                                                    "tell which channel?")
                                                   (:rename
                                                     "rename which agent?"))
                                         :content (list :choices choices :search-p t :default-id (and (eq purpose ':open) current)

@@ -1503,40 +1503,6 @@ The item of a setting contains the name, the value, the source and the documenta
   (declare (ignore application))
   (error 'configuration-error :message "Open a new channel in the terminal client."))
 
-(-> application--switch-target (application string) string)
-(defun application--switch-target (application designator)
-  "Return the identifier of the channel resolved from DESIGNATOR."
-  (getf (world-catalogue-resolve
-         (world-server-catalogue (application-world-server application)) designator
-         :channel-id (conversation-identifier (application-conversation application)))
-        :channel-id))
-
-(-> application--channel-or-ask (application string &key (:title string) (:usage string)) (option string))
-(defun application--channel-or-ask (application designator &key title usage)
-  "Resolve DESIGNATOR or present the matching channels."
-  (declare (ignore title usage))
-  (handler-case (application--switch-target application designator)
-    (world-channel-ambiguous (condition)
-      (let ((channels (world-channel-ambiguous-channels condition)))
-        (application-present-document
-         application
-         (document
-          (list (document-paragraph
-                 (format nil "~S matches ~D channels; use an exact channel path:"
-                         designator (length channels)))
-                (document-list
-                 (loop for channel in channels
-                       collect (document-item
-                                (document-span ':code
-                                               (world-channel-path (application-world application) channel))
-                                :detail (channel-title channel)))))
-          :level ':error))
-        nil))
-    ((or autolith-error world-protocol-error) (condition)
-      (application-present-document
-       application (document-line (autolith-error-message condition) :level ':error))
-      nil)))
-
 (define-application-command application--builtin-open-command
     (:name              "open"
      :help-topic        :channels
@@ -1614,32 +1580,6 @@ The item of a setting contains the name, the value, the source and the documenta
      (document-line
       (format nil "channel ~A" (conversation-identifier-display identifier))))
     (values ':continue identifier)))
-
-(define-application-command application--builtin-tell-command
-    (:name              "tell"
-     :help-topic        :channels
-     :help-order        3
-     :argument          "[CHANNEL MESSAGE]"
-     :description       "send a message to a channel as yourself"
-     :tip               "reaches the channel's residents and anyone you mention. Without a message it picks the channel and lets you write one."
-     :busy-behavior     :execute
-     :terminal-behavior :exclusive-without-arguments)
-    (application &optional channel &rest words)
-  (unless words
-    (error 'configuration-error :message "Supply a channel and a message."))
-  (when-let ((target (application--channel-or-ask application (princ-to-string channel)
-                                                  :title "tell which channel?"
-                                                  :usage "Usage: (tell \"CHANNEL\" \"MESSAGE\")")))
-    (let ((result (application-world-send application
-                                          :channel target
-                                          :text    (format nil "~{~A~^ ~}" words))))
-      (application-present-document
-       application
-       (document-line
-        (format nil "sent to ~{~A~^, ~}~@[; waiting for a full inbox: ~{~A~^, ~}~]"
-                (mapcar #'conversation-identifier-display (getf result :channels))
-                (mapcar #'conversation-identifier-display (getf result :pending)))))))
-  ':continue)
 
 (define-application-command application--builtin-working-directory-command
     (:name              "cwd"
