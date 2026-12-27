@@ -53,7 +53,19 @@ case "$temporary_parent/" in
   "$source_root/"*) echo 'TMPDIR must be outside the source checkout.' >&2; exit 64 ;;
 esac
 work=$(mktemp -d "$temporary_parent/autolith-aui-darwin.XXXXXXXX")
-trap 'rm -rf "$work"' EXIT
+release="$work/relocated AUI release"
+cleanup() {
+  local status=$? cleanup_status=0
+  trap - EXIT
+  # The archive contains read-only directories. Only their owner needs write access for removal.
+  if [[ -d $release ]]; then
+    find "$release" -type d -exec chmod u+w {} + || cleanup_status=$?
+  fi
+  rm -rf -- "$work" || cleanup_status=$?
+  if (( status != 0 )); then exit "$status"; fi
+  exit "$cleanup_status"
+}
+trap cleanup EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
 mkdir "$work/template" "$pictures"
@@ -67,7 +79,6 @@ AUTOLITH_PACKAGE_AUI=1 AUTOLITH_AUI_QUALIFICATION_DIRECTORY="$work/qualification
   ./script/ci-package-release "$work/archives"
 archive=autolith-v$(cat VERSION)-$architecture-darwin.tar.gz
 (cd "$work/archives" && shasum -a 256 --check "$archive.sha256")
-release="$work/relocated AUI release"
 mkdir "$release"
 tar -xzf "$work/archives/$archive" -C "$release" --strip-components=1
 sources=$work/qualification/sources
