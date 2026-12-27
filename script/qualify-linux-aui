@@ -59,7 +59,12 @@ case "$temporary_parent/" in
   "$source_root/"*) echo 'TMPDIR must be outside the source checkout.' >&2; exit 64 ;;
 esac
 work=$(mktemp -d "$temporary_parent/autolith-aui-linux.XXXXXXXX")
-trap 'rm -rf -- "$work"' EXIT
+container=
+cleanup() {
+  rm -rf -- "$work"
+  if [[ -n $container ]]; then docker rm -f "$container" >/dev/null; fi
+}
+trap cleanup EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
 mkdir -- "$work/template"
@@ -72,8 +77,19 @@ case "$work" in
   *:*) echo 'The temporary path cannot contain a colon.' >&2; exit 64 ;;
 esac
 
+guest=(/checkout/script/qualify-linux-aui-guest "$libc" "$architecture" "$expected_commit" /checkout /pictures)
+if [[ ${IN_CIRCUS_EFFECT:-} == true ]]; then
+  # The host daemon cannot bind paths from the private effect namespace.
+  container=$(docker create --entrypoint /bin/sh "$image" "${guest[@]}")
+  docker cp "$work/source" "$container:/checkout"
+  docker cp "$pictures" "$container:/pictures"
+  status=0
+  docker start -a "$container" || status=$?
+  docker cp "$container:/pictures/." "$pictures"
+  exit "$status"
+fi
+
 docker run --rm \
   -v "$work/source:/checkout:ro" \
   -v "$pictures:/pictures" \
-  --entrypoint /bin/sh "$image" \
-  /checkout/script/qualify-linux-aui-guest "$libc" "$architecture" "$expected_commit" /checkout /pictures
+  --entrypoint /bin/sh "$image" "${guest[@]}"
