@@ -26,7 +26,7 @@ case $target in
     "$python" "$anyvm" --os openbsd --arch x86_64 --release 7.9 --builder 2.1.1 \
       --mem 8192 --vnc off --data-dir "$PWD/vm" --sync tar -v "$PWD/source:/root/source" -- \
       "cd /root/source && sh script/prepare-openbsd-release --disposable-ci-guest &&
-       script/qualify-bsd-aui $commit /root/source/pictures"
+       /usr/local/bin/bash script/qualify-bsd-aui $commit /root/source/pictures"
     pictures=$PWD/source/pictures
     [[ -f $pictures.status && ! -L $pictures.status ]]
     grep -Fx 'openbsd=0' "$pictures.status"
