@@ -126,8 +126,7 @@ standard permission store. The argument payload is hashed rather than saved.
 =(permissions :clear)= removes these grants along with shell-command grants.
 
 Local command sandboxing cannot confine an external server. In =sandbox= mode,
-a server call needs an exact remembered grant or separate approval. Automatic
-classification cannot grant sandboxed execution to an external call.
+a server call needs an exact remembered grant or separate approval.
 
 Child agents use the MCP tools configured for their parent. Normal server
 approval policies and permission modes apply.

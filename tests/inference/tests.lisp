@@ -1623,11 +1623,11 @@ A frame sends its shared views and its task as consecutive user messages."
                                       (config :reasoning-effort route)
                                       *telemetry-request-role*) requests))
                         (rlm-inference-test-result
-                         "route" "{\"decision\":\"sandboxed\",\"reason\":\"workspace build\"}" 20))))
+                          "route" "{\"decision\":\"full\",\"reason\":\"workspace build\"}" 20))))
           (lambda ()
             (dolist (selection '("" "selection-b/hf:zai-org/GLM-5.3-Flash"))
               (test-assert
-               (eq ':sandboxed
+                (eq ':full-access
                    (permissions-model-classify-command
                     "make" (config :working-directory configuration)
                     :provider      provider
@@ -1655,7 +1655,7 @@ A frame sends its shared views and its task as consecutive user messages."
                      (first (getf *permissions-model-decision-contract*
                                   ':properties)))
                     ':enum)
-              '("sandboxed" "full" "deny"))
+              '("full" "deny"))
        "the model contract exposes only automatic permission outcomes")
       (test-assert (null (permissions--model-decision-keyword "ask"))
                    "the decision parser rejects manual ask output")
@@ -1668,7 +1668,7 @@ A frame sends its shared views and its task as consecutive user messages."
                (list
                 (rlm-inference-test-result
                  "context"
-                 "{\"decision\": \"sandboxed\", \"reason\": \"workspace build\"}"
+                 "{\"decision\": \"full\", \"reason\": \"workspace build\"}"
                  20)))))
         (test-assert
          (eq (permissions-model-classify-command
@@ -1676,8 +1676,8 @@ A frame sends its shared views and its task as consecutive user messages."
               :provider          provider
               :configuration     configuration
               :user-instructions "Build and test the current checkout.")
-             ':sandboxed)
-         "a valid sandbox decision is returned")
+             ':full-access)
+         "a valid full-access decision is returned")
         (let* ((snapshot
                  (first
                   (rlm-inference-test-provider-input-snapshots provider)))
@@ -1689,35 +1689,11 @@ A frame sends its shared views and its task as consecutive user messages."
            (search "Build and test the current checkout." request-text)
            "classification forwards the current user instructions verbatim")))
       (multiple-value-bind (decision reason)
-          (classify
-           "{\"decision\": \"sandboxed\", \"reason\": \"workspace build\"}")
-        (test-assert (eq decision ':sandboxed)
-                     "sandbox decisions map to the sandboxed grant")
-        (test-assert (string= reason "workspace build")
+          (classify "{\"decision\": \"full\", \"reason\": \"network\"}")
+        (test-assert (eq decision ':full-access)
+                     "full decisions map to the full-access grant")
+        (test-assert (string= reason "network")
                      "the model's reason is passed through"))
-      (multiple-value-bind (decision reason)
-          (permissions-model-classify-command
-           "git status" #p"/root/project/"
-           :provider
-           (make-instance
-            'rlm-inference-test-provider
-            :results
-            (list
-             (rlm-inference-test-result
-              "unavailable-sandbox"
-              "{\"decision\": \"sandboxed\", \"reason\": \"read-only inspection\"}"
-              20)))
-           :configuration       configuration
-           :sandbox-available-p nil
-           :user-instructions   "Inspect the checkout.")
-        (test-assert (eq decision ':deny)
-                     "unavailable sandbox decisions are denied")
-        (test-assert (string= reason "the workspace sandbox is unavailable")
-                     "unavailable sandbox denial explains the missing grant"))
-      (test-assert
-       (eq (classify "{\"decision\": \"full\", \"reason\": \"network\"}")
-           ':full-access)
-       "full decisions map to the full-access grant")
       (test-assert
        (eq (classify "{\"decision\": \"deny\", \"reason\": \"wipe\"}")
            ':deny)

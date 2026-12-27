@@ -1224,9 +1224,7 @@ The heading of the :FULL-ACCESS mode is a warning. Other modes are successes."
             "Commands will ask before running unless the exact command was saved.")
            (:auto
             (concatenate 'string
-                         (if (assoc ':sandboxed catalogue)
-                             "Commands will be classified automatically as sandboxed, full access, or denied."
-                             "Commands will be classified automatically as full access or denied.")
+                          "Commands will be classified automatically as full access or denied."
                          " The status bar shows judging during classification; each decision is attached to its operation."))
            (:sandboxed
             "Commands in this channel may run inside the workspace sandbox.")

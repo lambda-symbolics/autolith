@@ -269,27 +269,11 @@ For each interaction, call SELECT with the offered choices and answer by label."
                               :results
                               (list (rlm-inference-test-result
                                      "classify-1"
-                                     "{\"decision\": \"sandboxed\", \"reason\": \"read-only inspection\"}"
+                                      "{\"decision\": \"full\", \"reason\": \"read-only inspection\"}"
                                      20)
                                     (rlm-inference-test-result
                                      "classify-2"
                                      "{\"decision\": \"deny\", \"reason\": \"privilege escalation\"}"
-                                     20)
-                                    (rlm-inference-test-result
-                                     "classify-3"
-                                     "{\"decision\": \"sandboxed\", \"reason\": \"read-only inspection\"}"
-                                     20)
-                                    (rlm-inference-test-result
-                                     "classify-4"
-                                     "{\"decision\": \"full\", \"reason\": \"sandbox unavailable\"}"
-                                     20)
-                                    (rlm-inference-test-result
-                                     "classify-5"
-                                     "{\"decision\": \"sandboxed\", \"reason\": \"read-only inspection\"}"
-                                     20)
-                                    (rlm-inference-test-result
-                                     "classify-6"
-                                     "{\"decision\": \"sandboxed\", \"reason\": \"read-only inspection\"}"
                                      20)))
                              :world-server      (test-world-server configuration))))
         (unwind-protect
@@ -301,21 +285,18 @@ For each interaction, call SELECT with the offered choices and answer by label."
                (test-call-with-function-replacements
                 (list
                    (list 'permissions-model-classify-command
-                         (lambda (command directory &key provider configuration
-                                                         sandbox-available-p
-                                                         user-instructions)
-                           (declare (ignore command directory provider
-                                            configuration sandbox-available-p))
+                          (lambda (command directory &key provider configuration user-instructions)
+                            (declare (ignore command directory provider configuration))
                            (test-assert
                             (string= user-instructions
                                      "Fetch dependencies and inspect this workspace.")
                             "application classification receives current user instructions")
-                           (values ':sandboxed "read-only inspection"))))
+                           (values ':full-access "read-only inspection"))))
                 (lambda ()
                   (test-assert
                    (eq (application-authorize-command
                         application "printf unknown" root)
-                       ':sandboxed)
+                       ':full-access)
                    "ask mode classifies commands when no approval UI is available")
                   (test-assert
                    (eq (application-permission-mode application) ':ask)
@@ -333,9 +314,8 @@ For each interaction, call SELECT with the offered choices and answer by label."
                    (test-call-with-function-replacements
                     (list
                      (list 'permissions-model-classify-command
-                           (lambda (command directory &key provider configuration
-                                                           sandbox-available-p user-instructions)
-                             (declare (ignore command directory provider configuration sandbox-available-p))
+                            (lambda (command directory &key provider configuration user-instructions)
+                              (declare (ignore command directory provider configuration))
                              (test-assert
                               (string= user-instructions
                                        (format nil "Run the requested network check.~2%Please. Do not write to the remote host."))
@@ -399,8 +379,8 @@ For each interaction, call SELECT with the offered choices and answer by label."
                (test-assert
                 (eq (application-authorize-command
                      application "git status" root)
-                    ':sandboxed)
-                "auto mode allows safe inspection inside the sandbox")
+                    ':full-access)
+                "auto mode allows inspection with full access")
                (let* ((registry (make-default-tool-registry))
                       (shell    (tool-registry-find registry "shell" "run"))
                       (context  (make-instance 'tool-context :registry registry :configuration configuration
@@ -421,11 +401,8 @@ For each interaction, call SELECT with the offered choices and answer by label."
                (test-call-with-function-replacements
                 (list
                  (list 'permissions-model-classify-command
-                       (lambda (command directory &key provider configuration
-                                                       sandbox-available-p
-                                                       user-instructions)
-                         (declare (ignore command directory provider configuration
-                                          sandbox-available-p user-instructions))
+                        (lambda (command directory &key provider configuration user-instructions)
+                          (declare (ignore command directory provider configuration user-instructions))
                          (values ':pick "destructive change"))))
                 (lambda ()
                   (test-assert
@@ -443,39 +420,6 @@ For each interaction, call SELECT with the offered choices and answer by label."
                              ':deny)
                          "auto mode denies when no classifier is available"))
                    (setf (application-provider application) provider)))
-               (let ((capability-checks 0))
-                 (test-call-with-function-replacements
-                  (list
-                   (list 'sandbox-supported-p
-                         (lambda (&optional capability)
-                           (declare (ignore capability))
-                           (= (incf capability-checks) 1)))
-                   (list 'application-approval-possible-p
-                         (lambda (ignored)
-                           (declare (ignore ignored))
-                           t))
-                   (list 'application--ask-command-permission
-                         (lambda (&rest ignored)
-                           (declare (ignore ignored))
-                           (error "auto mode attempted to open a permission picker"))))
-                  (lambda ()
-                    (test-assert
-                     (eq (application-authorize-command
-                          application "git diff" root)
-                         ':deny)
-                     "auto mode denies when containment disappears with a picker available")
-                    (test-assert
-                     (= capability-checks 2)
-                     "a sandbox grant is checked at the final authorization boundary"))))
-               (test-call-with-function-replacements
-                (list
-                 (list 'sandbox-supported-p
-                       (lambda (&optional capability)
-                         (eq capability ':network-isolated))))
-                (lambda ()
-                  (test-assert
-                   (application--command-sandbox-available-p)
-                   "optional sandbox capabilities do not disable auto containment")))
                (let ((controller (application-input-controller-create application)))
                  (unwind-protect
                       (test-call-with-function-replacements
@@ -485,9 +429,9 @@ For each interaction, call SELECT with the offered choices and answer by label."
                                      nil)))
                        (lambda ()
                          (test-assert (eq (application-authorize-command application "git status" root) ':full-access)
-                                      "Sandbox availability separates cached auto decisions.")
+                                      "Auto mode uses the cached full-access decision without a sandbox.")
                          (test-assert (eq (application-authorize-command application "printf saved" root) ':full-access)
-                                      "Auto mode reclassifies saved commands without a sandbox.")
+                                      "Auto mode honors saved commands without a sandbox.")
                          (setf (application-permission-mode application) ':ask)
                          (application-tests--call-with-choices
                           application
@@ -513,12 +457,8 @@ For each interaction, call SELECT with the offered choices and answer by label."
                (test-call-with-function-replacements
                 (list
                  (list 'permissions-model-classify-command
-                       (lambda (command directory &key provider configuration
-                                                       sandbox-available-p
-                                                       user-instructions)
-                         (declare (ignore command directory provider
-                                          configuration sandbox-available-p
-                                          user-instructions))
+                        (lambda (command directory &key provider configuration user-instructions)
+                          (declare (ignore command directory provider configuration user-instructions))
                          (values ':full-access "prints a literal"))))
                 (lambda ()
                   (test-assert

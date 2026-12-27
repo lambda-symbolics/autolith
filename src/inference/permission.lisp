@@ -28,20 +28,12 @@ For routine task-scoped work, prefer allowing the operation rather than denying
 because authorization was implied instead of stated word for word.
 
 Grant levels:
-- sandboxed: the command runs with the host filesystem read-only, the workspace
-  and temporary directories writable, version-control metadata protected, and
-  no network access.
 - full: the command runs with the user's privileges outside the local sandbox.
 - deny: the operation must not run in its proposed form.
-
-Choose sandboxed when the available sandbox suffices.
 
 Choose full when ordinary task-scoped work needs network access, application
 automation, version-control writes, or relevant files outside the workspace.
 Full access is an execution requirement, not evidence that an operation is dangerous.
-
-If the sandbox is unavailable, allow routine low-risk work with full access
-instead of denying solely because isolation is unavailable.
 
 Deny operations that will damage the operating system, destroy unrelated or
 irreplaceable data, expose secrets.
@@ -60,7 +52,7 @@ Use common sense and dont be stupid. Your task is to help the user, not fuck it 
 (defparameter *permissions-model-decision-contract*
   '(:type :object
     :properties
-    (("decision" (:type :string :enum ("sandboxed" "full" "deny")))
+    (("decision" (:type :string :enum ("full" "deny")))
      ("reason" (:type :string)))
     :required ("decision" "reason")
     :additional-properties nil)
@@ -91,8 +83,6 @@ Use common sense and dont be stupid. Your task is to help the user, not fuck it 
 (defun permissions--model-decision-keyword (decision)
   "Return the automatic permission keyword DECISION names, or NIL when unknown."
   (cond
-    ((equal decision "sandboxed")
-     ':sandboxed)
     ((equal decision "full")
      ':full-access)
     ((equal decision "deny")
@@ -104,17 +94,16 @@ Use common sense and dont be stupid. Your task is to help the user, not fuck it 
     (string pathname
      &key (:provider model-provider)
           (:configuration configuration)
-          (:sandbox-available-p boolean)
           (:user-instructions (option string)))
     (values keyword string))
 (defun permissions-model-classify-command
     (command directory
-     &key provider configuration (sandbox-available-p t) user-instructions)
+     &key provider configuration user-instructions)
   "Classify COMMAND in DIRECTORY with one bounded inference frame.
 
-Return :SANDBOXED, :FULL-ACCESS, or :DENY and a reason.
+Return :FULL-ACCESS or :DENY and a reason.
 USER-INSTRUCTIONS supplies the current user's authorization-relevant request.
-Every unavailable grant, failure, malformed answer, or exhausted budget denies."
+Every failure, malformed answer, or exhausted budget denies."
   (handler-case
       (let* ((*telemetry-request-role* ':permission-classifier)
              (value
@@ -131,12 +120,7 @@ Every unavailable grant, failure, malformed answer, or exhausted budget denies."
                                 (list ':label "command"
                                       ':content command)
                                 (list ':label "working directory"
-                                      ':content (namestring directory))
-                                (list ':label "workspace sandbox"
-                                      ':content
-                                      (if sandbox-available-p
-                                          "available"
-                                          "unavailable; never choose sandboxed")))
+                                      ':content (namestring directory)))
                           :contract       *permissions-model-decision-contract*
                           :budget         (rlm-budget-create
                                            :calls  *permissions-model-call-budget*
@@ -152,8 +136,6 @@ Every unavailable grant, failure, malformed answer, or exhausted budget denies."
                                         (second (assoc "decision" pairs :test #'string=))))
              (reason                   (second (assoc "reason" pairs :test #'string=))))
         (cond
-          ((and (eq decision ':sandboxed) (not sandbox-available-p))
-           (values ':deny "the workspace sandbox is unavailable"))
           (decision
            (values decision
                    (if (non-empty-string-p reason)
