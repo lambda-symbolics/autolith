@@ -136,9 +136,23 @@
              (stopped-p                   nil)
              (unwatched-p                 nil)
              (last-frame                  nil)
+             (context-ui                  nil)
+             (set-context-usage           (symbol-function 'terminal-ui-set-context-usage))
              (*terminal-resize-pending-p* nil))
         (test-call-with-function-replacements
          (list
+          (list 'world-mux-call
+                (lambda (connection method &key fields)
+                  (declare (ignore connection))
+                  (test-assert (and (eq method ':status)
+                                    (equal (getf fields :model) (config :model configuration))
+                                    (equal (getf fields :provider) (config :model-provider configuration)))
+                               "The welcome query uses the selected model and provider.")
+                  '(:model-context (:window 1048576 :compaction-limit 786432))))
+          (list 'terminal-ui-set-context-usage
+                (lambda (ui &rest arguments)
+                  (setf context-ui ui)
+                  (apply set-context-usage ui arguments)))
           (list 'main--welcome-agent-counts
                 (lambda (connection directory)
                   (declare (ignore connection directory))
@@ -158,7 +172,16 @@
                   (declare (ignore arguments))
                   (setf last-frame frame (world-terminal-screen-frame candidate) frame))))
          (lambda ()
-           (let ((exit (main--welcome-world-client screen configuration :directory "/launch/")))
+           (let ((exit (main--welcome-world-client
+                        screen configuration
+                        :directory "/launch/"
+                        :launch    (list :model    (config :model configuration)
+                                         :provider (config :model-provider configuration)))))
+             (test-assert (and context-ui
+                               (= 0 (terminal-ui-context-used context-ui))
+                               (= 1048576 (terminal-ui-context-window context-ui))
+                               (= 786432 (terminal-ui-context-compaction-limit context-ui)))
+                          "The first welcome composer uses the limits from the server.")
              (test-assert (and started-p unwatched-p (not stopped-p)
                                (eq last-frame (world-terminal-screen-frame screen))
                                (= (clinedi:frame-snapshot-width last-frame) 44)

@@ -1063,7 +1063,9 @@ The second value marks a reserved stop result as terminal."
         (catalogue (world-server-catalogue server)))
     (case method
       (:status
-       (world-server-status server))
+       (append (world-server-status server)
+               (when (get-properties fields '(:model :provider))
+                 (list :model-context (world-server--model-context server fields)))))
       (:open
        (handler-bind ((channel-loading-progress
                        (lambda (progress)
@@ -1155,6 +1157,23 @@ The second value marks a reserved stop result as terminal."
   (append (world-server-mux-identity server)
           (list :autolith-version *autolith-version* :created-at (world-server-created-at server)
                 :stopping-p (world-server-stopping-p server))))
+
+(-> world-server--model-context (world-server list) list)
+(defun world-server--model-context (server fields)
+  "Return the context window and compaction limit for the model selection in FIELDS."
+  (let ((model    (getf fields :model))
+        (provider (getf fields :provider)))
+    (unless (and (non-empty-string-p model) (typep provider '(option string)))
+      (world-mux-reject ':invalid-arguments "Supply a model and an optional provider name."))
+    (handler-case
+        (let ((configuration (configuration-copy
+                              (world-server-configuration server)
+                              :model model :model-provider (or provider "")
+                              :provider-validation-p t)))
+          (list :window           (config :context-window configuration)
+                :compaction-limit (configuration-compaction-token-limit configuration)))
+      ((or configuration-error setting-invalid) ()
+        (world-mux-reject ':invalid-arguments "The model selection is unavailable.")))))
 
 (-> world-server--channel-snapshots (world-server &optional list) list)
 (defun world-server--channel-snapshots (server &optional (hosts (world-server--hosts server)))

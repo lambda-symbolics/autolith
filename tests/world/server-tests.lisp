@@ -1140,6 +1140,63 @@ the version the client says it is, when it says one."
              (sb-thread:signal-semaphore gate)))))))
   nil)
 
+(-> test-world-server-startup-context () null)
+(defun test-world-server-startup-context ()
+  "Test that startup context queries use server metadata without changing the model or opening a channel."
+  (unwind-protect
+       (progn
+         (loop for (name window) in '(("welcome-context-a" 500000) ("welcome-context-b" 1200000))
+               do (register-provider
+                   name
+                   :models  (list (list :name "welcome-model" :context-window window))
+                   :factory (lambda (configuration &key reasoning-summaries-p)
+                              (declare (ignore configuration reasoning-summaries-p))
+                              (error "A context query must not construct a model provider."))))
+         (world-server-tests--call
+          (lambda (server configuration root)
+            (declare (ignore root))
+            (world-server-tests--call-with-mux
+             server
+             (lambda (connection)
+               (let ((original-model (config :model (world-server-configuration server))))
+                 (loop for (provider window) in '(("welcome-context-a" 500000) ("welcome-context-b" 1200000))
+                       for selected = (configuration-copy
+                                       configuration :model "welcome-model" :model-provider provider)
+                       for usage = (main--welcome-context-usage connection selected)
+                       do (test-assert (and (= 0 (getf usage :used)) (= window (getf usage :window))
+                                            (= (configuration-compaction-token-limit selected)
+                                               (getf usage :compaction-limit)))
+                                       "The server returns limits for the requested provider of a shared model name."))
+                 (dolist (fields '((:provider "welcome-context-a") (:model 5)
+                                   (:model "welcome-model" :provider 7)
+                                   (:model "welcome-model" :provider "missing-welcome-provider")))
+                   (test-assert
+                    (handler-case
+                        (progn (world-mux-call connection ':status :fields fields) nil)
+                      (world-mux-request-error (condition)
+                        (eq (world-mux-request-error-code condition) ':invalid-arguments)))
+                    "The server rejects an invalid or unavailable selection."))
+                 (test-assert
+                  (null (main--welcome-context-usage
+                         connection
+                         (configuration-copy
+                          configuration
+                          :model                 "welcome-model"
+                          :model-provider        "missing-welcome-provider"
+                          :provider-validation-p nil)))
+                  "Unavailable model metadata is omitted from the welcome context.")
+                 (test-assert
+                  (null (main--welcome-context-usage
+                         nil (configuration-copy configuration :model "" :model-provider ""
+                                                 :provider-validation-p nil)))
+                  "An empty selection does not require a connection.")
+                 (test-assert (and (equal original-model (config :model (world-server-configuration server)))
+                                   (null (world-server--hosts server)))
+                              "A startup query does not change the server model or open a channel.")))))))
+    (unregister-provider "welcome-context-a")
+    (unregister-provider "welcome-context-b"))
+  nil)
+
 (-> test-world-server-status-line () null)
 (defun test-world-server-status-line ()
   "Test that status renders hosted channels and start renders the server identity."

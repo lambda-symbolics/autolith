@@ -341,6 +341,23 @@ The boot pump handles client cancellation. With CANCELLABLE-P, let Escape cancel
                                collect (list row (second line))))
              :height height :width width :complete-p t)))))))
 
+(-> main--welcome-context-usage (t configuration) list)
+(defun main--welcome-context-usage (connection configuration)
+  "Return zero usage and model limits from CONNECTION, or NIL if they are unavailable."
+  (when (configuration-model-selected-p configuration)
+    (handler-case
+        (let* ((result  (world-mux-call
+                         connection ':status
+                         :fields (list :model    (config :model configuration)
+                                       :provider (config :model-provider configuration))))
+               (context (getf result :model-context))
+               (window  (getf context :window))
+               (limit   (getf context :compaction-limit)))
+          (when (and (typep window '(integer 1)) (typep limit '(integer 1)) (<= limit window))
+            (list :used 0 :window window :compaction-limit limit)))
+      ((or autolith-error world-protocol-error) ()
+        nil))))
+
 (-> main--welcome-world-client
     (world-terminal-screen configuration &key (:connection t) (:directory string)
      (:immutable-p boolean) (:notice (option string)) (:update-notice (option string))
@@ -349,9 +366,9 @@ The boot pump handles client cancellation. With CANCELLABLE-P, let Escape cancel
 (defun main--welcome-world-client
     (screen configuration &key connection directory immutable-p notice launch input update-notice)
   "Show startup information above the normal composer and retain its first input for a new channel."
-  (let* ((overrides     (loop for key in '(:model :provider)
-                              for value = (getf launch key)
-                              when value append (list key value)))
+  (let* ((overrides     (loop for (key setting) on '(:model :model :provider :model-provider) by #'cddr
+                             for value = (getf launch key)
+                             when value append (list setting value)))
          (configuration (apply #'configuration-copy configuration
                                :working-directory (pathname directory) overrides))
          (tip           (application--startup-tip-spans))
@@ -367,7 +384,8 @@ The boot pump handles client cancellation. With CANCELLABLE-P, let Escape cancel
      (lambda (height)
        (main--welcome-frame screen directory :total total :local local :immutable-p immutable-p
                            :tip tip :notice notice :update-notice update-notice :height-limit height))
-     :input input :update-notice update-notice)))
+     :input input :update-notice update-notice
+     :context-usage (main--welcome-context-usage connection configuration))))
 
 (-> main--run-world-client
     (configuration &key (:permission-mode keyword) (:immutable-p boolean)

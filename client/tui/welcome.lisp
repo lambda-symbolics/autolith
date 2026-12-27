@@ -58,9 +58,11 @@
                       :cursor-row cursor-row :cursor-column cursor-column
                       :cursor-visible-p cursor-visible-p :whole-screen-p whole-screen-p)))
 
-(-> welcome-view-run (world-terminal-screen configuration function &key (:input t) (:update-notice (option string)))
+(-> welcome-view-run
+    (world-terminal-screen configuration function
+     &key (:input t) (:update-notice (option string)) (:context-usage list))
     (option list))
-(defun welcome-view-run (screen configuration banner-function &key input update-notice)
+(defun welcome-view-run (screen configuration banner-function &key input update-notice context-usage)
   "Serve the normal composer beside SCREEN's sidebar until its first submission or navigation.
 
 Return the navigation request with its first input, or NIL when the user leaves."
@@ -78,12 +80,9 @@ Return the navigation request with its first input, or NIL when the user leaves.
     (setf (welcome-pane-terminal-ui pane) ui)
     (terminal-ui-connect-transcript-actions ui)
     (terminal-ui-set-idle-status-details ui (configuration-status-details configuration))
-    (let ((selected-p (configuration-model-selected-p configuration)))
-      (setf (terminal-ui-status-position-suppressed-p ui) (not selected-p))
-      (terminal-ui-set-context-usage
-       ui :used             (and selected-p 0)
-          :window           (and selected-p (config :context-window configuration))
-          :compaction-limit (and selected-p (configuration-compaction-token-limit configuration))))
+    (setf (terminal-ui-status-position-suppressed-p ui)
+          (not (configuration-model-selected-p configuration)))
+    (apply #'terminal-ui-set-context-usage ui context-usage)
     (when input
       (terminal-ui-set-input ui input))
     (flet ((pending-size (target)

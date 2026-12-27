@@ -1512,6 +1512,7 @@
   test-cli-world-client-start
   test-client-welcome-layout
   test-client-welcome-input
+  test-world-server-startup-context
   test-client-welcome-boot
   test-client-initial-attach-boot
   test-client-boot-linger-setting)
