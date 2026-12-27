@@ -17,11 +17,6 @@
   ()
   (:documentation "A file pathname anchored to the process directory when relative."))
 
-(defclass management-transport-setting (choice-setting)
-  ()
-  (:default-initargs :type 'keyword :options '(:unix :tcp))
-  (:documentation "The management endpoint transport, limited by host socket support."))
-
 (defclass reasoning-effort-setting (choice-setting)
   ()
   (:documentation "A model effort with a supported fallback for unavailable values."))
@@ -109,15 +104,6 @@ exist yet, and is only put in directory form."
               (find *default-reasoning-effort* options :test #'string=)
               (first options)
               value)))))
-
-(defmethod setting-validate ((setting management-transport-setting) value configuration)
-  "Require a transport the host supports."
-  (call-next-method)
-  (when (and (eq value ':unix)
-             (not (platform-supports-p *platform* ':local-sockets)))
-    (setting-reject setting value
-                    "AUTOLITH_MANAGEMENT_REPL_TRANSPORT=unix needs filesystem sockets, which this platform lacks; use tcp."))
-  nil)
 
 (-> skill-root-list-p (t) boolean)
 (defun skill-root-list-p (value)
@@ -557,14 +543,14 @@ exist yet, and is only put in directory form."
   :maximum                            10080
   :default                            30)
 
-(define-setting :management-repl-transport (management-transport-setting)
-  :label                                   "Management transport"
-  :group                                   :management
-  :documentation                           "The management endpoint transport."
-  :environment                             "AUTOLITH_MANAGEMENT_REPL_TRANSPORT"
-  :default                                 (lambda (configuration)
-                                             (declare (ignore configuration))
-                                             (if (platform-supports-p *platform* ':local-sockets) ':unix ':tcp)))
+(define-setting :management-repl-transport (choice-setting)
+  :label         "Management transport"
+  :group         :management
+  :documentation "The management endpoint transport."
+  :environment   "AUTOLITH_MANAGEMENT_REPL_TRANSPORT"
+  :type          'keyword
+  :options       '(:unix :tcp)
+  :default       :unix)
 
 (define-setting :management-repl-unix-socket-path (absolute-file-setting)
   :label                                          "Management socket"

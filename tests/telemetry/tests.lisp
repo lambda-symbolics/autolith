@@ -910,7 +910,7 @@ The caller owns termination. Keep startup stderr beside READY-PATH for failures.
 
 (-> test-telemetry-worker-source-fallback () null)
 (defun test-telemetry-worker-source-fallback ()
-  "Test that telemetry and catalog workers load from source without a matching active core."
+  "Test that the telemetry worker loads from source without a matching active core."
   (with-test-configuration (configuration root)
     (let* ((core          (merge-pathnames "active/autolith-active.core" root))
            (configuration (configuration-copy configuration :active-image-core core))
@@ -935,22 +935,7 @@ The caller owns termination. Keep startup stderr beside READY-PATH for failures.
         (test-assert (equal (rest (telemetry--worker-command configuration))
                             (list "--noinform" "--core" (namestring core) "--end-runtime-options"
                                   (namestring source-root) "--telemetry-worker"))
-                     "A matching core still boots directly.")
-        (delete-file core)
-        (let* ((commands nil)
-               (launch   (lambda (command &rest options)
-                           (declare (ignore options))
-                           (push command commands)
-                           (error "Injected catalog launch stop."))))
-          (test-call-with-function-replacements
-           (list (list 'platform-http-supervision-required-p
-                       (lambda (platform) (declare (ignore platform)) t))
-                 (list 'uiop:launch-program launch))
-           (lambda ()
-             (ignore-errors (model-catalog--worker-fetch (first *model-catalog-sources*) configuration))))
-         (test-assert (find-if (lambda (command) (source-fallback-p command "--model-catalog-worker"))
-                               commands)
-                      "A missing core starts the catalog worker from source.")))))
+                     "A matching core boots directly."))))
   nil)
 
 (-> test-telemetry-worker-unavailable-logged-once () null)

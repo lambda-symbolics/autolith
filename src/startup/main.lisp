@@ -671,7 +671,7 @@ update through their flake or Nix profile."
    "Removes the packaged installation, managed runtimes, built images, and
 caches. Conversations, facts, agendas, image commits, settings, credentials,
 and configuration stay. The stable launcher performs the removal before any
-Lisp starts; on Windows it prints the folders to delete."
+Lisp starts."
    :options     (list (make-option ':flag
                                    :long-name   "yes"
                                    :key         ':yes
@@ -794,8 +794,6 @@ release and exits without starting a session.
                    *image-commit-replay-probe-argument*))
      (image-commit-replay-probe-main (second arguments)
                                      (third arguments)))
-    ((equal arguments '("--model-catalog-worker"))
-     (model-catalog--worker-main))
     ((equal arguments '("--telemetry-worker"))
      (telemetry--worker-main))
     ((equal arguments '("--worker"))

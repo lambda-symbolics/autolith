@@ -70,7 +70,7 @@
                               (sb-thread:signal-semaphore ready)
                               (sb-thread:wait-on-semaphore gate)
                               (setf result
-                                    (platform-append-conversation-form *platform* pathname '(:probe))
+                                  (log-append pathname '(:probe) :repair-tail-p nil)
                                     deferred (not seen)))
                           (error (condition)
                             (setf failure condition)))

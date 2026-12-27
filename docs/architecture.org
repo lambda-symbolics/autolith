@@ -190,8 +190,7 @@ converts native data into ACP messages. The =autolith/tui= and =autolith/acp=
 systems each depend on =autolith=. The =autolith/clients= system builds both
 frontends for the launcher. The server does not depend on either frontend.
 
-The supervisor starts =bin/autolithd= on POSIX. On Windows it runs
-=bin/autolithd.lisp= with the selected Lisp runtime. The server claims the
+The supervisor starts =bin/autolithd=. The server claims the
 startup ticket before it publishes its endpoint. The launcher and the daemon
 use separate entry points in one saved image. If the daemon starts from
 source, it loads only the system =autolith= and its dependencies.
@@ -422,24 +421,14 @@ values retain source access state before ordered moves remove their source paths
   construction and scope cleanup. =cl-exec-sandbox= selects the backend:
   - Bubblewrap on Linux
   - Seatbelt via =sandbox-exec= on macOS
-  - AppContainer, a restricted token, scoped ACLs, and a Job Object on Windows
 - The default policy provides:
   - no network
-  - host read-only on POSIX; explicit tool reads and system application access on Windows
+  - read-only access to the host
   - workspace and temporary writes
   - protected repository metadata
   - 60 second default timeout
-- The Windows adapter serializes scope construction through cleanup and sets
-  child-only temporary/cache environment paths. The release launcher selects the
-  bundled native helper outside writable scopes. Both Windows authorization
-  modes execute commands through native PowerShell.
-- =cl-exec-sandbox= owns Windows bundle identity, private installation, validation,
-  generation publication and sharing retries. Bootstrap copies its standalone
-  =windows-bundle.ps1= beside the launchers as =bin/cl-exec-sandbox-bundle.ps1=;
-  Windows archives include that generated dependency artifact for pre-ASDF use.
-  Autolith owns application roots, workspace exclusion, environment defaults and
-  archive assembly. Static POSIX builds delegate the helper inventory to the
-  dependency's =scripts/build-helper --static=.
+- For static builds, use =scripts/build-helper --static= from =cl-exec-sandbox=
+  to build the sandbox helpers.
 - Task-worktree Git commands request a read-only scope for the existing =git/=
   subtree of a valid =XDG_CONFIG_HOME=. The platform adapter exposes that scope
   for the command lifetime without granting access to sibling configuration.

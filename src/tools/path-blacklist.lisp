@@ -81,8 +81,6 @@ For recursive requests, accept any prefix of a possible match."
 (defun tool-path-blacklist--component-p (pattern name)
   "Match a single component of a glob against NAME."
   (when (stringp name)
-    (setf pattern (platform-path-comparison-key pattern)
-          name    (platform-path-comparison-key name))
     (let ((tokens
             (loop for index from 0 below (length pattern)
                   for character = (char pattern index)
@@ -117,8 +115,8 @@ For recursive requests, accept any prefix of a possible match."
 (defun tool-path-blacklist--covers-p (path prefix patterns &key recursive-p)
   "Return whether PATH falls under PREFIX and PATTERNS or its tree could contain a match."
   (let* ((directory     (tool-path-blacklist--directory path))
-         (directory-key (platform-path-comparison-key (uiop:native-namestring directory)))
-         (prefix-key    (platform-path-comparison-key (uiop:native-namestring prefix))))
+         (directory-key (uiop:native-namestring directory))
+         (prefix-key    (uiop:native-namestring prefix)))
     (or (and recursive-p (uiop:string-prefix-p directory-key prefix-key))
         (and (uiop:string-prefix-p prefix-key directory-key)
              (tool-path-blacklist--match-p

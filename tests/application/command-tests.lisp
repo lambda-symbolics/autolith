@@ -217,7 +217,7 @@
                        (not
                         (application-command-terminal-owner-p command invocation)))
                   "canonical explicit NIL and empty strings count as supplied")))
-             (dolist (argument '("alpha beta" "C:\\temp\\new file" "a\"b"))
+              (dolist (argument '("alpha beta" "literal\\new file" "a\"b"))
                (let ((evaluation
                        (application-lisp-evaluate
                         (format nil "(semantic ~S)" argument)

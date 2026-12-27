@@ -38,9 +38,7 @@
                   (tool-execute
                    tool context
                    (json-object
-                    "command" (test-fixture-shell-command
-                               *platform* "printf shell-log-result"
-                               "[Console]::Write('shell-log-result')")
+                    "command" "printf shell-log-result"
                     "async" (if async-p t (json-false)))))
                 (job
                   (if async-p
@@ -113,9 +111,7 @@
               (tool-execute
                (tool-registry-find registry "shell" "run") context
                (json-object
-                "command" (test-fixture-shell-command
-                           *platform* "printf started; sleep 30"
-                           "[Console]::Write('started'); Start-Sleep -Seconds 30")
+                "command" "printf started; sleep 30"
                 "async" t)))
             (job (task-orchestrator-find-visible-job
                   orchestrator
@@ -233,9 +229,7 @@
                     (tool-execute
                      tool context
                      (json-object "command"
-                                  (test-fixture-shell-command
-                                   *platform* "printf retained-after-failure"
-                                   "[Console]::Write('retained-after-failure')")))))
+                                  "printf retained-after-failure"))))
          (setf (symbol-function 'shell-log--write-manifest) writer))
        (let* ((job       (first (last (task-orchestrator-list-visible-jobs orchestrator parent))))
               (details   (tool-result-details result))
@@ -314,10 +308,7 @@
               application
               (mission-test--specification
                :gates (list (list :id "retained-gate" :kind ':command
-                                  :command (test-fixture-shell-command
-                                            *platform*
-                                            (format nil "printf gate-output; exit ~D" exit-code)
-                                            (format nil "[Console]::Write('gate-output'); exit ~D" exit-code))))))
+                                  :command (format nil "printf gate-output; exit ~D" exit-code)))))
              (let* ((mission (mission-context-find (application-conversation application)))
                     (gate    (first (getf (application-goal application) :gates)))
                     (context (mission-test--context application)))

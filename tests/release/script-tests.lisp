@@ -11,7 +11,7 @@
 
 (-> test-build-sandbox-packaged-helpers () null)
 (defun test-build-sandbox-packaged-helpers ()
-  "Build required helpers and export the selected Windows bundle to workers."
+  "Test that each platform builds only the required sandbox helpers."
   (let* ((script   (asdf:system-relative-pathname :autolith "script/build-sandbox.lisp"))
          (existing (namestring script))
          (missing  (namestring (merge-pathnames "missing-sandbox-helper" script))))
@@ -33,7 +33,7 @@
             (let ((*features* (cons platform
                                    (set-difference *features*
                                                    '(:linux :darwin :freebsd
-                                                     :netbsd :openbsd :win32))))
+                                                    :netbsd :openbsd))))
                   (built-p    nil))
               (with-test-environment
                   (("CL_EXEC_SANDBOX_PROCESS_GROUP_HELPER" (path process-group))
@@ -48,34 +48,8 @@
                (eq built-p (if (eq platform ':linux)
                                linux-build-p
                                (not (eq process-group ':existing))))
-               "Packaged helper detection respects platform requirements"))))))
-    (dolist (explicit '(nil "" "explicit-helper.exe"))
-      (let ((*features* (cons ':win32
-                             (set-difference *features*
-                                             '(:linux :darwin :freebsd
-                                               :netbsd :openbsd :win32))))
-            (selected   (namestring (merge-pathnames "selected-helper.exe" script)))
-            (actions    nil))
-        (with-test-environment (("CL_EXEC_SANDBOX_WINDOWS_HELPER" explicit))
-          (test-call-with-function-replacements
-           (list (list 'uiop:run-program
-                       (lambda (command &rest options)
-                         (declare (ignore options))
-                         (let ((action (second (member "-Action" command :test #'equal))))
-                           (push action actions)
-                           (when (equal action "Resolve")
-                             (format nil "~A~C~C" selected #\Return #\Newline))))))
-           (lambda () (load script)))
-          (test-assert (equal (reverse actions)
-                              (if (and explicit (plusp (length explicit)))
-                                  '("Validate")
-                                  '("BuildInstall" "Resolve")))
-                       "Windows helper setup validates overrides or resolves its installed bundle")
-          (test-assert (equal (uiop:getenv "CL_EXEC_SANDBOX_WINDOWS_HELPER")
-                              (if (and explicit (plusp (length explicit)))
-                                  explicit
-                                  selected))
-                       "Windows test workers inherit the helper selection"))))))
+             "Packaged helper detection respects platform requirements")))))))
+  nil)
 
 (-> test-release-runtime-openbsd-linker () null)
 (defun test-release-runtime-openbsd-linker ()
@@ -199,8 +173,7 @@ can assert on the exact failure message through the second return value."
 (defun release-script-tests--host-tool (name)
   "Find NAME on PATH and return its absolute path quoted for a fixture shell."
   ;; Keep the name found on PATH so multicall tools dispatch to the right command.
-  (test-fixture-shell-quote
-   *platform*
+  (uiop:escape-shell-token
    (release-script-tests--run
     (list "/bin/sh" "-c"
           "path=$(command -v \"$1\") || exit
@@ -549,81 +522,6 @@ printf '%s\\n' \"${LIBRARY_PATH:-}\" > \"${AUTOLITH_TEST_EVENT_LOG:?}\"
       (merge-pathnames "autolith/native/fff/libfff_c.dylib" data-home))
      "the Darwin fff build publishes its private library")
     nil))
-
-(-> release-script-tests--qlot-metadata-exclusions (pathname pathname) null)
-(defun release-script-tests--qlot-metadata-exclusions (source-root root)
-  "Exercise Windows Qlot metadata exclusions and temporary cleanup wiring."
-  (let* ((home   (merge-pathnames "qlot-metadata-home/" root))
-         (setup  (merge-pathnames "quicklisp/setup.lisp" home))
-         (script (merge-pathnames "script/qlot-install.lisp" source-root)))
-    (test-write-text
-     setup
-     "(defpackage #:ql
-  (:use #:cl)
-  (:export #:quickload))
-(in-package #:ql)
-(defun quickload (system &key silent)
-  (declare (ignore silent))
-  system)
-(defpackage #:cffi (:use #:cl))
-(in-package #:cffi)
-(defvar *foreign-library-directories* nil)
-(defpackage #:ql-minitar (:use #:cl))
-(in-package #:ql-minitar)
-(defun save-file (file size stream)
-  (declare (ignore file size stream)))
-(defpackage #:qlot/utils/asdf (:use #:cl))
-(in-package #:qlot/utils/asdf)
-(defvar *exclude-directories* '(\"existing-exclusion\"))
-(defpackage #:qlot/utils/tmp (:use #:cl) (:export #:delete-tmp-directory))
-(in-package #:qlot/utils/tmp)
-(defun delete-tmp-directory (directory)
-  (declare (ignore directory))
-  (error \"The Windows cleanup adapter was not installed.\"))
-(defvar *cleanup-command* nil)
-(let ((original (fdefinition 'uiop:run-program)))
-  (setf (fdefinition 'uiop:run-program)
-        (lambda (&rest arguments)
-          (if (equal (first (first arguments)) \"powershell.exe\")
-              (setf *cleanup-command* (first arguments))
-              (apply original arguments)))))
-(defpackage #:qlot
-  (:use #:cl)
-  (:export #:install))
-(in-package #:qlot)
-(defvar *project-root* nil)
-(defun install (&key jobs)
-  (declare (ignore jobs))
-  (let ((exclusions qlot/utils/asdf::*exclude-directories*))
-    (assert *project-root*)
-    (assert (member \"existing-exclusion\" exclusions :test #'equal))
-    (assert (eql (not (null (member \"test-fixtures\" exclusions :test #'equal)))
-                 (uiop:os-windows-p))))
-  (when (uiop:os-windows-p)
-    (qlot/utils/tmp:delete-tmp-directory #P\"qlot temporary/\")
-    (let* ((command qlot/utils/tmp::*cleanup-command*)
-           (script (second (member \"-File\" command :test #'equal))))
-      (assert (probe-file script))
-      (assert (equal (second (member \"-Path\" command :test #'equal))
-                     (uiop:native-namestring #P\"qlot temporary/\")))))
-  (format t \"metadata-install-ok~%\"))
-")
-    (dolist (windows-p '(nil t))
-      (multiple-value-bind (output error-output status)
-          (release-script-tests--run
-           (list (sbcl-command)
-                 "--noinform" "--no-sysinit" "--no-userinit" "--disable-debugger"
-                 "--eval" "(require :asdf)"
-                 "--eval" (format nil "(setf (symbol-function 'uiop:os-windows-p) (constantly ~S))"
-                                  windows-p)
-                 "--script" (namestring script))
-           :environment         (list (format nil "HOME=~A" (namestring home)))
-           :ignore-error-status t)
-        (test-assert
-         (and (zerop status) (search "metadata-install-ok" output))
-         (format nil "Qlot metadata and cleanup adapters reach installation (Windows ~S):~%~A~%~A"
-                 windows-p output error-output)))))
-  nil)
 
 (-> release-script-tests--bootstrap-dependency-order (pathname pathname) null)
 (defun release-script-tests--bootstrap-dependency-order (source-root root)
@@ -2601,7 +2499,7 @@ printf '\"2.6.7\"\\n' > \"$2/sbcl-2.6.7/version.lisp-expr\""))
     (test-write-text
      builder
      (format nil "#!/bin/sh~%set -eu~%mkdir -p \"$1/bin\"~%cp ~A \"$1/bin/sbcl\"~%"
-             (test-fixture-shell-quote *platform* (namestring pinned-runtime))))
+             (uiop:escape-shell-token (namestring pinned-runtime))))
     (dolist (pathname (list adapter-target pinned-runtime other-runtime builder))
       (release-script-tests--chmod "755" pathname))
     (test-write-text (merge-pathnames "sbcl.version" fixture-root) (format nil "2.6.7~%"))
@@ -3844,122 +3742,6 @@ esac
      "models emits one plain identifier per line"))
   nil)
 
-(-> release-script-tests--active-image-openssl (pathname pathname) null)
-(defun release-script-tests--active-image-openssl (source-root root)
-  "Test which OpenSSL DLL paths the builder and source launcher configure before loading Autolith."
-  (let* ((fixture      (merge-pathnames "active-image-openssl/" root))
-         (builder      (merge-pathnames "script/build-active.lisp" fixture))
-         (launcher     (merge-pathnames "bin/autolith-active" fixture))
-         (locked-setup (merge-pathnames ".qlot/setup.lisp" fixture))
-         (home         (merge-pathnames "home/" fixture))
-         (global-setup (merge-pathnames "quicklisp/setup.lisp" home))
-         (crypto       (namestring (merge-pathnames "native libs/libcrypto-4-x64.dll" fixture)))
-         (ssl          (namestring (merge-pathnames "native libs/libssl-4-x64.dll" fixture))))
-    (dolist (name '("script/build-active.lisp" "script/roots.lisp"
-                    "script/runtime-requirement.lisp" "bin/autolith-active"))
-      (let ((target (merge-pathnames name fixture)))
-        (ensure-directories-exist target)
-        (uiop:copy-file (merge-pathnames name source-root) target)))
-    (uiop:copy-file (merge-pathnames "sbcl.version" source-root)
-                    (merge-pathnames "sbcl.version" fixture))
-    (test-write-text (merge-pathnames "script/build-sandbox.lisp" fixture) "nil")
-    (test-write-text
-     locked-setup
-     "(asdf:disable-output-translations)
-(defpackage #:cffi (:use #:cl))
-(defpackage #:ql (:use #:cl) (:export #:quickload))
-(in-package #:ql)
-(defparameter *config* (merge-pathnames \"config.lisp\" *load-truename*))
-(defun quickload (system &key silent)
-  (declare (ignore silent))
-  (ecase system
-    (:cffi
-     (setf (symbol-value (intern \"*FOREIGN-LIBRARY-DIRECTORIES*\" \"CFFI\")) nil))
-    (:cl+ssl/config (load *config*))))
-")
-    (ensure-directories-exist global-setup)
-    (uiop:copy-file locked-setup global-setup)
-    (test-write-text
-     (merge-pathnames ".qlot/config.lisp" fixture)
-     "(defpackage #:cl+ssl/config
-  (:use #:cl)
-  (:export #:define-libcrypto-path #:define-libssl-path))
-(in-package #:cl+ssl/config)
-(defvar *crypto* nil)
-(defvar *ssl* nil)
-(defmacro define-libcrypto-path (path)
-  (check-type path string)
-  `(setq *crypto* ,path))
-(defmacro define-libssl-path (path)
-  (check-type path string)
-  `(setq *ssl* ,path))
-")
-    (test-write-text (merge-pathnames "autolith.asd" fixture)
-                     "(asdf:defsystem #:autolith :components ((:file \"application\")))
-(asdf:defsystem #:autolith/tui :depends-on (#:autolith))
-(asdf:defsystem #:autolith/acp :depends-on (#:autolith))
-(asdf:defsystem #:autolith/clients :depends-on (#:autolith/tui #:autolith/acp))")
-    (test-write-text
-     (merge-pathnames "application.lisp" fixture)
-     "(defpackage #:autolith (:use #:cl) (:export #:active-image-save #:main))
-(in-package #:autolith)
-(let ((directories (find-symbol \"*FOREIGN-LIBRARY-DIRECTORIES*\" \"CFFI\")))
-  (assert (and directories (boundp directories))))
-(defparameter *openssl-paths*
-  (when (find-package \"CL+SSL/CONFIG\")
-    (mapcar (lambda (name) (symbol-value (find-symbol name \"CL+SSL/CONFIG\")))
-            '(\"*CRYPTO*\" \"*SSL*\"))))
-(defun active-image-save (source-root core &key (runtime-policy ':strict))
-  (declare (ignore source-root core))
-  (assert (eq runtime-policy ':strict))
-  (let ((*print-pretty* nil))
-    (format t \"~&openssl-paths: ~S~%\" *openssl-paths*)))
-(defun main (arguments)
-  (assert (equal arguments '(\"fixture-source\")))
-  (active-image-save nil nil))
-")
-    (let ((builder-command  (list (namestring builder) "--child"
-                                  (namestring (merge-pathnames "fixture.core" fixture))))
-          (launcher-command (list (namestring launcher) "fixture-source")))
-      (dolist (case (list (list builder-command t crypto ssl "" (list crypto ssl))
-                          (list builder-command t "" "" "" nil)
-                          (list builder-command nil crypto ssl "" nil)
-                          (list builder-command t crypto "" "" :incomplete)
-                          (list launcher-command t crypto ssl "" (list crypto ssl))
-                          (list launcher-command t crypto ssl
-                                (namestring (merge-pathnames "missing-setup.lisp" fixture)) nil)))
-        (destructuring-bind (command windows-p selected-crypto selected-ssl project-setup expected) case
-          (multiple-value-bind (output error-output status)
-              (release-script-tests--run
-               (append (list (sbcl-command)
-                             "--noinform" "--no-sysinit" "--no-userinit" "--disable-debugger"
-                             "--eval" "(require :asdf)"
-                             "--eval" (format nil "(setf (symbol-function 'uiop:os-windows-p) (constantly ~S))"
-                                              windows-p)
-                             "--script")
-                       command)
-               :environment         (list "AUTOLITH_RELEASE_DEPENDENCY_SETUP="
-                                          (format nil "AUTOLITH_PROJECT_SETUP=~A" project-setup)
-                                          ;; Isolate the fixture system if the global setup leaves ASDF unchanged.
-                                          (format nil "CL_SOURCE_REGISTRY=(:source-registry (:directory ~S) :ignore-inherited-configuration)"
-                                                  (namestring fixture))
-                                          (format nil "HOME=~A" (namestring home))
-                                          (format nil "XDG_DATA_HOME=~A" (namestring fixture))
-                                          (format nil "AUTOLITH_OPENSSL_CRYPTO_LIBRARY=~A" selected-crypto)
-                                          (format nil "AUTOLITH_OPENSSL_SSL_LIBRARY=~A" selected-ssl))
-               :ignore-error-status t)
-            (test-assert
-             (if (eq expected ':incomplete)
-                 (and (not (zerop status))
-                      (search (concatenate 'string "Set both AUTOLITH_OPENSSL_CRYPTO_LIBRARY "
-                                           "and AUTOLITH_OPENSSL_SSL_LIBRARY")
-                              error-output))
-                 (and (zerop status)
-                      (let ((*print-pretty* nil))
-                        (search (format nil "openssl-paths: ~S" expected) output))))
-             (format nil "Unexpected result from OpenSSL setup for ~S:~%~A~%~A" case output error-output)))))))
-  nil)
-
 (-> release-script-tests--dependency-snapshot (pathname pathname) null)
 (defun release-script-tests--dependency-snapshot (source-root root)
   "Check snapshot reuse, invalidation, and fallback through the packaged script."
@@ -4313,7 +4095,6 @@ xz-5.8.3 archivers/xz
               (release-script-tests--update-dispatch)
               (release-script-tests--models-command)
               (release-script-tests--bootstrap-dependency-order source-root root)
-              (release-script-tests--qlot-metadata-exclusions source-root root)
               (release-script-tests--darwin-fff-library-path
                source-root root)
               (release-script-tests--linux-release-validator source-root root)
@@ -4332,46 +4113,10 @@ xz-5.8.3 archivers/xz
            (release-script-tests--musl-update-handoff source-root root)
            (release-script-tests--uninstall source-root root)
            (release-script-tests--image-marker-platform source-root root)
-           (release-script-tests--active-image-openssl source-root root)
            (release-script-tests--dependency-snapshot source-root root)
            (release-script-tests--installer source-root root)
            (release-script-tests--installer-platform-identity source-root root)
            (release-script-tests--installer-darwin source-root root)
            (release-script-tests--installer-bsd source-root root))
       (release-script-tests--cleanup root)))
-  nil)
-
-(-> test-release-archive-system-registration () null)
-(defun test-release-archive-system-registration ()
-  "Test that fresh ASDF images register the release archive system only on POSIX hosts."
-  (with-test-configuration (configuration root)
-    (declare (ignore configuration))
-    (let ((source (namestring (asdf:system-source-file "autolith")))
-          (probe  (merge-pathnames "system-platform.lisp" root)))
-      (dolist (windows-p '(nil t))
-        (with-open-file (stream probe :direction ':output :if-exists ':supersede
-                                     :external-format ':utf-8)
-          (write-line "(require :asdf)" stream)
-          (write-line "(asdf:load-system \"asdf\")" stream)
-          (with-standard-io-syntax
-            (prin1 `(let ((*features* (,(if windows-p 'adjoin 'remove)
-                                       :win32 *features*)))
-                      (asdf:initialize-source-registry
-                       '(:source-registry
-                         (:directory ,(namestring (uiop:pathname-directory-pathname source)))
-                         :ignore-inherited-configuration))
-                      (asdf:load-asd ,source)
-                      (assert (eq (not (null (asdf:find-system "autolith/release-archive" nil)))
-                                  ,(not windows-p))))
-                   stream)))
-        (multiple-value-bind (output error-output status)
-            (uiop:run-program (list (sbcl-command) "--script"
-                                    (uiop:native-namestring probe))
-                              :output              ':string
-                              :error-output        ':output
-                              :ignore-error-status t)
-          (declare (ignore error-output))
-          (test-assert (eql status 0)
-                       (format nil "~A release archive system registration: ~A"
-                               (if windows-p "Windows" "POSIX") output))))))
   nil)

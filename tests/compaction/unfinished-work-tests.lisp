@@ -268,10 +268,7 @@
                              (tool-registry-find registry "shell" "run") context
                              (json-object
                               "command"
-                              (test-fixture-shell-command
-                               *platform*
-                               "while [ ! -f compaction-release ]; do sleep 0.02; done; printf 'shell-once\\n' >> compaction-effects; printf shell-finished"
-                               "while (!(Test-Path compaction-release)) { Start-Sleep -Milliseconds 20 }; Add-Content compaction-effects shell-once; [Console]::Write('shell-finished')")
+                              "while [ ! -f compaction-release ]; do sleep 0.02; done; printf 'shell-once\\n' >> compaction-effects; printf shell-finished"
                               "async" t)))
                           (record (getf (rest (tool-result-details result)) :job)))
                      (setf shell (task-orchestrator-find-visible-job runtime (getf record :id)
@@ -401,10 +398,7 @@
                            (tool-registry-find registry "shell" "run") context
                            (json-object
                             "command"
-                            (test-fixture-shell-command
-                             *platform*
-                             "while [ ! -f during-request-release ]; do sleep 0.02; done; printf completed-during-request"
-                             "while (!(Test-Path during-request-release)) { Start-Sleep -Milliseconds 20 }; [Console]::Write('completed-during-request')")
+                            "while [ ! -f during-request-release ]; do sleep 0.02; done; printf completed-during-request"
                             "async" t)))
             (record       (getf (rest (tool-result-details result)) :job))
             (job          (task-orchestrator-find-visible-job runtime (getf record :id)

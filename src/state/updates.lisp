@@ -95,10 +95,7 @@
     ((or pathname string) (or pathname string))
     boolean)
 (defun installation--same-directory-p (left right)
-  "Return true when existing directory pathnames LEFT and RIGHT are identical.
-
-The platform's file identity decides, so a symbolic link and its target compare
-equal even where TRUENAME leaves directory links unresolved, as on Windows."
+  "Return true if LEFT and RIGHT refer to the same existing directory."
   (flet ((directory-identity (value)
            "Return VALUE's directory identity, or NIL when it is not an existing directory."
            (let ((directory (installation--canonical-directory value)))

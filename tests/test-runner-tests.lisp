@@ -508,41 +508,36 @@ Require a clean process first; this is not recovery for a real shutdown failure.
      (test-assert
       (= 3 (getf (test-check--call "CHECK--PARSE-ARGUMENTS" '("--jobs" "3")) ':jobs))
       "explicit concurrency overrides CPU detection")))
-  (with-test-environment (("NUMBER_OF_PROCESSORS" nil))
-    (if (uiop:getenv "NUMBER_OF_PROCESSORS")
-        (test-withheld ':removable-processor-count
-                       "CPU detection through host utilities")
-        (progn
-          (dolist (case '(("8" 0 8) (" 12 " 0 12) ("0" 0 1) ("-2" 0 1)
-                          ("" 0 1) ("unknown" 0 1) ("8 junk" 0 1) ("8" 1 1)))
-            (destructuring-bind (output status expected) case
-              (test-call-with-function-replacements
-               (list (list 'uiop:run-program
-                           (lambda (&rest arguments)
-                             (declare (ignore arguments))
-                             (values output nil status))))
-               (lambda ()
-                 (test-assert (= expected (test-check--call "CHECK--PROCESSOR-COUNT"))
-                              "CPU detection requires successful positive integer output")))))
-          (let ((attempts 0))
-            (test-call-with-function-replacements
-             (list (list 'uiop:run-program
-                         (lambda (&rest arguments)
-                           (declare (ignore arguments))
-                           (if (= (incf attempts) 1)
-                               (error 'file-error :pathname #P"missing-cpu-probe")
-                               (values "6" nil 0)))))
-             (lambda ()
-               (test-assert (= 6 (test-check--call "CHECK--PROCESSOR-COUNT"))
-                            "CPU detection tries another utility when the first is absent"))))
-          (test-call-with-function-replacements
-           (list (list 'uiop:run-program
-                       (lambda (&rest arguments)
-                         (declare (ignore arguments))
-                         (error 'file-error :pathname #P"missing-cpu-probe"))))
-           (lambda ()
-             (test-assert (= 1 (test-check--call "CHECK--PROCESSOR-COUNT"))
-                          "unavailable CPU detection falls back to one worker"))))))
+  (dolist (case '(("8" 0 8) (" 12 " 0 12) ("0" 0 1) ("-2" 0 1)
+                  ("" 0 1) ("unknown" 0 1) ("8 junk" 0 1) ("8" 1 1)))
+    (destructuring-bind (output status expected) case
+      (test-call-with-function-replacements
+       (list (list 'uiop:run-program
+                   (lambda (&rest arguments)
+                     (declare (ignore arguments))
+                     (values output nil status))))
+       (lambda ()
+         (test-assert (= expected (test-check--call "CHECK--PROCESSOR-COUNT"))
+                      "CPU detection requires successful positive integer output")))))
+  (let ((attempts 0))
+    (test-call-with-function-replacements
+     (list (list 'uiop:run-program
+                 (lambda (&rest arguments)
+                   (declare (ignore arguments))
+                   (if (= (incf attempts) 1)
+                       (error 'file-error :pathname #P"missing-cpu-probe")
+                       (values "6" nil 0)))))
+     (lambda ()
+       (test-assert (= 6 (test-check--call "CHECK--PROCESSOR-COUNT"))
+                    "CPU detection tries another utility when the first is absent"))))
+  (test-call-with-function-replacements
+   (list (list 'uiop:run-program
+               (lambda (&rest arguments)
+                 (declare (ignore arguments))
+                 (error 'file-error :pathname #P"missing-cpu-probe"))))
+   (lambda ()
+     (test-assert (= 1 (test-check--call "CHECK--PROCESSOR-COUNT"))
+                  "unavailable CPU detection falls back to one worker")))
   (dolist (arguments '(("--jobs" "0") ("--jobs" "2x")
                        ("--suite") ("--unknown")))
     (test-assert
@@ -693,7 +688,7 @@ Require a clean process first; this is not recovery for a real shutdown failure.
     (test-check--call "CHECK--PARSE-ARGUMENTS" '("--jobs" "1"))
     (let ((runner         (symbol-function (find-symbol "CHECK--RUN-PROCESSES" '#:cl-user)))
           (unrelated      (test-make-temporary-root))
-          (native-library "/stable/colorlisp.dll"))
+          (native-library "/stable/libcolorlisp.so"))
       (unwind-protect
            (dolist (mode '(:normal :failure :crash :invalid :incomplete :unwind))
              (let ((owned     nil)

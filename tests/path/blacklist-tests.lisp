@@ -248,9 +248,8 @@
                 (format nil "Check folder glob overlap for ~A." name)))
       (dolist (name '("TEAM-A/key1y" "team-a/KEY1y" "PROJECTS/sub/.PRIVATE"))
         (test-assert
-         (eq (not (null (uiop:os-windows-p)))
-             (path-blacklist-tests--denied-p
-              (lambda () (tool-path-blacklist-check (merge-pathnames name root)))))
+         (not (path-blacklist-tests--denied-p
+               (lambda () (tool-path-blacklist-check (merge-pathnames name root)))))
          (format nil "Check the host case policy for ~A." name)))
       (with-test-fixture (':wildcard-file-names "literal wildcard folder names")
         (let* ((literal               (uiop:parse-native-namestring (concatenate 'string base "a*?[b]\\c/")))

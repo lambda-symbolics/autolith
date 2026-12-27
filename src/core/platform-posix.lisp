@@ -83,19 +83,13 @@
                (lambda () (ls-compat.posix:open-new-file pathname))))
 
 
-;;;; -- Capabilities and Processes --
+;;;; -- Processes --
 
-(defmethod platform-supports-p ((platform posix-platform) capability)
-  "Report POSIX facilities and the hosts supported by the image saver."
-  (case capability
-    (:forked-image-saver
-     (and (member :sbcl *features*)
-          (or (member :linux *features*)
-              (member :darwin *features*))
-          t))
-    (otherwise
-     (and (member capability '(:local-sockets :process-groups :detached-sessions))
-          t))))
+(-> platform-forked-image-saver-p () boolean)
+(defun platform-forked-image-saver-p ()
+  "Return true on hosts where Autolith saves images in a forked process."
+  #+(or linux darwin) t
+  #-(or linux darwin) nil)
 
 (defmethod platform-process-group-alive-p ((platform posix-platform)
                                            process-group-id)
@@ -168,11 +162,6 @@
                                    home)))
     (merge-pathnames (platform-application-directory)
                      (posix--environment-directory variable fallback))))
-
-(defmethod platform-parse-namestring ((platform posix-platform) string)
-  "Read STRING as a Unix namestring, as UIOP does for pathname designators."
-  (declare (ignore platform))
-  (uiop:parse-unix-namestring string))
 
 (-> posix--mode (pathname) integer)
 (defun posix--mode (pathname)
@@ -321,10 +310,6 @@
   "Use Bash for Nix environment declarations while leaving one-shot shells unchanged."
   (list (second (assoc "bash" programs :test #'string=)) "--noprofile" "--norc" "-c"
         (platform-shell-session-start-command platform directory :programs programs)))
-
-(defmethod platform-shell-sessions-p ((platform posix-platform))
-  "Support reusable shells with bounded FIFO output transport."
-  t)
 
 (defmethod platform-shell-session-start-command ((platform posix-platform) directory &key programs)
   "Run a persistent shell, sourcing complete private command frames serially."

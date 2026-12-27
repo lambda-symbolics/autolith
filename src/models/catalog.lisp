@@ -207,45 +207,6 @@ Optional canonical_model_id must be a valid ID. Other public metadata is ignored
              (babel:octets-to-string bytes :encoding :utf-8)))
       (when (streamp stream) (close stream)))))
 
-(-> model-catalog--worker-fetch (string &optional (option configuration)) (option string))
-(defun model-catalog--worker-fetch (source &optional configuration)
-  "Fetch SOURCE, supervising native blocking transports."
-  (if (platform-http-supervision-required-p *platform*)
-      (let* ((configuration (or configuration (make-configuration :provider-validation-p nil)))
-             (record        (supervised-process-create)))
-        (supervised-process-request
-         record (list source *model-catalog-maximum-bytes*)
-         :start   (lambda (install)
-                    (let ((command (active-image-process-command configuration '("--model-catalog-worker"))))
-                      (funcall install
-                               (uiop:launch-program
-                                command
-                                :input :stream :output :stream :error-output nil
-                                :external-format :utf-8
-                                :environment     (supervised-process-command-environment command)))))))
-      (model-catalog--http-fetch source)))
-
-(-> model-catalog--worker-main () nil)
-(defun model-catalog--worker-main ()
-  "Serve one private anonymous catalog request without loading user state."
-  (let ((input *standard-input*) (output *standard-output*))
-    (let ((*standard-output* (make-broadcast-stream))
-          (*error-output*    (make-broadcast-stream))
-          (*trace-output*    (make-broadcast-stream))
-          (*debug-io*        (make-two-way-stream (make-string-input-stream "") (make-broadcast-stream))))
-      (let ((result
-              (handler-case
-                  (let ((request (supervised-process-read-data input)))
-                    (when (and (listp request) (= (length request) 2)
-                               (stringp (first request))
-                               (typep (second request) `(integer 0 ,*model-catalog-maximum-bytes*)))
-                      (let ((*model-catalog-maximum-bytes* (second request)))
-                        (model-catalog--http-fetch (first request)))))
-                (error () nil))))
-        (let ((*print-readably* t) (*print-pretty* nil))
-          (write result :stream output) (terpri output) (finish-output output)))))
-  (uiop:quit 0))
-
 (-> model-catalog--try-sources (model-catalog t (option function)) (option list))
 (defun model-catalog--try-sources (controller context fetch)
   "Return (SOURCE BODY IDENTIFIERS PROVIDERS) for the first usable source."

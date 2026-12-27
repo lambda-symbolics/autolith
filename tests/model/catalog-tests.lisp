@@ -3,8 +3,7 @@
 ;;;; -- Public Catalog Fixtures --
 
 (defclass model-catalog-test-context ()
-  ((configuration :initarg :configuration :reader model-catalog-test-configuration
-                  :documentation "The saved-core configuration for neutral supervised HTTP."))
+  ()
   (:documentation "An explicit catalog owner independent of telemetry or provider configuration."))
 
 (defmethod model-catalog-context-active-p ((context model-catalog-test-context))
@@ -14,7 +13,7 @@
 
 (defmethod model-catalog-context-fetch ((context model-catalog-test-context) source)
   "Use the real bounded HTTP reader without telemetry's consent adapter."
-  (model-catalog--worker-fetch source (model-catalog-test-configuration context)))
+  (model-catalog--http-fetch source))
 
 (-> test-model-catalog--http-fixture
     (keyword (option string) function
@@ -93,7 +92,7 @@ Call ON-REQUEST after reading the request headers, if supplied."
       (with-test-configuration (configuration)
         (let* ((root       (config :cache-root configuration))
                (catalog    (model-catalog-create :cache-root root))
-               (context    (make-instance 'model-catalog-test-context :configuration configuration))
+               (context    (make-instance 'model-catalog-test-context))
                (port       0)
                (saved      nil)
                (fetched-at nil))
@@ -129,48 +128,19 @@ Call ON-REQUEST after reading the request headers, if supplied."
                                (not (probe-file (model-catalog--path catalog))))
                            "Failures preserve last-good cache and leave cold starts without one.")))
            :port port)))))
-  ;; Exercise the native transport's process boundary on every host as well.
-  (with-test-configuration (configuration)
-    (let ((body     (concatenate 'string (test-model-catalog--fixture '("child-model"))
-                                 (make-string 10000 :initial-element #\Space)))
-          (children nil)
-          (launch   (symbol-function 'uiop:launch-program)))
-      (test-call-with-function-replacements
-       (list (list 'platform-http-supervision-required-p
-                   (lambda (platform) (declare (ignore platform)) t))
-             (list 'uiop:launch-program
-                   (lambda (command &rest options)
-                     (let ((process (apply launch command options)))
-                       (when (and (listp command) (member "--model-catalog-worker" command :test #'equal))
-                         (push process children))
-                       process))))
-       (lambda ()
-         (dolist (mode '(:ready :oversized :stalled))
-           (test-model-catalog--http-fixture
-            mode body
-            (lambda (source port)
-              (declare (ignore port))
-              (let* ((*model-catalog-maximum-bytes* (if (eq mode ':oversized) 32 (* 16 1024 1024)))
-                     (result                        (model-catalog--worker-fetch source configuration)))
-                (test-assert (if (eq mode ':ready) (equal result body) (null result))
-                             "The private worker returns a complete bounded body or no result.")))))
-         (test-assert (= (length children) 3) "Each neutral request starts exactly one saved-core worker.")
-         (test-assert (every (lambda (process) (not (uiop:process-alive-p process))) children)
-                      "Successful, oversized and timed-out workers are all reaped.")))))
-  (with-test-configuration (configuration)
-    (let ((contacted-p nil))
-      (test-model-catalog--http-fixture
-       ':ready (test-model-catalog--fixture '("redirect-target-model"))
-       (lambda (target target-port)
-         (declare (ignore target-port))
-         (test-model-catalog--http-fixture
-          ':redirect target
-          (lambda (source port)
-            (declare (ignore port))
-            (test-assert (null (model-catalog--worker-fetch source configuration))
-                         "A redirect is rejected before fetching its target."))))
-       :on-request (lambda () (setf contacted-p t)))
-      (test-assert (not contacted-p) "Redirect targets receive no request.")))
+  (let ((contacted-p nil))
+    (test-model-catalog--http-fixture
+     ':ready (test-model-catalog--fixture '("redirect-target-model"))
+     (lambda (target target-port)
+       (declare (ignore target-port))
+       (test-model-catalog--http-fixture
+        ':redirect target
+        (lambda (source port)
+          (declare (ignore port))
+          (test-assert (null (model-catalog--http-fetch source))
+                       "A redirect is rejected before fetching its target."))))
+     :on-request (lambda () (setf contacted-p t)))
+    (test-assert (not contacted-p) "Redirect targets receive no request."))
   nil)
 
 (-> test-model-catalog--fixture (list) string)
@@ -229,55 +199,52 @@ Call ON-REQUEST after reading the request headers, if supplied."
 (-> test-model-catalog-http-stream () null)
 (defun test-model-catalog-http-stream ()
   "Read an actual application/json HTTP response as bounded UTF-8 bytes."
-  (with-test-configuration (configuration)
-    (dolist (oversized '(nil t))
-      (let* ((body         "{\"p\":{\"models\":{\"public-model\":{\"id\":\"public-model\"}},\"metadata\":\"é\"}}")
-             (bytes        (babel:string-to-octets body :encoding :utf-8))
-             (listener     (usocket:socket-listen "127.0.0.1" 0 :reuse-address t
-                                                 :element-type                 '(unsigned-byte 8)))
-             (server       nil)
-             (server-error nil))
-        (unwind-protect
-             (progn
-               (setf server
-                     (bt:make-thread
-                      (lambda ()
-                        (handler-case
-                            (when (test-model-catalog--wait-for-input listener)
-                              (let* ((connection (usocket:socket-accept listener))
-                                     (stream     (usocket:socket-stream connection))
-                                     (text       (flexi-streams:make-flexi-stream stream :external-format :utf-8))
-                                     (crlf       (format nil "~C~C" #\Return #\Newline)))
-                                (unwind-protect
-                                     (progn
-                                       (loop for line = (read-line text nil nil)
-                                             while (and line (plusp (length (string-trim '(#\Return) line)))))
-                                       (write-sequence
-                                        (babel:string-to-octets
-                                         (format nil "HTTP/1.1 200 OK~AContent-Type: application/json; charset=utf-8~AContent-Length: ~D~AConnection: close~A~A"
-                                                 crlf crlf (length bytes) crlf crlf crlf)
-                                         :encoding :utf-8) stream)
-                                       (write-sequence bytes stream)
-                                       (finish-output stream))
-                                  (usocket:socket-close connection))))
-                          (error (condition) (setf server-error condition))))
-                      :name "public catalog HTTP fixture"))
-               (let* ((source                        (format nil "http://127.0.0.1:~D/api.json"
-                                                             (usocket:get-local-port listener)))
-                      (*model-catalog-maximum-bytes* (if oversized (1- (length bytes)) (length bytes))))
-                 (if oversized
-                     (test-assert
-                      (if (platform-http-supervision-required-p *platform*)
-                          (null (model-catalog--worker-fetch source configuration))
-                          (handler-case (progn (model-catalog--worker-fetch source configuration) nil)
-                            (model-catalog-invalid () t)))
-                      "The real HTTP stream enforces the byte limit.")
-                     (test-assert (equal (model-catalog--worker-fetch source configuration) body)
-                                  "JSON content type does not change the binary stream contract.")))
-               (bt:join-thread server)
-               (test-assert (null server-error) "The local HTTP fixture completes without an error."))
-          (when server (ignore-errors (bt:join-thread server)))
-          (usocket:socket-close listener)))))
+  (dolist (oversized '(nil t))
+    (let* ((body         "{\"p\":{\"models\":{\"public-model\":{\"id\":\"public-model\"}},\"metadata\":\"é\"}}")
+           (bytes        (babel:string-to-octets body :encoding :utf-8))
+           (listener     (usocket:socket-listen "127.0.0.1" 0 :reuse-address t
+                                               :element-type                 '(unsigned-byte 8)))
+           (server       nil)
+           (server-error nil))
+      (unwind-protect
+           (progn
+             (setf server
+                   (bt:make-thread
+                    (lambda ()
+                      (handler-case
+                          (when (test-model-catalog--wait-for-input listener)
+                            (let* ((connection (usocket:socket-accept listener))
+                                   (stream     (usocket:socket-stream connection))
+                                   (text       (flexi-streams:make-flexi-stream stream :external-format :utf-8))
+                                   (crlf       (format nil "~C~C" #\Return #\Newline)))
+                              (unwind-protect
+                                   (progn
+                                     (loop for line = (read-line text nil nil)
+                                           while (and line (plusp (length (string-trim '(#\Return) line)))))
+                                     (write-sequence
+                                      (babel:string-to-octets
+                                       (format nil "HTTP/1.1 200 OK~AContent-Type: application/json; charset=utf-8~AContent-Length: ~D~AConnection: close~A~A"
+                                               crlf crlf (length bytes) crlf crlf crlf)
+                                       :encoding :utf-8) stream)
+                                     (write-sequence bytes stream)
+                                     (finish-output stream))
+                                (usocket:socket-close connection))))
+                        (error (condition) (setf server-error condition))))
+                    :name "public catalog HTTP fixture"))
+             (let* ((source                        (format nil "http://127.0.0.1:~D/api.json"
+                                                           (usocket:get-local-port listener)))
+                    (*model-catalog-maximum-bytes* (if oversized (1- (length bytes)) (length bytes))))
+               (if oversized
+                   (test-assert
+                    (handler-case (progn (model-catalog--http-fetch source) nil)
+                      (model-catalog-invalid () t))
+                    "The real HTTP stream enforces the byte limit.")
+                   (test-assert (equal (model-catalog--http-fetch source) body)
+                                "JSON content type does not change the binary stream contract.")))
+             (bt:join-thread server)
+             (test-assert (null server-error) "The local HTTP fixture completes without an error."))
+        (when server (ignore-errors (bt:join-thread server)))
+        (usocket:socket-close listener))))
   nil)
 
 (-> test-model-catalog-source-fallback () null)
@@ -290,7 +257,7 @@ Call ON-REQUEST after reading the request headers, if supplied."
   (with-test-configuration (configuration)
     (let* ((root    (config :cache-root configuration))
            (catalog (model-catalog-create :cache-root root))
-           (context (make-instance 'model-catalog-test-context :configuration configuration)))
+           (context (make-instance 'model-catalog-test-context)))
       (test-model-catalog--http-fixture
        ':unreachable nil
        (lambda (dead-source dead-port)
@@ -315,7 +282,7 @@ Call ON-REQUEST after reading the request headers, if supplied."
     (with-test-configuration (configuration)
       (let* ((root    (config :cache-root configuration))
              (catalog (model-catalog-create :cache-root root))
-             (context (make-instance 'model-catalog-test-context :configuration configuration)))
+             (context (make-instance 'model-catalog-test-context)))
         (test-model-catalog--http-fixture
          ':ready invalid
          (lambda (bad-source bad-port)
@@ -331,7 +298,7 @@ Call ON-REQUEST after reading the request headers, if supplied."
   ;; A valid primary response short-circuits without contacting secondary.
   (with-test-configuration (configuration)
     (let ((catalog   (model-catalog-create :cache-root (config :cache-root configuration)))
-          (context   (make-instance 'model-catalog-test-context :configuration configuration))
+          (context   (make-instance 'model-catalog-test-context))
           (requested nil))
       (model-catalog--refresh
        catalog context
@@ -361,7 +328,7 @@ Call ON-REQUEST after reading the request headers, if supplied."
   ;; Revoking the context after the first source fails stops before trying fallback sources.
   (with-test-configuration (configuration)
     (let ((catalog   (model-catalog-create :cache-root (config :cache-root configuration)))
-          (context   (make-instance 'model-catalog-test-context :configuration configuration))
+          (context   (make-instance 'model-catalog-test-context))
           (active-p  t)
           (requested nil))
       (test-call-with-function-replacements

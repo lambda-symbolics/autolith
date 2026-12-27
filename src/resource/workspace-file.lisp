@@ -348,19 +348,13 @@ Directories and missing files keep their ordinary observation."
 
 (-> workspace-file--temporary-path (pathname) pathname)
 (defun workspace-file--temporary-path (path)
-  "Return a fresh same-directory temporary pathname for PATH.
-
-The file name alone seeds the temporary name: a Windows device left in place
-would print as a drive prefix, and NTFS reads NAME:REST as a named stream."
-  (let ((native-file
-          (uiop:native-namestring
-           (make-pathname :host nil :device nil :directory nil :defaults path))))
-    (merge-pathnames
-     (uiop:parse-native-namestring
-      (format nil ".~A.autolith-resource-~A.tmp"
-              native-file
-              (subseq (daemon-random-token) 0 16)))
-     (uiop:pathname-directory-pathname path))))
+  "Return a fresh temporary pathname in the directory of PATH."
+  (merge-pathnames
+   (uiop:parse-native-namestring
+    (format nil ".~A.autolith-resource-~A.tmp"
+            (uiop:native-namestring (make-pathname :directory nil :defaults path))
+            (subseq (daemon-random-token) 0 16)))
+   (uiop:pathname-directory-pathname path)))
 
 (-> workspace-file--replacement-octets (string) (simple-array (unsigned-byte 8) (*)))
 (defun workspace-file--replacement-octets (content)

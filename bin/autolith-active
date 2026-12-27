@@ -22,16 +22,12 @@
                       (user-setup
                        (merge-pathnames "quicklisp/setup.lisp" (user-homedir-pathname))))
                  (load (merge-pathnames "script/roots.lisp" source-root))
-                 (let ((mode (uiop:symbol-call '#:cl-user '#:autolith-script-load-dependencies
-                                               project-setup)))
-                   (unless mode
-                     (unless (probe-file user-setup)
-                       (error "Autolith needs Quicklisp at ~A" user-setup))
-                     (load user-setup))
-                   (uiop:symbol-call '#:cl-user
-                                     (if mode
-                                         '#:autolith-script-configure-locked-cffi
-                                         '#:autolith-script-configure-cffi)))
+                 (unless (uiop:symbol-call '#:cl-user '#:autolith-script-load-dependencies
+                                           project-setup)
+                   (unless (probe-file user-setup)
+                     (error "Autolith needs Quicklisp at ~A" user-setup))
+                   (load user-setup))
+                 (uiop:symbol-call '#:cl-user '#:autolith-script-configure-cffi)
                  (asdf:load-asd (merge-pathnames "autolith.asd" source-root))
                  (uiop:symbol-call '#:cl-user '#:autolith-script-register-repository-lodes source-root)
                  (let ((daemon-p (equal (first arguments) "--autolith-daemon")))

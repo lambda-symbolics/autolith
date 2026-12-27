@@ -11,14 +11,6 @@
                  (sb-kernel::ftype-proclamation-mismatch-warning #'muffle-warning))
     (call-next-method)))
 
-#+(and sbcl win32)
-(defmethod asdf:perform :before ((operation asdf:compile-op) (component asdf:cl-source-file))
-  "Keep Windows mmap's size dispatch out of PNGLOAD's callers."
-  ;; SBCL 2.6.10 infers a NIL size when inlining this call. Remove this
-  ;; workaround when the locked mmap or the minimum SBCL no longer needs it.
-  (when (string-equal (asdf:component-name (asdf:component-system component)) "pngload")
-    (proclaim (list 'notinline (find-symbol "%MMAP" "MMAP")))))
-
 (asdf:defsystem #:autolith
   :description             "A live, self-modifying Common Lisp agent."
   :author                  "Lukáš Hozda"
@@ -113,8 +105,7 @@
                                           (:file "core/version")
                                           (:file "core/bounded-text")
                                           (:file "core/platform")
-                                          (:file "core/platform-posix" :if-feature (:not :win32))
-                                          (:file "core/platform-win32" :if-feature :win32)
+                                          (:file "core/platform-posix")
                                           (:file "core/redaction")
                                           (:file "core/supervised-process")
                                           (:file "core/source-files")
@@ -411,8 +402,7 @@
 (asdf:defsystem #:autolith/tui
   :description             "The Autolith terminal client."
   :depends-on              (#:autolith
-                            (:feature (:not :win32) #:clinedi/posix)
-                            (:feature :win32 #:clinedi/win32)
+                            #:clinedi/posix
                             #:sophisticated-clipboard)
   :default-component-class autolith-source-file
   :serial                  t
@@ -486,7 +476,6 @@
                                           (:file "runtime")
                                           (:file "command")))))
 
-#-win32
 (asdf:defsystem #:autolith/release-archive
   :description             "The builder of Autolith release archives."
   :depends-on              (#:autolith)
@@ -515,13 +504,12 @@
 (asdf:defsystem #:autolith/tests
   :description             "Tests for Autolith."
   :depends-on              (#:autolith/test-fixtures
-                            (:feature (:not :win32) #:autolith/release-archive))
+                            #:autolith/release-archive)
   :default-component-class autolith-source-file
   :serial                  t
   :components              ((:module     "tests"
                              :serial     t
-                             :components ((:file "posix-fixtures" :if-feature (:not :win32))
-                                          (:file "win32-fixtures" :if-feature :win32)
+                             :components ((:file "posix-fixtures")
                                           (:file "authentication/device-support")
                                           (:file "stream/tests")
                                           (:file "version/tests")
@@ -659,7 +647,6 @@
                                           (:file "shell/logs/evidence-tests")
                                           (:file "shell/logs/job-tests")
                                           (:file "shell/logs/publication-tests")
-                                          (:file "windows/sandbox-tests":if-feature :win32)
                                           (:file "terminal/tests")
                                           (:file "terminal/external-editor-tests")
                                           (:file "client/recovery-tests")
@@ -675,9 +662,9 @@
                                           (:file "session/cli-tests")
                                           (:file "session/client-site-init-tests")
 
-                                          (:file "release/script-tests":if-feature (:not :win32))
-                                          (:file "release/aui-tests" :if-feature (:not :win32))
-                                          (:file "installer/checksum-tests":if-feature (:not :win32))
+                                          (:file "release/script-tests")
+                                          (:file "release/aui-tests")
+                                          (:file "installer/checksum-tests")
                                           (:file "application/tests")
                                           (:file "application/tool-outcomes/tests")
                                           (:file "presentation/transcript-tests")

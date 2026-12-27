@@ -162,14 +162,8 @@
   "Test nested environment fixtures restore absent, empty, and nonempty values."
   (let* ((name     (format nil "AUTOLITH_FIXTURE_~A" (make-identifier)))
          (original (uiop:getenv name)))
-    (unless (test-fixture-available-p *platform* ':empty-environment-values)
-      (test-withheld ':empty-environment-values
-                     "environment fixtures restoring an empty value"))
     (with-test-environment ((name nil))
-      (dolist (initial (if (test-fixture-available-p *platform*
-                                                     ':empty-environment-values)
-                           '(nil "" "outer")
-                           '(nil "outer")))
+      (dolist (initial '(nil "" "outer"))
         (with-test-environment ((name initial))
           (dolist (fail-p '(nil t))
             (test-assert
@@ -212,7 +206,7 @@
 
 (-> test-long-symbolic-link-fixture () null)
 (defun test-long-symbolic-link-fixture ()
-  "Create and remove a relative-target symbolic link beyond the Windows path limit."
+  "Test that a relative symbolic link works in a deeply nested directory."
   (with-test-fixture (':symbolic-links "long symbolic-link paths")
     (with-test-configuration (configuration root)
       (declare (ignore configuration))

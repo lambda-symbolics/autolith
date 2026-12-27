@@ -295,14 +295,7 @@ Print a warning on standard error if the pristine image is requested and a serve
     t)
 (defun world-startup--launch-supervised
     (&key arguments handoff-pathname directory output)
-  "Launch ARGUMENTS behind the platform's gated process-tree supervisor.
-
-Signal PLATFORM-CAPABILITY-UNAVAILABLE on hosts without detached sessions
-before any shell is involved."
-  (unless (platform-supports-p *platform* ':detached-sessions)
-    (error 'platform-capability-unavailable
-           :capability ':detached-sessions
-           :message    "This host cannot supervise a detached session process, so world-terminal handoff is withheld."))
+  "Launch ARGUMENTS under the gated process tree supervisor."
   (platform-launch-detached-process *platform* arguments
                                     :directory directory
                                     :output    output

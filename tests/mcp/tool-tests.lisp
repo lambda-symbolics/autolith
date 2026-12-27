@@ -3562,7 +3562,6 @@
                     (test-mcp--context
                      configuration conversation registry)))
              (test-mcp--lease registry manager)
-             ;; A variable the test owns, since HOME is unset on Windows.
              (with-test-environment (("AUTOLITH_MCP_TEST_LATE" "late-secret"))
                (let* ((environment-name "AUTOLITH_MCP_TEST_LATE")
                       (server

@@ -6,7 +6,6 @@
 (require :asdf)
 (asdf:initialize-source-registry '(:source-registry :ignore-inherited-configuration))
 (let ((directory (uiop:pathname-directory-pathname *load-truename*)))
-  (load (merge-pathnames "windows-stat.lisp" directory))
   (load (merge-pathnames "roots.lisp" directory)))
 (require :sb-md5)
 
@@ -93,8 +92,6 @@ when compiling the installed dependency sources."
                            (format stream "~D~%" identity))
                          (progn
                            (uiop:copy-file source destination)
-                           (autolith-script-clear-read-only destination)
-                           #-win32
                            (autolith-script-set-file-mode
                             destination
                             (logior #o600 (logand #o100 (sb-posix:stat-mode

@@ -117,7 +117,7 @@
       (bootstrap-run-script (funcall script-command "qlot-install.lisp") :attempts 3)
       (bootstrap-section 3)
       (load (merge-pathnames ".qlot/setup.lisp" source-root))
-      (autolith-script-configure-locked-cffi)
+      (autolith-script-configure-cffi)
       (bootstrap-section 4)
       (load (merge-pathnames "script/build-sandbox.lisp" source-root))
       (bootstrap-section 5)
@@ -138,7 +138,7 @@
   (format t "~&~A~%" (bootstrap-style "35;1" "Autolith bootstrap"))
   (finish-output)
   ;; All Lisp and native output is captured at the process boundary. The worker
-  ;; keeps its loaded dependencies and Windows helper selection between steps.
+  ;; keeps its loaded dependencies between steps.
   (uiop:with-temporary-file (:stream capture :pathname log :external-format ':utf-8)
     (let* ((process (uiop:launch-program
                      (list (autolith-script-sbcl-command) "--script"

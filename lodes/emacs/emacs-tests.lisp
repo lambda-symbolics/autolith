@@ -114,22 +114,20 @@
 (defun emacs-test-executable ()
   "Return the Emacs executable on the native PATH, or NIL."
   (loop for directory in (uiop:getenv-pathnames "PATH" :ensure-directory t)
-        when directory
-          do (loop for name in '("emacs" "emacs.exe")
-                   for candidate = (merge-pathnames name directory)
-                   when (platform-executable-file-p *platform* candidate)
-                     do (return-from emacs-test-executable candidate))))
+        for candidate = (and directory (merge-pathnames "emacs" directory))
+        when (and candidate (platform-executable-file-p *platform* candidate))
+          return candidate))
 
 (-> test-emacs-executable-discovery () null)
 (defun test-emacs-executable-discovery ()
-  "Resolve native PATH entries, spaces, empty entries and Windows executable names."
+  "Test that executable lookup handles spaces and empty PATH entries."
   (with-test-configuration (configuration root)
     (declare (ignore configuration))
-    (let* ((first             (merge-pathnames "Program Files/Emacs/bin/" root))
+    (let* ((first             (merge-pathnames "local tools/bin/" root))
            (second            (merge-pathnames "later/bin/" root))
            (missing           (merge-pathnames "missing/" root))
-           (first-executable  (merge-pathnames "emacs.exe" first))
-           (second-executable (merge-pathnames "emacs.exe" second))
+           (first-executable  (merge-pathnames "emacs" first))
+           (second-executable (merge-pathnames "emacs" second))
            (separator         (uiop:inter-directory-separator)))
       (dolist (executable (list first-executable second-executable))
         (ensure-directories-exist executable)
@@ -148,7 +146,7 @@
                            separator separator (uiop:native-namestring second)
                            separator)))
         (test-assert (equal (emacs-test-executable) first-executable)
-                     "Native separators preserve drive letters and paths with spaces.")
+                     "Lookup preserves paths with spaces.")
         (delete-file first-executable)
         (test-assert (equal (emacs-test-executable) second-executable)
                      "Lookup continues to the next PATH directory.")))))
@@ -159,39 +157,38 @@
 (-> test-emacs-server-fake-replies () null)
 (defun test-emacs-server-fake-replies ()
   "Test Autolith's object policy and projection of standalone client failures."
-  (with-platform-capability (':local-sockets "Emacs caller policy")
-    (let ((directory (emacs-test-short-directory)))
-      (unwind-protect
-           (let* ((socket        (merge-pathnames "server" directory))
-                  (configuration (emacs-test-configuration directory socket)))
-             (let* ((encoded (usb8-array-to-base64-string (utf8-string-to-octets "[]")))
-                    (thread  (emacs-test-serve-once
-                              socket
-                              (lambda (line stream)
-                                (declare (ignore line))
-                                (format stream "-print \"~A\"~%" encoded)))))
-               (unwind-protect
-                    (handler-case
-                        (progn (emacs-server-call configuration "t")
-                               (test-assert nil "Non-object JSON must signal."))
-                      (emacs-server-error (condition)
-                        (test-assert (eq (emacs-server-error-reason condition) ':protocol)
-                                     "Autolith rejects a decoded non-object value.")))
-                 (join-thread thread)))
-             (let ((thread (emacs-test-serve-once
+  (let ((directory (emacs-test-short-directory)))
+    (unwind-protect
+         (let* ((socket        (merge-pathnames "server" directory))
+                (configuration (emacs-test-configuration directory socket)))
+           (let* ((encoded (usb8-array-to-base64-string (utf8-string-to-octets "[]")))
+                  (thread  (emacs-test-serve-once
                             socket
                             (lambda (line stream)
                               (declare (ignore line))
-                              (format stream "-error void&_variable~%")))))
-               (unwind-protect
-                    (handler-case
-                        (progn (emacs-server-call configuration "t")
-                               (test-assert nil "A client failure must reach Autolith."))
-                      (emacs-server-error (condition)
-                        (test-assert (eq (emacs-server-error-reason condition) ':elisp-error)
-                                     "The adapter retains the library failure category.")))
-                 (join-thread thread))))
-        (platform-delete-directory-tree *platform* directory :validate t :if-does-not-exist ':ignore))))
+                              (format stream "-print \"~A\"~%" encoded)))))
+             (unwind-protect
+                  (handler-case
+                      (progn (emacs-server-call configuration "t")
+                             (test-assert nil "Non-object JSON must signal."))
+                    (emacs-server-error (condition)
+                      (test-assert (eq (emacs-server-error-reason condition) ':protocol)
+                                   "Autolith rejects a decoded non-object value.")))
+               (join-thread thread)))
+           (let ((thread (emacs-test-serve-once
+                          socket
+                          (lambda (line stream)
+                            (declare (ignore line))
+                            (format stream "-error void&_variable~%")))))
+             (unwind-protect
+                  (handler-case
+                      (progn (emacs-server-call configuration "t")
+                             (test-assert nil "A client failure must reach Autolith."))
+                    (emacs-server-error (condition)
+                      (test-assert (eq (emacs-server-error-reason condition) ':elisp-error)
+                                   "The adapter retains the library failure category.")))
+               (join-thread thread))))
+      (platform-delete-directory-tree *platform* directory :validate t :if-does-not-exist ':ignore)))
   nil)
 
 
@@ -209,33 +206,32 @@
                  (test-assert (eq (not (null tool)) (not (null scheme)))
                               "Emacs tool lookup and URI resolution agree.")
                  (not (null tool)))))
-        (with-platform-capability (':local-sockets "Emacs tool registration")
-          (let* ((directory (emacs-test-short-directory))
-                 (socket    (merge-pathnames "server" directory))
-                 (listener  (platform-local-listener *platform* socket))
-                 (settings  (list (emacs-test-configuration root socket)
-                                  (emacs-test-configuration root nil)
-                                  (emacs-test-configuration root (merge-pathnames "missing/server" root))))
-                 (early     (mapcar (lambda (configuration) (make-default-tool-registry :configuration configuration))
+        (let* ((directory (emacs-test-short-directory))
+               (socket    (merge-pathnames "server" directory))
+               (listener  (platform-local-listener *platform* socket))
+               (settings  (list (emacs-test-configuration root socket)
+                                (emacs-test-configuration root nil)
+                                (emacs-test-configuration root (merge-pathnames "missing/server" root))))
+               (early     (mapcar (lambda (configuration) (make-default-tool-registry :configuration configuration))
+                                  settings))
+               (late      nil)
+               (run       nil))
+          (unwind-protect
+               (progn
+                 (test-assert (notany #'registered-p early) "Loading the lode does not publish tools or URI schemes.")
+                 (setf run (lode-activate system :configuration base))
+                 (test-assert (eq ':active (autolith-manager:run-status run)) "The Emacs manifest activates.")
+                 (setf late (mapcar (lambda (configuration) (make-default-tool-registry :configuration configuration))
                                     settings))
-                 (late      nil)
-                 (run       nil))
-            (unwind-protect
-                 (progn
-                   (test-assert (notany #'registered-p early) "Loading the lode does not publish tools or URI schemes.")
-                   (setf run (lode-activate system :configuration base))
-                   (test-assert (eq ':active (autolith-manager:run-status run)) "The Emacs manifest activates.")
-                   (setf late (mapcar (lambda (configuration) (make-default-tool-registry :configuration configuration))
-                                      settings))
-                   (dolist (registries (list early late))
-                     (test-assert (equal '(t nil nil) (mapcar #'registered-p registries))
-                                  "The lode only registers tools for an existing socket."))
-                   (test-assert (null (lode-deactivate run)) "The Emacs lode deactivates cleanly.")
-                   (test-assert (notany #'registered-p (append early late)) "Deactivation removes tools and URI schemes."))
-              (when (lode-run-for system) (lode-deactivate (lode-run-for system)))
-              (mapc #'tool-registry-close-runtime-state (append early late))
-              (sb-bsd-sockets:socket-close listener)
-              (platform-delete-directory-tree *platform* directory :validate t :if-does-not-exist ':ignore)))))))
+                 (dolist (registries (list early late))
+                   (test-assert (equal '(t nil nil) (mapcar #'registered-p registries))
+                                "The lode only registers tools for an existing socket."))
+                 (test-assert (null (lode-deactivate run)) "The Emacs lode deactivates cleanly.")
+                 (test-assert (notany #'registered-p (append early late)) "Deactivation removes tools and URI schemes."))
+            (when (lode-run-for system) (lode-deactivate (lode-run-for system)))
+            (mapc #'tool-registry-close-runtime-state (append early late))
+            (sb-bsd-sockets:socket-close listener)
+            (platform-delete-directory-tree *platform* directory :validate t :if-does-not-exist ':ignore))))))
   nil)
 
 
@@ -347,7 +343,7 @@
 (defun test-emacs-tools-real-daemon ()
   "emacs: resources and emacs.* tools work against a real Emacs daemon."
   (let ((emacs (emacs-test-executable)))
-    (if (or (null emacs) (not (platform-supports-p *platform* ':local-sockets)))
+    (if (null emacs)
         (test-withheld ':emacs "real Emacs server tools")
         (with-test-configuration (base root)
           (declare (ignore base))

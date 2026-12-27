@@ -196,7 +196,7 @@
                                           :command-authorization-callback
                                           (lambda (command directory)
                                             (declare (ignore command directory)) ':full-access)))
-            (command       (test-fixture-shell-command *platform* "printf publication" "[Console]::Write('publication')")))
+            (command       "printf publication" ))
        (labels ((note (stage details)
                   (let ((observation (shell-log-publication-tests--probe context details)))
                     (with-lock-held (lock)
@@ -265,8 +265,7 @@
      (conversation-append-user-message (agent-conversation parent) "Await this detached publication.")
      (let* ((result (tool-execute
                      (tool-registry-find registry "shell" "run") context
-                     (json-object "command" (test-fixture-shell-command *platform* "printf pending" "[Console]::Write('pending')")
-                                  "async" t)))
+                     (json-object "command" "printf pending"                                   "async" t)))
             (job    (task-orchestrator-find-visible-job
                      orchestrator (getf (getf (rest (tool-result-details result)) :job) :id)
                      :viewer parent)))

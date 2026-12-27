@@ -8,11 +8,9 @@
   (or (uiop:getenv "CLASTED_AST_GREP")
       *structural-program*
       (loop for directory in (uiop:getenv-pathnames "PATH" :ensure-directory t)
-            when directory
-              do (loop for name in '("ast-grep" "ast-grep.exe")
-                       for candidate = (merge-pathnames name directory)
-                       when (platform-executable-file-p *platform* candidate)
-                         do (return-from structural-tests--program (uiop:native-namestring candidate))))
+            for candidate = (and directory (merge-pathnames "ast-grep" directory))
+            when (and candidate (platform-executable-file-p *platform* candidate))
+              return (uiop:native-namestring candidate))
       (error 'structural-workspace-error
              :code    ':unavailable
              :message "Set CLASTED_AST_GREP or put a real ast-grep executable on PATH for structural integration tests.")))

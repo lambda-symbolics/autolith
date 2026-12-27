@@ -34,7 +34,6 @@
                      "script/build-active.lisp"
                      "script/roots.lisp"
                      "script/runtime-requirement.lisp"
-                     "script/windows-stat.lisp"
                      "autolith.asd"
                      "VERSION"
                      "qlfile"
@@ -228,7 +227,7 @@ and saves the source in a new SBCL. RUNTIME-POLICY applies to both savers."
                       :inputs           #'active-image-source-paths
                       :toplevel         #'active-image--toplevel
                       :prepare          #'active-image--prepare-saver
-                      :saver            (if (platform-supports-p *platform* ':forked-image-saver)
+                      :saver            (if (platform-forked-image-saver-p)
                                             saver
                                             ':fresh-process)
                       :runtime-policy   runtime-policy

@@ -13,20 +13,6 @@ GitHub Actions is the factory for release archives. The tag workflow validates
 the tag, creates the GitHub release, and uploads Linux x86-64 and aarch64
 archives for glibc and musl, macOS x86-64 and arm64 archives, and FreeBSD,
 NetBSD, and OpenBSD x86-64 archives through =script/ci-package-release=.
-Windows x86-64 archives are built through =script/package-windows-release.ps1=.
-Tagged Windows builds require successful bootstrap and archive validation.
-The complete Windows test suite runs in package CI after validated artifacts
-are uploaded, with failures reported separately from release builds.
-
-Windows package CI and tagged releases use the same cached-bootstrap action.
-The default-branch caches contain locked Lisp dependencies, the pinned runtime,
-ASDF compiled files, and the FFF and ColorLisp native libraries. Dependency and
-runtime pins determine the Lisp cache key; native source pins and compiler
-versions determine the native cache keys. Each run rebuilds the Autolith images
-from the checked-out source. Caches are saved after bootstrap, before package
-validation or the full test suite. Tagged releases can reuse the default-branch
-caches. For a manual package-only verification, dispatch =Windows package= with
-=run-tests=false=; package validation and launcher/sandbox probes still run.
 
 For a NetBSD rebuild, dispatch =Package NetBSD= with =tag= set to an existing
 release tag. The workflow checks out that tag, upgrades preinstalled package

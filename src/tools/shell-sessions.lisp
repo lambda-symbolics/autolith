@@ -105,13 +105,6 @@
   "Signal a typed reusable shell lifecycle or scope failure."
   (error 'tool-error :message message))
 
-(-> shell-session--require-capability () null)
-(defun shell-session--require-capability ()
-  "Reject unavailable transports even for manually constructed internal calls."
-  (unless (platform-shell-sessions-p *platform*)
-    (platform-shell-session-start-command *platform* (uiop:temporary-directory)))
-  nil)
-
 (-> shell-session--path (shell-session string) pathname)
 (defun shell-session--path (session name)
   "Return a private protocol path belonging to SESSION."
@@ -207,11 +200,7 @@
                         (ecase authorization
                           (:sandboxed
                            (platform-call-with-command-sandbox
-                            *platform* workspace #'run :writable-roots (append roots (list temporary))
-                            :read-roots                                (cons staging
-                                                                             (mapcar (lambda (entry)
-                                                                                       (uiop:pathname-directory-pathname (pathname (second entry))))
-                                                                                     programs))))
+                            *platform* workspace #'run :writable-roots (append roots (list temporary))))
                           (:full-access
                            (run (external-sandbox-policy) nil))))
                     (error (condition)
@@ -291,7 +280,6 @@
 (-> shell-session-run (tool-context hash-table) tool-result)
 (defun shell-session-run (context arguments)
   "Authorize the current cwd, pin lifetime scopes, and invoke one named command."
-  (shell-session--require-capability)
   (let* ((name               (tool-argument arguments "session" :required t))
          (command            (tool-argument arguments "command" :required t))
          (session            (shell-session--find context name))
@@ -326,7 +314,6 @@
 
 (defmethod tool-execute ((tool shell-session-tool) (context tool-context) (arguments hash-table))
   "Inspect shells or explicitly close/reset one owned shell."
-  (shell-session--require-capability)
   (let ((name (tool-argument arguments "session")))
     (case (shell-session-tool-operation tool)
       (:sessions

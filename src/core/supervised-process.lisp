@@ -15,7 +15,7 @@ DO_NOT_TRACK. The runtime paths include PATH, LD_LIBRARY_PATH,
 DYLD_LIBRARY_PATH and DYLD_FALLBACK_LIBRARY_PATH."
   (cons "LANG=en_US.UTF-8"
         (loop for name in '("PATH" "LD_LIBRARY_PATH" "DYLD_LIBRARY_PATH" "DYLD_FALLBACK_LIBRARY_PATH"
-                            "SYSTEMROOT" "WINDIR" "TEMP" "TMP" "TMPDIR" "SBCL_HOME"
+                            "TMPDIR" "SBCL_HOME"
                             "SSL_CERT_FILE" "SSL_CERT_DIR" "NIX_SSL_CERT_FILE" "DO_NOT_TRACK")
               for value = (uiop:getenv name)
               when value collect (concatenate 'string name "=" value))))
@@ -57,12 +57,10 @@ Use the current loader variables if none were recorded."
 (defun git-process-environment (&key overrides absolute-xdg-p)
   "Assemble process-local Git bindings, excluding inherited repository selectors.
 SSH_AUTH_SOCK lets Git use the caller's SSH agent. OVERRIDES take precedence.
-ABSOLUTE-XDG-P restricts forwarded XDG_CONFIG_HOME when the caller also uses it
-to grant sandbox read access."
+If ABSOLUTE-XDG-P is true, forward XDG_CONFIG_HOME only for absolute paths."
   (append overrides
-          (loop for name in '("PATH" "HOME" "USERPROFILE" "SYSTEMROOT" "WINDIR"
-                              "TMPDIR" "TMP" "TEMP" "LANG" "LC_ALL" "XDG_CONFIG_HOME"
-                              "SSH_AUTH_SOCK")
+          (loop for name in '("PATH" "HOME" "TMPDIR" "LANG" "LC_ALL"
+                              "XDG_CONFIG_HOME" "SSH_AUTH_SOCK")
                 for value = (uiop:getenv name)
                 for prefix = (concatenate 'string name "=")
                 when (and value
