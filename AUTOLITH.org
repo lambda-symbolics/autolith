@@ -18,6 +18,21 @@ For each adaptation, record its problem, behavior, scope and location,
 verification, and removal condition. State whether it is tracked project work,
 a user-local init.lisp change, or a private image commit.
 
+** Scoped protected-folder warnings
+
+- Problem: A warning after a protected-folder mention contained an unqualified
+  stop instruction. Unrelated repository work was incorrectly reported as blocked.
+- Behavior: Read the matched full path in the warning. Do not intentionally access
+  or mention that folder. Continue work outside it.
+- Scope and location: The tracked fix is =272ad29157a07110b9632a0b8caf4706dfb974b7=.
+  The active override is private image commit
+  =7c278a38-5a97-4c52-83f9-b60d985d8e8e=.
+- Verification: Both registered interpreter-discipline cases passed. The focused
+  live exercise and clean-process replay passed. Scoped Cheque and Parinfer passed
+  for the published source and test hashes. Papercut =a3p8DXL= is closed.
+- Retirement: Remove the private override after the running base image contains
+  the tracked fix.
+
 Private replay =17c014d8= and its inherited mutations were deselected for
 normal startup. The active 0.67.66 heap was not restarted. History, saved
 generations, and the original pointer archived as
