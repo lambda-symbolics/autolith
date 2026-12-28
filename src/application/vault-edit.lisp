@@ -2,14 +2,6 @@
 
 ;;;; -- Explicit Queue Storage and Editable Vault Contents --
 
-(-> application-vault--represented-identifiers (application) list)
-(defun application-vault--represented-identifiers (application)
-  "Return capture identities already represented by the live controller."
-  (when-let ((controller (application-input-controller application)))
-    (with-lock-held ((application-input-controller-lock controller))
-      (remove nil (cons (application-input-controller-pending-snapshot-identifier controller)
-                        (copy-list (application-input-controller-vault-capture-identifiers controller)))))))
-
 (-> application-vault--parked-captures (list list) list)
 (defun application-vault--parked-captures (captures represented)
   "Exclude CAPTURES already represented by running or queued input."
@@ -53,7 +45,7 @@ copy before reconstructing input. No filesystem I/O holds the controller lock."
     (with-lock-held ((application-input-controller-publication-lock controller))
       (let* ((captures    (application-recovery-input-vault-captures application))
              (remaining   (application-vault--parked-captures
-                           captures (application-vault--represented-identifiers application)))
+                            captures (application-recovery-input-vault--represented-identifiers application)))
              (publication nil)
              (queued      nil))
         (with-lock-held ((application-input-controller-lock controller))
@@ -147,7 +139,7 @@ copy before reconstructing input. No filesystem I/O holds the controller lock."
   (mapcan #'application-recovery-input-vault--capture-work
           (application-vault--parked-captures
            (application-recovery-input-vault-captures application)
-           (application-vault--represented-identifiers application))))
+           (application-recovery-input-vault--represented-identifiers application))))
 
 (-> vault-contents (&optional t) list)
 (defun vault-contents (&optional (index nil index-p))
@@ -241,7 +233,7 @@ The live queue, active work and already consumed steering are not edited."
      application
      (lambda ()
         (let* ((captures    (application-recovery-input-vault-captures application))
-               (represented (application-vault--represented-identifiers application)))
+               (represented (application-recovery-input-vault--represented-identifiers application)))
           (if index-p
               (let* ((parked (application-vault--parked-captures captures represented))
                      (work   (first (application-vault--validate-work application (list value)))))
