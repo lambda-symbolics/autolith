@@ -45,19 +45,15 @@ to a readable context object rather than truncated.")
      (context tool-context) (arguments hash-table))
   "Search RESOURCE's records, or return one window of them by sequence."
   (declare (ignore tool context))
-  (when (or (nth-value 1 (gethash "start-line" arguments))
-            (nth-value 1 (gethash "line-count" arguments)))
-    (error 'tool-error
-           :message "Channel history pages by start-sequence and record-count, not line windows."
-           :code    ':line-windows-unsupported))
-  (let ((query          (tool-argument arguments "query"))
-        (maximum        (tool-integer-argument
-                         arguments "max-results"
-                         :minimum 1 :maximum *conversation-resource-maximum-results*))
-        (start-sequence (tool-integer-argument arguments "start-sequence" :minimum 1))
-        (record-count   (tool-integer-argument
-                         arguments "record-count"
-                         :minimum 1 :maximum *conversation-resource-maximum-record-count*)))
+  (let* ((query          (tool-argument arguments "query"))
+         (maximum        (and query
+                              (tool-integer-argument
+                               arguments "max-results"
+                               :minimum 1 :maximum *conversation-resource-maximum-results*)))
+         (start-sequence (tool-integer-argument arguments "start-sequence" :minimum 1))
+         (record-count   (tool-integer-argument
+                          arguments "record-count"
+                          :minimum 1 :maximum *conversation-resource-maximum-record-count*)))
     (cond
       (query
        (when (or start-sequence record-count)
@@ -70,9 +66,6 @@ to a readable context object rather than truncated.")
           (conversation-resource--render-search
            resource terms
            (or maximum *conversation-resource-default-results*)))))
-      (maximum
-       (error 'tool-error
-              :message "Conversation resource max-results applies only with query."))
       (t
        (tool-success
         (conversation-resource--render-window

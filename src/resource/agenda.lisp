@@ -396,11 +396,7 @@
     ((resource agenda-resource) (tool resource-read-tool)
      (context tool-context) (arguments hash-table))
   "Read agenda:current completely and establish its revision-gated observation."
-  (declare (ignore tool))
-  (when (or (nth-value 1 (gethash "start-line" arguments))
-            (nth-value 1 (gethash "line-count" arguments)))
-    (error 'tool-error
-           :message "agenda:current is always read in full and does not accept line windows."))
+  (declare (ignore tool arguments))
   (with-recursive-lock-held (*agenda-lock*)
     (let* ((observation (resource-observe resource context))
            (state

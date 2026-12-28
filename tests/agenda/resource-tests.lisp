@@ -137,11 +137,6 @@
                       (call first-context "resource" "read"
                             "uri" "agenda:other")))
                 "agenda identifiers other than current fail clearly")
-               (test-assert
-                (not (tool-result-success-p
-                      (call first-context "resource" "read"
-                            "uri" "agenda:current" "start-line" 1)))
-                "agenda resource reads reject workspace line windows")
                (let* ((fact
                         (fact-remember configuration
                                          :title   "Agenda resource attachment"

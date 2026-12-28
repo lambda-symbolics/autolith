@@ -291,11 +291,7 @@ evaluates without interleaving the person's commands.")
     ((resource emacs-current-resource) (tool resource-read-tool)
      (context tool-context) (arguments hash-table))
   "Read emacs:current in full."
-  (declare (ignore tool))
-  (when (or (nth-value 1 (gethash "start-line" arguments))
-            (nth-value 1 (gethash "line-count" arguments)))
-    (error 'tool-error
-           :message "emacs:current is always read in full and does not accept line windows."))
+  (declare (ignore tool arguments))
   (let ((observation (resource-observe resource context)))
     (tool-success (format nil "URI: ~A~%Content:~%~A"
                           (resource-uri resource)

@@ -157,10 +157,8 @@
                             (not (search (heading :question) found)))
                        "The two newest matches straddle a compaction."))
         (test-assert
-         (and (conversation-resource-tests--rejected-p context "current" "query" " ")
-              (conversation-resource-tests--rejected-p context "current"
-                                                       "max-results" 3))
-         "blank queries and arguments that do not apply to search are rejected")
+         (conversation-resource-tests--rejected-p context "current" "query" " ")
+         "blank queries are rejected")
         (let ((*resource-tool-notes* nil))
           (conversation-resource-tests--read context "current" "query" "argo" "start-sequence" 1)
           (test-assert (search "ignores start-sequence" (format nil "~{~A~}" *resource-tool-notes*))
@@ -228,10 +226,7 @@
           (test-assert
            (search long (conversation-resource-tests--read context "current"
                                                            "record-count" 1))
-           "a record read alone is shown in full"))
-        (test-assert
-         (conversation-resource-tests--rejected-p context "current" "start-line" 1)
-         "line windows are rejected"))))
+           "a record read alone is shown in full")))))
   nil)
 
 (-> test-conversation-resource-segment-prefilter () null)
