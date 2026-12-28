@@ -40,5 +40,4 @@ cd -P "$work"
 env -i PATH="$PATH" HOME="$PWD" TMPDIR="$PWD" LANG="$locale" \
   PKG_CONFIG_PATH="$pkg_config_path" \
   AUI_RELEASE_SBCL="$sbcl" \
-  AUTOLITH_AUI_QUALIFICATION_DIRECTORY="${AUTOLITH_AUI_QUALIFICATION_DIRECTORY:-}" \
   "$sbcl" --noinform --no-userinit --no-sysinit --script "$root/script/stage-aui-release.lisp" "$destination"

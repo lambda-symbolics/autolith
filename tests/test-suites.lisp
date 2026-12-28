@@ -1473,8 +1473,7 @@
 (define-test-suite release-aui
   test-aui-release-native-producer
   test-aui-release-stage-validation
-  test-aui-release-archive
-  test-aui-release-qualification-lifecycle)
+  test-aui-release-archive)
 
 (define-test-suite application
   test-provider-exhaustion-presentation

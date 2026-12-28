@@ -466,7 +466,7 @@
       (stage--relocate-dylib file openssl))))
 
 
-;;;; -- AUI build and qualification --
+;;;; -- AUI build --
 
 (defun stage--openssl-libdir ()
   "Return the library directory for the OpenSSL ABI selected on the build host."
@@ -602,25 +602,6 @@
        (format nil "export PATH=\"~A:$PATH\"~%export ~A=\"$root/lib/aui\"~%~A"
                (if *darwin-p* "/usr/bin" "$root/lib/aui/tools") *loader-variable* line)))))
 
-(defun stage--write-qualification (openssl directory)
-  "Build the staged probe and save its launcher and provenance outside the release."
-  (let ((probe (merge-pathnames "probe" directory)))
-    (stage--run-aui openssl (list (format nil "AUI_STAGE_PROBE=~A" probe) "aui/script/lisp"
-                                 "--eval" "(asdf:load-system :aui)" "--load" "aui/script/check-stage.lisp"))
-    (stage--adapt-script
-     "aui/script/check-stage" (merge-pathnames "check-stage" directory)
-     (lambda (line)
-       (when (uiop:string-prefix-p "env AUI_RELEASE_ROOT=" line)
-         (format nil "env ~A=\"$release/lib/aui\" PATH=\"$release/lib/aui/tools:$PATH\" ~A"
-                 *loader-variable* (subseq line 4)))))
-    (with-open-file (stream (merge-pathnames "sources" directory) :direction ':output)
-      (write-string (uiop:read-file-string "stage/share/aui/BUILD") stream)
-      (dolist (name '("aui" "autolith" "lightfast"))
-        (format stream "~A_root=~A~%" name (stage--absolute name)))
-      (format stream "source=~A~%fltk=1.4.5~%" *source-root*)
-      (unless *darwin-p*
-        (write-line "imagemagick=7.1.2-29" stream)))))
-
 (defun stage--write-manifest ()
   "Record the native additions to the pinned AUI stage."
   (uiop:with-current-directory ("stage/")
@@ -646,11 +627,7 @@
   (let* ((*stage-system* (stage--output "uname" "-s"))
          (*stage-abi*    (stage--detect-abi))
          (destination    (stage--create-output (first (uiop:command-line-arguments))))
-         (requested      (uiop:getenvp "AUTOLITH_AUI_QUALIFICATION_DIRECTORY"))
-         (qualify        (and requested (stage--create-output requested)))
          (bridge         (if *darwin-p* "stage/lib/aui/liblightfast.dylib" "stage/lib/aui/liblightfast.so")))
-    (when (and qualify (uiop:subpathp qualify destination))
-      (error "The qualification directory must be outside the release stage."))
     (let ((revision (stage--prepare-sources))
           (openssl  (stage--openssl)))
       (stage--build-fltk)
@@ -667,8 +644,6 @@
           (stage--bundle-elf openssl bridge))
       (stage--write-launcher)
       (stage--write-manifest)
-      (when qualify
-        (stage--write-qualification openssl qualify))
       (stage--run (list "cp" "-R" "stage/." destination))
       (stage--run (list (merge-pathnames "bin/aui" destination) "--version")))))
 
