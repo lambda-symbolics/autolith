@@ -1972,6 +1972,17 @@ over Autolith's private Mistral key. =AUTOLITH_MISTRAL_PROVIDER_ENDPOINT= and
 =AUTOLITH_MISTRAL_MODELS_ENDPOINT= override the chat and discovery endpoints
 independently.
 
+For Mistral and other Chat Completions providers, you can review repeated
+reasoning in the conversation metadata. Each attempt has a separate count.
+The first matches at three and six consecutive copies of a span of 96 to
+1,024 words include the period and word position. Only reasoning counts.
+
+By default, the generation continues. Check normal coding sessions for false
+positives before you set =autolith::*reasoning-repeat-interrupt-p*= to =t=
+in =init.lisp=. With this setting, six copies during streaming trigger one
+retry. The only change to the request is a final message with a next step.
+If the repetition recurs, the turn ends with a provider error.
+
 Ollama Cloud uses the hosted [[https://docs.ollama.com/cloud][Ollama API]] at =https://ollama.com/api=.
 Run =autolith auth ollama-cloud= or =(auth "ollama-cloud")= to validate and save a
 key in the private credential store. =OLLAMA_API_KEY= takes precedence over a

@@ -2325,15 +2325,31 @@ compaction before the user message."
                                    mcp-targets
                                    (and mcp-mode
                                         (agent--mcp-request-targets agent mcp-mode :tool-allowlist tool-allowlist)))
-                            (provider-stream-turn
-                             provider conversation
-                             :tool-namespaces tool-namespaces
-                             :event-callback
-                             (agent--provider-event-callback
-                              observer
-                              :conversation   conversation
-                              :request-number request-number)
-                             :goal-context    goal-context)))
+                            (flet ((generate (monitor)
+                                     (let ((callback (agent--provider-event-callback
+                                                      observer :conversation   conversation
+                                                               :request-number request-number)))
+                                       (provider-stream-turn
+                                        provider conversation
+                                        :tool-namespaces tool-namespaces
+                                        :event-callback
+                                        (lambda (event)
+                                          (funcall callback event)
+                                          (when monitor (funcall monitor event)))
+                                        :goal-context    goal-context)))
+                                   (instruction ()
+                                     (setf recovery-used-p t)
+                                     (incf request-number)
+                                     (agent-observer-status
+                                      observer :provider-request-started
+                                      (list :request-number request-number :tool-rounds tool-rounds))
+                                     (if (task-completion-wakeup-p agent)
+                                         "End this turn now. Wait for the pending completion before continuing."
+                                         "Use the latest result now. Make the next necessary tool call or give the answer directly.")))
+                              (if (typep provider 'openai-compatible-provider)
+                                  (reasoning-repeat-stream conversation #'generate request-number
+                                                           :retry-instruction #'instruction)
+                                  (generate nil)))))
                      (provider-context-budget-error (condition)
                        ;; Mission supervision and zero-usage settlement have unwound.
                        (when recovery-used-p (error condition))

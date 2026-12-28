@@ -1309,6 +1309,9 @@
   test-agent-empty-tool-allowlist
   test-agent-steering
   test-agent-explicit-continuation
+  test-agent-terminal-completions
+  test-reasoning-repeat-detection
+  test-agent-reasoning-recovery
   test-agent-invalid-call-history
   test-agent-malformed-tool-arguments
   test-agent-duplicate-call-identity
