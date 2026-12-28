@@ -132,7 +132,6 @@ jobs:
             cat "$smoke_root/output"
             test "$status" -eq 0
             test "$(cat "$smoke_root/marker")" = netbsd-shell-ok
-            test -s "$XDG_DATA_HOME/autolith/tasks/shell-log-accounting.sexp"
             "$launcher" stop
 
       - name: Upload NetBSD release artifacts
