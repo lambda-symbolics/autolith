@@ -19,8 +19,8 @@ and a child agent, so recursion becomes an ordinary Lisp operation:
        :budget (rlm-budget-create :calls 16 :tokens 80000 :depth 3))
 #+END_SRC
 
-Programmatic callers may pass =:budget nil= to =infer= to omit provider-call,
-token and tool-round limits for that frame. Annealing uses this mode.
+Programmatic callers may pass =:budget nil= to =infer= to omit the provider-call
+and token limits for that frame. Annealing uses this mode.
 Model-visible RLM tools allocate their usual budgets.
 
 Autolith already has the outer level. Task children are persistent
@@ -275,8 +275,8 @@ Both surfaces accept =:capabilities= (the tools' =capabilities=
 argument). A frame without capabilities is a pure call over its
 views. A =read= frame runs as a restricted agent turn: it may use
 =resource.read= (workspace scheme only), the =search= tools, and
-nested =rlm.infer= and =rlm.map= sharing the same budget subtree,
-with tool rounds bounded per round. Its last request keeps the same
+nested =rlm.infer= and =rlm.map= sharing the same budget subtree.
+The call budget limits the tool rounds. The last request keeps the same
 tool definitions but disables calls, so the answer reuses the cached
 prefix; a call returned anyway fails the frame. Inside a frame the
 nested tools ignore allowance arguments and descend the enclosing

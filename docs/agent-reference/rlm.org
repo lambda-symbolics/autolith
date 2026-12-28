@@ -32,10 +32,10 @@ Prefer =rlm.map= over serially reading many resources and repeating the
 same reasoning here. Prefer =rlm.infer= with =capabilities: read= when
 a few targeted reads or searches should produce a bounded result
 without loading their evidence into this conversation. A read frame
-gets only a handful of tool rounds inside a small default budget, so
-repository audits, whole change-set reviews, and investigations that
-must read many files belong to a =child.spawn= child, not to a frame. Use
-=capabilities: none= when the required views are already selected.
+has a small default budget, so repository audits, whole change-set
+reviews, and investigations that must read many files belong to a
+=child.spawn= child, not to a frame. Use =capabilities: none= when the
+required views are already selected.
 Use =rlm.complete= early when the input is too large for this
 conversation rather than first consuming context by reading it in
 pieces here.
