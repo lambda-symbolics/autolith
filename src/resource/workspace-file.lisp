@@ -582,7 +582,7 @@ Directories and missing files keep their ordinary observation."
     t)
 (defun workspace-file--call-with-authorized-access
     (resource context operation &key function serialize-probes-p)
-  "Call FUNCTION after authorizing out-of-root OPERATION on RESOURCE.
+  "Call FUNCTION after authorizing OPERATION with the roots of RESOURCE.
 
 When SERIALIZE-PROBES-P is true, serialize path probes with publication.
 Release the lock before asking for approval."
@@ -600,7 +600,8 @@ Release the lock before asking for approval."
               (with-recursive-lock-held (*workspace-file-mutation-lock*)
                 (allowed-p))
               (allowed-p))
-          (funcall function)
+          (let ((*workspace-tool-readable-roots* roots))
+            (funcall function))
           (progn
             (unless (workspace-tool-authorize-outside-path context path tool-name)
               (error 'tool-error

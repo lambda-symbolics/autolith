@@ -676,6 +676,35 @@ tranche after an aborted turn, and the third returns the billable tokens so far.
      (lambda ()
        tokens-spent))))
 
+(-> rlm--frame-observer ((option function)) callback-agent-observer)
+(defun rlm--frame-observer (status-callback)
+  "Return a frame observer that delegates authorization to the calling context.
+
+Calls without a tool context use the active application, like RLM environment
+selection. The application applies its full-access, sandbox or automatic policy."
+  (let ((context     *tool-lisp-context*)
+        (application (and (boundp '*active-application*)
+                          (symbol-value '*active-application*))))
+    (make-instance
+     'callback-agent-observer
+     :status-callback status-callback
+     :command-authorization-callback
+     (cond
+       (context
+        (lambda (command directory)
+          (tool-context-authorize-command context command directory)))
+       (application
+        (lambda (command directory)
+          (application-authorize-command application command directory))))
+     :tool-authorization-callback
+     (cond
+       (context
+        (lambda (tool arguments)
+          (tool-context-authorize-tool context tool arguments)))
+       (application
+        (lambda (tool arguments)
+          (application-authorize-tool application tool arguments)))))))
+
 (-> rlm--run-framed-inference
     (string &key (:request string) (:contract t) (:budget (option rlm-budget))
      (:provider model-provider) (:configuration configuration)
@@ -685,7 +714,7 @@ tranche after an aborted turn, and the third returns the billable tokens so far.
 (defun rlm--run-framed-inference
     (task &key request contract budget provider configuration conversation
               source-registry submission-tool activity-callback)
-  "Run a read-capability frame as restricted agent turns over CONVERSATION."
+  "Run a read-capability frame with the calling permission policy."
   (multiple-value-bind (status-callback flush-tranche tokens-spent)
       (rlm--frame-budget-callback budget task
                                   :activity-callback activity-callback)
@@ -699,7 +728,7 @@ tranche after an aborted turn, and the third returns the billable tokens so far.
                                      :submission-tool submission-tool
                                      :budget          budget
                                      :worker          nil))
-           (observer  (make-instance 'callback-agent-observer :status-callback status-callback)))
+           (observer  (rlm--frame-observer status-callback)))
       (when submission-tool
         (push (rlm--register-submission-tool registry submission-tool contract) allowlist))
       (unwind-protect

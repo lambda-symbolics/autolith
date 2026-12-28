@@ -753,6 +753,50 @@ CACHED-TOKENS, when supplied, reports that share as prompt-cache reads."
                        "the nested rlm tools share the frame budget")))))
   nil)
 
+(-> test-rlm-frame-authorization () null)
+(defun test-rlm-frame-authorization ()
+  "Test that frame observers forward authorization decisions to the calling context."
+  (with-test-configuration (configuration)
+    (let ((tool      (rlm-frame-test-tool "search" "content"))
+          (arguments (json-object))
+          (directory (config :working-directory configuration)))
+      (dolist (decision '(:full-access :sandboxed :deny))
+        (let* ((command-calls 0)
+               (tool-calls    0)
+               (tool-decision (if (eq decision ':deny) ':deny ':allow))
+               (context
+                 (make-instance
+                  'tool-context
+                  :configuration configuration
+                  :worker nil
+                  :conversation (conversation-create configuration)
+                  :command-authorization-function
+                  (lambda (command path)
+                    (test-assert (and (string= command "frame command")
+                                      (equal path directory))
+                                 "the calling context receives the command and directory")
+                    (incf command-calls)
+                    decision)
+                  :tool-authorization-function
+                  (lambda (requested-tool requested-arguments)
+                    (test-assert (and (eq requested-tool tool)
+                                      (eq requested-arguments arguments))
+                                 "the calling context receives the tool and arguments")
+                    (incf tool-calls)
+                    tool-decision)))
+               (observer
+                 (let ((*tool-lisp-context* context))
+                   (rlm--frame-observer nil))))
+          (test-assert
+           (eq (agent-observer-authorize-command observer "frame command" directory) decision)
+           "frames preserve full-access, sandboxed and denied command decisions")
+          (test-assert
+           (eq (agent-observer-authorize-tool observer tool arguments) tool-decision)
+           "frames preserve allowed and denied tool decisions")
+          (test-assert (and (= command-calls 1) (= tool-calls 1))
+                       "each authorization reaches the captured calling context once")))))
+  nil)
+
 (-> test-rlm-framed-inference () null)
 (defun test-rlm-framed-inference ()
   "Test read-capability frames execute restricted tools and charge budgets."
@@ -2801,12 +2845,22 @@ A frame sends its shared views and its task as consecutive user messages."
                                       "first-record-end"))
            (last-text    "last-record-end"))
       (dolist (resolver (list (make-instance 'channel-resolver :scheme "channel")
-                              (make-instance 'context-object-resolver :scheme "context")))
+                              (make-instance 'context-object-resolver :scheme "context")
+                              (make-instance 'scratchpad-resolver :scheme "scratchpad")))
         (resource-registry-register (tool-registry-resource-registry registry) resolver))
       (conversation-append-user-message conversation first-text)
       (dotimes (index 3)
         (conversation-append-user-message conversation (format nil "middle ~D" index)))
       (conversation-append-user-message conversation last-text)
+      (let* ((text (make-string 400001 :initial-element #\x))
+             (path (merge-pathnames "whole-view.txt" (lisp-scratchpad-root context))))
+        (ensure-directories-exist path)
+        (with-open-file (stream path :direction ':output :if-exists ':supersede
+                                    :external-format ':utf-8)
+          (write-string text stream))
+        (test-assert
+         (string= text (rlm--tool-resource-content context "scratchpad:whole-view.txt"))
+         "whole scratchpad views use conversation-specific roots beyond the workspace"))
       (world-register-conversation configuration conversation)
       (let* ((*conversation-resource-maximum-record-count* 2)
              (content                                      (rlm--tool-resource-content context "channel:current"))
