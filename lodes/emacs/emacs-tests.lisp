@@ -331,11 +331,11 @@
   (lisp-em:evaluate
    socket "(with-current-buffer (get-buffer-create \"*autolith overlong*\") (erase-buffer) (insert (make-string 10000 ?x)))")
   (let* ((conversation (tool-context-conversation context))
-         (before       (fifo-cache-count (conversation-resource-observations conversation)))
+         (before       (hash-table-count (conversation-resource-observations conversation)))
          (result       (emacs-test-invoke context "resource" "read"
                                           :arguments (json-object "uri" (emacs-buffer-uri "*autolith overlong*")))))
     (test-assert (not (tool-result-success-p result)) "An unrenderable buffer line is not observed.")
-    (test-assert (= before (fifo-cache-count (conversation-resource-observations conversation)))
+    (test-assert (= before (hash-table-count (conversation-resource-observations conversation)))
                  "A refused oversized window grants no retained edit observation."))
   nil)
 

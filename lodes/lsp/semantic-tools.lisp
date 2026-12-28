@@ -26,11 +26,13 @@
 
 (-> lsp-semantic--action-choice
     (lsp-semantic-state tool-context &key (:client lsp-client) (:snapshots hash-table)
-                                         (:row json-object)) json-object)
-(defun lsp-semantic--action-choice (state context &key client snapshots row)
+                                         (:observations hash-table) (:row json-object)) json-object)
+(defun lsp-semantic--action-choice (state context &key client snapshots observations row)
   "Retain a server action and expose its metadata without executing commands."
   (when (json-get row "edit")
-    (lsp-semantic--capture-plan context client :snapshots snapshots :plan (json-get row "edit")))
+    (lsp-semantic--capture-plan context client :snapshots    snapshots
+                                               :observations observations
+                                               :plan         (json-get row "edit")))
   (let ((entry (make-instance 'lsp-semantic-entry :client client
                               :transport (cl-lsp:lsp-client-session-snapshot client) :kind ':action
                               :value row :snapshots snapshots)))
@@ -50,8 +52,10 @@
      (lsp-tool-manager tool) context path
      :function
      (lambda (client document)
-       (let* ((snapshots (make-hash-table :test #'equal))
-              (snapshot  (lsp-semantic--snapshot-function context client snapshots)))
+       (let* ((snapshots    (make-hash-table :test #'equal))
+              (observations (make-hash-table :test #'equal))
+              (snapshot     (lsp-semantic--snapshot-function
+                             context client :snapshots snapshots :observations observations)))
          ;; The synchronized source participates even when a server edits only other files.
          (funcall snapshot (cl-lsp:lsp-path-uri path))
          (cond
@@ -61,10 +65,12 @@
             (lsp-semantic--present
              state context
              (lsp-semantic--capture-plan
-              context client :snapshots snapshots
-              :plan                     (cl-lsp:lsp-client-rename
-                                         client document :position (lsp-tool--position document arguments)
-                                         :new-name (tool-argument arguments "new-name" :required t) :snapshot snapshot))))
+              context client
+              :snapshots    snapshots
+              :observations observations
+              :plan         (cl-lsp:lsp-client-rename
+                             client document :position (lsp-tool--position document arguments)
+                             :new-name (tool-argument arguments "new-name" :required t) :snapshot snapshot))))
            ((equal operation "code-actions")
             (let ((rows (cl-lsp:lsp-client-code-actions
                          client document :range (lsp-semantic--range document arguments)
@@ -72,8 +78,11 @@
                          :only                  (or (tool-argument arguments "only") #())
                          :snapshot              snapshot)))
               (map 'vector (lambda (row)
-                             (lsp-semantic--action-choice state context :client client
-                                                          :snapshots snapshots :row row)) rows)))
+                             (lsp-semantic--action-choice state context :client       client
+                                                                        :snapshots    snapshots
+                                                                        :observations observations
+                                                                        :row          row))
+                   rows)))
            ((equal operation "move")
             (let* ((target (workspace-tool-path context
                                                 (tool-argument arguments "new-path" :required t)
@@ -93,7 +102,9 @@
                                                 "newUri" (json-get rename "newUri")))
                       :snapshot snapshot))
                (lsp-semantic--present state context
-                                      (lsp-semantic--capture-plan context client :snapshots snapshots :plan plan)))))
+                                      (lsp-semantic--capture-plan context client :snapshots    snapshots
+                                                                                 :observations observations
+                                                                                 :plan         plan)))))
            (t
             (lsp-semantic--fail "Unknown semantic preparation operation."))))))))
 
@@ -109,25 +120,32 @@
           ((member operation '("prepare-rename" "rename" "code-actions" "move") :test #'equal)
            (lsp-semantic--file-request tool context arguments))
           ((member operation '("resolve" "propose") :test #'equal)
-           (let* ((entry     (lsp-semantic--find state context
-                                               :identifier (tool-argument arguments "choice" :required t) :kind ':action))
-                  (client    (lsp-semantic-entry-client entry))
-                  (snapshots (lsp-semantic-entry-snapshots entry))
-                  (row       (lsp-semantic-entry-value entry)))
-             (lsp-semantic--validate context entry)
+           (let* ((entry        (lsp-semantic--find state context
+                                                    :identifier (tool-argument arguments "choice" :required t)
+                                                    :kind       ':action))
+                  (client       (lsp-semantic-entry-client entry))
+                  (snapshots    (lsp-semantic-entry-snapshots entry))
+                  (row          (lsp-semantic-entry-value entry))
+                  (observations (lsp-semantic--validate context entry)))
              (when (json-get (json-get row "action") "disabled")
                (lsp-semantic--fail "The server disabled this action."))
              (if (equal operation "resolve")
                  (lsp-semantic--action-choice
-                  state context :client client :snapshots snapshots
-                  :row (cl-lsp:lsp-client-resolve-code-action
-                        client (json-get row "action")
-                        :snapshot (lsp-semantic--snapshot-function context client snapshots)))
+                  state context
+                  :client       client
+                  :snapshots    snapshots
+                  :observations observations
+                  :row          (cl-lsp:lsp-client-resolve-code-action
+                                 client (json-get row "action")
+                                 :snapshot (lsp-semantic--snapshot-function
+                                            context client :snapshots snapshots :observations observations)))
                  (let ((plan (json-get row "edit")))
                    (unless plan
                      (lsp-semantic--fail "This action has no edits. Resolve it if supported; commands require separate explicit execution."))
                    (lsp-semantic--present state context
-                                          (lsp-semantic--capture-plan context client :snapshots snapshots :plan plan))))))
+                                          (lsp-semantic--capture-plan context client :snapshots    snapshots
+                                                                                     :observations observations
+                                                                                     :plan         plan))))))
           ((equal operation "inspect")
            (lsp-semantic-entry-value
             (lsp-semantic--find state context :identifier (tool-argument arguments "proposal" :required t) :kind ':proposal)))

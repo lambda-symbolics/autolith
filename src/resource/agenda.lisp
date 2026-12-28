@@ -19,9 +19,6 @@
 
 ;;;; -- Agenda Resources --
 
-(defparameter *agenda-resource-maximum-observations* 16
-  "The maximum number of agenda observations retained per conversation.")
-
 (defvar *agenda-resource-digest-key* (random-data 16)
   "The process-local key identifying exact current-workspace agenda snapshots.")
 
@@ -50,7 +47,7 @@
     :documentation "The exact detached readable agenda snapshot, including empty state."))
   (:documentation "An exact rendered and structural snapshot of the current workspace agenda."))
 
-(defclass agenda-observation-state (resource-observation-state)
+(defclass agenda-observation-state (resource-item-observation-state)
   ()
   (:documentation "One conversation-local model observation of agenda:current."))
 
@@ -74,11 +71,6 @@
 (defmethod resource-observation-identity ((observation agenda-observation))
   "Compare agenda observations by workspace directory."
   (agenda-observation-directory observation))
-
-(defmethod resource-observation-state-maximum ((state agenda-observation-state))
-  "Return the configured agenda observation limit."
-  (declare (ignore state))
-  *agenda-resource-maximum-observations*)
 
 
 ;;;; -- URI Resolution --
@@ -365,7 +357,7 @@
                  (resource-item-find-observation-state
                   conversation resource base-revision))
                (base-observation
-                 (resource-observation-state-observation state)))
+                 (resource-item-observation-state-observation state)))
           (multiple-value-bind (current current-state)
               (agenda-resource--read-current resource context)
             (unless (and

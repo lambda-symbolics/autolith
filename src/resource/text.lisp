@@ -2,12 +2,6 @@
 
 ;;;; -- Revision-Gated Text Resources --
 
-(defparameter *workspace-file-resource-maximum-observations* 16
-  "The maximum retained text observations in one conversation.")
-
-(defparameter *workspace-file-resource-maximum-retained-bytes* (* 16 1024 1024)
-  "The maximum UTF-8 bytes retained by text observations per conversation.")
-
 (defparameter *workspace-file-resource-default-line-count* 400
   "The default text-resource line window.")
 
@@ -41,12 +35,20 @@
   (:documentation "An exact text snapshot independent of its storage backend."))
 
 (defclass text-resource-observation-state (resource-observation-state)
-  ((visible-ranges
+  ((uri
+    :reader        text-resource-observation-state-uri
+    :type          non-empty-string
+    :documentation "The canonical URI of the observed resource.")
+   (revision
+    :reader        text-resource-observation-state-revision
+    :type          non-empty-string
+    :documentation "The digest of the observed text.")
+   (visible-ranges
     :initarg       :visible-ranges
     :accessor      text-resource-observation-state-visible-ranges
     :type          structlisp:integer-interval-set
     :documentation "Half-open one-based ranges fully shown in this conversation."))
-  (:documentation "An observed text revision and its cumulative visible lines."))
+  (:documentation "The URI, the digest and the shown lines of an observed text revision."))
 
 (defgeneric text-resource-read-start (resource &key start-line line-count total-lines)
   (:documentation "Resolve a requested start line using RESOURCE's past-EOF policy."))
@@ -54,8 +56,12 @@
 (defgeneric text-resource-edit-state (resource conversation revision)
   (:documentation "Find the exact URI-bound observed revision for an edit."))
 
-(defgeneric text-resource-check-edit-base (resource context base)
-  (:documentation "Authorize BASE and check backend-specific edit preconditions."))
+(defgeneric text-resource-current-observation (resource context)
+  (:documentation "Observe RESOURCE under CONTEXT without a request for permission."))
+
+(defgeneric text-resource-check-edit-base (resource context state)
+  (:documentation "Authorize an edit of the revision in STATE and return the current observation of RESOURCE.
+Signal RESOURCE-REVISION-STALE if RESOURCE has another revision."))
 
 (defgeneric text-resource-create (resource context operations)
   (:documentation "Create an absent RESOURCE and return its observation, normalized edits and visible ranges."))
@@ -75,8 +81,10 @@
 (defgeneric text-resource-read-tool-result (observation content &key details)
   (:documentation "Wrap the bounded read content and details with the backend's read outcome."))
 
-(defmethod initialize-instance :after ((state text-resource-observation-state) &key)
-  "Normalize inclusive renderer ranges into the shared interval representation."
+(defmethod initialize-instance :after ((state text-resource-observation-state) &key observation)
+  "Copy the URI and the digest of OBSERVATION and normalize the inclusive renderer ranges."
+  (setf (slot-value state 'uri)      (resource-observation-uri observation)
+        (slot-value state 'revision) (resource-observation-revision observation))
   (let ((ranges (text-resource-observation-state-visible-ranges state)))
     (unless (typep ranges 'structlisp:integer-interval-set)
       (setf (text-resource-observation-state-visible-ranges state)
@@ -87,43 +95,7 @@
   "Identify one exact text revision without depending on backend metadata."
   (values 'text-resource-observation-state
           (list (resource-observation-uri observation)
-                (resource-observation-revision observation)
-                (resource-observation-content observation))))
-
-(defmethod resource-observation-state-weight (alias (state text-resource-observation-state))
-  "Count retained snapshot bytes."
-  (declare (ignore alias))
-  (utf8-string-length
-   (resource-observation-content (resource-observation-state-observation state))))
-
-(defmethod resource-observation-state-maximum ((state text-resource-observation-state))
-  "Bound retained text observations."
-  (declare (ignore state))
-  *workspace-file-resource-maximum-observations*)
-
-(defmethod resource-observation-state-trim-storage
-    ((conversation conversation) (state text-resource-observation-state))
-  "Evict oldest text observations until retained snapshots fit."
-  (declare (ignore state))
-  (let ((states (conversation-resource-observations conversation)))
-    (loop while (> (fifo-cache-count-if
-                    (lambda (alias candidate)
-                      (declare (ignore alias))
-                      (typep candidate 'text-resource-observation-state))
-                    states)
-                   *workspace-file-resource-maximum-observations*)
-          do (fifo-cache-delete-first-if
-              (lambda (alias candidate)
-                (declare (ignore alias))
-                (typep candidate 'text-resource-observation-state))
-              states))
-    (loop while (> (fifo-cache-total-weight states) *workspace-file-resource-maximum-retained-bytes*)
-          do (fifo-cache-delete-first-if
-              (lambda (alias candidate)
-                (declare (ignore alias))
-                (typep candidate 'text-resource-observation-state))
-              states)))
-  nil)
+                (resource-observation-revision observation))))
 
 (defmethod resource-observation-state-merge
     ((state text-resource-observation-state) (observation text-resource-observation) &rest initargs)
@@ -141,6 +113,10 @@
     (error 'tool-error :message (format nil "Start line ~D is beyond the resource's ~D lines. Request a valid window."
                                         start-line total-lines)))
   start-line)
+
+(defmethod text-resource-current-observation ((resource text-resource) context)
+  "Observe RESOURCE with the ordinary method."
+  (resource-observe resource context))
 
 (defmethod text-resource-edit-state ((resource text-resource) conversation revision)
   "Require a conversation-local observation of this exact URI."
@@ -175,17 +151,29 @@
   (let ((state (or (and overrides (gethash (list conversation uri revision) overrides))
                    (resource-observation-state-find (conversation-resource-observations conversation) revision
                                                     'text-resource-observation-state))))
-    (unless (and state (string= uri (resource-observation-uri (resource-observation-state-observation state))))
+    (unless (and state (string= uri (text-resource-observation-state-uri state)))
       (error 'resource-revision-stale :uri uri :expected-revision revision :actual-revision nil))
     state))
 
+(-> text-resource--check-revision
+    (text-resource text-resource-observation-state text-resource-observation) text-resource-observation)
+(defun text-resource--check-revision (resource state observation)
+  "Return OBSERVATION if it has the revision of STATE.
+Otherwise signal RESOURCE-REVISION-STALE for RESOURCE."
+  (let ((expected (text-resource-observation-state-revision state))
+        (actual   (resource-observation-revision observation)))
+    (unless (string= expected actual)
+      (error 'resource-revision-stale
+             :uri (resource-uri resource) :expected-revision expected :actual-revision actual))
+    observation))
+
 (-> text-resource--read-result
-    (text-resource-observation-state string &key (:total-lines (integer 0)) (:truncated-p boolean)) string)
-(defun text-resource--read-result (state body &key total-lines truncated-p)
+    (text-resource-observation-state text-resource-observation
+     &key (:body string) (:total-lines (integer 0)) (:truncated-p boolean)) string)
+(defun text-resource--read-result (state observation &key body total-lines truncated-p)
   "Render shared identity, visibility and backend-specific snapshot metadata."
-  (let* ((observation (resource-observation-state-observation state))
-         (ranges      (text-resource-observation-state-visible-ranges state))
-         (elisions    (text-resource--elisions total-lines ranges truncated-p)))
+  (let* ((ranges   (text-resource-observation-state-visible-ranges state))
+         (elisions (text-resource--elisions total-lines ranges truncated-p)))
     (format nil "URI: ~A~%Revision: ~A~%~AVisible lines: ~A of ~D~%Elided: ~A~%Content:~%~A"
             (resource-observation-uri observation) (resource-observation-state-alias state)
             (text-resource-observation-annotations observation)
@@ -213,7 +201,9 @@ An edit may produce an overlong line; its successful publication is still report
       (let ((state (resource-observation-state-ensure
                     (tool-context-conversation context) observation
                     :visible-ranges (append carried visible-ranges))))
-        (values (text-resource--read-result state body :total-lines total-lines :truncated-p truncated-p)
+        (values (text-resource--read-result state observation :body        body
+                                                              :total-lines total-lines
+                                                              :truncated-p truncated-p)
                 (when (and reading-p visible-ranges)
                   (list :resource-read
                         (list :uri      (resource-observation-uri observation)
@@ -233,8 +223,7 @@ An edit may produce an overlong line; its successful publication is still report
   (let ((conversation (tool-context-conversation context)))
     (with-recursive-lock-held ((conversation-resource-observation-lock conversation))
       (let* ((state (text-resource-edit-state resource conversation base-revision))
-             (base  (resource-observation-state-observation state)))
-        (text-resource-check-edit-base resource context base)
+             (base  (text-resource-check-edit-base resource context state)))
         (multiple-value-bind (content normalized)
             (text-resource--edit-text
              (resource-observation-content base)
@@ -322,7 +311,8 @@ An edit may produce an overlong line; its successful publication is still report
     (when revision
       (with-recursive-lock-held ((conversation-resource-observation-lock conversation))
         (let* ((state       (text-resource-edit-state resource conversation revision))
-               (observation (resource-observation-state-observation state))
+               (observation (text-resource--check-revision
+                             resource state (text-resource-current-observation resource context)))
                (lines       (text-resource-observation-lines observation))
                (edits       (nth-value 1 (text-resource--edit-text
                                           (resource-observation-content observation)

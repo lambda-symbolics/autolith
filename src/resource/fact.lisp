@@ -2,9 +2,6 @@
 
 ;;;; -- Fact Resources --
 
-(defparameter *fact-resource-maximum-observations* 16
-  "The maximum number of fact observations retained per conversation.")
-
 (defvar *fact-resource-digest-key* (random-data 16)
   "The process-local key identifying exact fact snapshots.")
 
@@ -42,7 +39,7 @@
                :documentation "The detached structural snapshot for revision comparison."))
   (:documentation "An exact rendered and structural fact snapshot."))
 
-(defclass fact-observation-state (resource-observation-state)
+(defclass fact-observation-state (resource-item-observation-state)
   ()
   (:documentation "One conversation-local observation of a fact resource."))
 
@@ -65,11 +62,6 @@
 (defmethod resource-observation-identity ((observation fact-observation))
   "Return the collection name or stable fact ID observed."
   (fact-observation-identifier observation))
-
-(defmethod resource-observation-state-maximum ((state fact-observation-state))
-  "Return the configured fact observation limit."
-  (declare (ignore state))
-  *fact-resource-maximum-observations*)
 
 
 ;;;; -- Participant Authority --

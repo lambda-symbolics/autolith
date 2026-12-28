@@ -12,9 +12,6 @@
 
 ;;;; -- Conversation Object --
 
-(defgeneric resource-observation-state-weight (alias state)
-  (:documentation "Return STATE's retained byte weight under opaque ALIAS."))
-
 (defparameter *conversation-title-maximum-characters* 64
   "The maximum number of characters retained in one session title.")
 
@@ -229,10 +226,9 @@
             :documentation
             "The request identity and universal time of the latest durable completed response.")
            (resource-observations :initform
-            (make-fifo-cache :test #'equal :weight-function
-                             #'resource-observation-state-weight)
-            :reader conversation-resource-observations :type fifo-cache :documentation
-            "Transient model-visible resource revisions in FIFO insertion order.")
+            (make-hash-table :test #'equal :synchronized t)
+            :reader conversation-resource-observations :type hash-table :documentation
+            "Transient model-visible resource revisions keyed by alias.")
            (resource-observation-lock :initform
             (make-recursive-lock "Autolith resource observations") :reader
             conversation-resource-observation-lock :type t :documentation

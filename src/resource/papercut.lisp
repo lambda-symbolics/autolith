@@ -31,9 +31,6 @@
 
 ;;;; -- Papercut Resources --
 
-(defparameter *papercut-resource-maximum-observations* 16
-  "The maximum number of papercut observations retained per conversation.")
-
 (defparameter *papercut-resource-excerpt-limit* 240
   "The maximum report characters shown for one collection entry.")
 
@@ -88,7 +85,7 @@
     :documentation "The exact detached readable snapshot used for revision gating."))
   (:documentation "An exact rendered and structural current-workspace papercut snapshot."))
 
-(defclass papercut-observation-state (resource-observation-state)
+(defclass papercut-observation-state (resource-item-observation-state)
   ()
   (:documentation "One conversation-local model observation of a papercut: resource."))
 
@@ -112,11 +109,6 @@
 (defmethod resource-observation-identity ((observation papercut-observation))
   "Return OBSERVATION's collection name or stable report identifier."
   (papercut-observation-identifier observation))
-
-(defmethod resource-observation-state-maximum ((state papercut-observation-state))
-  "Return the configured papercut observation limit."
-  (declare (ignore state))
-  *papercut-resource-maximum-observations*)
 
 
 ;;;; -- URI Resolution --
@@ -476,7 +468,7 @@
             ((conversation-resource-observation-lock conversation))
           (let* ((state            (resource-item-find-observation-state
                                     conversation resource base-revision))
-                 (base-observation (resource-observation-state-observation state))
+                 (base-observation (resource-item-observation-state-observation state))
                  (result
                    (papercut--transact
                     configuration

@@ -465,145 +465,26 @@
                                  (not (structlisp:integer-interval-set-contains-p
                                        (text-resource-observation-state-visible-ranges state) 2))))
                        "equivalent workspace reads reuse state and merge visible ranges")))))
-              (let ((*workspace-file-resource-maximum-observations* 2))
-                (dolist (name '("reused-a.txt" "reused-b.txt" "reused-c.txt"))
-                  (test-write-text
-                   (merge-pathnames name workspace) name))
-                (multiple-value-bind (first-result uri alias)
-                    (read-resource first-context "workspace:reused-a.txt")
-                  (declare (ignore first-result))
-                  (multiple-value-bind (other-result other-uri other-alias)
-                      (read-resource first-context "workspace:reused-b.txt")
-                    (declare (ignore other-result))
-                    (let ((reread-alias (nth-value 2 (read-resource first-context
-                                                                    "workspace:reused-a.txt"))))
-                      (read-resource first-context "workspace:reused-c.txt")
-                      (test-assert
-                       (and (string= alias reread-alias)
-                            (workspace-file--find-observation-state
-                             first-conversation uri alias)
-                            (handler-case
-                                (progn
-                                  (workspace-file--find-observation-state
-                                   first-conversation other-uri other-alias)
-                                  nil)
-                              (resource-revision-stale ()
-                                t)))
-                       "a reread revision becomes the newest retained observation")))))
-             (let* ((path (merge-pathnames "heterogeneous.txt" workspace))
-                    (other-observation
-                      (make-instance 'resource-observation
-                                     :uri      "workspace:heterogeneous.txt"
-                                     :revision "foreign-revision"
-                                     :content  42))
-                    (other-state
-                      (make-instance
-                       'workspace-resource-tests-other-observation-state
-                       :alias       "Rforeign"
-                       :observation other-observation)))
+             (let ((path (merge-pathnames "heterogeneous.txt" workspace)))
                (test-write-text path "workspace")
                (with-recursive-lock-held
                    ((conversation-resource-observation-lock
                      heterogeneous-conversation))
-                 (fifo-cache-put
-                  (conversation-resource-observations heterogeneous-conversation)
-                  "Rforeign"
-                  other-state))
-               (let ((*workspace-file-resource-maximum-observations* 1))
-                 (multiple-value-bind (result uri revision)
-                     (read-resource heterogeneous-context
-                                    "workspace:heterogeneous.txt")
-                   (test-assert (tool-result-success-p result)
-                                "workspace observations ignore other state classes")
-                   (with-recursive-lock-held
-                       ((conversation-resource-observation-lock
-                         heterogeneous-conversation))
-                     (let ((states
-                             (conversation-resource-observations
-                              heterogeneous-conversation)))
-                       (test-assert
-                        (eq (resource-observation-state-find
-                             states "Rforeign"
-                             'workspace-resource-tests-other-observation-state)
-                            other-state)
-                        "workspace observation expiry preserves other resource states")
-                       (test-assert
-                        (and (= (fifo-cache-count states) 2)
-                             (typep (fifo-cache-get states revision)
-                                    'text-resource-observation-state))
-                        "workspace and other resource observation states coexist")))
-                   (test-assert
-                    (handler-case
-                        (progn
-                          (workspace-file--find-observation-state
-                           heterogeneous-conversation uri "Rforeign")
-                          nil)
-                      (resource-revision-stale ()
-                        t))
-                    "workspace observation lookup rejects another state class"))))
-             (let* ((retention-conversation
-                      (conversation-create configuration
-                                           :identifier "resource-retention"))
-                    (retention-context
-                      (make-instance 'tool-context
-                                     :configuration configuration
-                                     :worker        nil
-                                     :conversation  retention-conversation))
-                    (path (merge-pathnames "retained.txt" workspace))
-                    (other-observation
-                      (make-instance 'resource-observation
-                                     :uri      "fact:retained"
-                                     :revision "other-retained-revision"
-                                     :content  nil))
-                    (other-state
-                      (make-instance
-                       'workspace-resource-tests-other-observation-state
-                       :alias       "Rretained-other"
-                       :observation other-observation)))
-                (with-recursive-lock-held
-                    ((conversation-resource-observation-lock
-                      retention-conversation))
-                  (fifo-cache-put
-                   (conversation-resource-observations retention-conversation)
-                   "Rretained-other"
-                   other-state))
-                (let ((*workspace-file-resource-maximum-retained-bytes* 12))
-                  (test-write-text path "ááá")
-                  (multiple-value-bind (first-result uri first-revision)
-                      (read-resource retention-context "workspace:retained.txt")
-                    (test-assert (tool-result-success-p first-result)
-                                 "workspace observations establish a retained revision")
-                    (test-write-text path "žžžž")
-                    (multiple-value-bind (second-result second-uri second-revision)
-                        (read-resource retention-context "workspace:retained.txt")
-                      (test-assert (tool-result-success-p second-result)
-                                   "workspace observations accept a replacement snapshot")
-                      (test-assert
-                       (handler-case
-                           (progn
-                             (workspace-file--find-observation-state
-                              retention-conversation uri first-revision)
-                             nil)
-                         (resource-revision-stale ()
-                           t))
-                       "workspace byte budget evicts the oldest multibyte revision")
-                      (let* ((states
-                               (conversation-resource-observations
-                                retention-conversation))
-                             (second-state
-                               (workspace-file--find-observation-state
-                                retention-conversation
-                                second-uri second-revision)))
-                        (test-assert
-                         (and (= (fifo-cache-count states) 2)
-                              second-state
-                              (= (fifo-cache-total-weight states) 8)
-                              (eq (resource-observation-state-find
-                                   states
-                                   "Rretained-other"
-                                   'workspace-resource-tests-other-observation-state)
-                                  other-state))
-                         "workspace byte eviction preserves zero-weight resource families"))))))
+                 (setf (gethash "Rforeign" (conversation-resource-observations heterogeneous-conversation))
+                       (make-instance 'workspace-resource-tests-other-observation-state :alias "Rforeign")))
+               (multiple-value-bind (result uri)
+                   (read-resource heterogeneous-context "workspace:heterogeneous.txt")
+                 (test-assert (tool-result-success-p result)
+                              "workspace observations ignore other state classes")
+                 (test-assert
+                  (handler-case
+                      (progn
+                        (workspace-file--find-observation-state
+                         heterogeneous-conversation uri "Rforeign")
+                        nil)
+                    (resource-revision-stale ()
+                      t))
+                  "workspace observation lookup rejects another state class")))
              (let* ((resolver
                        (cl-resources:resource-registry-find
                         (tool-registry-resource-registry registry) "workspace"))
@@ -809,12 +690,12 @@
                    (sb-posix:unlink (namestring fifo)))))
              (let* ((path   (merge-pathnames "overlong-window.txt" workspace))
                     (states (conversation-resource-observations first-conversation))
-                    (before (fifo-cache-count states)))
+                    (before (hash-table-count states)))
                (test-write-text path (make-string 10000 :initial-element #\x))
                (let ((result (read-resource first-context "workspace:overlong-window.txt")))
                  (test-assert (not (tool-result-success-p result))
                               "an unrenderable file line does not establish edit visibility")
-                 (test-assert (= before (fifo-cache-count states))
+                 (test-assert (= before (hash-table-count states))
                               "a refused oversized file window retains no edit observation")))
              (let ((path (merge-pathnames "visible.txt" workspace)))
                (test-write-text
@@ -878,7 +759,7 @@
                              "content" "TWO")))))
                     (test-assert
                      (and (not (tool-result-success-p expired))
-                          (zerop (fifo-cache-count
+                          (zerop (hash-table-count
                                   (conversation-resource-observations reloaded))))
                      "resource observations stay out of conversation persistence and expire after reload"))))
              (let ((path (merge-pathnames "anchors-exact.txt" workspace)))

@@ -25,10 +25,14 @@
 (-> lsp-semantic-tests--proposal (tool-context lsp-client json-object) lsp-semantic-entry)
 (defun lsp-semantic-tests--proposal (context client edit)
   "Normalize a raw server edit against authorized exact fixture snapshots."
-  (let* ((snapshots (make-hash-table :test #'equal))
-         (snapshot  (lsp-semantic--snapshot-function context client snapshots)))
+  (let* ((snapshots    (make-hash-table :test #'equal))
+         (observations (make-hash-table :test #'equal))
+         (snapshot     (lsp-semantic--snapshot-function
+                        context client :snapshots snapshots :observations observations)))
     (lsp-semantic--capture-plan
-     context client :snapshots snapshots :plan (cl-lsp:lsp-normalize-workspace-edit edit :snapshot snapshot))))
+     context client :snapshots    snapshots
+                    :observations observations
+                    :plan         (cl-lsp:lsp-normalize-workspace-edit edit :snapshot snapshot))))
 
 (-> lsp-semantic-tests--apply (tool-context lsp-semantic-entry vector) list)
 (defun lsp-semantic-tests--apply (context entry approved)

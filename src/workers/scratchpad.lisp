@@ -185,15 +185,18 @@
     (scratchpad-resource tool-context non-empty-string)
     workspace-file-observation)
 (defun scratchpad-resource--base-observation (resource context base-revision)
-  "Return RESOURCE's retained BASE-REVISION observation under CONTEXT."
+  "Return the current observation of RESOURCE if it has the revision BASE-REVISION.
+Otherwise signal RESOURCE-REVISION-STALE."
   (with-recursive-lock-held
       ((conversation-resource-observation-lock
         (tool-context-conversation context)))
-    (resource-observation-state-observation
+    (text-resource--check-revision
+     resource
      (workspace-file--find-observation-state
       (tool-context-conversation context)
       (resource-uri resource)
-      base-revision))))
+      base-revision)
+     (workspace-file--observe-path resource context))))
 
 (-> scratchpad-resource--delete
     (scratchpad-resource tool-context &key (:base-revision non-empty-string) (:operations list))
@@ -218,15 +221,9 @@
     (with-recursive-lock-held (*workspace-file-mutation-lock*)
       (with-recursive-lock-held
           ((conversation-resource-observation-lock conversation))
-        (let* ((state
-                 (workspace-file--find-observation-state
-                  conversation (resource-uri resource) base-revision))
-               (base-observation
-                 (resource-observation-state-observation state))
-               (current (workspace-file--observe-path resource context))
-               (path    (workspace-file-resource-pathname resource)))
-          (unless (workspace-file--same-observation-p current base-observation)
-            (workspace-file--signal-stale resource base-observation current))
+        (let ((base-observation
+                (scratchpad-resource--base-observation resource context base-revision))
+              (path (workspace-file-resource-pathname resource)))
           (when (and (eq (workspace-file-observation-kind base-observation)
                          ':directory)
                      (search "[directory listing truncated]"

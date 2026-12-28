@@ -62,6 +62,14 @@
 
 ;;;; -- Observation Identity Protocol --
 
+(defclass resource-item-observation-state (resource-observation-state)
+  ((observation
+    :initarg       :observation
+    :reader        resource-item-observation-state-observation
+    :type          resource-observation
+    :documentation "The complete observation represented by the alias."))
+  (:documentation "One conversation-local observation of an item or a collection."))
+
 (defgeneric resource-observation-state-class (resource)
   (:documentation "Return the observation-state class recorded for RESOURCE."))
 
@@ -73,7 +81,7 @@
 
 (-> resource-item-find-observation-state
     (conversation resource non-empty-string)
-    resource-observation-state)
+    resource-item-observation-state)
 (defun resource-item-find-observation-state (conversation resource alias)
   "Return CONVERSATION's exact RESOURCE observation ALIAS or signal staleness."
   (let ((state
@@ -83,7 +91,7 @@
            (resource-observation-state-class resource))))
     (unless (and state
                  (let ((observation
-                         (resource-observation-state-observation state)))
+                         (resource-item-observation-state-observation state)))
                    (and (string= (resource-uri resource)
                                  (resource-observation-uri observation))
                         (string= (resource-item-identity resource)
@@ -111,10 +119,10 @@
                               noun (gethash "op" operation) extra missing allowed required))))
   nil)
 
-(-> resource-item-read-result (resource-observation-state) non-empty-string)
+(-> resource-item-read-result (resource-item-observation-state) non-empty-string)
 (defun resource-item-read-result (state)
   "Return STATE's observation as model-facing text with its URI, revision alias and full content."
-  (let ((observation (resource-observation-state-observation state)))
+  (let ((observation (resource-item-observation-state-observation state)))
     (format nil "URI: ~A~%Revision: ~A~%Content:~%~A"
             (resource-observation-uri observation)
             (resource-observation-state-alias state)
