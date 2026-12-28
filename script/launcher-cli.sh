@@ -101,7 +101,7 @@ autolith_launcher_parse()
         remaining_arguments+=("$argument")
         ;;
       --permissions|--site-config-root|--model|--provider|--id|--input|--output|\
-      --prompt|--timeout-seconds|--events|\
+      --prompt|--events|\
       --workspace|--token|--days|--examples)
         take_value=true
         remaining_arguments+=("$argument")

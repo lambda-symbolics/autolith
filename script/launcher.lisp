@@ -12,7 +12,7 @@
 
 (defparameter *launcher-value-options*
   '("--permissions" "--world-startup" "--id" "--input"
-    "--prompt" "--timeout-seconds" "--output" "--events"
+    "--prompt" "--output" "--events"
     "--workspace" "--token"
     "--days" "--examples")
   "Options whose next argument is forwarded verbatim, as script/launcher-cli.sh does.")
