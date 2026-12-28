@@ -91,11 +91,6 @@
                     "papercut collection reads ignore line windows")))
                (test-assert
                 (not (tool-result-success-p
-                      (read-resource first-context "papercut:current"
-                                     "query" "failure")))
-                "papercut resources reject memory collection filters")
-               (test-assert
-                (not (tool-result-success-p
                       (read-resource first-context "papercut:other")))
                 "papercut resources reject unsupported collection identifiers")
                (test-assert
