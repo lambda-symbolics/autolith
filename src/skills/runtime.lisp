@@ -8,12 +8,6 @@
 (defparameter *skill-selection-count-limit* 32
   "The maximum distinct skills selected during one logical user turn.")
 
-(defparameter *skill-warning-character-limit* 1000
-  "The maximum characters in one request-local skill warning.")
-
-(defparameter *skill-warning-aggregate-character-limit* 4000
-  "The maximum selected-skill warning characters injected in one request.")
-
 (defclass skill-logical-turn-state ()
   ((selection-names
     :initform      nil
@@ -270,30 +264,13 @@ bundled, then the configured extra skill roots in their given order."
   "Return a stable context contribution identifier from PREFIX and skill NAME."
   (format nil "~A-~A" prefix name))
 
-(-> skill--truncate-string (string (integer 1)) string)
-(defun skill--truncate-string (text character-limit)
-  "Return TEXT truncated to exactly CHARACTER-LIMIT characters at most."
-  (if (<= (length text) character-limit)
-      text
-      (if (<= character-limit 3)
-          (subseq text 0 character-limit)
-          (concatenate
-           'string
-           (subseq text 0 (- character-limit 3))
-           "..."))))
-
-(-> skill--bounded-warning (string) string)
-(defun skill--bounded-warning (warning)
-  "Return WARNING truncated to the exact request-local warning limit."
-  (skill--truncate-string warning *skill-warning-character-limit*))
-
 (-> skill--warning-contribution (skill-metadata string) context-contribution)
 (defun skill--warning-contribution (metadata warning)
   "Return one mandatory request-local WARNING for selected skill METADATA."
   (make-context-contribution
    :identifier
    (skill--context-identifier "skill-warning" (skill-metadata-name metadata))
-   :instruction (skill--bounded-warning warning)
+   :instruction warning
    :priority    910
    :class       ':mandatory
    :deduplication-key
@@ -306,88 +283,12 @@ bundled, then the configured extra skill roots in their given order."
     (make-context-contribution
      :identifier        identifier
      :instruction
-      (skill--bounded-warning
-       (format nil
-               "Skill ~A was selected for this request but its valid source definition is no longer discoverable. Continue with the best fallback and do not claim that its instructions were applied."
-               name))
+     (format nil
+             "Skill ~A was selected for this request but its valid source definition is no longer discoverable. Continue with the best fallback and do not claim that its instructions were applied."
+             name)
      :priority          910
      :class             ':mandatory
      :deduplication-key identifier)))
-
-(-> skill--warning-contribution-p (context-contribution) boolean)
-(defun skill--warning-contribution-p (contribution)
-  "Return true when CONTRIBUTION is one selected-skill warning."
-  (let ((identifier (context-contribution-identifier contribution)))
-    (and (>= (length identifier) (length "skill-warning-"))
-         (string= identifier
-                  "skill-warning-"
-                  :end1 (length "skill-warning-")
-                  :end2 (length "skill-warning-")))))
-
-(-> skill--warning-overflow-contribution ((integer 1) (integer 1))
-    context-contribution)
-(defun skill--warning-overflow-contribution (omitted-count character-limit)
-  "Return one bounded mandatory warning for OMITTED-COUNT collapsed warnings."
-  (let ((identifier "skill-warning-overflow"))
-    (make-context-contribution
-     :identifier        identifier
-     :instruction
-     (skill--truncate-string
-      (format nil
-              "~D additional selected-skill warning~:P were omitted because their aggregate output reached the ~D-character limit. Treat those skills as unavailable and do not claim their instructions were applied."
-              omitted-count
-              *skill-warning-aggregate-character-limit*)
-      character-limit)
-     :priority          910
-     :class             ':mandatory
-     :deduplication-key identifier)))
-
-(-> skill--bound-warning-contributions (list) list)
-(defun skill--bound-warning-contributions (contributions)
-  "Bound warning payloads in CONTRIBUTIONS and collapse every excess warning."
-  (let* ((warnings
-           (remove-if-not #'skill--warning-contribution-p contributions))
-         (ordinary
-           (remove-if #'skill--warning-contribution-p contributions))
-         (total
-           (loop for warning in warnings
-                 sum (length
-                      (context-contribution-instruction warning)))))
-    (if (<= total *skill-warning-aggregate-character-limit*)
-        contributions
-        (let ((kept      nil)
-              (used      0)
-              (remaining (length warnings)))
-          (dolist (warning warnings)
-            (let* ((warning-length
-                     (length
-                      (context-contribution-instruction warning)))
-                   (next-remaining (1- remaining))
-                   (overflow
-                     (skill--warning-overflow-contribution
-                      (max 1 next-remaining)
-                      *skill-warning-aggregate-character-limit*))
-                   (overflow-length
-                     (length
-                      (context-contribution-instruction overflow))))
-              (if (and (plusp next-remaining)
-                       (<= (+ used warning-length overflow-length)
-                           *skill-warning-aggregate-character-limit*))
-                  (progn
-                    (push warning kept)
-                    (incf used warning-length)
-                    (setf remaining next-remaining))
-                  (return))))
-          (let* ((omitted (- (length warnings) (length kept)))
-                 (available
-                   (max 1
-                        (- *skill-warning-aggregate-character-limit*
-                           used)))
-                 (overflow
-                   (skill--warning-overflow-contribution omitted available)))
-            (append ordinary
-                    (nreverse kept)
-                    (list overflow)))))))
 
 (-> skill--append-selected-contribution
     (skill-catalog string &key (:contributions list) (:selected-characters (integer 0)))
@@ -480,7 +381,7 @@ bundled, then the configured extra skill roots in their given order."
                (skill-metadata-name metadata)
                :contributions       contributions
                :selected-characters selected-characters))))
-        (skill--bound-warning-contributions contributions)))))
+        contributions))))
 
 (-> skill-request-contributions
     (configuration conversation)
