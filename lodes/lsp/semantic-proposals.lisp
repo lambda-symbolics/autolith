@@ -2,21 +2,6 @@
 
 ;;;; -- Revisioned Semantic Proposals --
 
-(defparameter *lsp-semantic-maximum-entries* 32
-  "Maximum retained proposals and action choices per conversation.")
-
-(defparameter *lsp-semantic-maximum-snapshots-per-entry* 128
-  "Maximum resource snapshots retained by one semantic choice.")
-
-(defparameter *lsp-semantic-maximum-snapshots* 512
-  "Maximum resource snapshots retained by all choices in one conversation.")
-
-(defparameter *lsp-semantic-maximum-snapshot-bytes* (* 16 1024 1024)
-  "Maximum UTF-8 snapshot bytes retained by semantic choices per conversation.")
-
-(defparameter *lsp-semantic-maximum-characters* 240000
-  "Maximum encoded characters in a semantic proposal or action choice.")
-
 (define-condition lsp-semantic-error (lsp-error) ()
   (:documentation "A semantic proposal violates Autolith application policy."))
 
@@ -86,36 +71,22 @@
   (declare (ignore context))
   (resource-observation-state-observation (second record)))
 
-(-> lsp-semantic--snapshot-bytes (hash-table) (integer 0))
-(defun lsp-semantic--snapshot-bytes (snapshots)
-  "Return the total UTF-8 bytes owned by SNAPSHOTS."
-  (loop for record being the hash-values of snapshots
-        sum (workspace-file--observation-retained-bytes
-             (resource-observation-state-observation (second record)))))
-
 (-> lsp-semantic--snapshot-function (tool-context lsp-client hash-table) function)
 (defun lsp-semantic--snapshot-function (context client snapshots)
-  "Capture bounded authorized resources and synchronized versions before normalization."
-  (let ((frozen (cl-lsp:lsp-client-document-snapshot client))
-        (bytes  (lsp-semantic--snapshot-bytes snapshots)))
+  "Capture authorized resources and synchronized versions before normalization."
+  (let ((frozen (cl-lsp:lsp-client-document-snapshot client)))
     (lambda (uri)
       (let ((record (gethash uri snapshots)))
         (unless record
-          (when (>= (hash-table-count snapshots)
-                    (min *lsp-semantic-maximum-snapshots-per-entry* *lsp-semantic-maximum-snapshots*))
-            (lsp-semantic--fail "Semantic proposal addresses too many resources; narrow the request."))
           (let* ((resource (lsp-semantic--resource context uri))
                  (observation
                    (workspace-file--call-with-authorized-access
                     resource context ':read
                     :function (lambda () (resource-observe resource context))))
                  (kind     (workspace-file-observation-kind observation))
-                 (version  (multiple-value-list (funcall frozen uri)))
-                 (weight   (workspace-file--observation-retained-bytes observation)))
+                 (version  (multiple-value-list (funcall frozen uri))))
             (unless (member kind '(:file :missing))
               (lsp-semantic--fail "Semantic edits do not support directories or service resources."))
-            (when (> (+ bytes weight) *lsp-semantic-maximum-snapshot-bytes*)
-              (lsp-semantic--fail "Semantic snapshots exceed the retained byte limit; narrow the request."))
             (when (and (eq (third version) ':file)
                        (not (and (eq kind ':file)
                                  (equal (first version) (resource-observation-content observation)))))
@@ -131,50 +102,23 @@
                                               :observation observation :visible-ranges nil
                                               :stamp (fourth version))
                                (second version))
-                  (gethash uri snapshots) record)
-            (incf bytes weight)))
+                  (gethash uri snapshots) record)))
         (let ((observation (lsp-semantic--observation context record)))
           (values (and (eq (workspace-file-observation-kind observation) ':file)
                        (resource-observation-content observation))
                   (third record) (workspace-file-observation-kind observation)))))))
 
-(-> lsp-semantic--over-limit-p (list) boolean)
-(defun lsp-semantic--over-limit-p (entries)
-  "Return true if ENTRIES exceed the retention limits of one conversation."
-  (or (> (length entries) *lsp-semantic-maximum-entries*)
-      (> (loop for entry in entries
-               sum (hash-table-count (lsp-semantic-entry-snapshots entry)))
-         *lsp-semantic-maximum-snapshots*)
-      (> (loop for entry in entries
-               sum (lsp-semantic--snapshot-bytes (lsp-semantic-entry-snapshots entry)))
-         *lsp-semantic-maximum-snapshot-bytes*)))
-
 (-> lsp-semantic--store (lsp-semantic-state tool-context lsp-semantic-entry) string)
 (defun lsp-semantic--store (state context entry)
-  "Retain ENTRY for the conversation of CONTEXT and return the identifier of ENTRY.
-
-The oldest entries are removed until the rest fits the retention limits. Signal
-an error if ENTRY does not fit."
-  (when (> (length (json-encode (lsp-semantic-entry-value entry)))
-           *lsp-semantic-maximum-characters*)
-    (lsp-semantic--fail "Semantic proposal exceeds the retained choice limit; narrow the request."))
-  (when (> (hash-table-count (lsp-semantic-entry-snapshots entry))
-           *lsp-semantic-maximum-snapshots-per-entry*)
-    (lsp-semantic--fail "Semantic proposal addresses too many resources; narrow the request."))
-  (let* ((conversation (tool-context-conversation context))
-         (retained     (gethash conversation (lsp-semantic-state-entries state))))
-    (loop while (lsp-semantic--over-limit-p (cons entry retained))
-          do (unless retained
-               (lsp-semantic--fail "The proposal does not fit the retention limits. Narrow the request."))
-             (setf retained (butlast retained)))
-    (setf (gethash conversation (lsp-semantic-state-entries state)) (cons entry retained)))
+  "Retain ENTRY for the conversation of CONTEXT and return the identifier of ENTRY."
+  (push entry (gethash (tool-context-conversation context) (lsp-semantic-state-entries state)))
   (lsp-semantic-entry-identifier entry))
 
 (-> lsp-semantic--find
     (lsp-semantic-state tool-context &key (:identifier string) (:kind symbol))
     (values lsp-semantic-entry &rest t))
 (defun lsp-semantic--find (state context &key identifier kind)
-  "Find an unexpired semantic choice of KIND in the current conversation."
+  "Find a semantic choice of KIND in the current conversation."
   (let ((entry (find identifier (gethash (tool-context-conversation context) (lsp-semantic-state-entries state))
                      :key #'lsp-semantic-entry-identifier :test #'equal)))
     (unless entry

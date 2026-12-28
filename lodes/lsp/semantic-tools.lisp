@@ -4,7 +4,7 @@
 
 (defclass lsp-semantic-tool (lsp-tool)
   ((state :initarg :state :reader lsp-semantic-tool-state
-          :documentation "Registry-owned bounded conversation choices."))
+          :documentation "The proposals and choices of all conversations."))
   (:documentation "Prepare semantic changes, inspect choices and apply approved revisioned proposals."))
 
 (-> lsp-semantic--present (lsp-semantic-state tool-context lsp-semantic-entry) json-object)
@@ -71,8 +71,6 @@
                          :diagnostics           (or (tool-argument arguments "diagnostics") #())
                          :only                  (or (tool-argument arguments "only") #())
                          :snapshot              snapshot)))
-              (when (> (length rows) *lsp-semantic-maximum-entries*)
-                (lsp-semantic--fail "Too many code actions; narrow the range or kind filter."))
               (map 'vector (lambda (row)
                              (lsp-semantic--action-choice state context :client client
                                                           :snapshots snapshots :row row)) rows)))
