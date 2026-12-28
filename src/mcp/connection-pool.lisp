@@ -23,7 +23,6 @@
   snapshot
   instructions
   client
-  (schema-bytes 0 :type (integer 0))
   (pending-p nil :type (member nil t :running)))
 
 (-> mcp-manager--discovery-observations (mcp-manager) list)
@@ -44,28 +43,6 @@
   (or (find runtime (mcp-discovery-entries discovery) :key #'mcp-discovery-entry-runtime)
       (mcparen:mcp-managed-error runtime nil "Missing discovery entry for an MCP runtime.")))
 
-(-> mcp-discovery--reserve-schema (mcp-manager mcp-server-runtime (integer 0)) null)
-(defun mcp-discovery--reserve-schema (manager runtime bytes)
-  "Reserve BYTES atomically against all other published or in-flight schemas."
-  (let* ((discovery (mcp-manager-discovery manager))
-         (entry     (mcp-discovery--entry discovery runtime))
-         (limit     (or (mcparen:mcp-manager-maximum-schema-bytes manager)
-                        *mcp-maximum-retained-input-schema-bytes*)))
-    (with-lock-held ((mcp-discovery-lock discovery))
-      (let ((allocated (loop for other in (mcp-discovery-entries discovery)
-                             unless (eq entry other)
-                               sum (mcp-discovery-entry-schema-bytes other))))
-        (when (> (+ allocated bytes) limit)
-          (mcparen:mcp-managed-budget-error runtime
-                                           :resource  ':input-schema-bytes
-                                           :allocated allocated
-                                           :requested bytes
-                                           :limit     limit))
-        ;; A retry must not release space still charged to the previous snapshot.
-        (setf (mcp-discovery-entry-schema-bytes entry)
-              (max bytes (mcp-discovery-entry-schema-bytes entry))))))
-  nil)
-
 (-> mcp-discovery--publish (mcp-discovery mcp-discovery-entry) null)
 (defun mcp-discovery--publish (discovery entry)
   "Publish one completed observation. The caller owns ENTRY's operation lock."
@@ -75,9 +52,7 @@
                              (mcp-client-instructions client))))
       (with-lock-held ((mcp-discovery-lock discovery))
         (unless (mcp-discovery-stopped-p discovery)
-          (setf (mcp-discovery-entry-schema-bytes entry)
-                (mcparen:mcp-discovery-snapshot-schema-bytes snapshot)
-                (mcp-discovery-entry-snapshot entry) snapshot
+          (setf (mcp-discovery-entry-snapshot entry) snapshot
                 (mcp-discovery-entry-instructions entry) instructions
                 (mcp-discovery-entry-client entry) client)))))
   nil)
@@ -178,8 +153,7 @@
           (setf (mcp-discovery-entry-pending-p entry) nil
                 (mcp-discovery-entry-snapshot entry) nil
                 (mcp-discovery-entry-instructions entry) nil
-                (mcp-discovery-entry-client entry) nil
-                (mcp-discovery-entry-schema-bytes entry) 0)))))
+                (mcp-discovery-entry-client entry) nil)))))
   nil)
 
 (-> mcp-manager-pool--retire (mcp-manager-pool mcp-manager) null)
@@ -299,7 +273,10 @@
   (let ((discovery (mcp-discovery--create pool key)))
     (setf (mcp-discovery-entries discovery) (mapcar #'mcp-discovery-entry--create runtimes))
     (make-instance 'mcp-manager
-                   :configuration configuration :discovery discovery :runtimes runtimes)))
+                   :configuration        configuration
+                   :discovery            discovery
+                   :runtimes             runtimes
+                   :maximum-schema-bytes most-positive-fixnum)))
 
 (-> mcp-manager-pool--acquire
     (mcp-manager-pool configuration &key (:registrations list) (:key list)) mcp-manager)
@@ -396,18 +373,17 @@
 
 (-> mcp-discovery--refresh-ordered (mcp-manager mcp-discovery list) null)
 (defun mcp-discovery--refresh-ordered (manager discovery entries)
-  "Hold each entry's operation lock while McParen applies required-first budgets."
+  "Hold the operation lock of each entry while McParen connects the required servers first."
   (if entries
       (with-lock-held ((mcp-discovery-entry-lock (first entries)))
         (mcp-discovery--refresh-ordered manager discovery (rest entries)))
-      (let ((*mcp-serialized-discovery-manager* manager))
-        (unwind-protect
-             (with-lock-held ((mcp-manager-lock manager))
-               (dolist (entry (mcp-discovery-entries discovery))
-                 (mcp-server-runtime-request-tool-refresh (mcp-discovery-entry-runtime entry)))
-               (mcp-manager--connect-runtimes manager))
-          (dolist (entry (mcp-discovery-entries discovery))
-            (mcp-discovery--publish discovery entry)))))
+      (unwind-protect
+           (with-lock-held ((mcp-manager-lock manager))
+             (dolist (entry (mcp-discovery-entries discovery))
+               (mcp-server-runtime-request-tool-refresh (mcp-discovery-entry-runtime entry)))
+             (mcp-manager--connect-runtimes manager))
+        (dolist (entry (mcp-discovery-entries discovery))
+          (mcp-discovery--publish discovery entry))))
   nil)
 
 (-> mcp-manager--refresh (mcp-manager) null)

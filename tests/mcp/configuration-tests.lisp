@@ -22,15 +22,6 @@
     (mcp-configuration-error ()
       t)))
 
-(-> test-mcp-configuration--signals-form-p (configuration t) boolean)
-(defun test-mcp-configuration--signals-form-p (configuration form)
-  "Return true when native MCP FORM fails closed for CONFIGURATION."
-  (test-mcp-configuration--signals-p
-   configuration
-   (with-output-to-string (stream)
-     (let ((*print-readably* t))
-       (write form :stream stream)))))
-
 (-> test-mcp-configuration--server-form
     (&key (:name string)
           (:transport list)
@@ -69,20 +60,6 @@
         nil)
     (mcp-configuration-error ()
       t)))
-
-(-> test-mcp-configuration--registration
-    (string keyword keyword)
-    mcp-server-registration)
-(defun test-mcp-configuration--registration (name source approval)
-  "Return one validated test registration for NAME, SOURCE, and APPROVAL."
-  (make-instance
-   'mcp-server-registration
-   :configuration
-   (mcp-server-configuration-create
-    :name      name
-    :transport '(:type :stdio :command "/bin/true")
-    :approval  approval)
-   :source source))
 
 (-> test-mcp-configuration--effective-approval (string) keyword)
 (defun test-mcp-configuration--effective-approval (name)
@@ -419,14 +396,6 @@
                  :tool-timeout-seconds nil)))")
             "an explicit invalid timeout is not mistaken for a default")
            (test-assert
-            (test-mcp-configuration--server-signals-p
-             (append
-              (test-mcp-configuration--server-form)
-              (list
-               :tool-timeout-seconds
-               (1+ *mcp-maximum-timeout-seconds*))))
-            "MCP operation deadlines have a finite upper bound")
-           (test-assert
             (test-mcp-configuration--signals-p
              configuration
              "(:version 1 :servers ()) (:extra t)")
@@ -434,150 +403,8 @@
            (test-assert
             (test-mcp-configuration--signals-p
              configuration
-             (make-string
-              (1+ *mcp-configuration-maximum-bytes*)
-              :initial-element #\Space))
-            "native MCP configuration rejects oversized input while reading")
-           (test-assert
-            (test-mcp-configuration--signals-p
-             configuration
              "#.(error \"reader evaluation ran\")")
             "native MCP reading disables reader evaluation")
-           (test-assert
-            (test-mcp-configuration--signals-form-p
-             configuration
-             (list
-              :version 1
-              :servers
-              (loop for index
-                      below (1+ *mcp-configuration-maximum-servers*)
-                    collect
-                    (test-mcp-configuration--server-form
-                     :name (format nil "server-~D" index)))))
-            "native MCP configuration bounds its server count")
-           (test-assert
-            (and
-             (not
-              (test-mcp-configuration--server-signals-p
-               (test-mcp-configuration--server-form
-                :name
-                (make-string
-                 *mcp-server-name-maximum-characters*
-                 :initial-element #\s))))
-             (test-mcp-configuration--server-signals-p
-              (test-mcp-configuration--server-form
-               :name
-               (make-string
-                (1+ *mcp-server-name-maximum-characters*)
-                :initial-element #\s))))
-            "MCP server names have an inclusive character bound")
-           (test-assert
-            (test-mcp-configuration--server-signals-p
-             (test-mcp-configuration--server-form
-              :transport
-              (list
-               :type :stdio
-               :command
-               (make-string
-                (1+ *mcp-stdio-command-maximum-characters*)
-                :initial-element #\c))))
-            "MCP standard-input commands are bounded")
-           (test-assert
-            (test-mcp-configuration--server-signals-p
-             (test-mcp-configuration--server-form
-              :transport
-              (list
-               :type    :stdio
-               :command "/bin/true"
-               :arguments
-               (make-list
-                (1+ *mcp-stdio-maximum-arguments*)
-                :initial-element "argument"))))
-            "MCP standard-input argument counts are bounded")
-           (test-assert
-            (test-mcp-configuration--server-signals-p
-             (test-mcp-configuration--server-form
-              :transport
-              (list
-               :type    :stdio
-               :command "/bin/true"
-               :arguments
-               (list
-                (make-string
-                 (1+ *mcp-stdio-argument-maximum-characters*)
-                 :initial-element #\a)))))
-            "individual MCP standard-input arguments are bounded")
-           (test-assert
-            (test-mcp-configuration--server-signals-p
-             (test-mcp-configuration--server-form
-              :transport
-              (list
-               :type    :stdio
-               :command "/bin/true"
-               :directory
-               (make-string
-                (1+ *mcp-stdio-directory-maximum-characters*)
-                :initial-element #\d))))
-            "MCP standard-input directories are bounded")
-           (test-assert
-            (test-mcp-configuration--server-signals-p
-             (test-mcp-configuration--server-form
-              :transport
-              (list
-               :type    :stdio
-               :command "/bin/true"
-               :environment
-               (loop for index
-                       below
-                       (1+ *mcp-stdio-maximum-environment-bindings*)
-                     collect
-                     (list
-                      (format nil "MCP_TEST_~D" index)
-                      :environment
-                      (format nil "AUTOLITH_TEST_~D" index))))))
-            "MCP standard-input environment binding counts are bounded")
-           (test-assert
-            (test-mcp-configuration--server-signals-p
-             (test-mcp-configuration--server-form
-              :transport
-              (list
-               :type    :stdio
-               :command "/bin/true"
-               :environment
-               (list
-                (list
-                 (make-string
-                  (1+ *mcp-environment-name-maximum-characters*)
-                  :initial-element #\E)
-                 :environment
-                 "AUTOLITH_TEST")))))
-            "MCP environment variable names are bounded")
-           (test-assert
-            (test-mcp-configuration--server-signals-p
-             (test-mcp-configuration--http-server-form
-              "https://example.test/mcp"
-              :headers
-              (loop for index
-                      below (1+ *mcp-http-maximum-header-bindings*)
-                    collect
-                    (list
-                     (format nil "X-Autolith-Test-~D" index)
-                     :environment
-                     (format nil "AUTOLITH_TEST_~D" index)))))
-            "MCP Streamable HTTP header binding counts are bounded")
-           (test-assert
-            (test-mcp-configuration--server-signals-p
-             (test-mcp-configuration--http-server-form
-              "https://example.test/mcp"
-              :headers
-              (list
-               (list
-                (make-string
-                 (1+ *mcp-http-header-name-maximum-characters*)
-                 :initial-element #\X)
-                :environment
-                "AUTOLITH_TEST"))))
-            "MCP Streamable HTTP header names are bounded")
            (test-assert
             (test-mcp-configuration--server-signals-p
              (test-mcp-configuration--http-server-form
@@ -591,25 +418,6 @@
               (test-mcp-configuration--http-server-form
                "HTTPS://example.test/mcp")))
             "MCP URL schemes are accepted case-insensitively")
-           (test-assert
-            (test-mcp-configuration--server-signals-p
-             (test-mcp-configuration--http-server-form
-              (concatenate
-               'string
-               "https://example.test/"
-               (make-string
-                *mcp-http-url-maximum-characters*
-                :initial-element #\u))))
-            "MCP Streamable HTTP URLs are bounded")
-           (test-assert
-            (test-mcp-configuration--server-signals-p
-             (test-mcp-configuration--server-form
-              :approval ':read-only
-              :trusted-read-only-tools
-              (loop for index
-                      below (1+ *mcp-maximum-trusted-read-only-tools*)
-                    collect (format nil "trusted-tool-~D" index))))
-            "trusted read-only MCP tool counts are bounded")
            (test-assert
             (test-mcp-configuration--server-signals-p
              (test-mcp-configuration--server-form
@@ -759,26 +567,6 @@
               (mcp-configuration-error ()
                 t))
             "unknown MCP registration sources fail closed")
-           (let ((before (mcp--registry-snapshot)))
-             (test-assert
-              (handler-case
-                  (progn
-                    (mcp--registry-restore
-                     (loop for index
-                             below
-                             (1+ *mcp-configuration-maximum-servers*)
-                           collect
-                           (test-mcp-configuration--registration
-                            (format nil "bounded-~D" index)
-                            :runtime
-                            :prompt)))
-                    nil)
-                (mcp-configuration-error ()
-                  t))
-              "the live MCP registry bounds its effective server count")
-             (test-assert
-              (equal before (mcp--registry-snapshot))
-              "a rejected oversized MCP registry leaves live state intact"))
            (test-mcp-configuration--write
             site-pathname
             "(:version 1

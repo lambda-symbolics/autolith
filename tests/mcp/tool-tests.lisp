@@ -1776,7 +1776,7 @@
 
 (-> test-mcp-retained-tool-metadata-boundaries () null)
 (defun test-mcp-retained-tool-metadata-boundaries ()
-  "Test retained MCP tools discard unused metadata and bound input schemas."
+  "Test that retained MCP tools do not contain unused metadata."
   (let* ((configuration (test-configuration))
          (root          (test-configuration-root configuration))
          (environment-name
@@ -1790,7 +1790,7 @@
             'string
             credential
             (make-string
-             (1+ *mcp-maximum-tool-schema-bytes*)
+             70000
              :initial-element #\X)))
          (server
            (mcp-server-configuration-create
@@ -1806,8 +1806,7 @@
          (runtime       nil)
          (manager       nil)
          (registry      nil)
-         (poisoned      nil)
-         (input-runtime nil))
+         (poisoned      nil))
     (unwind-protect
          (progn
            (platform-setenv environment-name credential)
@@ -1968,79 +1967,7 @@
                 (test-mcp--object-contains-string-p
                  poisoned-provider-tool
                  *mcp-credential-redaction-marker*)))
-              "unused MCP metadata cannot survive in runtime or provider tools"))
-           (let* ((input-server
-                    (mcp-server-configuration-create
-                     :name "input-boundary"
-                     :transport
-                     '(:type :stdio :command "/bin/true")))
-                  (input-transport
-                    (make-instance
-                     'test-mcp-transport
-                     :handler
-                     (lambda (transport request)
-                       (declare (ignore transport))
-                       (let ((method (json-get request "method")))
-                         (cond
-                           ((string= method "initialize")
-                            (test-mcp--rpc-result
-                             request
-                             (json-object
-                              "protocolVersion" "2025-11-25"
-                              "capabilities"
-                              (json-object "tools" (json-object))
-                              "serverInfo"
-                              (json-object
-                               "name" "input-boundary"
-                               "version" "1"))))
-                           ((string= method "tools/list")
-                            (test-mcp--rpc-result
-                             request
-                             (json-object
-                              "tools"
-                              (vector
-                               (json-object
-                                "name" "oversized-input"
-                                "inputSchema"
-                                (json-object
-                                 "type" "object"
-                                 "description"
-                                 (make-string
-                                  (1+
-                                   *mcp-maximum-tool-schema-string-characters*)
-                                  :initial-element #\X)))))))
-                           (t
-                            (error
-                             "Input fixture received unexpected method ~S."
-                             method))))))))
-             (setf
-              input-runtime
-              (make-instance
-               'mcp-server-runtime
-               :configuration       input-server
-               :registration-source ':runtime
-               :provider-namespace  "mcp__input_boundary"
-               :client
-               (make-mcp-client
-                input-transport
-                :name    "autolith-test"
-                :version "1")))
-             (let ((failure
-                     (handler-case
-                         (progn
-                           (mcp-server-runtime-connect input-runtime)
-                           nil)
-                       (mcp-server-startup-error (condition)
-                         condition))))
-               (test-assert
-                (and
-                 failure
-                 (eq (mcp-server-runtime-state input-runtime) :failed)
-                 (null (mcp-server-runtime-tools input-runtime)))
-                "MCP input schemas remain subject to structural bounds"))))
-      (when input-runtime
-        (ignore-errors
-          (mcp-server-runtime-close input-runtime)))
+              "unused MCP metadata cannot survive in runtime or provider tools")))
       (when registry
         (ignore-errors
           (tool-registry-close-runtime-state registry)))
@@ -3228,11 +3155,7 @@
                                 (stringp (mcp-server-startup-error-cause condition)))))))
                     (test-assert
                      (server-failure-p (json-object "required" ""))
-                     "schema failures become sanitized server-scoped startup failures")
-                    (let ((*mcp-maximum-tool-schema-nodes* 1))
-                      (test-assert
-                       (server-failure-p (json-object "type" "object"))
-                       "schema projection applies the configured retention bounds"))))
+                     "schema failures become sanitized server-scoped startup failures")))
              (mcp-manager-close manager)))
       (platform-delete-directory-tree
        *platform*
@@ -3302,54 +3225,6 @@
                 "explicit MCP environment bindings override inherited XDG filtering")))
         (test-set-environment-value xdg-name saved-xdg)
         (test-set-environment-value source-name saved-source))))
-  nil)
-
-(-> test-mcp-result-text-bound () null)
-(defun test-mcp-result-text-bound ()
-  "Test MCP textual and structured results cannot create unbounded model context."
-  (let* ((configuration                   (test-configuration))
-         (root                            (test-configuration-root configuration))
-         (conversation
-           (conversation-create configuration :identifier "mcp-result-bound"))
-         (context
-           (test-mcp--context
-            configuration conversation (make-instance 'tool-registry)))
-         (*mcp-maximum-result-text-bytes* 64))
-    (unwind-protect
-         (progn
-           (dolist (arguments
-                    (list
-                     (list (list (json-object "type" "text"
-                                                   "text" (make-string 65
-                                                                       :initial-element #\x)))
-                           nil)
-                     (list nil
-                           (json-object "payload"
-                                        (make-string 65 :initial-element #\y)))))
-             (test-assert
-              (handler-case
-                  (progn
-                    (mcp-tools--render-content
-                     context
-                     (first arguments)
-                     "mcp://bounded/result"
-                     :structured-content (second arguments))
-                    nil)
-                (tool-error (condition)
-                  (search "request a narrower result"
-                          (princ-to-string condition))))
-              "oversized MCP result text fails before entering model context"))
-           (multiple-value-bind (text attachments provider-blocks)
-               (mcp-tools--render-content
-                context
-                (list (json-object "type" "text" "text" "bounded"))
-                "mcp://bounded/result")
-             (test-assert
-              (and (string= text "bounded")
-                   (null attachments)
-                   (equal provider-blocks '("bounded")))
-              "bounded MCP result text retains its provider projection")))
-      (platform-delete-directory-tree *platform* root :validate t :if-does-not-exist ':ignore)))
   nil)
 
 (-> test-mcp-pooled-optional-discovery () null)
@@ -3472,8 +3347,7 @@
   (test-mcp-credential-echo-containment)
   (test-mcp-server-scoped-tool-identifiers)
   (test-mcp-initialization-metadata-bounds)
-  (test-mcp-result-text-bound)
-  (test-mcp-search-activation-bounds)
+  (test-mcp-search-activation)
   (let* ((configuration (test-configuration))
          (root          (test-configuration-root configuration)))
     (unwind-protect
@@ -4496,8 +4370,7 @@
               (setf approval (list tool (json-get arguments "value")
                                    (tool-context-call-id *tool-authorization-context*)))
               (values ':deny '(:denial-source :classifier :denial-reason "unrequested edit")))))
-         (*provider-tool-choice*     ':auto)
-         (*mcp-activated-tool-limit* 1))
+         (*provider-tool-choice* ':auto))
     (labels ((request (agent)
                (provider-request-object (agent-provider agent) conversation
                                         (agent--tool-namespaces agent :tools-p t)))
@@ -4560,9 +4433,12 @@
                             (find (tool-name target) plans
                                   :test #'equal
                                   :key  (lambda (plan) (json-get (getf plan :call) "name"))))))
-            (test-assert (and output (= 1 (length targets))
-                              (equal pairs (mapcar (lambda (tool) (list (tool-namespace tool) (tool-name tool)))
-                                                   targets)))
+            (test-assert (and output targets
+                              (null (set-exclusive-or
+                                     pairs
+                                     (mapcar (lambda (tool) (list (tool-namespace tool) (tool-name tool)))
+                                             targets)
+                                     :test #'equal)))
                          "the correlated native output replays exactly the admitted external tools")
             (test-assert (and plan (tool-result-denied-p (getf (agent--execute-tool-plan native plan :observer observer) :result)))
                          "a guessed call does not inherit authority from a search in its response")))
@@ -4618,8 +4494,6 @@
             (test-assert (tool-result-success-p (invoke fallback ':restricted direct :targets permitted))
                          "an explicit MCP allowlist entry can call the exact active tool"))
           (invoke fallback ':fallback (call "mcp" "search" (json-object "query" "mutate")))
-          (test-assert (tool-result-denied-p (invoke fallback ':fallback (facade "{}") :targets targets))
-                       "eviction invalidates an earlier fallback selection")
           (let* ((permitted (agent--mcp-request-targets fallback ':fallback))
                  (result    (invoke fallback ':fallback
                                     (facade "{\"value\":\"approval\"}" (tool-canonical-name mutate))
@@ -4634,7 +4508,7 @@
           (mcp-tool-registry-refresh registry)
           (test-assert (tool-result-denied-p (invoke fallback ':fallback (facade "{}") :targets targets))
                        "refresh invalidates a prior selection even if its name survives")
-          (test-assert (equal initial (headers)) "activation, eviction, and refresh do not redeclare provider tools")))))
+          (test-assert (equal initial (headers)) "activation and refresh do not redeclare provider tools")))))
   nil)
 
 (-> test-mcp--retained-request-targets (configuration tool-registry) null)
@@ -4682,9 +4556,9 @@
                        "Native authority requires the retained call ID, namespace and tool name.")))))
   nil)
 
-(-> test-mcp-search-activation-bounds () null)
-(defun test-mcp-search-activation-bounds ()
-  "Test MCP tool activation bounds, eviction order, and search failures."
+(-> test-mcp-search-activation () null)
+(defun test-mcp-search-activation ()
+  "Test that a search activates the matching MCP tools and reports a query without matches."
   (with-test-configuration (configuration)
     (multiple-value-bind (manager transport) (test-mcp--manager configuration)
       (unwind-protect
@@ -4708,31 +4582,13 @@
                               "the binding holds discovered provider tools")
                  (test-assert (null (active-provider-names))
                               "discovery activates no provider tool before a search")
-                 (let ((*mcp-activated-tool-limit*                  2)
-                       (*mcp-activated-tool-schema-character-limit* most-positive-fixnum))
-                   (mcp-tool-registry-activate-tools registry discovered)
+                 (let ((result (run-search "read")))
                    (test-assert
-                    (equal (active-provider-names)
-                           (mapcar (lambda (tool)
-                                     (mcp-tool-name (mcp-provider-tool-raw-tool tool)))
-                                   (last discovered
-                                         (min 2 (length discovered)))))
-                    "activation keeps the newest tools and evicts the oldest"))
-                 (let ((*mcp-activated-tool-limit*                  1)
-                       (*mcp-activated-tool-schema-character-limit* most-positive-fixnum))
-                   (let ((result (run-search "read")))
-                     (test-assert
-                      (and (tool-result-success-p result)
-                           (= 1 (length (active-provider-names)))
-                           (search "activated 1 of" (tool-result-content result)))
-                      "search activates within the tool bound and reports the rest"))))
-               (let ((*mcp-activated-tool-schema-character-limit* 1))
-                   (let ((result (run-search "read")))
-                    (test-assert
-                     (and (not (tool-result-success-p result))
-                          (search "none fits the activation bound"
-                                  (tool-result-content result)))
-                     "search fails when no match fits the schema bound")))
+                    (and (tool-result-success-p result)
+                         (= (length (active-provider-names))
+                            (length (mcp-tools--search-matches discovered '("read"))))
+                         (< (length (active-provider-names)) (length discovered)))
+                    "search activates only the matching tools")))
                (let ((result (run-search "absent-tool-query")))
                  (test-assert
                   (and (not (tool-result-success-p result))

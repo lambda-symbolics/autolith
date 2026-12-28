@@ -834,15 +834,6 @@
                 #:mcp-http-configuration-url
                 #:mcp-http-configuration-header-bindings
                 #:mcp-http-configuration-connect-timeout-seconds
-                #:*mcp-stdio-command-maximum-characters*
-                #:*mcp-stdio-argument-maximum-characters*
-                #:*mcp-stdio-maximum-arguments*
-                #:*mcp-stdio-directory-maximum-characters*
-                #:*mcp-environment-name-maximum-characters*
-                #:*mcp-stdio-maximum-environment-bindings*
-                #:*mcp-http-url-maximum-characters*
-                #:*mcp-http-header-name-maximum-characters*
-                #:*mcp-http-maximum-header-bindings*
                 #:make-mcp-client
                 #:make-mcp-stdio-transport
                 #:make-mcp-streamable-http-transport
@@ -902,7 +893,6 @@
                 #:mcp-manager--connect-runtimes
                 #:mcp-server-runtime-connect
                 #:mcp-server-runtime-name
-                #:*mcp-maximum-retained-input-schema-bytes*
                 #:mcp-server-runtime-client
                 #:mcp-server-runtime-lock
                 #:mcp-server-runtime-state

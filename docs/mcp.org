@@ -210,11 +210,6 @@ A higher layer shadows the same case-sensitive name.
 Reloading =init.lisp= atomically replaces its prior registrations.
 A load failure restores the previous registry.
 
-* Limits and shutdown
-
-- One MCP manager retains at most 8 MiB of encoded input schemas
-- Required servers receive capacity first, then optional servers
-- A required overflow fails startup or refresh
-- An optional overflow marks that server failed and clears its tools
+* Shutdown
 
 Shared connections are closed after the last channel releases them.
