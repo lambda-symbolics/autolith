@@ -153,8 +153,10 @@
               (metadata   (or *telemetry-response-metadata*
                               (when (typep result 'provider-result)
                                 (provider-result-metadata result))))
-              (usage      (when (typep result 'provider-result)
-                            (provider-result-usage result)))
+              (usage      (or (when (typep result 'provider-result)
+                                (provider-result-usage result))
+                              (when metadata
+                                (cl-llm-provider-api:provider-response-metadata-usage metadata))))
               (normalized (when usage
                             (provider-usage-normalize usage)))
               (writes     (if metadata

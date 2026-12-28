@@ -2,6 +2,90 @@
 
 ;;;; -- Provider Attempts and Recovery --
 
+(-> test-telemetry-hooks--generation-usage () null)
+(defun test-telemetry-hooks--generation-usage ()
+  "Test that failed usage reaches telemetry and storage with one ledger charge."
+  (test-telemetry--call
+   (lambda (configuration)
+     (setf (configuration-validation-deferred-p configuration) t)
+     (setf (config :model configuration) "usage-test-model"
+           (config :model-prices configuration)
+           "{\"usage-test-model\":{\"input\":1000000,\"output\":1000000}}")
+     (let* ((provider                       (openai-compatible-provider-create
+                                             configuration :name "usage-fixture" :family ':mistral))
+            (conversation                   (conversation-create configuration))
+            (sources
+              (list
+               "{\"usage\":{\"prompt_tokens\":11,\"completion_tokens\":3},\"choices\":[{\"delta\":{},\"finish_reason\":\"error\"}]}"
+               "{\"choices\":[{\"delta\":{},\"finish_reason\":\"error\"}]}"
+               "{\"usage\":{\"prompt_tokens\":11,\"completion_tokens\":3},\"error\":{\"code\":\"service_unavailable_error\"}}"
+               "{\"usage\":{\"prompt_tokens\":22,\"completion_tokens\":4},\"choices\":[{\"delta\":{\"content\":\"ok\"},\"finish_reason\":\"stop\"}]}"))
+            (records                        nil)
+            (failures                       nil)
+            (*provider-cost-ledger*         (make-cost-ledger))
+            (*bounded-retry-sleep-function* #'identity))
+       (openai-compatible-provider-tests--save-key configuration "usage-fixture" "usage-test-key")
+       (let ((bodies
+               (test-call-with-function-replacements
+                (list (list 'provider-open-response-stream
+                            (lambda (active-provider request &key credentials conversation)
+                              (declare (ignore active-provider request credentials conversation))
+                              (values (make-string-input-stream (format nil "data: ~A~%~%data: [DONE]~%~%"
+                                                                        (pop sources)))
+                                      200 nil))))
+                (lambda ()
+                  (test-telemetry-hooks--capture
+                   configuration
+                   (lambda ()
+                     (telemetry-call-with-run
+                      configuration
+                      (lambda ()
+                        (loop for request-number from 1 to 3
+                              for callback = (agent--provider-event-callback
+                                              (make-instance 'agent-observer)
+                                              :conversation conversation :request-number request-number)
+                              do (handler-case
+                                     (provider-stream-turn provider conversation :tool-namespaces #()
+                                                           :event-callback                        callback)
+                                   (provider-error (condition)
+                                     (push condition failures))))))))))))
+         (test-assert (and (null sources) (= (length failures) 2))
+                      "Two terminal failures and a retry consume four transports.")
+         (test-telemetry-hooks--assert-attempts (first bodies) 4)
+         (let ((models (test-telemetry-hooks--kind (first bodies) "model")))
+           (dolist (case '(("gen_ai.usage.input_tokens" ("11" nil "11" "22"))
+                           ("gen_ai.usage.output_tokens" ("3" nil "3" "4"))
+                           ("autolith.model.outcome" ("error" "error" "error" "success"))))
+             (test-assert
+              (equal (mapcar (lambda (span) (test-telemetry--attribute span (first case))) models)
+                     (second case))
+              "Telemetry contains the counters and outcome of each exact attempt.")))
+         (conversation--map-storage-records
+          (conversation-pathname conversation)
+          (lambda (record)
+            (when (eq (first record) ':provider)
+              (let ((metadata (getf (rest record) :metadata)))
+                (when (and (getf metadata :attempt) (getf metadata :failure))
+                  (push metadata records))))))
+         (setf records (nreverse records))
+         (test-assert
+          (and (equal (mapcar (lambda (record) (getf record :request-number)) records) '(1 2 3))
+               (equal (mapcar (lambda (record) (getf record :attempt)) records) '(1 1 1))
+               (equal (mapcar (lambda (record)
+                                (let ((usage (getf record :usage)))
+                                  (when usage
+                                    (list (second (assoc "input_tokens" usage :test #'equal))
+                                          (second (assoc "output_tokens" usage :test #'equal))))))
+                              records)
+                      '((11 3) nil (11 3))))
+          "Stored failures contain portable usage under their own request and attempt.")
+         (test-assert
+          (and (= (cost-ledger-total *provider-cost-ledger*) 54)
+               (equal (getf (cost-ledger-summary *provider-cost-ledger*) :counts)
+                      '(:reported 0 :estimated 3 :unpriced 0 :unknown 0)))
+          "Known failures and the successful retry are charged once, and unknown usage is not invented.")))))
+  nil)
+
 (-> test-telemetry-provider-retry-hooks () null)
 (defun test-telemetry-provider-retry-hooks ()
   "Exercise inherited subscription streaming, authentication refresh and transport retry."
@@ -31,6 +115,7 @@
            (test-assert (equal (test-telemetry--attribute (first (last models))
                                                         "gen_ai.usage.input_tokens") "1")
                         "The successful attempt retains normalized usage."))))))
+  (test-telemetry-hooks--generation-usage)
   nil)
 
 (-> test-telemetry-grok-empty-response-hooks () null)

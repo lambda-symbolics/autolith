@@ -692,6 +692,9 @@ retries stay auditable next to the request they belong to."
                      (provider-attempt-failed-event-output-received-p event)
                      :retryable-p
                      (provider-attempt-failed-event-retryable-p event)
+                     :usage
+                     (agent--portable-value
+                      (provider-usage-normalize (provider-attempt-failed-event-usage event)))
                      :failure
                      (agent--provider-error-metadata
                       (provider-attempt-failed-event-condition event)))))
