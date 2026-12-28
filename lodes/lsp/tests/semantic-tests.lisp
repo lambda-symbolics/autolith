@@ -195,37 +195,31 @@
           (tool-registry-close-runtime-state registry)))))
   nil)
 
-(-> test-lsp-semantic-conversation-bounds () null)
-(defun test-lsp-semantic-conversation-bounds ()
-  "Keep choices bounded and inaccessible across conversations."
+(-> test-lsp-semantic-conversation-scope () null)
+(defun test-lsp-semantic-conversation-scope ()
+  "Test that a proposal is only available in the conversation of the proposal."
   (with-test-configuration (configuration)
     (setf configuration (lsp-semantic-tests--workspace configuration))
-    (let* ((registry                       (make-default-tool-registry :configuration configuration))
-           (first                          (lsp-semantic-tests--context configuration registry "semantic-first"))
-           (second                         (lsp-semantic-tests--context configuration registry "semantic-second"))
-           (client                         (lsp-client-tests--client (config :working-directory configuration)))
-           (state                          (make-instance 'lsp-semantic-state))
-           (*lsp-semantic-maximum-entries* 1)
-           (one                            (lsp-semantic-tests--proposal first client (json-object)))
-           (two                            (lsp-semantic-tests--proposal first client (json-object)))
-           (id                             (lsp-semantic--store state first one)))
+    (let* ((registry (make-default-tool-registry :configuration configuration))
+           (first    (lsp-semantic-tests--context configuration registry "semantic-first"))
+           (second   (lsp-semantic-tests--context configuration registry "semantic-second"))
+           (client   (lsp-client-tests--client (config :working-directory configuration)))
+           (state    (make-instance 'lsp-semantic-state))
+           (entry    (lsp-semantic-tests--proposal first client (json-object)))
+           (id       (lsp-semantic--store state first entry)))
       (unwind-protect
            (progn
-             (test-assert (test-signals-p '(or lsp-error cl-resources:resource-error tool-error)
-                           (lambda () (lsp-semantic--find state second :identifier id :kind ':proposal))) "foreign conversation cannot use ID")
-             (lsp-semantic--store state first two)
-             (test-assert (test-signals-p '(or lsp-error cl-resources:resource-error tool-error)
-                           (lambda () (lsp-semantic--find state first :identifier id :kind ':proposal))) "oldest proposal evicted")
-             (test-assert (eq two (lsp-semantic--find state first :identifier (lsp-semantic-entry-identifier two) :kind ':proposal)) "latest retained")
-             (let ((*lsp-semantic-maximum-characters* 1))
-               (test-assert (test-signals-p '(or lsp-error cl-resources:resource-error tool-error)
-                             (lambda () (lsp-semantic--store state first two))) "oversized choices rejected")))
+             (test-assert (eq entry (lsp-semantic--find state first :identifier id :kind ':proposal))
+                          "the conversation of the proposal finds the proposal")
+             (test-assert (test-signals-p 'lsp-error
+                           (lambda () (lsp-semantic--find state second :identifier id :kind ':proposal)))
+                          "another conversation does not find the proposal"))
         (tool-registry-close-runtime-state registry))))
   nil)
 
 (-> test-lsp-semantic-owned-snapshots () null)
 (defun test-lsp-semantic-owned-snapshots ()
-  "Apply a large proposal after cache pressure and reject subsequent conflicting edits."
+  "Test that a large proposal is applied and that a proposal for a changed file is rejected."
   (with-test-configuration (configuration)
     (setf configuration (lsp-semantic-tests--workspace configuration))
     (let* ((registry (make-default-tool-registry :configuration configuration))
@@ -242,15 +236,10 @@
                      (vector (lsp-semantic-tests--text-edit 0 3 "new"))))
              (let* ((entry      (lsp-semantic-tests--proposal context client (json-object "changes" changes)))
                     (identifier (lsp-semantic--store state context entry)))
-               (dotimes (index 24)
-                 (let* ((path     (lsp-semantic-tests--write configuration (format nil "read-~D.txt" index) "read"))
-                        (resource (lsp-semantic--resource context (cl-lsp:lsp-path-uri path))))
-                   (resource-observation-state-ensure
-                    (tool-context-conversation context) (resource-observe resource context) :visible-ranges nil)))
                (test-assert (= 17 (length (lsp-semantic--apply
                                            state context
                                            (lsp-semantic--find state context :identifier identifier :kind ':proposal))))
-                            "a seventeen-file proposal applies after unrelated observations evict the ordinary cache")
+                            "a proposal for seventeen files is applied")
                (test-assert (every (lambda (path) (equal "new" (uiop:read-file-string path))) paths)
                             "every proposed file receives its intended content"))
              (dolist (path paths)
@@ -263,56 +252,6 @@
                (test-assert (and (equal "external" (uiop:read-file-string (first paths)))
                                  (every (lambda (path) (equal "new" (uiop:read-file-string path))) (rest paths)))
                             "stale proposal validation precedes all file writes")))
-        (tool-registry-close-runtime-state registry))))
-  nil)
-
-(-> test-lsp-semantic-snapshot-budgets () null)
-(defun test-lsp-semantic-snapshot-budgets ()
-  "Bound captured snapshots and evict oldest choices by resource count and UTF-8 bytes."
-  (with-test-configuration (configuration)
-    (setf configuration (lsp-semantic-tests--workspace configuration))
-    (let* ((registry (make-default-tool-registry :configuration configuration))
-           (context  (lsp-semantic-tests--context configuration registry "semantic-budget"))
-           (client   (lsp-client-tests--client (config :working-directory configuration)))
-           (paths    (loop for index below 3
-                           collect (lsp-semantic-tests--write configuration (format nil "unicode-~D.txt" index) "😀")))
-           (edits    (loop for path in paths
-                           collect (json-object "changes"
-                                                (json-object (cl-lsp:lsp-path-uri path)
-                                                             (vector (lsp-semantic-tests--text-edit 0 2 "x"))))))
-           (combined (json-object "changes" (json-object))))
-      (unwind-protect
-           (progn
-             (loop for path in (subseq paths 0 2)
-                   do (setf (gethash (cl-lsp:lsp-path-uri path) (json-get combined "changes"))
-                            (vector (lsp-semantic-tests--text-edit 0 2 "x"))))
-             (dolist (limits '((1 128) (128 4)))
-               (let ((*lsp-semantic-maximum-snapshots-per-entry* (first limits))
-                     (*lsp-semantic-maximum-snapshot-bytes*      (second limits)))
-                 (test-assert (test-signals-p '(or lsp-error cl-resources:resource-error tool-error)
-                               (lambda () (lsp-semantic-tests--proposal context client combined)))
-                              "proposal capture rejects a resource-count or UTF-8 byte overflow")))
-             (dolist (limits '((2 128) (128 8)))
-               (let* ((*lsp-semantic-maximum-snapshots*      (first limits))
-                      (*lsp-semantic-maximum-snapshot-bytes* (second limits))
-                      (state                                 (make-instance 'lsp-semantic-state))
-                      (entries                               (mapcar (lambda (edit) (lsp-semantic-tests--proposal context client edit)) edits)))
-                 (dolist (entry entries) (lsp-semantic--store state context entry))
-                 (test-assert (test-signals-p '(or lsp-error cl-resources:resource-error tool-error)
-                               (lambda () (lsp-semantic--find state context
-                                                             :identifier (lsp-semantic-entry-identifier (first entries))
-                                                             :kind       ':proposal)))
-                              "snapshot count and byte budgets evict the oldest retained choice")
-                 (test-assert (= 2 (length (gethash (tool-context-conversation context)
-                                                   (lsp-semantic-state-entries state))))
-                              "the newest fitting choices occupy the retained budget")
-                 (test-assert (eq (third entries)
-                                  (lsp-semantic--find state context
-                                                      :identifier (lsp-semantic-entry-identifier (third entries))
-                                                      :kind       ':proposal))
-                              "the newest bounded choice is available for application")))
-             (test-assert (every (lambda (path) (equal "😀" (uiop:read-file-string path))) paths)
-                          "snapshot capture and eviction do not modify workspace files"))
         (tool-registry-close-runtime-state registry))))
   nil)
 

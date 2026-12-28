@@ -466,7 +466,7 @@ UTF-16 positions, and version-aware push and pull diagnostics.
 =lodes/lsp/activation.lisp= registers a native tool initializer and a context
 contributor through the shared core APIs. It installs saved-file diagnostics and
 returns explicit cleanup for the CLOS method.
-=lodes/lsp/semantic-proposals.lisp= retains bounded conversation-scoped edit plans
+=lodes/lsp/semantic-proposals.lisp= retains conversation-scoped edit plans
 and compiles ordered server proposals into resource change sets.
 =lodes/lsp/semantic-tools.lisp= registers semantic request, preview, resolution and
 apply operations. Each affected path is authorized and revalidated before
