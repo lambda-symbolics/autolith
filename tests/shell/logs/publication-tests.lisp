@@ -196,7 +196,7 @@
                                           :command-authorization-callback
                                           (lambda (command directory)
                                             (declare (ignore command directory)) ':full-access)))
-            (command       "printf publication" ))
+            (command       "printf publication"))
        (labels ((note (stage details)
                   (let ((observation (shell-log-publication-tests--probe context details)))
                     (with-lock-held (lock)

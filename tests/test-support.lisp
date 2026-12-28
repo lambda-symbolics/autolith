@@ -257,6 +257,17 @@ process-global fixture parent on exit; parallel runs need separate processes."
       (setf (sb-ext:symbol-global-value '*test-temporary-root*) previous)
       (platform-delete-directory-tree *platform* root :validate t :if-does-not-exist ':ignore))))
 
+(-> make-configuration (&rest t) configuration)
+(defun make-configuration (&rest overrides &key (provider-validation-p t) &allow-other-keys)
+  "Return a test configuration with OVERRIDES applied to setting defaults.
+
+Ignore the environment and preferences file. Apply overrides in setting
+order, with the model before its reasoning effort. PROVIDER-VALIDATION-P NIL
+defers model checks until the provider registry is available."
+  (setinka:make-configuration
+   :overrides             (configuration--overrides overrides '(:provider-validation-p))
+   :validation-deferred-p (not provider-validation-p)))
+
 (-> test-configuration (&key (:site-config-root (option pathname))
                            (:telemetry-defaults-p boolean)) configuration)
 (defun test-configuration (&key site-config-root telemetry-defaults-p)

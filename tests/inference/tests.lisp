@@ -768,8 +768,8 @@ CACHED-TOKENS, when supplied, reports that share as prompt-cache reads."
                  (make-instance
                   'tool-context
                   :configuration configuration
-                  :worker nil
-                  :conversation (conversation-create configuration)
+                  :worker        nil
+                  :conversation  (conversation-create configuration)
                   :command-authorization-function
                   (lambda (command path)
                     (test-assert (and (string= command "frame command")

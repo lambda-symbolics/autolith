@@ -544,13 +544,13 @@ exist yet, and is only put in directory form."
   :default                            30)
 
 (define-setting :management-repl-transport (choice-setting)
-  :label         "Management transport"
-  :group         :management
-  :documentation "The management endpoint transport."
-  :environment   "AUTOLITH_MANAGEMENT_REPL_TRANSPORT"
-  :type          'keyword
-  :options       '(:unix :tcp)
-  :default       :unix)
+  :label                                   "Management transport"
+  :group                                   :management
+  :documentation                           "The management endpoint transport."
+  :environment                             "AUTOLITH_MANAGEMENT_REPL_TRANSPORT"
+  :type                                    'keyword
+  :options                                 '(:unix :tcp)
+  :default                                 :unix)
 
 (define-setting :management-repl-unix-socket-path (absolute-file-setting)
   :label                                          "Management socket"
@@ -611,17 +611,6 @@ exist yet, and is only put in directory form."
 
 
 ;;;; -- Construction --
-
-(-> make-configuration (&rest t) configuration)
-(defun make-configuration (&rest overrides &key (provider-validation-p t) &allow-other-keys)
-  "Return a configuration with OVERRIDES applied to setting defaults.
-
-Ignore the environment and preferences file. Apply overrides in setting
-order, with the model before its reasoning effort. PROVIDER-VALIDATION-P NIL
-defers model checks until the provider registry is available."
-  (setinka:make-configuration
-   :overrides             (configuration--overrides overrides '(:provider-validation-p))
-   :validation-deferred-p (not provider-validation-p)))
 
 (-> configuration-copy
     (configuration &rest t &key (:provider-validation-p t) &allow-other-keys)

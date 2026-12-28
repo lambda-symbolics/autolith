@@ -33,7 +33,7 @@
             (let ((*features* (cons platform
                                    (set-difference *features*
                                                    '(:linux :darwin :freebsd
-                                                    :netbsd :openbsd))))
+                                                     :netbsd :openbsd))))
                   (built-p    nil))
               (with-test-environment
                   (("CL_EXEC_SANDBOX_PROCESS_GROUP_HELPER" (path process-group))
@@ -48,7 +48,7 @@
                (eq built-p (if (eq platform ':linux)
                                linux-build-p
                                (not (eq process-group ':existing))))
-             "Packaged helper detection respects platform requirements")))))))
+               "Packaged helper detection respects platform requirements")))))))
   nil)
 
 (-> test-release-runtime-openbsd-linker () null)

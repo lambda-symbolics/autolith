@@ -122,11 +122,6 @@ output translations must then map the source root."
   (sb-posix:setenv name value 1)
   nil)
 
-(defun autolith-script-unsetenv (name)
-  "Remove environment variable NAME for this process and its children."
-  (sb-posix:unsetenv name)
-  nil)
-
 (defun autolith-script-replace-file (source target)
   "Rename SOURCE over TARGET."
   (uiop:rename-file-overwriting-target source target))

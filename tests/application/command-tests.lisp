@@ -217,16 +217,16 @@
                        (not
                         (application-command-terminal-owner-p command invocation)))
                   "canonical explicit NIL and empty strings count as supplied")))
-              (dolist (argument '("alpha beta" "literal\\new file" "a\"b"))
-               (let ((evaluation
-                       (application-lisp-evaluate
-                        (format nil "(semantic ~S)" argument)
-                        :application (make-instance 'application))))
-                 (test-assert
-                  (and (eq (application-lisp-evaluation-status evaluation) ':ok)
-                       (equal *application-command-tests-semantic-call*
-                              (list argument "default")))
-                  "native Lisp strings reach the canonical command handler")))
+             (dolist (argument '("alpha beta" "literal\\new file" "a\"b"))
+              (let ((evaluation
+                      (application-lisp-evaluate
+                       (format nil "(semantic ~S)" argument)
+                       :application (make-instance 'application))))
+                (test-assert
+                 (and (eq (application-lisp-evaluation-status evaluation) ':ok)
+                      (equal *application-command-tests-semantic-call*
+                             (list argument "default")))
+                 "native Lisp strings reach the canonical command handler")))
              (test-assert
               (not *application-command-tests-interactive-p*)
               "direct command execution is noninteractive by default")

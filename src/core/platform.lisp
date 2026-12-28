@@ -225,6 +225,7 @@ does not exist."))
   (if (stringp designator)
       (uiop:parse-unix-namestring designator)
       designator))
+
 (defparameter *platform-application-directory-name* "autolith"
   "This is the per-user directory name if AUTOLITH_DIRECTORY_NAME is unset or empty.")
 
@@ -469,7 +470,7 @@ scratch directory instead of WORKSPACE. FUNCTION must wait for the command and
 its descendants before returning."))
 
 (defmethod platform-call-with-command-sandbox ((platform platform) workspace function
-                                             &key writable-roots)
+                                               &key writable-roots)
   "Use explicit POSIX write scopes and private scratch space for owned operations."
   (if writable-roots
       (let ((temporary (platform-make-temporary-directory

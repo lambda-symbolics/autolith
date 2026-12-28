@@ -71,7 +71,7 @@
                               (sb-thread:wait-on-semaphore gate)
                               (setf result
                                   (log-append pathname '(:probe) :repair-tail-p nil)
-                                    deferred (not seen)))
+                                  deferred (not seen)))
                           (error (condition)
                             (setf failure condition)))
                      (sb-thread:signal-semaphore ready)))
@@ -1463,26 +1463,29 @@
         (*print-readably* t)
         (*print-circle*   nil))
     (prin1-to-string
-     `(make-configuration
-       :source-root
-       (pathname ,(namestring (config :source-root configuration)))
-       :working-directory
-       (pathname ,(namestring (config :working-directory configuration)))
-       :config-root
-       (pathname ,(namestring (config :config-root configuration)))
-       :data-root
-       (pathname ,(namestring (config :data-root configuration)))
-       :state-root
-       (pathname ,(namestring (config :state-root configuration)))
-       :cache-root
-       (pathname ,(namestring (config :cache-root configuration)))
-       :codex-auth-path
-       (pathname ,(namestring (config :codex-auth-path configuration)))
-       :grok-bootstrap-auth-path
-       (pathname
-        ,(namestring (config :grok-bootstrap-auth-path configuration)))
-       :model ,*default-model*
-       :reasoning-effort ,*default-reasoning-effort*))))
+     `(setinka:make-configuration
+       :overrides
+       (configuration--overrides
+        (list :source-root
+              (pathname ,(namestring (config :source-root configuration)))
+              :working-directory
+              (pathname ,(namestring (config :working-directory configuration)))
+              :config-root
+              (pathname ,(namestring (config :config-root configuration)))
+              :data-root
+              (pathname ,(namestring (config :data-root configuration)))
+              :state-root
+              (pathname ,(namestring (config :state-root configuration)))
+              :cache-root
+              (pathname ,(namestring (config :cache-root configuration)))
+              :codex-auth-path
+              (pathname ,(namestring (config :codex-auth-path configuration)))
+              :grok-bootstrap-auth-path
+              (pathname ,(namestring (config :grok-bootstrap-auth-path configuration)))
+              :model            ,*default-model*
+              :reasoning-effort ,*default-reasoning-effort*)
+        nil)
+       :validation-deferred-p nil))))
 
 (-> test-conversation--call-with-child-lease/fork
     (configuration string function)
