@@ -234,12 +234,10 @@
             conversation-resource-observation-lock :type t :documentation
             "The lock serializing transient resource observations and gated edits.")
            (resumed-p :initform nil :accessor conversation-resumed-p :type boolean
-            :documentation
-            "Whether this object was loaded from durable storage and the model has
-not yet been told that work from the previous process is gone.")
-           (resume-note-turn :initform nil :accessor conversation-resume-note-turn :type
-            (option (integer 0)) :documentation
-            "The user-turn count during which the resume note is being delivered.")
+            :documentation "Whether this conversation resumed prior work from disk.")
+           (resume-notice-pending-p :initform nil :accessor
+            conversation-resume-notice-pending-p :type boolean :documentation
+            "Whether the next ordinary request should include a resume notice.")
            (anthropic-rejected-thinking :initform nil :accessor
             conversation-anthropic-rejected-thinking :type list :documentation
             "At most 32 signature digests specifically rejected by Anthropic prefix binding.")
@@ -3130,9 +3128,9 @@ malformed current evidence returns NIL."
                :sequence sequence))))
   nil)
 
-(-> conversation--load-active-segment (pathname pathname) conversation)
-(defun conversation--load-active-segment (identity pathname)
-  "Load one validated self-contained active chunk at PATHNAME."
+(-> conversation--load-active-segment (pathname pathname boolean) conversation)
+(defun conversation--load-active-segment (identity pathname resume-p)
+  "Load the active chunk at PATHNAME for IDENTITY. If RESUME-P, mark prior work for resumption."
   (let* ((header (conversation--peek-segment-header pathname))
          (conversation
            (conversation--from-header identity pathname header)))
@@ -3142,19 +3140,25 @@ malformed current evidence returns NIL."
          identity
          pathname
          (lambda (record)
-           (conversation--apply-record conversation record)))
+           (conversation--apply-record conversation record)
+           ;; A new child already has configuration and may have parent references.
+           (when (and resume-p
+                      (or (member (first record) '(:message :provider-item :tool-result))
+                          (conversation--compaction-record-p record)))
+             (setf (conversation-resumed-p conversation) t))))
       (declare (ignore position start-sequence next-sequence))
       (unless (plusp record-count)
         (error 'conversation-invariant-error
                :message  "The conversation chunk has no durable record."
                :pathname pathname
                :sequence nil))
-      (setf (conversation-incomplete-tail-p conversation) incomplete-tail-p)
+      (setf (conversation-incomplete-tail-p conversation)       incomplete-tail-p
+            (conversation-resume-notice-pending-p conversation) (conversation-resumed-p conversation))
       conversation)))
 
-(-> conversation-load-snapshot (pathname) conversation)
-(defun conversation-load-snapshot (pathname)
-  "Replay PATHNAME from its newest self-contained chunk without writing repairs."
+(-> conversation--load-from-disk (pathname boolean) conversation)
+(defun conversation--load-from-disk (pathname resume-p)
+  "Read the active chunk of PATHNAME for resumption if RESUME-P or for inspection otherwise."
   (let* ((identity (conversation-storage-identity-pathname pathname))
          (active   (conversation-storage-active-pathname identity)))
     (unless active
@@ -3162,14 +3166,18 @@ malformed current evidence returns NIL."
              :message  "The conversation does not contain a durable segment."
              :pathname identity
              :sequence nil))
-    (conversation--load-active-segment identity active)))
+    (conversation--load-active-segment identity active resume-p)))
+
+(-> conversation-load-snapshot (pathname) conversation)
+(defun conversation-load-snapshot (pathname)
+  "Replay PATHNAME from its newest self-contained chunk without writing repairs."
+  (conversation--load-from-disk pathname nil))
 
 (-> conversation-load (pathname) conversation)
 (defun conversation-load (pathname)
   "Load PATHNAME for resumption and persist repairs for interrupted tool calls."
-  (let ((conversation (conversation-load-snapshot pathname)))
+  (let ((conversation (conversation--load-from-disk pathname t)))
     (conversation--repair-incomplete-tool-calls conversation)
-    (setf (conversation-resumed-p conversation) t)
     conversation))
 
 (-> conversation-pathname-for-id (configuration string) pathname)
