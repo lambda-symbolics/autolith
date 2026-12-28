@@ -282,7 +282,9 @@
       (case (first record)
         (:annealing-toggled
          (incf (getf state :toggle-count 0))
-         (setf (getf state :enabled-p) (getf properties :enabled-p)))
+         (setf (getf state :enabled-p) (getf properties :enabled-p))
+         (when (getf properties :enabled-p)
+           (setf (getf state :enabled-at) (getf properties :time))))
         (:annealing-turn
          (when (advance ':completed-turns (getf properties :conversation) (getf properties :sequence))
            (credit (getf properties :time))))

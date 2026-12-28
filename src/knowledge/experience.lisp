@@ -214,13 +214,35 @@
        (setf fresh (nreverse fresh))
        (values fresh (length fresh) (not (null fresh)))))))
 
+(-> experience--recovery-segments
+    (list &key (:recovered-p function) (:credited (option integer)) (:enabled-at (option timestamp)))
+    list)
+(defun experience--recovery-segments (segments &key recovered-p credited enabled-at)
+  "Return the conversation chunks in SEGMENTS that can contain new review inputs.
+
+SEGMENTS and the returned chunks are ordered from the oldest to the newest.
+Search from the newest chunk back to the chunk that contains the sequence
+CREDITED or to the newest chunk that satisfies RECOVERED-P. Return only the
+newest chunk if neither exists. Leave out older chunks that were last written
+before ENABLED-AT."
+  (let* ((newest-first (reverse segments))
+         (recovered    (find-if recovered-p newest-first))
+         (boundary     (max (or credited 0)
+                            (if recovered (conversation-chunk-start-sequence recovered) 0))))
+    (nreverse
+     (loop for segment in newest-first
+           for newest-p = t then nil
+           while (or newest-p (null enabled-at) (>= (file-write-date segment) enabled-at))
+           collect segment
+           until (or (zerop boundary) (<= (conversation-chunk-start-sequence segment) boundary))))))
+
 (-> experience-recover-compactions (configuration conversation) (integer 0))
 (defun experience-recover-compactions (configuration conversation)
-  "Index durable review inputs in CONVERSATION and return the number of new traces.
+  "Index new review inputs in CONVERSATION and return the number of new traces.
 
-Resume each unchanged log at the last successful byte position. Retry failed
-or interrupted writes from that position. Replaced or shortened files restart
-from zero."
+Read only the chunks written since the last credited turn. Resume each unchanged
+chunk at the last successful byte position. Retry failed or interrupted writes
+from that position. Replaced or shortened files restart from zero."
   (unless (knowledge-capture-p configuration)
     (return-from experience-recover-compactions 0))
   (let* ((pathname      (conversation-pathname conversation))
@@ -237,8 +259,16 @@ from zero."
             (count 0))
         (unless (annealing-enabled-p configuration base)
           (return-from experience-recover-compactions 0))
-        (let ((toggle-count (getf (annealing--state base workspace) :toggle-count 0)))
-          (labels ((check-enabled ()
+        (let* ((state        (annealing--state base workspace))
+               (toggle-count (getf state :toggle-count 0)))
+          (labels ((position-key (segment)
+                     (list ledger workspace (namestring segment)))
+
+                   (recovered-p (segment)
+                     (with-recursive-lock-held (*knowledge-lock*)
+                       (nth-value 1 (gethash (position-key segment) *experience-recovery-positions*))))
+
+                   (check-enabled ()
                      (let ((current (knowledge-base-read configuration)))
                        (unless (and (knowledge-capture-p configuration)
                                     (annealing-enabled-p configuration current)
@@ -261,9 +291,13 @@ from zero."
                                                                   :now          (getf properties :time)))
                              (when traces
                                (incf count (experience--record configuration traces)))))))))
-            (dolist (segment (conversation-storage-pathnames pathname))
+            (dolist (segment (experience--recovery-segments
+                              (conversation-storage-pathnames pathname)
+                              :recovered-p #'recovered-p
+                              :credited    (rest (assoc identifier (getf state :completed-turns) :test #'equal))
+                              :enabled-at  (getf state :enabled-at)))
               (let* ((status   (platform-path-status *platform* segment :follow-links-p t))
-                     (key      (list ledger workspace (namestring segment)))
+                     (key      (position-key segment))
                      (cached   (with-recursive-lock-held (*knowledge-lock*)
                                  (gethash key *experience-recovery-positions*)))
                      (identity (and status (platform-file-status-identity status)))

@@ -48,6 +48,38 @@
         :outcomes "" :uncertainty ""
         :sources (list (list :kind ':conversation-range :conversation "fixture" :after 0 :through 1))))
 
+(-> test-experience-recovery-chunks () null)
+(defun test-experience-recovery-chunks ()
+  "Test that the recovery only reads the chunks written since the last credited turn."
+  (with-test-configuration (configuration root)
+    (declare (ignore configuration))
+    (let* ((starts   '(1 50 100 150))
+           (segments (loop for start in starts
+                           for segment = (conversation-chunk-pathname (merge-pathnames "history" root) start)
+                           do (test-write-text segment "chunk")
+                           collect segment)))
+      (loop for (expected credited recovered enabled-at)
+              in (list '((150))
+                       '((100 150) 120)
+                       '((100 150) 100)
+                       '((150) 170)
+                       '((50 100 150) nil 50)
+                       '((100 150) 60 100)
+                       '((1 50 100 150) 10)
+                       (list '(150) 10 nil (+ (get-universal-time) 3600)))
+            do (test-assert
+                (equal expected
+                       (mapcar #'conversation-chunk-start-sequence
+                               (experience--recovery-segments
+                                segments
+                                :recovered-p (lambda (segment)
+                                               (eql recovered (conversation-chunk-start-sequence segment)))
+                                :credited    credited
+                                :enabled-at  enabled-at)))
+                (format nil "Chunks for the credited turn ~S, the recovered chunk ~S and the start time ~S"
+                        credited recovered enabled-at)))))
+  nil)
+
 (-> test-experience-compaction-recovery () null)
 (defun test-experience-compaction-recovery ()
   "Exercise delayed indexing, failed-write retry, replay deduplication and carried evidence."
