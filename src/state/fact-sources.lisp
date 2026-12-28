@@ -23,9 +23,6 @@
 (defparameter *fact-source-url-limit* 2048
   "The maximum characters in one cited web address.")
 
-(defparameter *fact-source-file-byte-limit* (* 4 1024 1024)
-  "The largest cited file read when checking whether a source still holds.")
-
 
 ;;;; -- Quoted Passages --
 
@@ -163,20 +160,14 @@ A relative path needs the WORKSPACE it was recorded against."
 (defun fact-source-read-file (pathname)
   "Return PATHNAME's text, or NIL and why it could not be read.
 
-The second value is :MISSING when nothing exists at PATHNAME, :TOO-LARGE
-beyond the checked size limit, :NOT-TEXT for non-UTF-8 content, and
-:UNREADABLE for any other failure."
+The second value is :MISSING if nothing exists at PATHNAME, :NOT-TEXT for
+non-UTF-8 content, and :UNREADABLE for any other failure."
   (handler-case
-      (values (read-file-text pathname
-                              :maximum-octets *fact-source-file-byte-limit*
-                              :follow-links-p t)
-              nil)
+      (values (read-file-text pathname :follow-links-p t) nil)
     (file-operation-failed (condition)
       (values nil (if (eq (file-operation-failed-reason condition) ':missing)
                       ':missing
                       ':unreadable)))
-    (file-too-large ()
-      (values nil ':too-large))
     (file-not-utf-8 ()
       (values nil ':not-text))
     (error ()
@@ -266,8 +257,6 @@ request, or FACT-ERROR when the supplied quote is malformed."
         (fail (ecase failure
                 (:missing
                  "Cited file ~A does not exist.")
-                (:too-large
-                 "Cited file ~A is larger than the checked limit.")
                 (:not-text
                  "Cited file ~A is not UTF-8 text.")
                 (:unreadable
