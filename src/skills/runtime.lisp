@@ -2,12 +2,6 @@
 
 ;;;; -- Autolith Skill Policy --
 
-(defparameter *skill-selection-character-limit* (* 128 1024)
-  "The maximum selected skill instruction characters injected in one request.")
-
-(defparameter *skill-selection-count-limit* 32
-  "The maximum distinct skills selected during one logical user turn.")
-
 (defclass skill-logical-turn-state ()
   ((selection-names
     :initform      nil
@@ -41,7 +35,7 @@
    (reason
     :initarg       :reason
     :reader        skill-selection-error-reason
-    :type          (member :inactive-turn :unknown-skill :selection-limit)
+    :type          (member :inactive-turn :unknown-skill)
     :documentation "The machine-readable reason selection could not proceed."))
   (:documentation "A skill could not be selected for the active logical turn."))
 
@@ -65,7 +59,7 @@
   "Record the skill named in METADATA for the active logical turn.
 
 Return true only if the name is newly added. Signal SKILL-SELECTION-ERROR if no
-logical turn is active or adding the name would exceed the selection limit."
+logical turn is active."
   (let ((state *skill-logical-turn-state*))
     (unless state
       (error 'skill-selection-error
@@ -80,15 +74,6 @@ logical turn is active or adding the name would exceed the selection limit."
           (if (member name selection-names :test #'string=)
               nil
               (progn
-                (when (>= (length selection-names)
-                          *skill-selection-count-limit*)
-                  (error 'skill-selection-error
-                         :message
-                         (format nil
-                                 "A logical turn may select at most ~D distinct skills."
-                                 *skill-selection-count-limit*)
-                         :name   name
-                         :reason ':selection-limit))
                 (setf (skill-logical-turn-state-selection-names state)
                       (append selection-names (list name)))
                 t)))))))
@@ -290,63 +275,22 @@ bundled, then the configured extra skill roots in their given order."
      :class             ':mandatory
      :deduplication-key identifier)))
 
-(-> skill--append-selected-contribution
-    (skill-catalog string &key (:contributions list) (:selected-characters (integer 0)))
-    (values list (integer 0)))
-(defun skill--append-selected-contribution
-    (catalog name &key contributions selected-characters)
-  "Return CONTRIBUTIONS and SELECTED-CHARACTERS after adding NAME from CATALOG."
-  (let ((metadata (skill-catalog-find catalog name)))
-    (cond
-      ((null metadata)
-       (values
-        (append contributions
-                (list (skill--missing-selection-contribution name)))
-        selected-characters))
-      (t
-       (handler-case
-             (let* ((instructions (skill--metadata-instructions metadata))
-                    (instruction
-                      (skill--explicit-instruction metadata instructions))
-                    (next-total   (+ selected-characters (length instruction))))
-              (if (> next-total *skill-selection-character-limit*)
-                  (values
-                   (append
-                    contributions
-                    (list
-                     (skill--warning-contribution
-                      metadata
-                      (format nil
-                              "Skill ~A was selected but omitted because selected skill instructions exceed the ~D-character aggregate limit. Continue with the best fallback and report the omission."
-                              (skill-metadata-name metadata)
-                              *skill-selection-character-limit*))))
-                   selected-characters)
-                  (values
-                   (append
-                    contributions
-                    (list
-                     (make-context-contribution
-                      :identifier
-                      (skill--context-identifier
-                       "skill-selected"
-                       (skill-metadata-name metadata))
-                      :instruction instruction
-                      :priority    920
-                      :class       ':mandatory
-                      :deduplication-key
-                      (skill--context-identifier
-                       "skill-selected"
-                       (skill-metadata-name metadata)))))
-                   next-total)))
-         (skill-read-error (condition)
-           (values
-            (append
-             contributions
-             (list
-              (skill--warning-contribution
-               metadata
-               (skill--read-failure-instruction metadata condition))))
-            selected-characters)))))))
+(-> skill--selected-contribution (skill-metadata) context-contribution)
+(defun skill--selected-contribution (metadata)
+  "Return the instructions of the skill named in METADATA as a contribution.
+Return a warning instead if the instructions cannot be read."
+  (handler-case
+      (let ((identifier (skill--context-identifier "skill-selected" (skill-metadata-name metadata))))
+        (make-context-contribution
+         :identifier        identifier
+         :instruction       (skill--explicit-instruction
+                             metadata (skill--metadata-instructions metadata))
+         :priority          920
+         :class             ':mandatory
+         :deduplication-key identifier))
+    (skill-read-error (condition)
+      (skill--warning-contribution
+       metadata (skill--read-failure-instruction metadata condition)))))
 
 (-> skill--request-contributions-for-catalog
     (skill-catalog conversation)
@@ -357,31 +301,19 @@ bundled, then the configured extra skill roots in their given order."
   (let* ((skills          (skill-catalog-skills catalog))
          (selection-names (skill-logical-turn-selection-names)))
     (when (or skills selection-names)
-      (let ((contributions
-              (list (make-context-contribution
-                     :identifier        "skill-catalog"
-                     :instruction       (skill--catalog-instruction catalog)
-                     :priority          900
-                     :class             ':mandatory
-                     :deduplication-key "skill-catalog")))
-            (selected-characters 0))
-        (dolist (name selection-names)
-          (unless (skill-catalog-find catalog name)
-            (setf contributions
-                  (append
-                   contributions
-                   (list (skill--missing-selection-contribution name))))))
-        (dolist (metadata skills)
-          (when (member (skill-metadata-name metadata)
-                        selection-names
-                        :test #'string=)
-            (multiple-value-setq (contributions selected-characters)
-              (skill--append-selected-contribution
-               catalog
-               (skill-metadata-name metadata)
-               :contributions       contributions
-               :selected-characters selected-characters))))
-        contributions))))
+      (append
+       (list (make-context-contribution
+              :identifier        "skill-catalog"
+              :instruction       (skill--catalog-instruction catalog)
+              :priority          900
+              :class             ':mandatory
+              :deduplication-key "skill-catalog"))
+       (loop for name in selection-names
+             unless (skill-catalog-find catalog name)
+               collect (skill--missing-selection-contribution name))
+       (loop for metadata in skills
+             when (member (skill-metadata-name metadata) selection-names :test #'string=)
+               collect (skill--selected-contribution metadata))))))
 
 (-> skill-request-contributions
     (configuration conversation)
