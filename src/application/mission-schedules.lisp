@@ -44,27 +44,20 @@
 (defvar *mission-schedule-services-lock* (make-lock "Mission schedule services")
   "Protects creation and lookup of application schedulers.")
 
-(defparameter *mission-schedule-snapshot-byte-limit* (* 4 1024 1024)
-  "Shared byte bound for admission, durable publication and restoration.")
-
 (-> mission-schedule--read (pathname) t)
 (defun mission-schedule--read (path)
-  "Read a bounded portable snapshot, refusing incomplete records."
+  "Return the snapshot that is stored at PATH, or NIL if the file does not exist."
   (when (probe-file path)
     (multiple-value-bind (record complete-p)
-        (snapshot-read path :grammar        (task--result-grammar)
-                            :maximum-octets *mission-schedule-snapshot-byte-limit*)
+        (snapshot-read path :grammar (task--result-grammar))
       (unless complete-p (mission--reject ':schedule-storage "Incomplete schedule snapshot."))
       record)))
 
 (-> mission-schedule--write (pathname t) pathname)
 (defun mission-schedule--write (path record)
   "Atomically publish RECORD before changing visible scheduler state."
-  (let ((text (format nil "~A~%" (task--write-readable-sexp record))))
-    (when (> (utf8-string-length text) *mission-schedule-snapshot-byte-limit*)
-      (mission--reject ':schedule-storage "The schedule snapshot exceeds its restoration byte bound."))
-    (ensure-directories-exist path)
-    (snapshot-write-text path text)))
+  (ensure-directories-exist path)
+  (snapshot-write-text path (format nil "~A~%" (task--write-readable-sexp record))))
 
 (-> mission-schedule--queue (application string) boolean)
 (defun mission-schedule--queue (application form)

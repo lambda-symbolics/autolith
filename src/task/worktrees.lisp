@@ -5,8 +5,8 @@
 (defvar *task-worktree-lock* (make-lock "Autolith task Git operations")
   "Serialize owned Git lifecycle and integration operations within this image.")
 
-(defparameter *task-worktree-artifact-limit* (* 16 1024 1024)
-  "Maximum captured patch characters and serialized engineering artifact octets.")
+(defparameter *task-worktree-patch-limit* (* 16 1024 1024)
+  "The maximum number of characters in a captured patch.")
 
 (define-condition task-worktree-error (task-error) ()
   (:documentation "An isolated task could not satisfy its authority or lifecycle contract."))
@@ -96,7 +96,7 @@
                            :clear-environment-p             t
                            :cancel-function                 cancel-function
                            :output-limit                    (if (member "diff" argv :test #'equal)
-                                                                *task-worktree-artifact-limit* 65536)
+                                                                *task-worktree-patch-limit* 65536)
                            :error-output-limit              65536)))
                     (when (eq (cl-exec-sandbox:sandbox-result-status result) ':cancelled)
                       (task-worktree--error "Worktree Git command cancelled." :code ':cancelled))
@@ -171,8 +171,7 @@
   "Read and verify the child's durable checkout sidecar, when present."
   (let ((path (task-worktree--metadata-path configuration parent-identifier child-identifier)))
     (when (probe-file path)
-      (let ((metadata (snapshot-read path :grammar       (task--result-grammar)
-                                         :maximum-octets *task-worktree-artifact-limit*)))
+      (let ((metadata (snapshot-read path :grammar (task--result-grammar))))
         (unless (and (equal (getf metadata :owner)
                             (task-worktree--owner parent-identifier child-identifier))
                      (equal (getf metadata :metadata-path) (namestring path)))
@@ -184,8 +183,7 @@
   "Resolve a deleted child's sidecar without depending on its removed world node."
   (let ((path (task-worktree--metadata-path configuration "" child-identifier)))
     (when (probe-file path)
-      (let* ((metadata  (snapshot-read path :grammar        (task--result-grammar)
-                                            :maximum-octets *task-worktree-artifact-limit*))
+      (let* ((metadata  (snapshot-read path :grammar (task--result-grammar)))
              (owner     (getf metadata :owner))
              (separator (and (stringp owner) (position #\/ owner))))
         (unless separator
@@ -341,22 +339,18 @@ Return the child configuration and the sidecar metadata as two values."
 (-> task-worktree--write-artifact
     (pathname cl-worktree:artifact &key (:require-absent boolean)) pathname)
 (defun task-worktree--write-artifact (path artifact &key require-absent)
-  "Publish a complete portable artifact only when its serialized UTF-8 data fits.
-Apply the same bound during publication and reading so terminal success always
-identifies a readable secured artifact."
-  (let ((text (task--write-readable-sexp (cl-worktree:artifact->plist artifact)
-                                        :pretty-p t)))
-    (when (> (utf8-string-length text) *task-worktree-artifact-limit*)
-      (task-worktree--error "The complete engineering artifact exceeds its storage limit."))
-    (snapshot-write-text path text :require-absent require-absent)))
+  "Atomically write ARTIFACT to PATH and return the pathname.
+If REQUIRE-ABSENT is true, an existing file is an error."
+  (snapshot-write-text path
+                       (task--write-readable-sexp (cl-worktree:artifact->plist artifact) :pretty-p t)
+                       :require-absent require-absent))
 
 (-> task-worktree--read-artifact (list) cl-worktree:artifact)
 (defun task-worktree--read-artifact (metadata)
   "Read and validate the durable artifact at the fixed metadata sibling path."
   (let* ((path     (merge-pathnames "worktree-artifact.sexp" (pathname (getf metadata :metadata-path))))
          (artifact (cl-worktree:plist->artifact
-                    (snapshot-read path :grammar        (task--result-grammar)
-                                        :maximum-octets *task-worktree-artifact-limit*))))
+                    (snapshot-read path :grammar (task--result-grammar)))))
     (unless (and (equal (cl-worktree:artifact-worktree-id artifact) (getf metadata :id))
                  (equal (cl-worktree:artifact-owner artifact) (getf metadata :owner))
                  (equal (cl-worktree:artifact-source artifact) (getf metadata :source))

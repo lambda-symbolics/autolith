@@ -11,9 +11,6 @@
 (defparameter *task-completion-batch-limit* 16
   "Maximum completion messages appended at one safe request boundary.")
 
-(defparameter *task-completion-maximum-octets* (* 16 1024 1024)
-  "Maximum portable completion subscription snapshot size.")
-
 (defparameter *task-completion-capacity* 128
   "Maximum unresolved notices and runtime watches per owning conversation.")
 
@@ -75,22 +72,17 @@
 
 (-> task-completion--read (pathname) (option list))
 (defun task-completion--read (path)
-  "Read a bounded data-only subscription snapshot, or NIL when absent."
+  "Return the subscription snapshot that is stored at PATH, or NIL if the file does not exist."
   (when (probe-file path)
     (sexp-store:snapshot-read-record
-     path :grammar   (task--result-grammar)
-     :maximum-octets *task-completion-maximum-octets*
+     path :grammar (task--result-grammar)
      :properties-p t :keyword-keys-p t :maximum-length 128)))
 
 (-> task-completion--write (pathname list) pathname)
 (defun task-completion--write (path snapshot)
-  "Atomically publish a bounded, portable subscription SNAPSHOT."
-  (let ((text (format nil "~A~%" (task--write-readable-sexp snapshot))))
-    (when (> (utf8-string-length text) *task-completion-maximum-octets*)
-      (error 'task-completion-error
-             :message "The completion snapshot exceeds its durable storage bound."))
-    (ensure-directories-exist path)
-    (snapshot-write-text path text)))
+  "Atomically write the subscription SNAPSHOT to PATH and return the pathname."
+  (ensure-directories-exist path)
+  (snapshot-write-text path (format nil "~A~%" (task--write-readable-sexp snapshot))))
 
 (-> task-completion--service (agent) (option task-completion-service))
 (defun task-completion--service (agent)

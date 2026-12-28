@@ -133,20 +133,6 @@
   (mission-schedule-tests--fixture
    (lambda (application service path clock commands executions)
      (declare (ignore service clock commands executions))
-     (let* ((scheduler                              (mission-schedule-scheduler (application-mission-schedules application)))
-            (before                                 (cl-jobpond:scheduler-snapshot scheduler))
-            (*mission-schedule-snapshot-byte-limit* 256))
-       (test-assert
-        (handler-case
-            (progn
-              (application-mission-schedule-add application :id "oversized" :event "ci"
-                                                :content (make-string 600 :initial-element #\x))
-              nil)
-          (mission-error (condition)
-            (eq ':schedule-storage (mission-error-reason condition))))
-        "unrestorable snapshots are refused before durable admission")
-       (test-assert (equal before (cl-jobpond:scheduler-snapshot scheduler))
-                    "storage refusal preserves the previously published scheduler"))
      (application-mission-schedule-add application :id "recover" :content "Recover safely" :at 100)
      (let* ((original (first (application-mission-schedules-wake application)))
             (effects  0)

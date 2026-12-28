@@ -6,9 +6,6 @@
   ()
   (:documentation "A continuity decision lacks authority or a safe recovery path."))
 
-(defparameter *task-continuity-maximum-octets* (* 1024 1024)
-  "The maximum portable continuity record size.")
-
 (-> task-continuity--fail (string &key (:code (option keyword))) nil)
 (defun task-continuity--fail (message &key code)
   "Signal a typed continuity refusal with MESSAGE."
@@ -16,20 +13,17 @@
 
 (-> task-continuity--read (pathname) list)
 (defun task-continuity--read (path)
-  "Read one bounded portable property record without reader evaluation."
+  "Return the property record that is stored at PATH without reader evaluation."
   (sexp-store:snapshot-read-record
-   path :grammar   (task--result-grammar)
-   :maximum-octets *task-continuity-maximum-octets*
+   path :grammar (task--result-grammar)
    :properties-p t :keyword-keys-p t :maximum-length 128))
 
 (-> task-continuity--write (pathname list &key (:require-absent boolean)) pathname)
 (defun task-continuity--write (path record &key require-absent)
-  "Publish portable metadata only when it fits the bounded continuity reader."
-  (let ((text (format nil "~A~%" (task--write-readable-sexp record))))
-    (when (> (utf8-string-length text) *task-continuity-maximum-octets*)
-      (task-continuity--fail "Continuity metadata exceeds its readable UTF-8 size limit."
-                             :code ':storage-limit))
-    (snapshot-write-text path text :require-absent require-absent)))
+  "Atomically write RECORD to PATH and return the pathname.
+If REQUIRE-ABSENT is true, an existing file is an error."
+  (snapshot-write-text path (format nil "~A~%" (task--write-readable-sexp record))
+                       :require-absent require-absent))
 
 (-> task-continuity-record-job (session-job agent) pathname)
 (defun task-continuity-record-job (job parent)
