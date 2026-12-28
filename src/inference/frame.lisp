@@ -19,9 +19,6 @@ Reply exactly in the requested shape with no preamble and no meta commentary."
   "Read-only tools are available: use resource and search operations to gather evidence from the workspace before answering, and rlm.infer to delegate bounded sub-questions when decomposition helps. Prefer few well-aimed calls."
   "The prompt line appended for read-capability frames.")
 
-(defparameter *rlm-frame-maximum-tool-rounds* 6
-  "The most tool rounds one read-capability frame round may execute.")
-
 (defvar *rlm-submission-envelope* nil
   "The current frame's optional local validation schema for native submission arguments.")
 
@@ -754,9 +751,7 @@ selection. The application applies its full-access, sandbox or automatic policy.
               ;; Leave room for an answer when the frame has a finite allowance.
               (let ((*agent-restricted-maximum-tool-rounds*
                       (when budget
-                        (max 0
-                             (min *rlm-frame-maximum-tool-rounds*
-                                  (1- (rlm-budget-remaining-calls budget)))))))
+                        (max 0 (1- (rlm-budget-remaining-calls budget))))))
                 (unwind-protect
                      (if request
                          (agent-run-user-turn agent request
