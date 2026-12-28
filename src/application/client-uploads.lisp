@@ -8,15 +8,6 @@
 (defparameter *application-client-upload-byte-limit* (* 1024 1024 1024)
   "The maximum decoded size of one uploaded file.")
 
-(defparameter *application-client-upload-store-limit* 8
-  "The maximum number of partial and ready uploads per connection.")
-
-(defparameter *application-client-upload-spool-limit* 128
-  "The maximum number of staged and claimed images per world server lease.")
-
-(defvar *application-client-upload-spool-lock* (make-lock "Client upload spool")
-  "The lock used to reserve room in the shared upload spool.")
-
 (defstruct application-client-upload-entry
   "A partial, ready or reserved upload for one connection."
   channel pathname name mime (kind ':image) (size 0) more-p reserved-p)
@@ -112,15 +103,12 @@
          (kept-p    nil))
     (unwind-protect
          (progn
-           (with-lock-held (*application-client-upload-spool-lock*)
-             (ensure-directories-exist target)
-             (platform-make-private *platform* root)
-             (unless (< (length (uiop:directory-files root)) *application-client-upload-spool-limit*)
-               (world-mux-reject ':busy "There are too many staged images."))
-             (with-open-file (stream target :direction ':output :if-exists ':error
-                                            :element-type '(unsigned-byte 8))
-                (setf created-p t))
-             (platform-make-private *platform* target))
+           (ensure-directories-exist target)
+           (platform-make-private *platform* root)
+           (with-open-file (stream target :direction ':output :if-exists ':error
+                                          :element-type '(unsigned-byte 8))
+             (setf created-p t))
+           (platform-make-private *platform* target)
            (with-open-file (stream target :direction ':output :if-exists ':overwrite
                                           :element-type '(unsigned-byte 8))
              (funcall writer stream))
@@ -171,17 +159,14 @@
     (let* ((entries    (application-client-upload-store-entries store))
            (identifier (or resource-id (make-identifier)))
            (entry      (and resource-id (gethash resource-id entries))))
-      (if resource-id
-          (progn
-            (unless (and entry (equal channel-id (application-client-upload-entry-channel entry)))
-              (world-mux-reject ':not-found "No partial upload has that resource ID."))
-            (unless (application-client-upload-entry-more-p entry)
-              (world-mux-reject ':conflict "The upload is already complete."))
-            (unless (= offset (application-client-upload-entry-size entry))
-              (world-mux-reject ':conflict "Use the byte count from the last upload reply as the next offset."
-                                (list :size (application-client-upload-entry-size entry)))))
-          (unless (< (hash-table-count entries) *application-client-upload-store-limit*)
-            (world-mux-reject ':busy "There are too many unclaimed uploads on this connection.")))
+      (when resource-id
+        (unless (and entry (equal channel-id (application-client-upload-entry-channel entry)))
+          (world-mux-reject ':not-found "No partial upload has that resource ID."))
+        (unless (application-client-upload-entry-more-p entry)
+          (world-mux-reject ':conflict "The upload is already complete."))
+        (unless (= offset (application-client-upload-entry-size entry))
+          (world-mux-reject ':conflict "Use the byte count from the last upload reply as the next offset."
+                            (list :size (application-client-upload-entry-size entry)))))
       (let* ((file-p (eq (if entry (application-client-upload-entry-kind entry) kind) ':file))
              (bytes  (application-client-upload--decode content :empty-p (and file-p (not resource-id) (not more-p))))
              (size   (+ (or offset 0) (length bytes)))
@@ -226,7 +211,7 @@ available again unless the store is closed."
   (block nil
     (unless uploads
       (return (funcall function nil)))
-    (unless (and store (proper-list-p uploads) (<= (length uploads) *application-client-upload-store-limit*)
+    (unless (and store (proper-list-p uploads)
                  (every #'non-empty-string-p uploads)
                  (= (length uploads) (length (remove-duplicates uploads :test #'equal))))
       (world-mux-reject ':invalid-arguments "Use a list of distinct uploaded image identifiers."))
@@ -348,8 +333,6 @@ available again unless the store is closed."
       (let ((entries (application-client-upload-store-entries store))
             (created nil)
             (ready-p nil))
-        (unless (<= (+ (hash-table-count entries) (length pathnames)) *application-client-upload-store-limit*)
-          (world-mux-reject ':busy "There are too many unclaimed uploads on this connection."))
         (unwind-protect
              (progn
                (dolist (pathname pathnames)
