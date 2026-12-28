@@ -34,6 +34,8 @@
                 :documentation "Protects the replaceable controller wakeup callback.")
    (wakeup :initform nil :accessor task-completion-service-wakeup
            :documentation "A short controller signal callback, or NIL while disconnected.")
+   (admission :initform nil :accessor task-completion-service-admission
+              :documentation "The controller checks one job or, for NIL, any pending wakeup.")
    (deferred-p :initform nil :accessor task-completion-service-deferred-p
                :documentation "Whether capacity deferred durable backlog reconstruction, under wakeup-lock.")
    (restored-p :initform nil :accessor task-completion-service-restored-p
@@ -529,19 +531,20 @@ appended notices after it returns. Publication and wake callbacks run outside it
       (task-completion-restore agent))
     (nreverse delivered)))
 
-(-> task-completion-connect (agent function) null)
-(defun task-completion-connect (agent wakeup)
-  "Connect a short controller wakeup and restore pending delivery state."
+(-> task-completion-connect (agent function &key (:admission function)) null)
+(defun task-completion-connect (agent wakeup &key admission)
+  "Connect WAKEUP and restore pending delivery. ADMISSION can restrict automatic turns."
   (when-let ((service (task-completion--service agent)))
     (with-lock-held ((task-completion-service-wakeup-lock service))
-      (setf (task-completion-service-wakeup service) wakeup))
+      (setf (task-completion-service-wakeup service)    wakeup
+            (task-completion-service-admission service) admission))
     (task-completion-restore agent)
     (when (task-completion-pending agent) (task-completion--wake service)))
   nil)
 
 (-> task-completion-wakeup-connected-p (agent) boolean)
 (defun task-completion-wakeup-connected-p (agent)
-  "Return true when a controller continues AGENT's turn as its detached jobs complete."
+  "Return true if a controller receives completion signals for AGENT."
   (let ((service (task-completion--service agent)))
     (and service
          (with-lock-held ((task-completion-service-wakeup-lock service))
@@ -568,12 +571,32 @@ completion notices. Include those jobs when deciding whether the owner is idle."
                                                              (session-job-execution-identifier job)))))))
           (task-orchestrator-list-jobs runtime)))))
 
+(-> task-completion-wakeup-p (agent &optional (option session-job)) boolean)
+(defun task-completion-wakeup-p (agent &optional job)
+  "Return true if JOB can resume AGENT, or if any wakeup is pending when JOB is NIL."
+  (when-let ((service (task-completion--service agent)))
+    (multiple-value-bind (wakeup admission)
+        (with-lock-held ((task-completion-service-wakeup-lock service))
+          (values (task-completion-service-wakeup service)
+                  (task-completion-service-admission service)))
+      (and wakeup
+           (or (null job)
+               (and (session-job-detached-p job)
+                    (equal (session-job-completion-owner-conversation job)
+                           (conversation-identifier (agent-conversation agent)))))
+           (if admission
+               (funcall admission job)
+               (or job (task-completion-pending agent)
+                   (task-completion-awaited-jobs agent :include-terminal-p t)))
+           t))))
+
 (-> task-completion-disconnect (agent) null)
 (defun task-completion-disconnect (agent)
   "Disconnect controller wakeups without losing durable pending notifications."
   (when-let ((service (task-completion--service agent)))
     (with-lock-held ((task-completion-service-wakeup-lock service))
-      (setf (task-completion-service-wakeup service) nil)))
+      (setf (task-completion-service-wakeup service)    nil
+            (task-completion-service-admission service) nil)))
   nil)
 
 (-> task-completion-close (task-orchestrator) null)
@@ -583,7 +606,8 @@ completion notices. Include those jobs when deciding whether the owner is idle."
     (maphash (lambda (owner service)
                (declare (ignore owner))
                (with-lock-held ((task-completion-service-wakeup-lock service))
-                 (setf (task-completion-service-wakeup service) nil))
+                 (setf (task-completion-service-wakeup service)    nil
+                       (task-completion-service-admission service) nil))
                (cl-jobpond:completion-subscription-close
                 (task-completion-service-subscription service)))
              (task-orchestrator-completion-services runtime))

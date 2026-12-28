@@ -605,8 +605,8 @@ poll a job whose completion will wake it."
   "Return one sentence telling VIEWER how detached JOB's result will arrive."
   (let ((identifier (session-job-identifier job)))
     (cond
-      ((not (task-completion-wakeup-connected-p viewer))
-       (format nil "Job ~A runs in the background. This interface has no automatic wakeup; use job.get when you need its result."
+      ((not (task-completion-wakeup-p viewer job))
+       (format nil "Job ~A runs in the background. Use job.get when you need its result. No automatic wakeup is scheduled for this job."
                identifier))
       (t
        (format nil "Job ~A runs in the background. When it finishes, its result preview wakes you as new input. Continue independent work or end your turn."

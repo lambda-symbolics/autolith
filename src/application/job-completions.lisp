@@ -30,6 +30,14 @@ A completion for a different owner is recorded without starting a turn."
              (t
               t)))))))
 
+(-> application-job-completions--job-admissible-p (application session-job) boolean)
+(defun application-job-completions--job-admissible-p (application job)
+  "Check the delivery authority of JOB before its notice is available."
+  (application-job-completions--notice-admissible-p
+   application
+   (list :owner-conversation (session-job-completion-owner-conversation job)
+         :mission-id         (session-job-completion-mission-id job))))
+
 (-> application-job-completions-awaited-p (application &key (:include-terminal-p boolean)) boolean)
 (defun application-job-completions-awaited-p (application &key include-terminal-p)
   "Return true while a pending result or detached job will wake APPLICATION.
@@ -37,17 +45,13 @@ A completion for a different owner is recorded without starting a turn."
 INCLUDE-TERMINAL-P covers the interval before a finished job's notice is queued.
 Without a connected wakeup, no completion turn is expected."
   (let ((agent (and (slot-boundp application 'agent) (application-agent application))))
-    (flet ((admissible-p (notice)
-             (application-job-completions--notice-admissible-p application notice)))
-      (and (typep agent 'agent)
-           (task-completion-wakeup-connected-p agent)
-           (or (some #'admissible-p (task-completion-pending agent))
-               (some (lambda (job)
-                       (admissible-p
-                        (list :owner-conversation (session-job-completion-owner-conversation job)
-                              :mission-id         (session-job-completion-mission-id job))))
-                     (task-completion-awaited-jobs agent :include-terminal-p include-terminal-p)))
-           t))))
+    (and (typep agent 'agent)
+         (task-completion-wakeup-connected-p agent)
+         (or (some (lambda (notice) (application-job-completions--notice-admissible-p application notice))
+                   (task-completion-pending agent))
+             (some (lambda (job) (application-job-completions--job-admissible-p application job))
+                   (task-completion-awaited-jobs agent :include-terminal-p include-terminal-p)))
+         t)))
 
 (-> application-job-completions--presentation-admissible-p
     (application-input-controller &key (:session-locked-p boolean)) boolean)
@@ -90,13 +94,8 @@ completion dispatch. Both tool executions and child tasks use this job registry.
              controller
              (application-job-completions--controller-admissible-p controller)
              (task-completion-wakeup-connected-p agent))
-        (count-if
-         (lambda (job)
-           (application-job-completions--notice-admissible-p
-            application
-            (list :owner-conversation (session-job-completion-owner-conversation job)
-                  :mission-id         (session-job-completion-mission-id job))))
-         (task-completion-awaited-jobs agent))
+        (count-if (lambda (job) (application-job-completions--job-admissible-p application job))
+                  (task-completion-awaited-jobs agent))
         0)))
 
 (-> application-job-completions-awaited-agent-count (application) (integer 0))
@@ -424,7 +423,16 @@ completion dispatch. Both tool executions and child tasks use this job registry.
        (lambda ()
          (with-lock-held ((application-input-controller-lock controller))
            (sb-thread:condition-broadcast
-            (application-input-controller-condition-variable controller)))))))
+            (application-input-controller-condition-variable controller))))
+       :admission
+       (lambda (job)
+         (and (eq agent (application-agent application))
+              (eq controller (application-input-controller application))
+              (application-job-completions--controller-admissible-p controller)
+              (if job
+                  (application-job-completions--job-admissible-p application job)
+                  (or (application-job-completions-awaited-p application :include-terminal-p t)
+                      (plusp (application-job-completions-awaited-agent-count application)))))))))
   nil)
 
 (-> application-job-completions-disconnect (application) null)
