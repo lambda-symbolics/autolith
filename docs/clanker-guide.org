@@ -696,13 +696,7 @@ references alone do not block retirement.
 
 Set =knowledge-mode= in =(settings)= or through =AUTOLITH_KNOWLEDGE=. Use
 =active= to record and recall knowledge, =passive= to record without giving
-facts to the model, or =off= to stop recording. The default is =active=. To
-inspect how much of the current conversation was spent on structured knowledge,
-use:
-
-#+BEGIN_SRC lisp
-(knowledge-usage-report (application-conversation *active-application*))
-#+END_SRC
+facts to the model, or =off= to stop recording. The default is =active=.
 
 *** Plans, gates, and contracts
 

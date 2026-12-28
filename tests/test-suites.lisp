@@ -574,7 +574,6 @@
   test-knowledge-commands
   test-knowledge-activation
   test-knowledge-mission-observations
-  test-knowledge-usage-attribution
   test-knowledge-view-cache
   test-knowledge-plan-steps
   test-knowledge-plan-changes

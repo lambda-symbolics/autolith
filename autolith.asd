@@ -182,7 +182,6 @@
                                           (:file "application/command")
                                           (:file "configuration/project-adaptations")
                                           (:file "agent/fact-context")
-                                          (:file "agent/knowledge-usage")
                                           (:file "agent/plan-context")
                                           (:file "knowledge/procedures")
                                           (:file "knowledge/experience")

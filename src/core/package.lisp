@@ -1316,7 +1316,6 @@
    #:debug-register-tools
    #:debug-register-default-tools
    ;; Knowledge and recursive inference
-   #:knowledge-usage-report
    #:infer
    #:rlm-budget-create
    #:rlm-complete

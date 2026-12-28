@@ -128,15 +128,14 @@
 
 (-> test-idle-compaction-controller () null)
 (defun test-idle-compaction-controller ()
-  "Test that the controller runs idle compaction once after recording knowledge usage and a cache miss."
+  "Test that the controller runs idle compaction once after a cache miss."
   (idle-compaction-tests--fixture
    (lambda (application controller configuration)
+     (declare (ignore configuration))
      (let* ((now                              1000)
             (*idle-compaction-clock-function* (lambda () now))
             (provider                         (application-provider application))
-            (conversation                     (application-conversation application))
-            (stream-turn                      (symbol-function 'provider-stream-turn)))
-       (fact-remember configuration :title "Quartz storage" :content "Store quartz in a dry cabinet.")
+            (conversation                     (application-conversation application)))
        (setf (application-cache-miss-notices-p application) t
              (scripted-provider-results provider)
              (list* (agent-test-result "read-facts"
@@ -148,30 +147,14 @@
                                           :usage (json-object "input_tokens" 41000 "output_tokens" 10 "total_tokens" 41010
                                                               "input_tokens_details" (json-object "cached_tokens" 1000)))
                     (scripted-provider-results provider)))
-       (test-call-with-function-replacements
-        (list (list 'provider-stream-turn
-                    (lambda (provider request-conversation &rest arguments)
-                      ;; The scripted provider skips request context assembly.
-                      (fact-related-context
-                       (make-instance 'request-context :configuration   configuration
-                                                       :conversation    request-conversation
-                                                       :tool-namespaces #()))
-                      (apply stream-turn provider request-conversation arguments))))
-        (lambda ()
-          (application--run-message-input application "Where do we store quartz?" :goal-continuations-p nil)))
-       (let ((report (knowledge-usage-report conversation)))
-         (test-assert (and (= (getf report :requests) 2)
-                           (= (getf report :facts) 2)
-                           (= (getf report :tool-calls) 1)
-                           (= (getf report :request-tokens) 45015))
-                      "the journal contains recall and token usage for both requests and one fact read"))
+       (application--run-message-input application "Where do we store quartz?" :goal-continuations-p nil)
        (test-assert (find-if (lambda (record)
                                (and (eq (first record) ':side-status)
                                     (equal (getf (rest record) :source) "prompt-cache")))
                              (conversation-records-newest conversation 20))
                     "the loss of cache reads produces a durable notice")
        (test-assert (eql 180 (application-idle-compaction-delay application))
-                    "idle compaction is scheduled after the knowledge usage and cache miss are recorded")
+                    "idle compaction is scheduled after the cache miss is recorded")
        (setf now 1180)
        (let ((work (application-input-controller--next-work controller)))
          (test-assert (eq (first work) ':idle-compaction)

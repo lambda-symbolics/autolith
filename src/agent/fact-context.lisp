@@ -335,10 +335,6 @@ each is explained once, retries included."
                  (unverified  (count ':unverified assessments :key #'fact-assessment-status)))
             (when facts (fact-context-note-given configuration (request-context-conversation request)
                                                  (mapcar #'node-identifier facts) :view view))
-            (knowledge-usage-note (conversation-identifier (request-context-conversation request))
-                                  :facts count :fact-characters (length evidence)
-                                  :changes           (if changes (knowledge-change-contribution-count changes) 0)
-                                  :change-characters (if changes (length (context-contribution-evidence changes)) 0))
             (remove nil
                     (list (when (plusp count)
                             (change-class
