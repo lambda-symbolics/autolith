@@ -35,7 +35,11 @@
     inputs.flake-parts.lib.mkFlake { inherit inputs; } {
       systems = [ "x86_64-linux" "aarch64-linux" "aarch64-darwin" ];
 
-      flake.herculesCI = import ./nix/aui-qualification.nix { inherit (inputs) nixpkgs; };
+      flake.auiTests.x86_64-linux.aui = import ./nix/aui-tests.nix {
+        pkgs = inputs.nixpkgs.legacyPackages.x86_64-linux;
+        autolith = inputs.self.packages.x86_64-linux.autolith-headless;
+        inherit (inputs.self.packages.x86_64-linux.autolith.aui) auiSource lightfastSource;
+      };
 
       perSystem = { pkgs, ... }:
         let

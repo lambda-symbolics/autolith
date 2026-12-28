@@ -27,57 +27,23 @@ new runtime and Autolith images from the selected tag.
 The installer and initial bootstrap remain shell because they must run before a
 Lisp image is available or replace the current Unix process.
 
-* AUI qualification
+* AUI tests
 
-Run AUI archive qualification on these three targets:
+The Circus =aui= jobset runs the headless AUI test suite once on x86-64 Linux.
+Every master change runs =script/check --suite aui= from the AUI revision in
+=release/aui-commit=. The Lightfast revision comes from =release/lightfast-commit=.
+The job reports pass or fail and keeps ordinary CI logs.
 
-- Linux x86-64 with glibc.
-- macOS ARM64.
-- OpenBSD x86-64.
+Use a flake jobset named =aui= with =nix_expression= set to =auiTests=,
+=branch= set to =master=, and =systems= set to =["x86_64-linux"]=.
+The job is =x86_64-linux.aui=. It uses the Nix development runtime and locked
+Lisp dependencies.
 
-Use this matrix for qualification tests. See Release archives above for archive
-production.
+To run the same test locally:
 
-** Circus jobset and evidence
-
-Use a separate flake jobset with =nix_expression= set to =herculesCI=. Run it on
-source changes to =refs/heads/master=. The output contains these effects:
-
-- =aui.linux-x86_64=.
-- =aui.darwin-arm64=.
-- =aui.openbsd-x86_64=.
-
-Each successful target stores its six evidence files in Circus project state as
-=aui-REVISION-TARGET.tar.gz=. Use the full 40-character revision for =REVISION=.
-Use the effect name without the =aui.= prefix for =TARGET=. The six files are at
-the archive root. The uploaded archive is read back and checked with SHA-256
-before the effect succeeds. A retry replaces the state file for that revision
-and target. Uploads are subject to =server.max_body_size=.
-
-Disable the GitHub AUI qualification workflow after the Circus jobset has
-successfully retained evidence for all three targets.
-
-** Circus prerequisites
-
-Use persistent non-root agents for x86-64 Linux and ARM macOS.
-Enable effects on each agent through =services.circus-agent.effectsSecretsFile=
-or =[agent.effects].secrets_file=. Use an agent-owned runtime file with mode
-=0600=. The file can contain ={}= if no custom secrets are needed.
-
-Configure these read-write mountables on the x86-64 Linux agent:
-
-- Use =docker= for an approved dedicated Docker socket.
-- Use =dev-kvm= for =/dev/kvm=.
-
-Restrict both mountables to the default branch of =lambda-symbolics/autolith=.
-Use this condition in each TOML mountable definition:
-
-#+BEGIN_SRC toml
-condition = { and = [{ isOwner = "lambda-symbolics" }, { isRepo = "autolith" }, "isDefaultBranch"] }
+#+BEGIN_SRC sh
+nix build .#auiTests.x86_64-linux.aui
 #+END_SRC
-
-On the ARM macOS agent, provide Xcode, the Homebrew build dependencies and access
-to a GUI session.
 
 * Nix package cache
 

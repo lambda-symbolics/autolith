@@ -96,7 +96,10 @@ pkgs.runCommand "autolith-${version}" {
     } ];
   };
   passthru = autolith.passthru // {
-    aui = { inherit executable bridge resourceProbe nativeEnvironment screenshotConverter; };
+    aui = {
+      inherit executable bridge resourceProbe nativeEnvironment screenshotConverter
+        auiSource lightfastSource;
+    };
   };
 } ''
   mkdir -p "$out/bin" "$out/libexec/aui" "$out/lib/aui" "$out/share/aui/assets"
