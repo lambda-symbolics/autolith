@@ -36,13 +36,13 @@ The job reports pass or fail and keeps ordinary CI logs.
 
 Use a flake jobset named =aui= with =nix_expression= set to =auiTests=,
 =branch= set to =master=, and =systems= set to =["x86_64-linux"]=.
-The job is =x86_64-linux.aui=. It uses the Nix development runtime and locked
-Lisp dependencies.
+The job is =x86_64-linux.aui-tests=. It uses the Nix development runtime and
+locked Lisp dependencies.
 
 To run the same test locally:
 
 #+BEGIN_SRC sh
-nix build .#auiTests.x86_64-linux.aui
+nix build .#auiTests.x86_64-linux.aui-tests
 #+END_SRC
 
 * Nix package cache
