@@ -39,6 +39,7 @@
            (source-identity ()
              "Return exact provenance for inputs controlling the recovery image."
              (let* ((paths      '("script/build-recovery"
+                                  "script/run-lisp"
                                   "script/build-recovery.lisp"
                                   "script/runtime-requirement.lisp"
                                   "recovery/runtime.lisp"
@@ -67,6 +68,7 @@
                                          source :paths paths)
                        :runtime-blob                (file-identity "recovery/runtime.lisp")
                        :builder-blob                (file-identity "script/build-recovery")
+                       :script-runner-blob          (file-identity "script/run-lisp")
                        :builder-source-blob         (file-identity "script/build-recovery.lisp")
                        :runtime-requirement-blob    (file-identity "script/runtime-requirement.lisp")
                        :source-launcher-blob        (file-identity "recovery/launcher.lisp")

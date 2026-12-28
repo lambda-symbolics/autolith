@@ -1,0 +1,34 @@
+#!/usr/bin/env bash
+
+set -euo pipefail
+
+script_path=${BASH_SOURCE[0]}
+case $script_path in
+  /*) ;;
+  *) script_path=$PWD/$script_path ;;
+esac
+script_name=${script_path##*/}
+while [[ -L $script_path ]]; do
+  # Keep the last link name so aliases select the original script.
+  script_name=${script_path##*/}
+  directory=$(CDPATH= cd -P -- "$(dirname "$script_path")" && pwd) || exit 1
+  target=$(readlink "$script_path") || exit 1
+  case $target in
+    /*) script_path=$target ;;
+    *) script_path=$directory/$target ;;
+  esac
+done
+source_root=$(CDPATH= cd -P -- "${script_path%/*}/.." && pwd)
+case $script_name in
+  bootstrap)
+    set -- --install --script "$source_root/script/bootstrap.lisp" "$@"
+    ;;
+  check|build-recovery|build-release)
+    set -- --script "$source_root/script/$script_name.lisp" "$@"
+    ;;
+  *)
+    printf 'Invoke this script through bootstrap, check, build-recovery or build-release.\n' >&2
+    exit 64
+    ;;
+esac
+exec "$source_root/bin/autolith-runtime" "$@"
