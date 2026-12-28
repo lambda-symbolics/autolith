@@ -5,9 +5,6 @@
 (defvar *task-worktree-lock* (make-lock "Autolith task Git operations")
   "Serialize owned Git lifecycle and integration operations within this image.")
 
-(defparameter *task-worktree-patch-limit* (* 16 1024 1024)
-  "The maximum number of characters in a captured patch.")
-
 (define-condition task-worktree-error (task-error) ()
   (:documentation "An isolated task could not satisfy its authority or lifecycle contract."))
 
@@ -95,8 +92,8 @@
                            :environment                     (task-worktree--environment :overrides environment)
                            :clear-environment-p             t
                            :cancel-function                 cancel-function
-                           :output-limit                    (if (member "diff" argv :test #'equal)
-                                                                *task-worktree-patch-limit* 65536)
+                           :output-limit                    (if (member "diff" argv :test #'equal) nil 65536)
+                           :capture-byte-limit              most-positive-fixnum
                            :error-output-limit              65536)))
                     (when (eq (cl-exec-sandbox:sandbox-result-status result) ':cancelled)
                       (task-worktree--error "Worktree Git command cancelled." :code ':cancelled))
