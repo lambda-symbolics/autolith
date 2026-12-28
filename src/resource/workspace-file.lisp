@@ -378,8 +378,7 @@ Directories and missing files keep their ordinary observation."
 (defun workspace-file--link-new-target (source target)
   "Atomically publish SOURCE at the absent TARGET without overwriting a concurrently created file."
   (platform-publish-new-file *platform* source target)
-  (when (probe-file source)
-    (delete-file source))
+  (delete-file source)
   nil)
 
 (defparameter *workspace-file-resource-publish-function*

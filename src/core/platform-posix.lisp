@@ -11,12 +11,9 @@
   (concatenate 'string "file://" (platform--encode-uri-path (uiop:native-namestring pathname))))
 
 
-;;;; -- Process Observations --
-
-
 ;;;; -- Failure Translation --
 
-(defmethod platform-permission-error-code-p ((platform posix-platform) (code integer))
+(defmethod platform-permission-error-code-p ((platform posix-platform) code)
   "Recognize POSIX permission failures without exposing host errno values."
   (not (null (member code (list sb-posix:eacces sb-posix:eperm)))))
 
