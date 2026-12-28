@@ -41,15 +41,16 @@ Do not add qualification gates for other SBCL versions.
 Put host differences behind the platform protocol in `src/core/platform.lisp`.
 Use one adapter per host family.
 
-Use the fixture protocol in `tests/test-support.lisp` for checks that require
-POSIX facilities. Record a skipped check if the host lacks the facility.
+In tests, use the fixture functions in `tests/test-support.lisp` to create links
+and FIFOs, to set file modes, and to open pseudo-terminals. Wrap checks that need
+a denied file access in `with-permission-denials`. These checks are skipped for
+the root user, because root can read all files.
+
 In source and tests, use:
 
 - `platform-setenv` and `platform-unsetenv` to change the environment.
 - `platform-truename` to resolve links.
 - `platform-delete-directory-tree` to remove trees.
-- The `:wildcard-file-names` fixture for names with pathname metacharacters or
-  backslashes.
 
 Avoid direct calls to `sb-posix`, `truename`, and
 `uiop:delete-directory-tree`.
