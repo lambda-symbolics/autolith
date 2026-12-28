@@ -291,6 +291,10 @@ current if it contains the pathname, size and write date of the active segment.
   incomplete final forms and fold new records into the cached state. Derivations,
   statuses, and conflicts are evaluated from the journal, cited files, and time.
   The results are not stored. Rule definitions contain =:activation :automatic=.
+- The folded state of =facts.sexp= is saved in =facts-state.sexp= under the cache
+  root. After a start, only the records after the saved state are read. The
+  complete journal is read if this file is missing or if the code of the fact
+  store has changed.
 - Procedures are =lambda= forms stored as source in the fact store.
   =procedure.run= evaluates one in the active image. Tool functions in the
   procedure call tools with the tool context of the caller.

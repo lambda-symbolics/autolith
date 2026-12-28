@@ -471,7 +471,8 @@ Input recall includes every user message, command, and Lisp submission in the
 conversation. Automatic messages and assistant output are excluded. On first use,
 the complete input-only sidecar is built from the conversation records; later
 submissions are appended to it. Resuming reads this sidecar instead of replaying
-archived transcript chunks. If cache storage is unavailable, recall streams the
+archived transcript chunks. A repair of the sidecar keeps the valid inputs and
+only reads the chunks after them. If cache storage is unavailable, recall streams the
 conversation records directly. The editor keeps the newest 500 inputs, up to a
 million characters, in memory. Moving past the oldest of them loads the
 next older page, and leaving history recall releases it again.
