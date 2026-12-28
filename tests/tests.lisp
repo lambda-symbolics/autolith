@@ -16,21 +16,20 @@
                      '(:linux :darwin :macos :macosx :bsd
                        :freebsd :netbsd :openbsd)))
            *features*)))
-    (with-test-fixture (':posix-adapter "reading the POSIX adapter source")
-      (dolist (platform-features
-               '((:linux) (:darwin :bsd) (:bsd) nil))
-        (test-assert
-         (handler-case
-             (let ((*features*  (append platform-features native-features))
-                   (*read-eval* nil))
-               (with-open-file (stream source-path
-                                       :direction       ':input
-                                       :external-format ':utf-8)
-                 (loop until (eq (read stream nil ':eof) ':eof)))
-               t)
-           (error ()
-             nil))
-         "POSIX adapter source reads with each supported platform feature set"))))
+    (dolist (platform-features
+             '((:linux) (:darwin :bsd) (:bsd) nil))
+      (test-assert
+       (handler-case
+           (let ((*features*  (append platform-features native-features))
+                 (*read-eval* nil))
+             (with-open-file (stream source-path
+                                     :direction       ':input
+                                     :external-format ':utf-8)
+               (loop until (eq (read stream nil ':eof) ':eof)))
+             t)
+         (error ()
+           nil))
+       "POSIX adapter source reads with each supported platform feature set")))
   nil)
 
 (-> test-context-window-environment () null)
@@ -184,11 +183,9 @@
                                   :defer-provider-validation-p t))))
                  (platform-unsetenv variable)
                  (let ((fallback (root)))
-                   (with-test-fixture (':posix-adapter
-                                       (format nil "the ~A convention" variable))
-                     (test-assert
-                      (equal fallback conventional)
-                      (format nil "~A falls back to the XDG convention" variable)))
+                   (test-assert
+                    (equal fallback conventional)
+                    (format nil "~A falls back to the XDG convention" variable))
                    (dolist (invalid '("" "relative/xdg-home"))
                      (platform-setenv variable invalid)
                      (test-assert

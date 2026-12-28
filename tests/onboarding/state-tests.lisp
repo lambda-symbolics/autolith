@@ -203,31 +203,30 @@
 (-> test-onboarding-state-process-merge () null)
 (defun test-onboarding-state-process-merge ()
   "Acknowledge slides in separate processes without losing either session's work."
-  (with-test-fixture (':fork "process-shared onboarding state")
-    (with-test-configuration (configuration)
-      (let ((original-store (onboarding-state--store configuration)))
-        (test-assert (null (sexp-store:store-read original-store))
-                     "The parent initially observes an unacknowledged first launch")
-        (multiple-value-bind (reaped-p clean-exit-p)
-            (test-fixture-call-with-forked-holder
-             *platform*
-             (lambda ()
-               (onboarding-state-record
-                configuration '((:id "child" :version 1) (:id "shared" :version 4))
-                ':refused))
-             (lambda (ready-p)
-               (test-assert ready-p "The other process publishes its acknowledgements")
-               (onboarding-state-record
-                configuration '((:id "parent" :version 1) (:id "shared" :version 1))
-                ':completed)))
-          (test-assert (and reaped-p clean-exit-p)
-                       "The independent state writer exits cleanly"))
-        (let* ((saved  (sexp-store:store-read original-store))
-               (shared (find "shared" saved :test #'string=
-                             :key                 (lambda (page) (getf page :id)))))
-          (test-assert (= (length saved) 3)
-                       "A previously opened store reads both sessions' merged slides")
-          (test-assert (and (= (getf shared :version) 4)
-                            (eq (getf shared :status) ':refused))
-                       "An older acknowledgement cannot replace another process's newer refusal")))))
+  (with-test-configuration (configuration)
+    (let ((original-store (onboarding-state--store configuration)))
+      (test-assert (null (sexp-store:store-read original-store))
+                   "The parent initially observes an unacknowledged first launch")
+      (multiple-value-bind (reaped-p clean-exit-p)
+          (test-fixture-call-with-forked-holder
+           *platform*
+           (lambda ()
+             (onboarding-state-record
+              configuration '((:id "child" :version 1) (:id "shared" :version 4))
+              ':refused))
+           (lambda (ready-p)
+             (test-assert ready-p "The other process publishes its acknowledgements")
+             (onboarding-state-record
+              configuration '((:id "parent" :version 1) (:id "shared" :version 1))
+              ':completed)))
+        (test-assert (and reaped-p clean-exit-p)
+                     "The independent state writer exits cleanly"))
+      (let* ((saved  (sexp-store:store-read original-store))
+             (shared (find "shared" saved :test #'string=
+                           :key                 (lambda (page) (getf page :id)))))
+        (test-assert (= (length saved) 3)
+                     "A previously opened store reads both sessions' merged slides")
+        (test-assert (and (= (getf shared :version) 4)
+                          (eq (getf shared :status) ':refused))
+                     "An older acknowledgement cannot replace another process's newer refusal"))))
   nil)

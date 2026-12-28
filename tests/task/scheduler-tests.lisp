@@ -350,16 +350,15 @@
                      (= (execution-count) before)
                      (not (probe-file slow-path)))
                 "unavailable interactive authorization becomes a failed tool result before subprocess admission"))
-             (with-test-fixture (':posix-shell "shell execution below the POSIX root")
-               (let ((result
-                       (run-shell context
-                                  "command" "pwd -P"
-                                  "directory" "/")))
-                 (test-assert
-                  (and (tool-result-success-p result)
-                       (search (format nil "/~%")
-                               (tool-result-content result)))
-                  "full-access shell execution accepts a directory outside workspace roots")))
+             (let ((result
+                     (run-shell context
+                                "command" "pwd -P"
+                                "directory" "/")))
+               (test-assert
+                (and (tool-result-success-p result)
+                     (search (format nil "/~%")
+                             (tool-result-content result)))
+                "full-access shell execution accepts a directory outside workspace roots"))
              (test-assert
               (handler-case
                   (progn

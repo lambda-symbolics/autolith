@@ -101,52 +101,50 @@ Stop the world server that the process started. Return what FUNCTION returns."
 (-> test-acp-remote-websocket-process () null)
 (defun test-acp-remote-websocket-process ()
   "Serve ACP over WebSocket from a real process and end it with Ctrl-C."
-  (with-test-fixture (':posix-shell "process-group interrupts")
-    (with-test-configuration (configuration root)
-      (declare (ignore configuration))
-      (acp-launcher-tests--call-with-roots
-       root
-       (lambda ()
-         (with-test-environment (("AUTOLITH_ACTIVE_CORE" (uiop:getenv "AUTOLITH_TEST_ACTIVE_CORE")))
-           (acp-remote-tests--call-with-server
-            root '("--websocket" "127.0.0.1:0" "--token" "s3cret")
-            (lambda (url)
-              (test-assert (eql 0 (search "ws://127.0.0.1:" url)) "the endpoint is a WebSocket URL")
-              (test-assert (handler-case (progn (agentcomms:acp-websocket-connect url) nil)
-                             (agentcomms:websocket-handshake-error () t))
-                           "a client without the token is refused")
-              (test-assert
-               (equal "autolith"
-                      (agentcomms:json-get
-                       (agentcomms:json-get
-                        (acp-remote-tests--initialize
-                         (agentcomms:acp-websocket-connect (format nil "~A?token=s3cret" url)))
-                        "agentInfo")
-                       "name"))
-               "a client with the token reaches the agent"))))))))
+  (with-test-configuration (configuration root)
+    (declare (ignore configuration))
+    (acp-launcher-tests--call-with-roots
+     root
+     (lambda ()
+       (with-test-environment (("AUTOLITH_ACTIVE_CORE" (uiop:getenv "AUTOLITH_TEST_ACTIVE_CORE")))
+         (acp-remote-tests--call-with-server
+          root '("--websocket" "127.0.0.1:0" "--token" "s3cret")
+          (lambda (url)
+            (test-assert (eql 0 (search "ws://127.0.0.1:" url)) "the endpoint is a WebSocket URL")
+            (test-assert (handler-case (progn (agentcomms:acp-websocket-connect url) nil)
+                           (agentcomms:websocket-handshake-error () t))
+                         "a client without the token is refused")
+            (test-assert
+             (equal "autolith"
+                    (agentcomms:json-get
+                     (agentcomms:json-get
+                      (acp-remote-tests--initialize
+                       (agentcomms:acp-websocket-connect (format nil "~A?token=s3cret" url)))
+                      "agentInfo")
+                     "name"))
+             "a client with the token reaches the agent")))))))
   nil)
 
 (-> test-acp-remote-http-process () null)
 (defun test-acp-remote-http-process ()
   "Serve ACP over Streamable HTTP from a real process."
-  (with-test-fixture (':posix-shell "process-group interrupts")
-    (with-test-configuration (configuration root)
-      (declare (ignore configuration))
-      (acp-launcher-tests--call-with-roots
-       root
-       (lambda ()
-         (with-test-environment (("AUTOLITH_ACTIVE_CORE" (uiop:getenv "AUTOLITH_TEST_ACTIVE_CORE")))
-           (acp-remote-tests--call-with-server
-            root '("--http" "0")
-            (lambda (url)
-              (multiple-value-bind (body status headers)
-                  (dexador:post url
-                                :headers      '(("Content-Type" . "application/json"))
-                                :content      "{\"jsonrpc\":\"2.0\",\"id\":0,\"method\":\"initialize\",\"params\":{\"protocolVersion\":1}}"
-                                :force-string t
-                                :keep-alive   nil
-                                :proxy        nil)
-                (test-assert (eql 200 status) "initialize answers 200")
-                (test-assert (gethash "acp-connection-id" headers) "initialize names the connection")
-                (test-assert (search "\"autolith\"" body) "the agent answers initialize")))))))))
+  (with-test-configuration (configuration root)
+    (declare (ignore configuration))
+    (acp-launcher-tests--call-with-roots
+     root
+     (lambda ()
+       (with-test-environment (("AUTOLITH_ACTIVE_CORE" (uiop:getenv "AUTOLITH_TEST_ACTIVE_CORE")))
+         (acp-remote-tests--call-with-server
+          root '("--http" "0")
+          (lambda (url)
+            (multiple-value-bind (body status headers)
+                (dexador:post url
+                              :headers      '(("Content-Type" . "application/json"))
+                              :content      "{\"jsonrpc\":\"2.0\",\"id\":0,\"method\":\"initialize\",\"params\":{\"protocolVersion\":1}}"
+                              :force-string t
+                              :keep-alive   nil
+                              :proxy        nil)
+              (test-assert (eql 200 status) "initialize answers 200")
+              (test-assert (gethash "acp-connection-id" headers) "initialize names the connection")
+              (test-assert (search "\"autolith\"" body) "the agent answers initialize"))))))))
   nil)

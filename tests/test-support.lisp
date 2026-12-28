@@ -425,33 +425,21 @@ output."
 
 ;;;; -- Host Fixtures --
 
-(deftype test-fixture-kind ()
-  "A host facility the tests may depend on.
-
-:WILDCARD-FILE-NAMES allows * ? and [ in file names, :PERMISSION-DENIALS requires
-mode bits to restrict this process, and :POSIX-ADAPTER provides the POSIX adapter."
-  '(member :symbolic-links :fifos :device-nodes :file-modes :permission-denials :fork
-           :pseudo-terminals :posix-shell
-           :wildcard-file-names :posix-adapter))
-
-(defgeneric test-fixture-available-p (platform fixture)
-  (:documentation
-   "Return true when PLATFORM provides FIXTURE, a TEST-FIXTURE-KIND."))
+(defgeneric test-fixture-permission-denials-p (platform)
+  (:documentation "Return true if PLATFORM denies this process access to a file without permission bits."))
 
 (-> test-withheld (keyword string) null)
 (defun test-withheld (facility description)
-  "Record the checks DESCRIPTION names as skipped for want of FACILITY.
-
-FACILITY is a TEST-FIXTURE-KIND or a platform capability."
+  "Record the checks described by DESCRIPTION as skipped, because this host has no FACILITY."
   (when *tests-running-p*
     (fiveam:skip "~A: this host has no ~(~A~)" description facility))
   nil)
 
-(defmacro with-test-fixture ((fixture description) &body body)
-  "Run BODY when this host provides FIXTURE, else record DESCRIPTION as skipped."
-  `(if (test-fixture-available-p *platform* ,fixture)
+(defmacro with-permission-denials ((description) &body body)
+  "Run BODY if this host denies access to files without permission bits. Otherwise record DESCRIPTION as skipped."
+  `(if (test-fixture-permission-denials-p *platform*)
        (progn ,@body)
-       (test-withheld ,fixture ,description)))
+       (test-withheld ':permission-denials ,description)))
 
 (defgeneric test-fixture-make-symbolic-link (platform target link)
   (:documentation
@@ -484,11 +472,6 @@ FACILITY is a TEST-FIXTURE-KIND or a platform capability."
 
 (defgeneric test-fixture-supervised-request-cancellation (platform delay)
   (:documentation "Exercise a readerless full pipe with DELAY seconds of I/O scheduling."))
-
-(defmethod test-fixture-supervised-request-cancellation ((platform platform) delay)
-  "Record the Linux pipe regression as unavailable on other hosts."
-  (declare (ignore platform delay))
-  (test-withheld ':posix-adapter "Linux natural8192 supervised request"))
 
 (defgeneric test-fixture-call-with-descriptor-input (platform content function)
   (:documentation

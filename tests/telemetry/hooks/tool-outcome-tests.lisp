@@ -137,41 +137,40 @@
   "Export missing absolute resource failures after real out-of-root authorization."
   (test-telemetry--call
    (lambda (configuration)
-     (with-test-fixture (':posix-adapter "absolute POSIX resource failure paths")
-       (let* ((configuration (configuration-copy configuration :working-directory #P"/tmp/"))
-              (paths         '("/definitely/missing/e2e-file.txt" "/tmp/e2e-no-such-file-123.txt"))
-              (registry      (make-default-tool-registry))
-              (provider      (make-instance
-                              'scripted-provider :configuration configuration
-                              :results                          (append
-                                                                 (loop for path in paths for index from 1
-                                                                       collect (agent-test-result
-                                                                                (format nil "missing-~D" index)
-                                                                                (list (agent-test-call
-                                                                                       :call-id   (format nil "missing-~D" index)
-                                                                                       :namespace "resource" :name "read"
-                                                                                       :arguments (json-encode (json-object "uri" path))))))
-                                                                 (list (agent-test-result "done" (list (agent-test-message "done")))))))
-              (agent         (agent-create :configuration configuration :provider provider
-                                           :conversation (conversation-create configuration)
-                                           :tool-registry registry :worker :unused))
-              (authorized    nil)
-              (observer      (callback-agent-observer-create
-                              :command-authorization-callback
-                              (lambda (command directory)
-                                (declare (ignore directory))
-                                (push command authorized)
-                                ':full-access)))
-              (bodies        (test-telemetry-hooks--capture
-                              configuration (lambda () (agent-run-user-turn agent "Read missing." :observer observer))))
-              (tools         (test-telemetry-hooks--kind (first bodies) "tool")))
-         (test-assert authorized "The absolute path exercises out-of-root authorization.")
-         (test-assert (= (length tools) 2) "Both resource attempts are exported.")
-         (dolist (span tools)
-           (test-assert (equal (test-telemetry--attribute span "autolith.tool.outcome") "error")
-                        "The missing path fails.")
-           (test-assert (equal (test-telemetry--attribute span "autolith.tool.error_code") "not-found")
-                        "The missing absolute path exports not-found."))))))
+     (let* ((configuration (configuration-copy configuration :working-directory #P"/tmp/"))
+            (paths         '("/definitely/missing/e2e-file.txt" "/tmp/e2e-no-such-file-123.txt"))
+            (registry      (make-default-tool-registry))
+            (provider      (make-instance
+                            'scripted-provider :configuration configuration
+                            :results                          (append
+                                                               (loop for path in paths for index from 1
+                                                                     collect (agent-test-result
+                                                                              (format nil "missing-~D" index)
+                                                                              (list (agent-test-call
+                                                                                     :call-id   (format nil "missing-~D" index)
+                                                                                     :namespace "resource" :name "read"
+                                                                                     :arguments (json-encode (json-object "uri" path))))))
+                                                               (list (agent-test-result "done" (list (agent-test-message "done")))))))
+            (agent         (agent-create :configuration configuration :provider provider
+                                         :conversation (conversation-create configuration)
+                                         :tool-registry registry :worker :unused))
+            (authorized    nil)
+            (observer      (callback-agent-observer-create
+                            :command-authorization-callback
+                            (lambda (command directory)
+                              (declare (ignore directory))
+                              (push command authorized)
+                              ':full-access)))
+            (bodies        (test-telemetry-hooks--capture
+                            configuration (lambda () (agent-run-user-turn agent "Read missing." :observer observer))))
+            (tools         (test-telemetry-hooks--kind (first bodies) "tool")))
+       (test-assert authorized "The absolute path exercises out-of-root authorization.")
+       (test-assert (= (length tools) 2) "Both resource attempts are exported.")
+       (dolist (span tools)
+         (test-assert (equal (test-telemetry--attribute span "autolith.tool.outcome") "error")
+                      "The missing path fails.")
+         (test-assert (equal (test-telemetry--attribute span "autolith.tool.error_code") "not-found")
+                      "The missing absolute path exports not-found.")))))
   nil)
 
 (defclass telemetry-test-failure-tool (tool)

@@ -331,24 +331,23 @@
          (test-assert (equal '("untracked") (cl-worktree:artifact-paths (task-worktree--read-artifact metadata)))
                       "The parent can extract again after staging the change.")
          (task-worktree-tests--call tool context (json-object "action" "cleanup" "id" id "discardDirty" t))))))
-  (with-test-fixture (':posix-shell "Cancel a running Git subprocess")
-    (with-test-configuration (configuration root)
-      (dolist (authorize (list #'task-worktree-tests--authorize #'task-worktree-tests--sandboxed))
-        (let* ((start  (get-internal-real-time))
-               (runner (task-worktree--runner
-                        configuration authorize
-                        :cancel-function (lambda ()
-                                           (> (/ (- (get-internal-real-time) start)
-                                                 internal-time-units-per-second)
-                                              0.2)))))
-          (test-assert
-           (handler-case
-               (progn (funcall runner '("git" "-c" "alias.wait=!sleep 30" "wait")
-                               :directory root) nil)
-             (task-worktree-error () t))
-           "The Git runner observes cancellation while the subprocess is running.")
-          (test-assert (< (/ (- (get-internal-real-time) start) internal-time-units-per-second) 3)
-                       "Cancellation does not wait for the command deadline.")))))
+  (with-test-configuration (configuration root)
+    (dolist (authorize (list #'task-worktree-tests--authorize #'task-worktree-tests--sandboxed))
+      (let* ((start  (get-internal-real-time))
+             (runner (task-worktree--runner
+                      configuration authorize
+                      :cancel-function (lambda ()
+                                         (> (/ (- (get-internal-real-time) start)
+                                               internal-time-units-per-second)
+                                            0.2)))))
+        (test-assert
+         (handler-case
+             (progn (funcall runner '("git" "-c" "alias.wait=!sleep 30" "wait")
+                             :directory root) nil)
+           (task-worktree-error () t))
+         "The Git runner observes cancellation while the subprocess is running.")
+        (test-assert (< (/ (- (get-internal-real-time) start) internal-time-units-per-second) 3)
+                     "Cancellation does not wait for the command deadline."))))
   nil)
 
 (-> test-task-worktree-conflicts () null)

@@ -85,14 +85,13 @@
 (-> test-terminal-external-editor-command () null)
 (defun test-terminal-external-editor-command ()
   "Test that a real synchronous editor command accepts arguments and returns a multiline draft."
-  (with-test-fixture (':posix-shell "external editor command arguments")
-    (with-test-environment
-        (("VISUAL" "sh -c 'printf \"%s\\n\" \"$1\" \"second line\" > \"$2\"' editor 'first line'")
-         ("EDITOR" nil))
-      (with-terminal-ui (ui (terminal-ui-create :terminal (make-instance 'recording-terminal :columns 80)))
-        (terminal-ui-set-input ui "original")
-        (terminal-ui-dispatch-event ui nil ':edit-external)
-        (test-assert (string= (line-editor-text (terminal-ui-editor ui)) (format nil "first line~%second line~%"))
-                     "An editor command with arguments returns its multiline output without submitting it.")
-        (test-assert (null (terminal-ui-notice ui)) "The editor exits successfully."))))
+  (with-test-environment
+      (("VISUAL" "sh -c 'printf \"%s\\n\" \"$1\" \"second line\" > \"$2\"' editor 'first line'")
+       ("EDITOR" nil))
+    (with-terminal-ui (ui (terminal-ui-create :terminal (make-instance 'recording-terminal :columns 80)))
+      (terminal-ui-set-input ui "original")
+      (terminal-ui-dispatch-event ui nil ':edit-external)
+      (test-assert (string= (line-editor-text (terminal-ui-editor ui)) (format nil "first line~%second line~%"))
+                   "An editor command with arguments returns its multiline output without submitting it.")
+      (test-assert (null (terminal-ui-notice ui)) "The editor exits successfully.")))
   nil)

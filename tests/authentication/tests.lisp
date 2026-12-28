@@ -218,38 +218,36 @@
                :stream (make-string-output-stream))
               "known-wrapper-key")
      "a transport-provided descriptor permits hidden input through a wrapper"))
-  (with-test-fixture (':pseudo-terminals
-                      "API-key entry through a wrapped pseudo-terminal")
-    (test-fixture-call-with-pseudo-terminal
-     *platform*
-     (lambda (descriptor)
-       (let ((input (make-string-input-stream (format nil "wrapped-key~%"))))
+  (test-fixture-call-with-pseudo-terminal
+   *platform*
+   (lambda (descriptor)
+     (let ((input (make-string-input-stream (format nil "wrapped-key~%"))))
+       (test-assert
+        (not (interactive-stream-p input))
+        "the descriptor test uses a noninteractive input wrapper")
+       (let* ((terminal      (stream-terminal-create :input-stream          input
+                                                     :input-file-descriptor descriptor))
+              (before        (test-fixture-terminal-input-mode *platform* descriptor))
+              (before-echo-p (test-fixture-terminal-echo-p *platform* descriptor))
+              (saved-mode    (clinedi:terminal-disable-input-echo terminal))
+              (during-echo-p (test-fixture-terminal-echo-p *platform* descriptor)))
+         (unwind-protect
+              (test-assert
+               (and saved-mode before-echo-p (not during-echo-p))
+               "API-key concealment clears ECHO on the actual TTY")
+           (clinedi:terminal-restore-input-echo terminal saved-mode))
          (test-assert
-          (not (interactive-stream-p input))
-          "the descriptor test uses a noninteractive input wrapper")
-         (let* ((terminal      (stream-terminal-create :input-stream          input
-                                                       :input-file-descriptor descriptor))
-                (before        (test-fixture-terminal-input-mode *platform* descriptor))
-                (before-echo-p (test-fixture-terminal-echo-p *platform* descriptor))
-                (saved-mode    (clinedi:terminal-disable-input-echo terminal))
-                (during-echo-p (test-fixture-terminal-echo-p *platform* descriptor)))
-           (unwind-protect
-                (test-assert
-                 (and saved-mode before-echo-p (not during-echo-p))
-                 "API-key concealment clears ECHO on the actual TTY")
-             (clinedi:terminal-restore-input-echo terminal saved-mode))
-           (test-assert
-            (= (test-fixture-terminal-input-mode *platform* descriptor) before)
-            "API-key concealment restores the actual TTY mode"))
-         (test-assert
-          (string=
-           (api-key-read-hidden
-            "Example"
-            :input                 input
-            :input-file-descriptor descriptor
-            :stream                (make-string-output-stream))
-           "wrapped-key")
-          "API-key entry conceals a TTY reached through a noninteractive wrapper")))))
+          (= (test-fixture-terminal-input-mode *platform* descriptor) before)
+          "API-key concealment restores the actual TTY mode"))
+       (test-assert
+        (string=
+         (api-key-read-hidden
+          "Example"
+          :input                 input
+          :input-file-descriptor descriptor
+          :stream                (make-string-output-stream))
+         "wrapped-key")
+        "API-key entry conceals a TTY reached through a noninteractive wrapper"))))
   nil)
 
 (-> authentication-tests--test-provider-api-key-prompts () null)

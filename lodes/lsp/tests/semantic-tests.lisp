@@ -74,8 +74,7 @@
                                             "edits" (vector (lsp-semantic-tests--text-edit 0 0 "first")
                                                             (lsp-semantic-tests--text-edit 0 0 "second")))
                                (json-object "kind" "delete" "uri" (cl-lsp:lsp-path-uri removed))))))
-      (with-test-fixture (':file-modes "semantic move preserving source permissions")
-        (test-fixture-set-file-mode *platform* source #o750))
+      (test-fixture-set-file-mode *platform* source #o750)
       (unwind-protect
            (let ((entry (lsp-semantic-tests--proposal context client edit)))
              (test-assert (= 4 (length (lsp-semantic-tests--apply context entry #()))) "four resources published")
@@ -83,9 +82,8 @@
              (test-assert (not (probe-file removed)) "deletion through adapter")
              (test-assert (equal "aYz" (uiop:read-file-string target)) "ordered moved content")
              (test-assert (not (probe-file intermediate)) "intermediate move has no residual file")
-             (with-test-fixture (':file-modes "semantic multi-hop move permissions")
-               (test-assert (= #o750 (test-fixture-file-mode *platform* target))
-                            "edited multi-hop move preserves source permissions")))
+             (test-assert (= #o750 (test-fixture-file-mode *platform* target))
+                          "edited multi-hop move preserves source permissions"))
         (tool-registry-close-runtime-state registry))))
   nil)
 

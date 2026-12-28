@@ -108,8 +108,7 @@
 (-> test-recovery-status-boundary () null)
 (defun test-recovery-status-boundary ()
   "Test the stable launcher terminates on status 64."
-  (with-test-fixture (':posix-shell "the stable launcher preserving status 64")
-    (recovery-tests--launcher-status-boundary))
+  (recovery-tests--launcher-status-boundary)
   nil)
 
 (-> recovery-tests--launcher-status-boundary () null)
@@ -196,10 +195,8 @@ exit 64
                       :output ':string :error-output ':string)
     (recovery-tests--write-form marker :committed)
     (recovery-tests--write-form executable :executable)
-    (with-test-fixture (':file-modes "jj checkout executable modes")
-      (test-fixture-set-file-mode *platform* executable #o755))
-    (with-test-fixture (':symbolic-links "jj checkout symbolic links")
-      (test-fixture-make-symbolic-link *platform* "fixture.txt" (namestring link)))
+    (test-fixture-set-file-mode *platform* executable #o755)
+    (test-fixture-make-symbolic-link *platform* "fixture.txt" (namestring link))
     (recovery-jj-output source '("new" "-m" "dirty recovery fixture"))
     (let* ((commit    (recovery-source-commit context))
            (operation (recovery-jj-output source '("--ignore-working-copy" "op" "log"
@@ -214,18 +211,16 @@ exit 64
                      "unexported parent yields a validated isolated checkout")
         (test-assert (eq :committed (uiop:read-file-form private-marker))
                      "source fallback excludes uncommitted workspace edits")
-        (with-test-fixture (':file-modes "jj checkout executable modes")
-          (test-assert (logtest #o111 (test-fixture-file-mode
-                                       *platform* (merge-pathnames "fixture.sh" checkout)))
-                       "isolated checkout preserves executable modes"))
-        (with-test-fixture (':symbolic-links "jj checkout symbolic links")
-          (let ((private-link (merge-pathnames "fixture-link" checkout)))
-            (test-assert
-             (and (eq (platform-file-status-kind (platform-path-status *platform* private-link))
-                      ':symbolic-link)
-                  (equal (platform-truename *platform* private-link)
-                         (platform-truename *platform* private-marker)))
-             "isolated checkout preserves relative symbolic links")))
+        (test-assert (logtest #o111 (test-fixture-file-mode
+                                     *platform* (merge-pathnames "fixture.sh" checkout)))
+                     "isolated checkout preserves executable modes")
+        (let ((private-link (merge-pathnames "fixture-link" checkout)))
+          (test-assert
+           (and (eq (platform-file-status-kind (platform-path-status *platform* private-link))
+                    ':symbolic-link)
+                (equal (platform-truename *platform* private-link)
+                       (platform-truename *platform* private-marker)))
+           "isolated checkout preserves relative symbolic links"))
         (test-assert (equal checkout (recovery-source-checkout context commit "fixture"))
                      "validated checkout can be reused")
         (recovery-tests--write-form private-marker :tampered)

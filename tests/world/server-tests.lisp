@@ -668,12 +668,11 @@
        (conversation-append-provider-item
         parent (json-object "type" "function_call" "status" "completed" "arguments" "{}"
                             "call_id" "pending-parent-tool" "name" "job" "namespace" "child"))
-       (with-test-fixture (':file-modes "private child update locator permissions")
-         (let ((path (world-startup--locator-pathname configuration)))
-           (test-assert (and (= #o600 (logand #o777 (platform-file-permissions *platform* path)))
-                             (= #o700 (logand #o777 (platform-file-permissions
-                                                      *platform* (uiop:pathname-directory-pathname path)))))
-                        "Only the owner can access the locator and its containing directory.")))
+       (let ((path (world-startup--locator-pathname configuration)))
+         (test-assert (and (= #o600 (logand #o777 (platform-file-permissions *platform* path)))
+                           (= #o700 (logand #o777 (platform-file-permissions
+                                                    *platform* (uiop:pathname-directory-pathname path)))))
+                      "Only the owner can access the locator and its containing directory."))
        (let ((child (world-host-application (world-server--find-host server child-id))))
          (let ((before         (application-permission-mode child))
                (parent-records (test-conversation-records path)))
