@@ -5,7 +5,7 @@
 (defparameter *plan-version* 1
   "The readable workspace plan format version.")
 
-(defparameter *plan-maximum-steps* 32
+(defparameter *plan-maximum-steps* 64
   "The maximum number of steps retained in one workspace plan.")
 
 (defparameter *plan-step-text-limit* 500
