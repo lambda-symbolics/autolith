@@ -109,9 +109,7 @@
            (append (list (terminal-span ':failure (format nil "~Aconflicts with~%" padding)))
                    (loop for id in (getf tree :conflicts)
                          append (list (terminal-span ':dim (format nil "~A  " padding))
-                                      (fact-manager--link id) (terminal-span ':plain (string #\Newline))))))
-         (when (plusp (getf tree :archived-supports 0))
-           (list (terminal-span ':dim (format nil "~A~D archived support~:P~%" padding (getf tree :archived-supports)))))))))))
+                                      (fact-manager--link id) (terminal-span ':plain (string #\Newline))))))))))))
 
 (-> fact-manager--record-spans (list) list)
 (defun fact-manager--record-spans (record)

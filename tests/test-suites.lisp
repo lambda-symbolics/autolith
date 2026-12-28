@@ -561,9 +561,7 @@
 (define-test-suite knowledge
   test-knowledge-claim-identity
   test-knowledge-store
-  test-knowledge-archived-history
-  test-knowledge-archived-lifecycle
-  test-knowledge-archived-snapshots
+  test-knowledge-retracted-history
   test-knowledge-applicability
   test-knowledge-quotation-context
   test-knowledge-derivation

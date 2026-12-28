@@ -736,11 +736,11 @@
                           (edit-resource
                             context uri (revision (read-resource context uri))
                             (json-object "op" "fact-retract")))
-                        (history (knowledge-base-claim-history (knowledge-base-read configuration) identifier)))
+                        (claim     (knowledge-base-claim (knowledge-base-read configuration) identifier)))
                     (test-assert
                      (and (tool-result-success-p forgotten)
                           (null (fact-find configuration identifier))
-                          (getf history :forgotten-at))
+                          (getf claim :forgotten-at))
                      "retracting a fact removes it from the inventory and retains its tombstone"))))
              (let* ((global-read (read-resource context "fact:global"))
                     (created
@@ -1209,7 +1209,7 @@
                             (tool-result-success-p retired)
                             (not (search "event.old" (content (read-resource "fact:predicates"))))
                             (null (knowledge-base-schema base "event.old" :workspace (knowledge--workspace configuration)))
-                            (knowledge-base-claim-history base (fact-resource-tests--uri-identifier uri)))
+                            (knowledge-base-claim base (fact-resource-tests--uri-identifier uri)))
                        "historical references do not pin a predicate or disappear on retirement"))
         (test-assert (search "count: 0" (content (read-resource "fact:predicates" "query" "release")))
                      "the predicate catalog counts the definitions that match the query")

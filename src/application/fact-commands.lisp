@@ -171,11 +171,7 @@ true, the item of the claim at the root of TREE is left out."
                                    append (application-fact--proof premise))))
           (loop for identifier in (getf tree :conflicts)
                 collect (document-item (list (document-span ':failure "conflicts with") " "
-                                             (application-fact--link identifier))))
-          (when (plusp (getf tree :archived-supports 0))
-            (list (document-item
-                   (document-span ':detail (format nil "~D archived support~:P"
-                                                   (getf tree :archived-supports)))))))))))
+                                             (application-fact--link identifier)))))))))
 
 (-> application-fact-document (application string) list)
 (defun application-fact-document (application reference)

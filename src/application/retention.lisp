@@ -7,26 +7,19 @@
 
 (-> application-retention (application) list)
 (defun application-retention (application)
-  "Return the knowledge counts and the heap use of APPLICATION.
+  "Return the number of knowledge claims and the heap use of APPLICATION.
 
 The plist contains these entries:
 - :KNOWLEDGE-CLAIMS
-- :KNOWLEDGE-SUPPORTS
-- :KNOWLEDGE-EVIDENCE
-- :KNOWLEDGE-ARCHIVED
 - :HEAP-BYTES
 
-The knowledge entries are NIL if the knowledge log cannot be read.
-:KNOWLEDGE-ARCHIVED is the count of retracted supports only kept in the log.
+:KNOWLEDGE-CLAIMS is NIL if the knowledge log cannot be read.
 :HEAP-BYTES is the dynamic space in use."
   (let ((base (handler-case (knowledge-base-read (application-configuration application))
                 (knowledge-error ()
                   nil))))
-    (list :knowledge-claims   (and base (hash-table-count (knowledge-base-claims base)))
-          :knowledge-supports (and base (hash-table-count (knowledge-base-supports base)))
-          :knowledge-evidence (and base (hash-table-count (knowledge-base-evidence base)))
-          :knowledge-archived (and base (knowledge-base-archived-supports base))
-          :heap-bytes         (sb-kernel:dynamic-usage))))
+    (list :knowledge-claims (and base (hash-table-count (knowledge-base-claims base)))
+          :heap-bytes       (sb-kernel:dynamic-usage))))
 
 (-> application--retention-description (application) string)
 (defun application--retention-description (application)
@@ -38,7 +31,5 @@ The knowledge entries are NIL if the knowledge log cannot be read.
               (list (format nil "heap ~D MB"
                             (round (getf retention :heap-bytes) (* 1024 1024)))
                     (if (getf retention :knowledge-claims)
-                        (format nil "knowledge ~A claims, ~A supports archived"
-                                (quantity :knowledge-claims)
-                                (quantity :knowledge-archived))
+                        (format nil "knowledge ~A claims" (quantity :knowledge-claims))
                         "knowledge unreadable"))))))

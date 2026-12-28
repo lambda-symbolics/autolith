@@ -611,15 +611,14 @@ Punctuation surrounding a term is ignored."
 (defun fact--snapshot (base claim)
   "Return a detached fact view of CLAIM and its common provenance in BASE."
   (let* ((supports    (loop for id in (getf claim :supports)
-                            for support = (if (consp id) id (knowledge-base-support base id))
+                            for support = (knowledge-base-support base id)
                             when support collect (copy-tree support)))
          (evidence    (loop for id in (remove-duplicates
                                        (loop for support in supports
                                              unless (getf support :retracted-at)
                                                append (knowledge-support-evidence-identifiers support))
                                        :test #'string=)
-                            for record = (or (knowledge-base-evidence-record base id)
-                                             (and (getf claim :evidence) (gethash id (getf claim :evidence))))
+                            for record = (knowledge-base-evidence-record base id)
                             when record collect record))
          (proposition (copy-tree (getf claim :proposition)))
          (schema      (and proposition

@@ -123,14 +123,6 @@
   (gethash (list ':workspace (knowledge--workspace configuration) "report-read")
            (knowledge-base-contracts-table (knowledge-base-read configuration))))
 
-(-> contract-tests--records (configuration) list)
-(defun contract-tests--records (configuration)
-  "Return the logical records in the fact ledger of CONFIGURATION."
-  (let ((records nil))
-    (knowledge--map-log-records (configuration-fact-path configuration)
-                                (lambda (record) (push record records)))
-    (nreverse records)))
-
 (-> test-contract-record-duplicate-properties () null)
 (defun test-contract-record-duplicate-properties ()
   "Test that contract records with duplicate properties are rejected."
@@ -138,7 +130,7 @@
     (contract-tests--define-ready configuration)
     (knowledge-define-contract configuration :id "report-read" :tool "resource.read"
                                :observes (gethash "observes" (contract-tests--operation "report-42")))
-    (let* ((record                (first (last (contract-tests--records configuration))))
+    (let* ((record                (first (last (sexp-store:log-read (configuration-fact-path configuration)))))
            (duplicate-scope       (append (list :contract-defined :scope ':global) (rest record)))
            (duplicate-tool        (copy-tree record))
            (duplicate-observation (copy-tree record)))

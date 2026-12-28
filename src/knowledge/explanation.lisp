@@ -112,9 +112,7 @@
 (defun knowledge--explain-support (view support)
   "Return the root observation and conjunctive prerequisites of evaluated SUPPORT."
   (let* ((evidence (loop for id in (knowledge-support-evidence-identifiers support)
-                         for record = (or (find id (getf support :evidence-records)
-                                                :key (lambda (item) (getf item :id)) :test #'string=)
-                                          (knowledge-base-evidence-record (knowledge-view-base view) id))
+                         for record = (knowledge-base-evidence-record (knowledge-view-base view) id)
                          when record collect record))
          (root     (first evidence)))
     (list :support (getf support :id) :basis (getf support :basis)
@@ -126,26 +124,21 @@
           :text        (if evidence (format nil "~{~A~^ + ~}" (mapcar #'knowledge-evidence-text evidence)) "assumed")
           :observed-at (and root (getf root :observed-at)))))
 
-(-> knowledge--archived-node (knowledge-view string) (option fact))
-(defun knowledge--archived-node (view identifier)
-  "Return the accessible historical fact IDENTIFIER, without modifying VIEW."
-  (let* ((base    (knowledge-view-base view))
-         (history (knowledge-base-claim-history base identifier)))
-    (when (and history
-               (knowledge-visible-p (getf history :scope) (getf history :workspace)
-                                    (knowledge-view-workspace view) :owner (getf history :owner)))
-      (let ((node (fact--snapshot base history)))
+(-> knowledge--stored-node (knowledge-view string) (option fact))
+(defun knowledge--stored-node (view identifier)
+  "Return the visible fact IDENTIFIER from the base of VIEW, even if it is forgotten."
+  (let* ((base  (knowledge-view-base view))
+         (claim (knowledge-base-claim base identifier)))
+    (when (and claim
+               (knowledge-visible-p (getf claim :scope) (getf claim :workspace)
+                                    (knowledge-view-workspace view) :owner (getf claim :owner)))
+      (let ((node (fact--snapshot base claim)))
         (setf (fact-supports node)
               (mapcar (lambda (support)
                         (multiple-value-bind (state reason)
                             (evidence-check-support (knowledge-view-check view) base support)
-                          (list* :id (getf support :support) :state state :reason reason
-                                 :evidence-records
-                                 (loop for id in (knowledge-support-evidence-identifiers support)
-                                       for record = (gethash id (getf history :evidence))
-                                       when record collect record)
-                                 support)))
-                      (fact-supports node)))
+                          (list* :id (getf support :support) :state state :reason reason support)))
+                      (reverse (fact-supports node))))
         node))))
 
 (-> knowledge--node-premises (knowledge-view fact) list)
@@ -165,9 +158,7 @@
 
 IDENTIFIERS is one claim identifier or a cursor returned earlier. Claims are
 expanded breadth first, at most LIMIT per page; a premise left unexpanded is
-marked :MORE and its identifier joins the returned cursor. :ARCHIVED-SUPPORTS
-counts a claim's retracted supports kept only in the log; an archived claim is
-explained from the log."
+marked :MORE and its identifier joins the returned cursor."
   (let ((queue    (if (stringp identifiers) (list identifiers) (copy-list identifiers)))
         (trees    (make-hash-table :test #'equal))
         (roots    (if (stringp identifiers) (list identifiers) (copy-list identifiers)))
@@ -176,7 +167,7 @@ explained from the log."
     (loop while queue
           do (let* ((identifier (pop queue))
                     (node       (or (view-node view identifier)
-                                    (knowledge--archived-node view identifier))))
+                                    (knowledge--stored-node view identifier))))
                (cond
                  ((gethash identifier trees))
                  ((null node)
@@ -206,10 +197,6 @@ explained from the log."
                                               :bindings (getf justification :bindings)
                                               :premises (getf justification :premises)))
                                       (node-justifications node))))
-                  (let ((archived (getf (knowledge-base-claim (knowledge-view-base view) identifier)
-                                        :archived-supports 0)))
-                    (when (plusp archived)
-                      (setf (getf (gethash identifier trees) :archived-supports) archived)))
                   (setf queue (append queue (knowledge--node-premises view node)))))))
     (labels ((tree (identifier seen)
                (let ((entry (copy-list (gethash identifier trees))))
@@ -254,7 +241,7 @@ can be traced through the same fact graph."
 (defun knowledge--withdrawal-causes (view entry)
   "Return sentences explaining why snapshot ENTRY's claim is no longer supported."
   (let ((node (or (view-node view (getf entry :claim))
-                  (knowledge--archived-node view (getf entry :claim)))))
+                  (knowledge--stored-node view (getf entry :claim)))))
     (cond
       ((and node (fact-supports node) (null (getf entry :premises)))
        (loop for support in (fact-supports node)
@@ -266,7 +253,7 @@ can be traced through the same fact graph."
       ((getf entry :premises)
        (loop for premise in (getf entry :premises)
              for premise-node = (or (view-node view premise)
-                                    (knowledge--archived-node view premise))
+                                    (knowledge--stored-node view premise))
              unless (and premise-node (node-supported-p premise-node))
                append (if premise-node
                           (let ((reasons (knowledge--withdrawal-causes

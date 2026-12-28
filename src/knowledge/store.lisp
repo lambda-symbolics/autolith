@@ -8,22 +8,14 @@
 ;;; with indexes; appends extend the cached fold when the log keeps its identity.
 ;;; Replacing or shortening the log requires a fresh fold.
 ;;;
-;;; The folded base holds what is operational: every active support, the
-;;; evidence it cites, and the most recently retracted supports. Older
-;;; retracted supports are archived. They leave fact, together with evidence
-;;; only they cited and claims they leave without supports, and stay readable
-;;; from the log through the history lookups below. Archived means "not
-;;; resident", never "missing": a record that refers to archived data restores
-;;; it from the log.
+;;; A folded base contains all supports, including retracted ones, and the
+;;; evidence they cite.
 
 (defparameter *knowledge-excerpt-limit* 400
   "The maximum characters of evidence text retained in the log.")
 
 (defparameter *knowledge-diagnosis-case-limit* 20
   "The most recent diagnosis cases kept per workspace for listing.")
-
-(defparameter *knowledge-retracted-support-limit* 1024
-  "The most retracted supports a folded base keeps resident before archiving the oldest.")
 
 (deftype knowledge-basis ()
   "Why a support is believed."
@@ -55,22 +47,7 @@ stopped, and INCOMPLETE-P whether an incomplete final record follows it.")
     :initform      nil
     :accessor      knowledge-base-pathname
     :type          (option pathname)
-    :documentation "The log the base was folded from, where archived history stays readable.")
-   (retracted-order
-    :initform      (make-deque)
-    :accessor      knowledge-base-retracted-order
-    :type          deque
-    :documentation "Resident retracted support identifiers, oldest retraction first.")
-   (archived-supports
-    :initform      0
-    :accessor      knowledge-base-archived-supports
-    :type          (integer 0)
-    :documentation "How many retracted supports this base archived.")
-   (archived-claims
-    :initform      0
-    :accessor      knowledge-base-archived-claims
-    :type          (integer 0)
-    :documentation "How many claims without resident supports this base archived.")
+    :documentation "The log the base was folded from.")
    (schemas
     :initform      (make-hash-table :test #'equal)
     :reader        knowledge-base-schemas
@@ -90,14 +67,12 @@ stopped, and INCOMPLETE-P whether an incomplete final record follows it.")
     :initform      (make-hash-table :test #'equal)
     :reader        knowledge-base-supports
     :type          hash-table
-    :documentation "Support records by identifier, recently retracted ones included.")
+    :documentation "Support records by identifier, including retracted ones.")
    (claims
     :initform      (make-hash-table :test #'equal)
     :reader        knowledge-base-claims
     :type          hash-table
-    :documentation "Claim plists by identifier: proposition, scope, workspace, supports.
-
-:ARCHIVED-SUPPORTS counts the retracted supports archived from a claim.")
+    :documentation "Claim plists by identifier: proposition, scope, workspace, supports.")
    (predicate-index
     :initform      (make-hash-table :test #'equal)
     :reader        knowledge-base-predicate-index
@@ -404,20 +379,6 @@ Without a configuration, as in standalone tool registries, knowledge is active."
         (when (stringp term) (update (knowledge-base-term-index base) term)))))
   nil)
 
-(-> knowledge--resident-claim (knowledge-base string) (option list))
-(defun knowledge--resident-claim (base identifier)
-  "Return resident fact IDENTIFIER, restoring its archived metadata when necessary."
-  (or (gethash identifier (knowledge-base-claims base))
-      (when (plusp (knowledge-base-archived-claims base))
-        (when-let ((history (knowledge-base-claim-history base identifier)))
-          (let ((entry (copy-list history)))
-            (remf entry :evidence)
-            (setf (getf entry :archived-supports) (length (getf entry :supports))
-                  (getf entry :supports) nil
-                  (gethash identifier (knowledge-base-claims base)) entry)
-            (decf (knowledge-base-archived-claims base))
-            entry)))))
-
 (-> knowledge--reduce (pathname knowledge-base list) knowledge-base)
 (defun knowledge--reduce (pathname base record)
   "Fold one validated RECORD into fresh BASE. Records of unknown kinds are skipped."
@@ -430,8 +391,8 @@ Without a configuration, as in standalone tool registries, knowledge is active."
       (case (first record)
         (:fact-updated
          (let* ((identifier (getf properties :id))
-                (previous   (knowledge--resident-claim base identifier))
-                (entry      (copy-list (or previous (list :id identifier :supports nil :archived-supports 0)))))
+                (previous   (knowledge-base-claim base identifier))
+                (entry      (copy-list (or previous (list :id identifier :supports nil)))))
            (when previous (knowledge--claim-index base previous :remove-p t))
            (loop for (key value) on properties by (lambda (tail) (rest (rest tail)))
                  do (setf (getf entry key) (copy-tree value)))
@@ -440,7 +401,7 @@ Without a configuration, as in standalone tool registries, knowledge is active."
            (knowledge--claim-index base entry)))
         (:fact-forgotten
          (let* ((identifier (getf properties :id))
-                (entry      (copy-list (knowledge--resident-claim base identifier))))
+                (entry      (copy-list (knowledge-base-claim base identifier))))
            (unless entry (fail (format nil "Forgetting names unknown fact ~A." identifier)))
            (knowledge--claim-index base entry :remove-p t)
            (setf (getf entry :forgotten-at) (getf properties :time)
@@ -456,8 +417,7 @@ Without a configuration, as in standalone tool registries, knowledge is active."
          (setf (gethash (getf properties :id) (knowledge-base-evidence base))
                (copy-list properties)))
         (:evidence-renewed
-         (let ((evidence (copy-list (knowledge--resident-evidence pathname base
-                                                                  (getf properties :id)))))
+         (let ((evidence (copy-list (knowledge-base-evidence-record base (getf properties :id)))))
            (unless evidence
              (fail (format nil "A renewal names unknown evidence ~A." (getf properties :id))))
            (setf (getf evidence :observed-at) (getf properties :observed-at)
@@ -467,15 +427,15 @@ Without a configuration, as in standalone tool registries, knowledge is active."
          (let* ((claim    (getf properties :claim))
                 (support  (getf properties :support))
                 (evidence (knowledge-support-evidence-identifiers properties))
-                (entry    (knowledge--resident-claim base claim)))
+                (entry    (knowledge-base-claim base claim)))
            (dolist (identifier evidence)
-             (unless (knowledge--resident-evidence pathname base identifier)
+             (unless (knowledge-base-evidence-record base identifier)
                (fail (format nil "Support ~A cites unknown evidence ~A." support identifier))))
            (setf (gethash support (knowledge-base-supports base)) (copy-tree properties))
            (unless entry
              (setf entry (list :id claim :proposition (copy-tree (getf properties :proposition))
                                :scope (getf properties :scope) :workspace (getf properties :workspace)
-                               :owner (getf properties :owner) :supports nil :archived-supports 0)))
+                               :owner (getf properties :owner) :supports nil)))
            (let ((copy (copy-list entry)))
              (setf (getf copy :supports) (adjoin support (getf entry :supports) :test #'string=)
                    (gethash claim (knowledge-base-claims base)) copy)
@@ -485,17 +445,12 @@ Without a configuration, as in standalone tool registries, knowledge is active."
         (:support-retracted
          (let* ((identifier (getf properties :support))
                 (support    (copy-list (gethash identifier (knowledge-base-supports base)))))
-           (cond
-             ((and support (null (getf support :retracted-at)))
-              (setf (getf support :retracted-at) (getf properties :time)
-                    (getf support :retraction-reason) (getf properties :reason)
-                    (gethash identifier (knowledge-base-supports base)) support)
-              (deque-push-back (knowledge-base-retracted-order base) identifier))
-             ((or support (knowledge--log-mentions-support-p base identifier))
-              ;; Retracting a retracted or archived support again changes nothing.
-              nil)
-             (t
-              (fail (format nil "Retraction names unknown support ~A." identifier))))))
+           (unless support
+             (fail (format nil "Retraction names unknown support ~A." identifier)))
+           (unless (getf support :retracted-at)
+             (setf (getf support :retracted-at) (getf properties :time)
+                   (getf support :retraction-reason) (getf properties :reason)
+                   (gethash identifier (knowledge-base-supports base)) support))))
         (:rule-defined
          (let* ((rule  (getf properties :rule))
                 (key   (list (getf properties :scope) (getf properties :workspace)
@@ -601,11 +556,8 @@ Without a configuration, as in standalone tool registries, knowledge is active."
 The reducer replaces entries instead of modifying them, so folding new records
 into the copy leaves BASE, which readers may still be using, unchanged."
   (let ((copy (make-instance 'knowledge-base :pathname (knowledge-base-pathname base))))
-    (setf (knowledge-base-revision copy)          (knowledge-base-revision base)
-          (knowledge-base-graph-token copy)       (knowledge-base-graph-token base)
-          (knowledge-base-retracted-order copy)   (deque-copy (knowledge-base-retracted-order base))
-          (knowledge-base-archived-supports copy) (knowledge-base-archived-supports base)
-          (knowledge-base-archived-claims copy)   (knowledge-base-archived-claims base))
+    (setf (knowledge-base-revision copy)    (knowledge-base-revision base)
+          (knowledge-base-graph-token copy) (knowledge-base-graph-token base))
     (loop for (source target) in (list (list #'knowledge-base-schemas #'knowledge-base-schemas)
                                        (list #'knowledge-base-retired-definition-versions
                                              #'knowledge-base-retired-definition-versions)
@@ -675,8 +627,7 @@ incomplete final record remains. Position zero starts with the header."
                  (unless (knowledge--record-valid-p form)
                    (knowledge--fail ':corrupt (namestring pathname)
                                     "A complete knowledge record is malformed."))
-                 (knowledge--reduce pathname base form)
-                 (knowledge--archive-history base))))
+                 (knowledge--reduce pathname base form))))
          pathname
          :start-position position)
       (values base next incomplete-p))))
@@ -722,175 +673,6 @@ replacement rereads the whole log."
              :code    ':storage
              :subject (namestring (sexp-store:store-error-pathname cause))
              :message (sexp-store:store-error-message cause)))))
-
-
-;;;; -- Archived History --
-
-(-> knowledge--archive-history (knowledge-base) null)
-(defun knowledge--archive-history (base)
-  "Archive BASE's oldest retracted supports beyond the resident limit.
-
-Remove exclusive evidence and unsupported claims too. Replace shared entries
-instead of modifying them so earlier bases keep their snapshot."
-  (let ((order (knowledge-base-retracted-order base)))
-    (loop while (> (deque-count order) *knowledge-retracted-support-limit*)
-          do (knowledge--archive-support base (deque-pop-front order))))
-  nil)
-
-(-> knowledge--archive-support (knowledge-base string) null)
-(defun knowledge--archive-support (base identifier)
-  "Remove retracted support IDENTIFIER from BASE, with whatever only it kept resident."
-  (when-let ((support (gethash identifier (knowledge-base-supports base))))
-    (remhash identifier (knowledge-base-supports base))
-    (incf (knowledge-base-archived-supports base))
-    (let* ((claim    (getf support :claim))
-           (entry    (gethash claim (knowledge-base-claims base)))
-           (evidence (knowledge-support-evidence-identifiers support)))
-      (when entry
-        (let ((supports (remove identifier (getf entry :supports) :test #'string=)))
-          (if (or supports (and (getf entry :content) (not (getf entry :forgotten-at))))
-              (let ((copy (copy-list entry)))
-                (setf (getf copy :supports) supports
-                      (getf copy :archived-supports) (1+ (getf entry :archived-supports 0))
-                      (gethash claim (knowledge-base-claims base)) copy))
-              (knowledge--archive-claim base claim entry))))
-      (dolist (evidence evidence)
-        (if-let ((citing (remove identifier
-                                 (gethash evidence (knowledge-base-evidence-index base))
-                                 :test #'string=)))
-            (setf (gethash evidence (knowledge-base-evidence-index base)) citing)
-            (progn
-              (remhash evidence (knowledge-base-evidence-index base))
-              (remhash evidence (knowledge-base-evidence base)))))))
-  nil)
-
-(-> knowledge--archive-claim (knowledge-base string list) null)
-(defun knowledge--archive-claim (base claim entry)
-  "Remove CLAIM, whose ENTRY has no resident supports left, from BASE and its indexes."
-  (knowledge--claim-index base entry :remove-p t)
-  (remhash claim (knowledge-base-claims base))
-  (incf (knowledge-base-archived-claims base))
-  nil)
-
-(-> knowledge--map-log-records
-    ((option pathname) function &key (:revision (option integer))) null)
-(defun knowledge--map-log-records (pathname function &key revision)
-  "Call FUNCTION with complete log records at PATHNAME, through REVISION.
-
-Transactions contribute their individual records to the revision, just as in
-folding. A missing log has no records. NIL reads all complete records."
-  (block done
-    (let ((count    0)
-          (header-p t))
-      (when (and pathname (probe-file pathname))
-        (sexp-store:log-map
-         (lambda (form)
-           (labels ((visit (record)
-                      (if (eq (first record) ':transaction)
-                          (dolist (inner (getf (rest record) :records))
-                            (visit inner))
-                          (progn
-                            (when (and revision (>= count revision))
-                              (return-from done nil))
-                            (incf count)
-                            (funcall function record)))))
-             (if header-p
-                 (setf header-p nil)
-                 (visit form))))
-         pathname))))
-  nil)
-
-(-> knowledge--log-evidence
-    ((option pathname) list &key (:revision (option integer))) hash-table)
-(defun knowledge--log-evidence (pathname identifiers &key revision)
-  "Return evidence in IDENTIFIERS at REVISION, indexed by identifier."
-  (let ((evidence (make-hash-table :test #'equal)))
-    (knowledge--map-log-records
-     pathname
-     (lambda (record)
-       (let* ((properties (rest record))
-              (identifier (getf properties :id)))
-         (when (member identifier identifiers :test #'equal)
-           (case (first record)
-             (:evidence
-              (setf (gethash identifier evidence) (copy-list properties)))
-             (:evidence-renewed
-              (when-let ((renewed (gethash identifier evidence)))
-                (setf (getf renewed :observed-at) (getf properties :observed-at)
-                      (getf renewed :valid-until) (getf properties :valid-until))))))))
-     :revision revision)
-    evidence))
-
-(-> knowledge--resident-evidence ((option pathname) knowledge-base string) (option list))
-(defun knowledge--resident-evidence (pathname base identifier)
-  "Return evidence IDENTIFIER from BASE, restoring it from the log at PATHNAME when archived."
-  (or (gethash identifier (knowledge-base-evidence base))
-      (let ((restored (gethash identifier
-                               (knowledge--log-evidence
-                                pathname (list identifier)
-                                :revision (knowledge-base-revision base)))))
-        (when restored
-          (setf (gethash identifier (knowledge-base-evidence base)) restored))
-        restored)))
-
-(-> knowledge--log-mentions-support-p (knowledge-base string) boolean)
-(defun knowledge--log-mentions-support-p (base identifier)
-  "Return true when BASE's log asserted support IDENTIFIER by BASE's revision."
-  (block found
-    (knowledge--map-log-records
-     (knowledge-base-pathname base)
-     (lambda (record)
-       (when (and (eq (first record) ':claim-asserted)
-                  (equal (getf (rest record) :support) identifier))
-         (return-from found t)))
-     :revision (knowledge-base-revision base))
-    nil))
-
-(-> knowledge-base-claim-history (knowledge-base string) (option list))
-(defun knowledge-base-claim-history (base claim)
-  "Return the metadata, complete supports and cited evidence of logged fact CLAIM."
-  (let ((supports (make-hash-table :test #'equal))
-        (order    nil)
-        (entry    nil))
-    (knowledge--map-log-records
-     (knowledge-base-pathname base)
-     (lambda (record)
-       (let ((properties (rest record)))
-         (case (first record)
-           (:fact-updated
-            (when (equal (getf properties :id) claim)
-              (loop for (key value) on properties by (lambda (tail) (rest (rest tail)))
-                    do (setf (getf entry key) (copy-tree value)))
-              (setf (getf entry :forgotten-at) nil)))
-           (:fact-forgotten
-            (when (equal (getf properties :id) claim)
-              (setf (getf entry :forgotten-at) (getf properties :time))))
-           (:claim-asserted
-            (when (equal (getf properties :claim) claim)
-              (unless entry
-                (setf entry (list :id claim :proposition (copy-tree (getf properties :proposition))
-                                  :scope (getf properties :scope) :workspace (getf properties :workspace)
-                                  :owner (getf properties :owner))))
-              (setf (gethash (getf properties :support) supports) (copy-tree properties))
-              (push (getf properties :support) order)))
-           (:support-retracted
-            (let ((support (copy-list (gethash (getf properties :support) supports))))
-              (when (and support (null (getf support :retracted-at)))
-                (setf (getf support :retracted-at) (getf properties :time)
-                      (getf support :retraction-reason) (getf properties :reason)
-                      (gethash (getf properties :support) supports) support)))))))
-     :revision (knowledge-base-revision base))
-    (when entry
-      (let ((plists (mapcar (lambda (identifier) (gethash identifier supports)) (reverse order))))
-        (setf (getf entry :supports) plists
-              (getf entry :evidence)
-              (knowledge--log-evidence
-               (knowledge-base-pathname base)
-               (remove-duplicates (loop for support in plists
-                                        append (knowledge-support-evidence-identifiers support))
-                                  :test #'string=)
-               :revision (knowledge-base-revision base)))
-        entry))))
 
 
 ;;;; -- Reading and Transactions --
@@ -1023,9 +805,7 @@ predicates, version 0, are visible everywhere."
 (defun knowledge--checked-claim-identifier (base proposition &key scope workspace owner)
   "Return the generated ID unless BASE already assigns it to a different fact."
   (let* ((identifier (knowledge-claim-identifier proposition :scope scope :workspace workspace :owner owner))
-         (existing   (or (knowledge-base-claim base identifier)
-                         (and (plusp (knowledge-base-archived-claims base))
-                              (knowledge-base-claim-history base identifier)))))
+         (existing   (knowledge-base-claim base identifier)))
     (when (and existing
                (not (and (equal (getf existing :proposition) proposition)
                          (eq (getf existing :scope) scope)
@@ -1065,23 +845,12 @@ predicates, version 0, are visible everywhere."
 (-> knowledge--schema-used-p
     (knowledge-base string &key (:scope knowledge-scope) (:workspace (option string))) boolean)
 (defun knowledge--schema-used-p (base predicate &key scope workspace)
-  "Return whether resident or archived claims use PREDICATE in SCOPE and WORKSPACE."
-  (flet ((matches (entry)
-           (and (eq (getf entry :scope) scope)
-                (equal (getf entry :workspace) workspace)
-                (equal (proposition-predicate (getf entry :proposition)) predicate))))
-    (or (some (lambda (claim) (matches (knowledge-base-claim base claim)))
-              (knowledge-base-claims-with-predicate base predicate))
-        (and (plusp (knowledge-base-archived-claims base))
-             (block found
-               (knowledge--map-log-records
-                (knowledge-base-pathname base)
-                (lambda (record)
-                  (when (and (eq (first record) ':claim-asserted)
-                             (matches (rest record)))
-                    (return-from found t)))
-                :revision (knowledge-base-revision base))
-               nil)))))
+  "Return whether claims use PREDICATE in SCOPE and WORKSPACE."
+  (some (lambda (identifier)
+          (let ((claim (knowledge-base-claim base identifier)))
+            (and (eq (getf claim :scope) scope)
+                 (equal (getf claim :workspace) workspace))))
+        (knowledge-base-claims-with-predicate base predicate)))
 
 (-> knowledge--schema-version (knowledge-base list) (integer 0))
 (defun knowledge--schema-version (base key)
@@ -1253,11 +1022,7 @@ same observation recorded twice is one piece of evidence."
   (when evidence
     (let* ((properties (rest evidence))
            (identifier (getf properties :id))
-           (recorded   (or (knowledge-base-evidence-record base identifier)
-                           (gethash identifier
-                                    (knowledge--log-evidence
-                                     (knowledge-base-pathname base) (list identifier)
-                                     :revision (knowledge-base-revision base))))))
+           (recorded   (knowledge-base-evidence-record base identifier)))
       (cond
         ((null recorded)
          (list evidence))
