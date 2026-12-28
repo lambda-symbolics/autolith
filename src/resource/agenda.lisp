@@ -72,6 +72,11 @@
   "Compare agenda observations by workspace directory."
   (agenda-observation-directory observation))
 
+(defmethod resource-observation-state-permanent-p ((state agenda-observation-state))
+  "Return true."
+  (declare (ignore state))
+  t)
+
 
 ;;;; -- URI Resolution --
 

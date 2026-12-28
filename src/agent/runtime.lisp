@@ -2186,6 +2186,7 @@ Return issued request count and optional next-request details."
                     ;; Notification is best-effort after the summary is durable.
                     (handler-case (agent-observer-status observer :conversation-title-changed nil)
                       (error () nil)))))
+             (resource-observation-state-prune conversation)
              (annealing-prepare (agent-configuration agent) conversation :observer observer)
              (agent-observer-status
               observer :compaction-completed (list :provider-requests issued))
