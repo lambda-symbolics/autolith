@@ -52,8 +52,6 @@ world deletion. Call ON-COMMIT after publication and before cleanup."
                         :on-commit                               on-commit
                        :prepare-function
                        (lambda (deleted)
-                         ;; Validation and preparation hold the world store lock.
-                         (task-child--prepare-storage configuration all identities)
                          (snapshot-write
                           intent
                           (list :version 1 :channels all :participants deleted
@@ -188,8 +186,7 @@ An exception leaves the intent on disk and exposes RETRY-CLEANUP."
                    (identities (channel--removal-identities plan)))
               (dolist (identifier channels)
                 (task-worktree-discard configuration identifier :pathname (gethash identifier identities)))
-              (task-child-delete-storage configuration channels :identities identities
-                                                               :leased-p t :prepared-p t)
+              (task-child-delete-storage configuration channels identities)
               (dolist (identifier channels)
                 (let ((pathname (gethash identifier identities)))
                   (when (equal (pathname-directory pathname)

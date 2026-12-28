@@ -2379,20 +2379,17 @@ replaces invalid UTF-8. The retained capture preserves the original bytes.
 Share the exact reference with another agent to give it access to range reads
 and searches, including across tasks or sessions.
 
-The defaults are 64 MiB per stream and 1 GiB overall. If a stream exceeds
-its limit, the result marks the capture incomplete. Eligible captures can be
-pruned after seven days or if the overall limit is reached. Live captures,
-pending results and captures that support active structured facts receive
-pruning protection.
+The limit is 64 MiB for a stream. If a stream exceeds the limit, the result
+marks the capture as incomplete.
 
-For a new command, capacity is normally reserved without reading retained logs.
-Age-based retention and receipt backfill run in bounded background batches.
-A new process or a missing or interrupted accounting checkpoint requires a
-validated scan before new storage can be reserved.
+Autolith deletes the output of a finished command after 30 days. The world
+server searches for old output once a day. Output that a current fact cites is
+kept until the fact is retracted or expires. If an agent reads deleted output,
+the result explains that the output is no longer stored.
 
-Adjust =*shell-log-capture-byte-limit*=, =*shell-log-retention-byte-limit*=
-and =*shell-log-retention-age*= in trusted configuration. Session export
-collects task metadata independently of local log storage.
+Adjust =*shell-log-capture-byte-limit*= and =*shell-log-retention-age*= in
+trusted configuration. Session export collects task metadata independently of
+local log storage.
 
 * Goals and verified missions
 

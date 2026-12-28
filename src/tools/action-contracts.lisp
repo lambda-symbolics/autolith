@@ -41,25 +41,22 @@ Contracts are matched by the canonical name of TOOL and by the display name if
 it is unique in the registry of CONTEXT. The result contains a warning for all
 requirements that are not met and all facts that could not be recorded."
   (let ((configuration (tool-context-configuration context)))
-    (shell-log-call-with-publication
-     configuration
-     (lambda ()
-       (multiple-value-bind (warnings matches)
-           (when (and configuration (knowledge-capture-p configuration))
-             (tool-contract--check-call configuration tool arguments
-                                        :registry (tool-context-registry context)))
-         (let ((result (tool-execute tool context arguments)))
-           (when (and matches
-                      (tool-result-success-p result)
-                      (not (tool-result-handed-off-p result)))
-             (setf warnings
-                   (append warnings
-                           (nth-value 1 (knowledge-contract-record
-                                         configuration matches
-                                         :arguments    arguments
-                                         :result       result
-                                         :tool         (tool-canonical-name tool)
-                                         :conversation (and (tool-context-conversation context)
-                                                            (conversation-identifier
-                                                             (tool-context-conversation context))))))))
-           (tool-result-append-notes result warnings :label "Warning")))))))
+    (multiple-value-bind (warnings matches)
+        (when (and configuration (knowledge-capture-p configuration))
+          (tool-contract--check-call configuration tool arguments
+                                     :registry (tool-context-registry context)))
+      (let ((result (tool-execute tool context arguments)))
+        (when (and matches
+                   (tool-result-success-p result)
+                   (not (tool-result-handed-off-p result)))
+          (setf warnings
+                (append warnings
+                        (nth-value 1 (knowledge-contract-record
+                                      configuration matches
+                                      :arguments    arguments
+                                      :result       result
+                                      :tool         (tool-canonical-name tool)
+                                      :conversation (and (tool-context-conversation context)
+                                                         (conversation-identifier
+                                                          (tool-context-conversation context))))))))
+        (tool-result-append-notes result warnings :label "Warning")))))

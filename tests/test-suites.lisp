@@ -233,49 +233,19 @@
   test-shell-session-protocol-boundaries)
 
 (define-test-suite shell-log-resource
-  test-shell-log-allocation-work
-  test-shell-log-accounting-recovery
-  test-shell-log-accounting-publication-failure
-  test-shell-log-maintenance-batches
-  test-shell-log-delivery-backfill
-  test-shell-log-delivery-backfill-removal
-  test-shell-log-backfill-removal-races
-  test-shell-log-sync-details-shapes
-  test-shell-log-sync-details-identities
-  test-shell-log-owner-delivery-restart
-  test-shell-log-owner-delivery-concurrency
-  test-shell-log-owner-delivery-persistence
-  test-shell-log-owner-delivery-failures
-  test-shell-log-owner-delivery-boundaries
-  test-shell-log-owner-delivery-tagged-details
-  test-shell-log-owner-delivery-leases
-  test-shell-log-owner-removal
-  test-shell-log-owner-removal-pressure
-  test-shell-log-receipt-cache
-  test-shell-log-receipt-linked-segment
-  test-shell-log-receipt-owners
-  test-shell-log-receipt-rotation
-  test-shell-log-receipt-validation
-  test-shell-log-receipt-pressure
-  test-shell-log-receipt-large-history
   test-shell-log-private-allocation
-  test-shell-log-child-delivery
   test-shell-log-byte-windows-and-search
   test-shell-log-resource-authority
-  test-shell-log-reopen-and-pruning
+  test-shell-log-expiry
   test-shell-log-capture-failure-metadata
-  test-shell-log-cross-process-lifecycle
-  test-shell-log-concurrent-allocation)
+  test-shell-log-cross-process-lifecycle)
 
 (define-test-suite shell-log-evidence
-  test-shell-log-many-small-artifacts
   test-shell-log-structured-evidence-pins
   test-shell-log-evidence-expiry-and-replacement
-  test-shell-log-file-evidence-and-capacity
+  test-shell-log-file-evidence-pins
   test-shell-log-reference-authority
-  test-shell-log-interrupted-reservations
   test-shell-log-evidence-commit-prune-races
-  test-shell-log-closed-live-reservation
   test-shell-log-managed-file-write-validation)
 
 (define-test-suite shell-log-job
@@ -285,12 +255,6 @@
   test-shell-log-durable-tool-details
   test-shell-log-publication-failures
   test-shell-log-command-gates)
-
-(define-test-suite shell-log-publication
-  test-shell-log-publication-owners
-  test-shell-log-publication-native-owners
-  test-shell-log-publication-boundaries
-  test-shell-log-publication-pending)
 
 (define-test-suite mission-schedule
   test-mission-schedule-paused-and-blocked-baseline

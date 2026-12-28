@@ -699,10 +699,7 @@ The returned base is shared; callers must not modify it."
 
 (-> knowledge-call-with-locked-base (configuration function) t)
 (defun knowledge-call-with-locked-base (configuration function)
-  "Call FUNCTION with the current base while excluding knowledge writers.
-
-The image mutex precedes the process lock. Retention takes these locks before
-shell-log locks and holds them through its final evidence check and deletion."
+  "Call FUNCTION with the current base while no other thread or process can write facts."
   (knowledge--translate-store-errors
    (lambda ()
      (with-recursive-lock-held (*knowledge-lock*)
@@ -716,7 +713,8 @@ shell-log locks and holds them through its final evidence check and deletion."
   "Apply UPDATE and append validated records atomically, returning its result.
 
 UPDATE plans RECORDS, RESULT, and WRITE-P from the shared base without mutating
-it. The knowledge locks exclude pruning until the reference checks and append finish."
+it. No cited shell output is deleted between the check of the references and the
+append."
   (let ((pathname (configuration-fact-path configuration)))
     (knowledge--translate-store-errors
      (lambda ()

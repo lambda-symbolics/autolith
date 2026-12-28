@@ -263,13 +263,7 @@
                                (resource-tool-read resource
                                                    (tool-registry-find registry "resource" "read")
                                                    context (json-object))))
-                      "A failed metadata publication does not lose readable raw output")
-         (conversation-append-tool-result
-          (agent-conversation parent) (tool-context-call-id context)
-          :tool-name "shell.run" :output (tool-result-content result)
-          :success-p nil :details details)
-         (test-assert (shell-log--prunable-p configuration directory disk)
-                      "Durable final tool evidence acknowledges an interrupted stale manifest"))
+                      "A failed metadata publication does not lose readable raw output"))
        (let ((directory nil))
          (unwind-protect
               (progn
@@ -287,21 +281,19 @@
            (setf (symbol-function 'shell-log--write-manifest) writer))
          (test-assert (and directory (not (probe-file directory))
                            (zerop (hash-table-count *shell-log-active*)))
-                      "Failed allocation removes its partial manifest, directory and reservation")))))
+                      "Failed allocation removes its partial manifest, directory and lease")))))
   nil)
 
 (-> test-shell-log-command-gates () null)
 (defun test-shell-log-command-gates ()
-  "Persist command-gate capture metadata and acknowledge successful or failed evidence."
+  "Test that the output of a command gate is stored if the gate passes or fails."
   (with-test-configuration (configuration root)
-    (let* ((*shell-log-active*               (make-hash-table :test #'equal))
-           (*shell-log-capture-byte-limit*   32)
-           (*shell-log-retention-byte-limit* 32)
-           (configuration                    (configuration-copy configuration :working-directory root))
-           (application                      (mission-test--application configuration))
-           (registry                         (task-augment-tool-registry (application-tool-registry application)))
-           (orchestrator                     (task-orchestrator-tool-orchestrator
-                                              (tool-registry-find registry "child" "spawn"))))
+    (let* ((*shell-log-active* (make-hash-table :test #'equal))
+           (configuration      (configuration-copy configuration :working-directory root))
+           (application        (mission-test--application configuration))
+           (registry           (task-augment-tool-registry (application-tool-registry application)))
+           (orchestrator       (task-orchestrator-tool-orchestrator
+                                (tool-registry-find registry "child" "spawn"))))
       (unwind-protect
            (dolist (exit-code '(0 7))
              (application-mission-start
@@ -318,18 +310,12 @@
                       (reference (getf (first (getf (first logs) :captures)) :reference))
                       (resource  (resource-resolver-resolve
                                   (make-instance 'shell-log-resolver :scheme "shell-log")
-                                  (subseq reference 10) context))
-                      (directory (shell-log-resource-directory resource))
-                      (metadata  (shell-log--read-manifest configuration directory)))
+                                  (subseq reference 10) context)))
                  (test-assert (search "gate-output"
                                       (tool-result-content
                                        (resource-tool-read resource
                                                            (tool-registry-find registry "resource" "read")
                                                            context (json-object))))
-                              "A command mission gate retains authorized raw output")
-                 (test-assert (and (getf metadata :job-id)
-                                   (null (getf metadata :parent-call-id))
-                                   (shell-log--sync-delivered-p configuration metadata))
-                              "Durable mission evidence acknowledges a gate outside provider tool calls"))))
+                              "The output of a command gate can be read"))))
         (task-orchestrator-close orchestrator))))
   nil)

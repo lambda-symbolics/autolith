@@ -189,62 +189,48 @@ condition report, and terminal state, as TOOL-EXECUTION-JOB--TERMINAL-RECORD doe
   (check-type description (option string))
   (check-type summary string)
   (check-type operation-function function)
-  (let* ((publications *shell-log-publications*)
-         (publication  nil)
-         (session-order
+  (let* ((session-order
            (first (task-orchestrator-reserve-session-orders orchestrator 1)))
          (identifier   (format nil "exec:~D" session-order))
          (entry
           (list :function         (lambda (job)
-                                    (let ((*shell-log-publications*
-                                            (cons (setf publication
-                                                        (make-instance 'shell-log-publication
-                                                                       :configuration (agent-configuration parent-agent)))
-                                                  publications)))
-                                      (task-continuity-record-job job parent-agent)
-                                      (tool-execution-job--run job)))
+                                    (task-continuity-record-job job parent-agent)
+                                    (tool-execution-job--run job))
                  :terminal-result-function
                  (lambda (job state result report)
-                   (let ((completed-p nil))
-                     (unwind-protect
-                          (multiple-value-bind (record final-report final-state)
-                              (funcall terminal-result-function job state result report)
-                            (when (and (typep result 'tool-result)
-                                       (null (getf record :details)))
-                              (setf (getf record :details) (tool-result-details result)))
-                            (setf (getf record :details)
-                                  (conversation--bounded-tool-details (getf record :details)))
-                            (let* ((metadata (shell-log-job-metadata
-                                              (agent-configuration parent-agent) job))
-                                   (details  (getf record :details))
-                                   (properties-p
-                                     (and (proper-list-p details)
-                                          (evenp (length details))
-                                          (every #'keywordp (plist-keys details))))
-                                   (logs     (or (and properties-p (getf details :shell-logs))
-                                                 (getf metadata :shell-logs))))
-                              ;; A final result can be stronger evidence than an unwritten
-                              ;; manifest after disk failure. Use storage on abort/no result.
-                              (when logs
-                                (setf (getf record :shell-logs) logs
-                                      (getf record :shell-logs-omitted)
-                                      (getf metadata :shell-logs-omitted 0)
-                                      (getf record :details)
-                                      (if properties-p
-                                          (let ((updated (copy-list details)))
-                                            (setf (getf updated :shell-logs) logs)
-                                            updated)
-                                          (list :shell-logs logs :tool-details details)))))
-                            (setf (getf record :details)
-                                  (conversation--bounded-tool-details (getf record :details)))
-                            (task-continuity-record-terminal job parent-agent record
-                                                             :state final-state)
-                            (setf completed-p t)
-                            (values record final-report final-state))
-                       (if completed-p
-                           (shell-log--finish-publication publication)
-                           ; mallet:suppress no-ignore-errors -- preserve failed terminal publication
-                           (ignore-errors (shell-log--finish-publication publication))))))
+                   (multiple-value-bind (record final-report final-state)
+                       (funcall terminal-result-function job state result report)
+                     (when (and (typep result 'tool-result)
+                                (null (getf record :details)))
+                       (setf (getf record :details) (tool-result-details result)))
+                     (setf (getf record :details)
+                           (conversation--bounded-tool-details (getf record :details)))
+                     (let* ((metadata (shell-log-job-metadata
+                                       (agent-configuration parent-agent) job))
+                            (details  (getf record :details))
+                            (properties-p
+                              (and (proper-list-p details)
+                                   (evenp (length details))
+                                   (every #'keywordp (plist-keys details))))
+                            (logs     (or (and properties-p (getf details :shell-logs))
+                                          (getf metadata :shell-logs))))
+                       ;; A final result can be stronger evidence than an unwritten
+                       ;; manifest after disk failure. Use storage on abort/no result.
+                       (when logs
+                         (setf (getf record :shell-logs) logs
+                               (getf record :shell-logs-omitted)
+                               (getf metadata :shell-logs-omitted 0)
+                               (getf record :details)
+                               (if properties-p
+                                   (let ((updated (copy-list details)))
+                                     (setf (getf updated :shell-logs) logs)
+                                     updated)
+                                   (list :shell-logs logs :tool-details details)))))
+                     (setf (getf record :details)
+                           (conversation--bounded-tool-details (getf record :details)))
+                     (task-continuity-record-terminal job parent-agent record
+                                                      :state final-state)
+                     (values record final-report final-state)))
                  :parent-job      (cl-jobpond:current-job)
                  :name            tool-name
                  :root-identifier (task-parent-root-conversation-identifier parent-agent)

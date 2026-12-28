@@ -164,14 +164,14 @@ a partially live identity set, or resumes cleanup for a published deletion.
 | clermaid | Bounded Mermaid parsing and terminal-cell diagram layout | Mermaid fenced blocks through cl-termdown |
 | cl-exec-sandbox | Bounded raw capture files, process cleanup, capture metadata and byte head/tail sampling | Private execution-owned log artifacts, preview budgets, retention, durable references and authorized resource reads |
 
-Retained shell output is split across =src/task/shell-logs.lisp= (ownership,
-private manifests and pruning), =src/tools/shell-output.lisp= (bounded previews)
-and =src/resource/shell-log.lisp= (authorized byte windows and search). Jobpond
-execution identities and durable tool, mission-gate and completion evidence
-connect capture lifetime to the task runtime. Shell jobs opt into Jobpond's
-cooperative cancellation policy and poll from the executor so process and capture
-cleanup finish before terminal publication. Portable result details preserve
-references in conversation records; raw output is independent of context storage.
+Retained shell output is split across =src/task/shell-logs.lisp= (private
+manifests and leases), =src/task/shell-log-retention.lisp= (deletion of old
+output), =src/tools/shell-output.lisp= (bounded previews) and
+=src/resource/shell-log.lisp= (authorized byte windows and search). Shell jobs
+opt into Jobpond's cooperative cancellation policy and poll from the executor so
+process and capture cleanup finish before terminal publication. Portable result
+details preserve references in conversation records; raw output is independent of
+context storage.
 
 * Channel clients
 

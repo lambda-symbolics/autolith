@@ -184,9 +184,9 @@ knowledge.
 - Use =byte-offset= and =byte-count= to read a UTF-8 window of retained shell
   output. Use =query=, =byte-offset= and =max-results= for paginated literal
   search. Continue from the next offset shown in the result. Share the exact
-  =shell-log:= reference to let another agent read without approval. Missing
-  or pruned artifacts have a diagnostic. Reads are bounded and do not load
-  the full log into the conversation or context storage.
+  =shell-log:= reference to let another agent read without approval. If the
+  output is no longer stored, the result says so. Reads are bounded and do not
+  load the full log into the conversation or context storage.
 - Read facts and definition catalogs using the URIs in
   =docs/agent-reference/knowledge.org= under the source root. Use =query= for
   a name fragment or a catalog label =NAME SCOPE [vN] [STATE]=. Use the version

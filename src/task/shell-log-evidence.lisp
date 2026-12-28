@@ -2,9 +2,6 @@
 
 ;;;; -- Structured Evidence Dependencies on Managed Captures --
 
-(defvar *shell-log-evidence-pins* nil
-  "Protected artifact directories.")
-
 (-> shell-log--reference-parts (t) (option list))
 (defun shell-log--reference-parts (reference)
   "Parse only the canonical opaque stream identity, without accessing storage."
@@ -29,7 +26,7 @@
 (defun shell-log--validated-reference (configuration reference &key (require-present-p t))
   "Return REFERENCE's exact containing directory and validated manifest.
 
-Existing pins may name pruned or missing storage. New evidence must name an
+Existing evidence can name deleted storage. New evidence must name an
 existing regular capture in the exact manifest, never another artifact's URI."
   (let ((parts (shell-log--reference-parts reference)))
     (unless parts
@@ -55,8 +52,7 @@ existing regular capture in the exact manifest, never another artifact's URI."
             (knowledge--fail ':invalid-shell-reference reference
                              "Managed stream and manifest identities disagree."))
           (when require-present-p
-            (unless (and capture (not (eq (getf metadata :state) ':pruned))
-                         (shell-log--capture-file-p (getf capture :file)))
+            (unless (and capture (shell-log--capture-file-p (getf capture :file)))
               (knowledge--fail ':unavailable-shell-reference reference
                                "The managed stream is not retained."))
             (let* ((path   (shell-log--safe-path
@@ -194,13 +190,3 @@ existing regular capture in the exact manifest, never another artifact's URI."
                          t))))))))
      (knowledge-base-supports base))
     pins))
-
-(-> shell-log-call-with-retention-lock (configuration function) t)
-(defun shell-log-call-with-retention-lock (configuration function)
-  "Call FUNCTION under knowledge-before-shell locks with pins from the folded base."
-  (knowledge-call-with-locked-base
-   configuration
-   (lambda (base)
-     (with-shell-log-lock (configuration)
-       (let ((*shell-log-evidence-pins* (shell-log-evidence-pins configuration base)))
-         (funcall function))))))

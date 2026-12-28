@@ -1390,7 +1390,6 @@ worker results become explicit unknown outcomes so provider history stays valid.
   (let ((skill-logical-turn-state   *skill-logical-turn-state*)
         (worker-host-tool-policy    (copy-tree *worker-host-tool-policy*))
         (telemetry-run              *telemetry-run*)
-        (shell-log-publications     *shell-log-publications*)
         (mission-admitted-operation *mission-admitted-operation*)
         (provider-hosted-tools-p    *provider-hosted-tools-enabled-p*)
         (provider-tool-choice       *provider-tool-choice*))
@@ -1398,7 +1397,6 @@ worker results become explicit unknown outcomes so provider history stays valid.
       (let ((*skill-logical-turn-state*        skill-logical-turn-state)
             (*worker-host-tool-policy*         worker-host-tool-policy)
             (*telemetry-run*                   telemetry-run)
-            (*shell-log-publications*          shell-log-publications)
             (*mission-admitted-operation*      mission-admitted-operation)
             (*provider-hosted-tools-enabled-p* provider-hosted-tools-p)
             (*provider-tool-choice*            provider-tool-choice))
@@ -1440,19 +1438,6 @@ worker results become explicit unknown outcomes so provider history stays valid.
                      (:tool-restriction-p boolean))
     null)
 (defun agent--run-tool-wave
-    (agent plans &rest options &key observer tool-round tool-restriction-p)
-  "Retain output through durable wave results, forwarding supplied keywords unchanged."
-  (declare (ignore observer tool-round tool-restriction-p))
-  (shell-log-call-with-publication
-   (agent-configuration agent)
-   (lambda ()
-     (apply #'agent--run-tool-wave-body agent plans options))))
-
-(-> agent--run-tool-wave-body
-    (agent list &key (:observer agent-observer) (:tool-round integer)
-                     (:tool-restriction-p boolean))
-    null)
-(defun agent--run-tool-wave-body
     (agent plans &key observer tool-round tool-restriction-p)
   "Execute independent PLANS concurrently and complete them in wire order."
   (dolist (plan plans)

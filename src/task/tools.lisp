@@ -200,43 +200,31 @@ matches signal a TASK-ERROR naming the candidates."
     (dolist (receipt receipts index)
       (setf (gethash receipt index) t))))
 
-(-> task--owner-receipts
-    (configuration t t &key (:cache (option hash-table)) (:source-locked-p boolean)) (option hash-table))
-(defun task--owner-receipts (configuration root owner &key cache source-locked-p)
-  "Index detached receipts from one fully validated physical owner segment.
-Version-2 checkpoint headers restate all preceding identifiers; v1 uses its
-identity file. Publish nothing until the complete selected segment validates.
-CACHE, when supplied, belongs to one caller snapshot, including negative reads."
+(-> task--owner-receipts (configuration t t) (option hash-table))
+(defun task--owner-receipts (configuration root owner)
+  "Return the identifiers of the pending inputs that OWNER has received.
+
+OWNER is a conversation that belongs to the primary conversation ROOT. Read only
+the active chunk, because the header of a chunk repeats all earlier identifiers.
+Return NIL if the conversation cannot be read."
   (handler-case
-      (let* ((identity (task--owner-conversation-identity configuration root owner))
-             (key      (namestring identity)))
-        (multiple-value-bind (receipts present-p) (and cache (gethash key cache))
-          (if present-p
-              receipts
-              (let ((result
-                      (handler-case
-                          (progn
-                            (task--safe-owner-path configuration
-                                                  (conversation-storage-directory-pathname identity))
-                            (when-let ((active (conversation-storage-active-pathname identity)))
-                              (task--safe-owner-path configuration active)
-                              (unless source-locked-p
-                                (task--safe-owner-path configuration (conversation-picker-source-lock-pathname identity)))
-                              (let* ((header       (conversation--peek-segment-header active))
-                                     (conversation (conversation--from-header identity active header))
-                                     (found        (task--receipt-index (conversation-pending-input-identifiers conversation))))
-                                (conversation--map-storage-records-reverse
-                                 identity
-                                 (lambda (record)
-                                   (when (eq (first record) :message)
-                                     (let ((receipt (getf (rest record) :pending-input-identifier)))
-                                       (when (non-empty-string-p receipt)
-                                         (setf (gethash receipt found) t)))))
-                                 :segment active :source-locked-p source-locked-p)
-                                found)))
-                        (error () nil))))
-                (when cache (setf (gethash key cache) result))
-                result))))
+      (let ((identity (task--owner-conversation-identity configuration root owner)))
+        (task--safe-owner-path configuration (conversation-storage-directory-pathname identity))
+        (when-let ((active (conversation-storage-active-pathname identity)))
+          (task--safe-owner-path configuration active)
+          (task--safe-owner-path configuration (conversation-picker-source-lock-pathname identity))
+          (let* ((header       (conversation--peek-segment-header active))
+                 (conversation (conversation--from-header identity active header))
+                 (found        (task--receipt-index (conversation-pending-input-identifiers conversation))))
+            (conversation--map-storage-records-reverse
+             identity
+             (lambda (record)
+               (when (eq (first record) :message)
+                 (let ((receipt (getf (rest record) :pending-input-identifier)))
+                   (when (non-empty-string-p receipt)
+                     (setf (gethash receipt found) t)))))
+             :segment active)
+            found)))
     (error () nil)))
 
 (-> task--artifact-field

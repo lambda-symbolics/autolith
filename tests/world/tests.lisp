@@ -1700,7 +1700,7 @@
 
 (-> test-world-child-removal-batch () null)
 (defun test-world-child-removal-batch ()
-  "Test batch removal refusal, failure isolation and retry."
+  "Test that a busy child refuses the removal of all selected children until it is idle."
   (with-test-configuration (configuration)
     (world-tests--persisted-conversation configuration "bremove11" 1000)
     (world-tests--child-conversation configuration "bremovea" :root "bremove11" :parent "bremove11"
@@ -1719,20 +1719,6 @@
     (test-assert (and (conversation-task-pathname-for-id configuration "bremovea")
                       (conversation-task-pathname-for-id configuration "bremoveb"))
                  "an idle subtree is not partly removed when another selected child is busy")
-    (test-call-with-function-replacements
-     (list (list 'shell-log-persist-owner-delivery
-                 (lambda (&rest arguments)
-                   (declare (ignore arguments))
-                   (error 'task-error :message "Delivery evidence could not be persisted."))))
-     (lambda ()
-       (test-assert
-        (handler-case (progn (channel-remove configuration '("bremovea" "bremovec")) nil)
-          (task-error () t))
-        "delivery evidence failure refuses storage deletion")))
-    (test-assert (and (world-channel-find (world-load configuration) "bremovea")
-                      (conversation-task-pathname-for-id configuration "bremovea")
-                      (not (conversation-lease-busy-p configuration "bremovea")))
-                 "failed cleanup keeps the world and storage and releases the acquired leases")
     (test-assert (= 3 (channel-remove configuration '("bremovea" "bremovec")))
                  "a retry removes all selected children and their nested channels"))
   nil)
@@ -1772,7 +1758,7 @@
 
 (-> test-world-child-removal-recovery () null)
 (defun test-world-child-removal-recovery ()
-  "Test later-root preparation failure and durable cleanup recovery without resurrection."
+  "Test that an interrupted cleanup is finished later and that removed children do not return."
   (with-test-configuration (configuration)
     (dolist (root '("bfirst11" "bsecond11"))
       (world-tests--persisted-conversation configuration root 1000))
@@ -1781,31 +1767,9 @@
     (world-tests--child-conversation configuration "bsecondaa" :root "bsecond11" :parent "bsecond11"
                                                             :name "second" :created-at 1600)
     (let* ((channels    '("bfirstaa" "bsecondaa"))
-           (persist     (symbol-function 'shell-log-persist-owner-delivery))
-           (worktree    (symbol-function 'task-worktree-discard))
            (delete-root (symbol-function 'task-child--delete-root-storage))
-           (passes      0)
            (deletes     0)
            (intent      nil))
-      (test-call-with-function-replacements
-       (list (list 'shell-log-persist-owner-delivery
-                   (lambda (&rest arguments)
-                     (when (= 2 (incf passes))
-                       (error 'task-error :message "Second root delivery preparation failed."))
-                     (apply persist arguments)))
-             (list 'task-worktree-discard
-                   (lambda (&rest arguments) (incf deletes) (apply worktree arguments))))
-       (lambda ()
-         (test-assert
-          (handler-case (progn (channel-remove configuration channels) nil)
-            (task-error () t))
-          "a later root's delivery preparation can fail the batch")))
-      (test-assert (and (= passes 2) (zerop deletes)
-                        (every (lambda (id) (world-channel-find (world-load configuration) id)) channels)
-                        (every (lambda (id) (conversation-task-pathname-for-id configuration id)) channels)
-                        (every (lambda (id) (not (conversation-lease-busy-p configuration id))) channels))
-                   "all roots prepare before any destructive work, and preparation exceptions release every lease")
-      (setf deletes 0)
       (test-call-with-function-replacements
        (list (list 'task-child--delete-root-storage
                    (lambda (&rest arguments)

@@ -849,7 +849,6 @@ release and exits without starting a session.
   ;; Save the ASDF settings for source workers before restoring the caller's paths.
   (supervised-process-record-loader-environment)
   (main--restore-caller-environment)
-  (shell-log-accounting-reset)
   (handler-case
       (if daemon-p
           (daemon-dispatch arguments)

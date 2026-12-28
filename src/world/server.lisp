@@ -639,14 +639,12 @@ A server runs while a process holds the lease of the world."
 
 (-> world-server--maintain-shell-logs (world-server) null)
 (defun world-server--maintain-shell-logs (server)
-  "Run one retention batch on the world thread and yield to other server jobs."
+  "Delete old shell output from the storage of SERVER. Failures are only printed."
   (unless (world-server-stopping-p server)
-    (handler-case
-        (when (shell-log-maintenance-step (world-server-configuration server))
-          (world-server--enqueue server (lambda () (world-server--maintain-shell-logs server))))
+    (handler-case (shell-log-maintain (world-server-configuration server))
       (serious-condition (condition)
         (handler-case
-            (format *error-output* "~&Shell log maintenance failed: ~A~%"
+            (format *error-output* "~&Old shell output could not be deleted: ~A~%"
                     (condition--report-text condition))
           (serious-condition ()
             nil)))))

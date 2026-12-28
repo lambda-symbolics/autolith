@@ -40,27 +40,26 @@
              :message (format nil "Malformed shell-log URI ~A; use shell-log:ROOT/EXECUTION/ARTIFACT/output or .../error exactly as shell.run reported it."
                               uri)))
     (destructuring-bind (root execution artifact stream) parts
-      (with-shell-log-lock (configuration)
-        (let* ((directory     (merge-pathnames
-                               (format nil "~A/shell-log/~A/" execution artifact)
-                               (task--artifact-group-root configuration root)))
-               (manifest-path (shell-log--manifest-path directory))
-               (metadata
-                 (progn
-                   (shell-log--safe-path configuration directory)
-                   (if (probe-file manifest-path)
-                       (shell-log--read-manifest configuration directory :measure-p nil)
-                       (list :root-conversation root :execution-id execution
-                             :artifact-id artifact :state ':missing)))))
-          (unless (and (equal root (getf metadata :root-conversation))
-                       (equal execution (getf metadata :execution-id))
-                       (equal artifact (getf metadata :artifact-id)))
-            (error 'resource-access-denied :uri uri :operation ':read))
-          (unless (eq (getf metadata :state) ':missing)
-            (setf metadata (shell-log--read-manifest configuration directory)))
-          (make-instance 'shell-log-resource :uri uri :directory directory
-                         :metadata metadata
-                         :stream   (if (string= stream "output") ':output ':error)))))))
+      (let* ((directory     (merge-pathnames
+                             (format nil "~A/shell-log/~A/" execution artifact)
+                             (task--artifact-group-root configuration root)))
+             (manifest-path (shell-log--manifest-path directory))
+             (metadata
+               (progn
+                 (shell-log--safe-path configuration directory)
+                 (if (probe-file manifest-path)
+                     (shell-log--read-manifest configuration directory :measure-p nil)
+                     (list :root-conversation root :execution-id execution
+                           :artifact-id artifact :state ':missing)))))
+        (unless (and (equal root (getf metadata :root-conversation))
+                     (equal execution (getf metadata :execution-id))
+                     (equal artifact (getf metadata :artifact-id)))
+          (error 'resource-access-denied :uri uri :operation ':read))
+        (unless (eq (getf metadata :state) ':missing)
+          (setf metadata (shell-log--read-manifest configuration directory)))
+        (make-instance 'shell-log-resource :uri uri :directory directory
+                       :metadata metadata
+                       :stream   (if (string= stream "output") ':output ':error))))))
 
 (-> shell-log-resource--capture (shell-log-resource) list)
 (defun shell-log-resource--capture (resource)
@@ -68,6 +67,13 @@
   (find (shell-log-resource-stream resource)
         (getf (shell-log-resource-metadata resource) :captures)
         :key (lambda (capture) (getf capture :stream))))
+
+(-> shell-log-resource--deleted-result (shell-log-resource) tool-result)
+(defun shell-log-resource--deleted-result (resource)
+  "Return a result that explains why the output of RESOURCE cannot be read."
+  (tool-success
+   (format nil "URI: ~A~%This shell output is no longer stored. Shell output is deleted after ~D days. Run the command again if you need the output."
+           (resource-uri resource) (floor *shell-log-retention-age* (* 24 60 60)))))
 
 (-> shell-log-resource--read-bytes
     (configuration pathname &key (:offset integer) (:count integer))
@@ -147,20 +153,18 @@ The next offset resumes without skipping matches spanning the scan boundary."
                          :maximum  *shell-log-resource-maximum-results*))
          (query         (tool-string-argument arguments "query" :empty-p nil))
          (file          (getf capture :file)))
-    (when (or (member (getf metadata :state) '(:missing :pruned)) (null file))
+    (when (eq (getf metadata :state) ':missing)
+      (return-from resource-tool-read (shell-log-resource--deleted-result resource)))
+    (unless file
       (return-from resource-tool-read
-        (tool-success (format nil "URI: ~A~%Shell log unavailable: ~A.~%Capture status: ~A"
-                              (resource-uri resource) (getf metadata :state)
-                              (getf capture :status)))))
+        (tool-success (format nil "URI: ~A~%The command has not stored this output stream." (resource-uri resource)))))
     ;; A persisted filename is data, not a native path designator.
     (unless (shell-log--capture-file-p file)
       (shell-log--fail "Invalid shell capture filename in manifest."))
     (let ((path (merge-pathnames file (shell-log-resource-directory resource))))
       (shell-log--safe-path configuration path)
       (unless (probe-file path)
-        (return-from resource-tool-read
-          (tool-success (format nil "URI: ~A~%Shell log unavailable: missing capture file.~%Capture status: ~A"
-                                (resource-uri resource) (getf capture :status)))))
+        (return-from resource-tool-read (shell-log-resource--deleted-result resource)))
       (if query
           (let ((result (shell-log-resource--search configuration path :query query
                                                    :offset offset :maximum maximum)))
