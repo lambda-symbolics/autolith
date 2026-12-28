@@ -73,26 +73,21 @@
 (defmethod cl-resources:resource-check-revision
     ((resource workspace-file-resource) (context tool-context) expected-revision)
   "Resolve a conversation-local revision handle and validate its exact snapshot."
-  (let* ((state   (workspace-file--find-observation-state
-                   (tool-context-conversation context)
-                   (resource-uri resource) expected-revision))
-         (base    (resource-observation-state-observation state))
-         (current (workspace-file--observe-path resource context)))
-    (unless (workspace-file--same-observation-p base current)
-      (workspace-file--signal-stale resource base current))
-    current))
+  (text-resource--check-revision
+   resource
+   (workspace-file--find-observation-state
+    (tool-context-conversation context) (resource-uri resource) expected-revision)
+   (workspace-file--observe-path resource context)))
 
 (defmethod cl-resources:resource-stage-operations
     ((resource workspace-file-resource) (context tool-context)
      &key base-revision operations)
   "Prepare original-coordinate edits or one internal semantic replacement."
-  (let* ((state   (workspace-file--find-observation-state
-                   (tool-context-conversation context)
-                   (resource-uri resource) base-revision))
-         (base    (resource-observation-state-observation state))
-         (current (workspace-file--observe-path resource context)))
-    (unless (workspace-file--same-observation-p base current)
-      (workspace-file--signal-stale resource base current))
+  (let* ((state (workspace-file--find-observation-state
+                 (tool-context-conversation context)
+                 (resource-uri resource) base-revision))
+         (base  (text-resource--check-revision
+                 resource state (workspace-file--observe-path resource context))))
     (when (eq (workspace-file-observation-kind base) ':directory)
       (error 'resource-operation-unsupported
              :uri (resource-uri resource) :operation ':stage))

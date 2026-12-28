@@ -238,28 +238,24 @@ evaluates without interleaving the person's commands.")
 
 (defmethod resource-observe ((resource emacs-buffer-resource) (context tool-context))
   "Authorize the buffer's current identity before retrieving its text."
-  (let* ((name     (emacs-buffer-resource-name resource))
-         (metadata (emacs-resource--call
-                    context
-                    *emacs-buffer-metadata-elisp*
-                    name))
-         (file     (emacs-current--file metadata)))
-    (when (equal (json-get metadata "status") "missing")
-      (error 'tool-error :message "The requested Emacs buffer does not exist."))
-    (unless (emacs-buffer--authorized-p context name :file file :tool-name "resource.read")
+  (let ((file (emacs-buffer--file resource context)))
+    (unless (emacs-buffer--authorized-p context (emacs-buffer-resource-name resource)
+                                        :file file :tool-name "resource.read")
       (error 'tool-error :message "Reading this Emacs buffer requires full-access approval."
                         :code     ':permission-denied))
-    (emacs-buffer--observation
-     resource
-     (emacs-resource--call context
-                           (format nil *emacs-buffer-read-elisp* (emacs-buffer--snapshot-elisp))
-                           name (or file "")))))
+    (emacs-buffer--read resource context file)))
+
+(defmethod text-resource-current-observation ((resource emacs-buffer-resource) (context tool-context))
+  "Read the current text of the buffer."
+  (emacs-buffer--read resource context (emacs-buffer--file resource context)))
 
 (defmethod text-resource-check-edit-base
-    ((resource emacs-buffer-resource) (context tool-context) (base emacs-buffer-observation))
-  "Authorize the observed buffer identity before editing its retained text."
-  (declare (ignore resource))
-  (emacs-buffer--authorize context base "resource.edit"))
+    ((resource emacs-buffer-resource) (context tool-context) (state text-resource-observation-state))
+  "Authorize the identity of the buffer if the text has the observed revision."
+  (let ((current (text-resource--check-revision
+                  resource state (text-resource-current-observation resource context))))
+    (emacs-buffer--authorize context current "resource.edit")
+    current))
 
 (defmethod text-resource-commit
     ((resource emacs-buffer-resource) (context tool-context) &key base content)
@@ -330,6 +326,27 @@ evaluates without interleaving the person's commands.")
 (defun emacs-buffer--snapshot-elisp ()
   "Return elisp snapshotting the current widened buffer within the size limit."
   (format nil *emacs-buffer-snapshot-elisp* *emacs-buffer-maximum-characters*))
+
+(-> emacs-buffer--file (emacs-buffer-resource tool-context) (option string))
+(defun emacs-buffer--file (resource context)
+  "Return the name of the file that the buffer of RESOURCE visits, or NIL.
+Signal an error if the buffer does not exist."
+  (let ((metadata (emacs-resource--call context *emacs-buffer-metadata-elisp*
+                                        (emacs-buffer-resource-name resource))))
+    (when (equal (json-get metadata "status") "missing")
+      (error 'tool-error :message "The requested Emacs buffer does not exist."))
+    (emacs-current--file metadata)))
+
+(-> emacs-buffer--read
+    (emacs-buffer-resource tool-context (option string))
+    (values emacs-buffer-observation &optional))
+(defun emacs-buffer--read (resource context file)
+  "Return the current observation of the buffer of RESOURCE, which visits FILE."
+  (emacs-buffer--observation
+   resource
+   (emacs-resource--call context
+                         (format nil *emacs-buffer-read-elisp* (emacs-buffer--snapshot-elisp))
+                         (emacs-buffer-resource-name resource) (or file ""))))
 
 (-> emacs-buffer--observation
     (emacs-buffer-resource json-object)

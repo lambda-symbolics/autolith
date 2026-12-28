@@ -58,35 +58,29 @@
     :reader        resource-observation-state-alias
     :type          non-empty-string
     :documentation "The short opaque revision alias visible to the model.")
-   (observation
-    :initarg       :observation
-    :reader        resource-observation-state-observation
-    :type          resource-observation
-    :documentation "The complete internal observation represented by the alias."))
-  (:documentation "Conversation-local state for one model-visible resource observation."))
+   (key
+    :initarg       :key
+    :initform      nil
+    :reader        resource-observation-state-key
+    :type          list
+    :documentation "The values that identify the observed revision."))
+  (:documentation "The data that a conversation keeps for one observation shown to the model."))
 
-(defmethod resource-observation-state-weight
-    (alias (state resource-observation-state))
-  "Charge no retained workspace bytes for a general resource observation."
-  (declare (ignore alias state))
-  0)
-
-(-> resource-observation-state-new-alias (fifo-cache) non-empty-string)
+(-> resource-observation-state-new-alias (hash-table) non-empty-string)
 (defun resource-observation-state-new-alias (states)
   "Return a fresh opaque alias not present in resource observation STATES."
   (loop for candidate = (format nil "R~A"
                                 (subseq (daemon-random-token) 0 16))
-        unless (nth-value 1 (fifo-cache-get states candidate))
+        unless (gethash candidate states)
           return candidate))
 
 (-> resource-observation-state-find
-    (fifo-cache non-empty-string t)
+    (hash-table non-empty-string t)
     (option resource-observation-state))
 (defun resource-observation-state-find (states alias class)
   "Return ALIAS from STATES only when it is an instance of CLASS."
-  (multiple-value-bind (state present-p)
-      (fifo-cache-get states alias)
-    (and present-p (typep state class) state)))
+  (let ((state (gethash alias states)))
+    (and (typep state class) state)))
 
 (defgeneric resource-observation-state-family-and-key (observation)
   (:documentation
@@ -100,62 +94,28 @@
     (declare (ignore observation initargs))
     state))
 
-(defgeneric resource-observation-state-maximum (state)
-  (:documentation
-   "Return the maximum conversation-local observations retained for STATE's family."))
-
-(defgeneric resource-observation-state-trim-storage (conversation state)
-  (:documentation "Apply family storage limits after retaining STATE in CONVERSATION.")
-  (:method ((conversation conversation) (state resource-observation-state))
-    "Apply no additional storage limit to a general observation STATE."
-    (declare (ignore conversation state))
-    nil))
-
 (-> resource-observation-state-ensure
     (conversation resource-observation &rest t)
     resource-observation-state)
 (defun resource-observation-state-ensure (conversation observation &rest initargs)
-  "Return CONVERSATION's retained state for OBSERVATION, creating it if needed.
-Use family-specific INITARGS to create or merge the state. Reusing an
-observation preserves its alias and makes it the newest state in its family."
+  "Return the state that CONVERSATION keeps for OBSERVATION. Create the state if there is none.
+Use family-specific INITARGS to create or merge the state. An equivalent
+observation has the alias of the existing state."
   (with-recursive-lock-held
       ((conversation-resource-observation-lock conversation))
     (multiple-value-bind (family key)
         (resource-observation-state-family-and-key observation)
-      (let* ((states
-               (conversation-resource-observations conversation))
-             (matching
-               (nth-value
-                1
-                (fifo-cache-find-if
-                 (lambda (alias state)
-                   (declare (ignore alias))
-                   (and (typep state family)
-                        (equal key
-                               (nth-value
-                                1
-                                (resource-observation-state-family-and-key
-                                 (resource-observation-state-observation state))))))
-                 states))))
-        (when matching
-          ;; A reread is the model's newest view; keep it from being evicted next.
-          (fifo-cache-move-to-back states (resource-observation-state-alias matching))
-          (return-from resource-observation-state-ensure
-            (apply #'resource-observation-state-merge
-                   matching observation initargs)))
-        (let* ((alias   (resource-observation-state-new-alias states))
-               (state   (apply #'make-instance family
-                               :alias alias :observation observation initargs))
-               (family-state-p
-                 (lambda (candidate-alias candidate)
-                   (declare (ignore candidate-alias))
-                   (typep candidate family)))
-               (maximum (resource-observation-state-maximum state)))
-          (fifo-cache-put states alias state)
-          (loop while (> (fifo-cache-count-if family-state-p states) maximum)
-                do (fifo-cache-delete-first-if family-state-p states))
-          (resource-observation-state-trim-storage conversation state)
-          state)))))
+      (let* ((states   (conversation-resource-observations conversation))
+             (matching (loop for state being the hash-values of states
+                             when (and (typep state family)
+                                       (equal key (resource-observation-state-key state)))
+                               return state)))
+        (if matching
+            (apply #'resource-observation-state-merge matching observation initargs)
+            (let ((alias (resource-observation-state-new-alias states)))
+              (setf (gethash alias states)
+                    (apply #'make-instance family
+                           :alias alias :key key :observation observation initargs))))))))
 
 (-> resource-snapshot-digest
     ((simple-array (unsigned-byte 8) (*)) string)

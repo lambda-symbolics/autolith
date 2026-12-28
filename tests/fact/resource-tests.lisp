@@ -23,7 +23,7 @@
                 (conversation-resource-observations conversation) alias 'fact-observation-state)))
     (unless state
       (error "Missing fact observation state ~A." alias))
-    (resource-observation-state-observation state)))
+    (resource-item-observation-state-observation state)))
 
 (-> fact-resource-tests--uri-identifier (non-empty-string) non-empty-string)
 (defun fact-resource-tests--uri-identifier (uri)
@@ -462,9 +462,8 @@
                          (resource-observation-revision second-observation))
                 "equal collection snapshots have equal content-addressed identity")
                (test-assert
-                (null (fifo-cache-get
-                       (conversation-resource-observations second-conversation)
-                       first-alias))
+                (null (gethash first-alias
+                               (conversation-resource-observations second-conversation)))
                 "one conversation cannot resolve another conversation's alias"))
              (let* ((forgotten
                       (fact-remember
@@ -494,42 +493,6 @@
                  (write-line "(in-package #:autolith)" stream))
                (read-resource first-context "workspace:sample.lisp")
                (read-resource first-context "agenda:current"))
-             (let* ((expiry-conversation
-                      (conversation-create configuration
-                                           :identifier "fact-resource-expiry"))
-                    (expiry-context
-                      (make-instance 'tool-context
-                                     :configuration configuration
-                                     :worker        nil
-                                     :conversation  expiry-conversation))
-                    (workspace-read
-                      (read-resource expiry-context "workspace:sample.lisp"))
-                    (agenda-read
-                      (read-resource expiry-context "agenda:current"))
-                    (old-read        (read-resource expiry-context "fact:global"))
-                    (workspace-alias (revision workspace-read))
-                    (agenda-alias    (revision agenda-read))
-                    (old-alias       (revision old-read))
-                    (states
-                      (conversation-resource-observations expiry-conversation)))
-               (let ((*fact-resource-maximum-observations* 1))
-                 (fact-remember
-                  configuration
-                  :title   "New global snapshot"
-                  :content "Change collection identity for retention testing."
-                  :scope   ':global
-                  :tags    '("retention"))
-                 (read-resource expiry-context "fact:global")
-                 (test-assert
-                  (null (resource-observation-state-find
-                         states old-alias 'fact-observation-state))
-                  "fact observation retention expires the oldest fact alias")
-                 (test-assert
-                  (and (typep (fifo-cache-get states workspace-alias)
-                              'text-resource-observation-state)
-                       (typep (fifo-cache-get states agenda-alias)
-                              'agenda-observation-state))
-                  "fact observation expiry preserves workspace and agenda states")))
              (let* ((all-read (read-resource first-context "fact:all"))
                     (search-read
                       (read-resource first-context "fact:all"                                     "query" "response preference"))
@@ -824,33 +787,6 @@
                             results)
                      (= before (store-revision)))
                 "invalid fact URI-operation combinations and content append nothing"))
-             (let* ((expiring
-                      (fact-remember
-                       configuration
-                       :title   "Expiring item"
-                       :content "Its resource alias will expire."
-                       :tags    nil))
-                    (uri      (resource-item-uri "fact" (node-identifier expiring)))
-                    (observed (read-resource other-context uri))
-                    (alias    (revision observed)))
-               (let ((*fact-resource-maximum-observations* 1))
-                 (let ((other
-                         (fact-remember
-                          configuration
-                          :title   "Replacement observation"
-                           :content "Force another fact observation." :tags nil)))
-                   (read-resource
-                    other-context
-                    (resource-item-uri "fact" (node-identifier other))))
-                 (test-assert
-                  (not
-                   (tool-result-success-p
-                    (edit-resource
-                     other-context uri alias
-                     (json-object
-                       "op" "fact-replace" "title" "Expired edit"
-                      "content" "This must not append."))))
-                  "expired fact resource aliases cannot mutate")))
              (let ((denied (edit-resource
                             unregistered-context "fact:workspace" nil
                             (json-object

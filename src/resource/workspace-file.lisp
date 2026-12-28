@@ -46,13 +46,6 @@
     :documentation "Whether this snapshot is a file, directory, or missing path."))
   (:documentation "An exact filesystem snapshot with backend-independent text lines."))
 
-(-> workspace-file--observation-retained-bytes
-    (workspace-file-observation)
-    (integer 0))
-(defun workspace-file--observation-retained-bytes (observation)
-  "Return the number of UTF-8 bytes retained by OBSERVATION's exact snapshot."
-  (utf8-string-length (resource-observation-content observation)))
-
 
 ;;;; -- URI Resolution --
 
@@ -528,13 +521,20 @@ Directories and missing files keep their ordinary observation."
   (workspace-file--find-observation-state conversation (resource-uri resource) revision))
 
 (defmethod text-resource-check-edit-base
-    ((resource workspace-file-resource) (context tool-context) (base workspace-file-observation))
+    ((resource workspace-file-resource) (context tool-context) (state text-resource-observation-state))
   "Check the exact filesystem state and refuse directory mutation."
-  (let ((current (workspace-file--observe-path resource context)))
-    (unless (workspace-file--same-observation-p current base)
-      (workspace-file--signal-stale resource base current)))
-  (when (eq (workspace-file-observation-kind base) ':directory)
-    (error 'tool-error :message "Workspace directories are read-only resources.")))
+  (let ((current (text-resource--check-revision
+                  resource state (workspace-file--observe-path resource context))))
+    (when (eq (workspace-file-observation-kind current) ':directory)
+      (error 'tool-error :message "Workspace directories are read-only resources."))
+    current))
+
+(defmethod text-resource-current-observation ((resource workspace-file-resource) (context tool-context))
+  "Observe the file of RESOURCE, including a file outside the readable roots."
+  (let ((*workspace-tool-readable-roots*
+          (cons (workspace-file-resource-pathname resource)
+                (workspace-file-resource-access-roots resource context))))
+    (workspace-file--observe-path resource context)))
 
 (defmethod text-resource-commit
     ((resource workspace-file-resource) (context tool-context) &key base content)

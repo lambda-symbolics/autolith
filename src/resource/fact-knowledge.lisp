@@ -986,7 +986,7 @@ On equal observation times prefer the earliest completion."
                         (resource-revision-stale ()
                           (fact-resource--fail "Revision ~A was not observed for ~A or has expired. Reread it first."
                                                revision uri))))
-         (observation (resource-observation-state-observation state))
+         (observation (resource-item-observation-state-observation state))
          (snapshot    (fact-observation-snapshot observation)))
     (unless (and (equal *fact-owner* (getf snapshot :owner))
                  (equal (knowledge--workspace (tool-context-configuration context)) (getf snapshot :workspace)))
