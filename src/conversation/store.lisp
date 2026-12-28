@@ -2242,7 +2242,7 @@ A stored selection can have no model. Such a selection can also have no reasonin
   nil)
 
 (defparameter *conversation-summary-prefix*
-  "A previous segment of this conversation was compacted. The checkpoint below replaces that segment. Resume its next step and use the results it records while they still apply. Do work again when what it rested on changed, when a completed note is unsubstantiated, or when the user asks for a fresh check. A reference to a record gives its channel:id address and sequence; read it there with start-sequence when its detail matters."
+  "A previous segment of this conversation was compacted. The checkpoint below replaces that segment. If it is marked historical, recover the latest request from retained turns, the current plan, or omitted records before acting on its intent or next step. Otherwise, resume its next step and use the results it records while they still apply. Do work again when what it rested on changed, when a completed note is unsubstantiated, or when the user asks for a fresh check. A reference to a record gives its channel:id address and sequence; read it there with start-sequence when its detail matters."
   "The bridge text introducing a compaction checkpoint to the model.")
 
 (-> conversation-summary-item (string) json-object)

@@ -42,6 +42,7 @@
   (dolist (invalid
             (list (continuation-tests--checkpoint :format 0)
                   (continuation-tests--checkpoint :intent "")
+                  (continuation-tests--checkpoint :historical-p "yes")
                   (continuation-tests--checkpoint :intent nil)
                   (continuation-tests--checkpoint
                    :notes (list (list :kind ':done :text "Tests pass." :refs nil)))
@@ -124,6 +125,25 @@
                                 (with-standard-io-syntax
                                   (read-from-string (prin1-to-string checkpoint)))))
                  "a stored checkpoint renders the same text again"))
+  (let* ((prior    (continuation-tests--checkpoint :unsummarized '(("old" 1 4))))
+         (retained '((:conversation "current" :sequence 11 :retained-p t)))
+         (omitted  '((:conversation "current" :sequence 10)))
+         (fallback (continuation-without-summary prior (append omitted retained))))
+    (dolist (scenario (list (list (continuation-without-summary prior retained) nil)
+                           (list fallback t)
+                           (list (continuation-without-summary fallback retained) t)
+                           (list (continuation-without-summary nil omitted) t)))
+      (destructuring-bind (checkpoint historical-p) scenario
+        (test-assert (and (continuation-p checkpoint)
+                         (eq historical-p (getf checkpoint :historical-p)))
+                     "only newly omitted records or an earlier fallback require historical recovery")))
+    (multiple-value-bind (checkpoint problem)
+        (continuation-submission (continuation-tests--submission-json) nil
+                                 :unsummarized (getf fallback :unsummarized))
+      (test-assert (and (null problem) (continuation-p checkpoint)
+                       (not (getf checkpoint :historical-p))
+                       (equal (getf fallback :unsummarized) (getf checkpoint :unsummarized)))
+                   "a successful summary can keep older gaps without becoming historical")))
   nil)
 
 (-> test-continuation-replay () null)

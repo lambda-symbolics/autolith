@@ -96,14 +96,15 @@ even when a schema asks for an object, and then submit invalid JSON.")
 
 (-> make-continuation
     (&key (:intent (option string)) (:title (option string)) (:notes list) (:next list)
-          (:references list) (:unsummarized list) (:experiences list))
+          (:references list) (:unsummarized list) (:experiences list) (:historical-p boolean))
     list)
-(defun make-continuation (&key intent title notes next references unsummarized experiences)
+(defun make-continuation (&key intent title notes next references unsummarized experiences historical-p)
   "Return a checkpoint of INTENT, NOTES and the NEXT step with the REFERENCES they cite.
 
 A note lists its :KIND, :TEXT and the handles of its :REFS; NEXT lists :TEXT
 and :REFS. UNSUMMARIZED lists the record ranges nobody summarized, each as a
-conversation identifier with its first and last sequence."
+conversation identifier with its first and last sequence. HISTORICAL-P marks a
+checkpoint whose intent and next step predate newly omitted records."
   (let ((cited (continuation--cited-handles (append notes experiences) next)))
     (append
      (list :format       *continuation-format*
@@ -115,7 +116,8 @@ conversation identifier with its first and last sequence."
                                         references)
            :unsummarized unsummarized)
      (when title (list :title title))
-     (when experiences (list :experiences experiences)))))
+     (when experiences (list :experiences experiences))
+     (when historical-p (list :historical-p t)))))
 
 (-> continuation-without-summary ((option list) list) list)
 (defun continuation-without-summary (prior evidence)
@@ -124,14 +126,16 @@ conversation identifier with its first and last sequence."
 It keeps what PRIOR, the previous checkpoint or NIL, holds. EVIDENCE lists the
 captured records, each with its :CONVERSATION and :SEQUENCE. The range of
 those that do not stay after the checkpoint, in each conversation, joins the
-unsummarized ranges."
-  (make-continuation :intent       (getf prior :intent)
-                     :notes        (getf prior :notes)
-                     :next         (getf prior :next)
-                     :experiences  (getf prior :experiences)
-                     :references   (getf prior :references)
-                     :unsummarized (append (getf prior :unsummarized)
-                                           (continuation--ranges evidence))))
+unsummarized ranges. Mark the prior intent and next step historical if newly
+omitted records lack a summary, or if PRIOR was already historical."
+  (let ((ranges (continuation--ranges evidence)))
+    (make-continuation :intent       (getf prior :intent)
+                       :notes        (getf prior :notes)
+                       :next         (getf prior :next)
+                       :experiences  (getf prior :experiences)
+                       :references   (getf prior :references)
+                       :unsummarized (append (getf prior :unsummarized) ranges)
+                       :historical-p (or (getf prior :historical-p) (not (null ranges))))))
 
 (-> continuation-submission
     (string list &key (:unsummarized list)) (values list (option string) list))
@@ -216,8 +220,10 @@ experiences are omitted without rejecting an otherwise valid checkpoint."
                                                       (list :indicator key :required t))
                                                     keys))))
     (handler-case
-        (and (properties-p (alexandria:remove-from-plist value :experiences :title)
+        (and (properties-p (alexandria:remove-from-plist value :experiences :title :historical-p)
                            :format :intent :notes :next :references :unsummarized)
+             (or (not (plist-key-present-p value :historical-p))
+                 (typep (getf value :historical-p) 'boolean))
              (or (not (plist-key-present-p value :title))
                  (non-empty-string-p (getf value :title)))
              (or (not (member :experiences value))
@@ -254,10 +260,13 @@ experiences are omitted without rejecting an otherwise valid checkpoint."
 
 The text depends on CONTINUATION alone, so a stored checkpoint always renders
 the same. A completed note that cites nothing is marked unsubstantiated."
-  (destructuring-bind (&key intent notes next references unsummarized &allow-other-keys)
+  (destructuring-bind (&key intent notes next references unsummarized historical-p &allow-other-keys)
       continuation
     (with-output-to-string (stream)
-      (format stream "~@[Intent: ~A~2%~]" intent)
+      (when historical-p
+        (format stream "Historical checkpoint: compaction failed to summarize newly omitted records. The intent and next step below are historical and may predate the latest request. Before acting, recover the latest request from retained turns, the current plan, or the omitted records listed below. Resume the historical next step only if it matches that request.~2%"))
+      (when intent
+        (format stream "~A: ~A~2%" (if historical-p "Historical intent" "Intent") intent))
       (loop for (kind . heading) in *continuation-note-headings*
             for rows = (remove kind notes
                                :key      (lambda (note) (getf note :kind))
@@ -271,7 +280,8 @@ the same. A completed note that cites nothing is marked unsubstantiated."
                            (and (eq kind ':completed) (null (getf row :refs)))))
                  (terpri stream))
       (when (non-empty-string-p (getf next :text))
-        (format stream "Next: ~A~@[ [~{~A~^, ~}]~]~2%" (getf next :text) (getf next :refs)))
+        (format stream "~A: ~A~@[ [~{~A~^, ~}]~]~2%"
+                (if historical-p "Historical next" "Next") (getf next :text) (getf next :refs)))
       (loop for (conversation first last) in unsummarized
             do (format stream "Records ~D to ~D of conversation ~A are not summarized here.~%"
                        first last conversation))

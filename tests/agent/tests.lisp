@@ -2035,7 +2035,7 @@ REASONING-CONTEXT is the retention mode its response metadata reports."
 
 (-> test-agent-compaction-without-submission () null)
 (defun test-agent-compaction-without-submission ()
-  "Test compaction without a usable submission keeps the earlier notes and marks the gap, while a refusal publishes nothing."
+  "Test that failed summaries mark prior instructions historical through persistence and provider replay."
   (with-test-configuration (configuration)
     (let* ((*conversation-compaction-tail-characters* 0)
            (conversation                              (conversation-create configuration))
@@ -2043,47 +2043,80 @@ REASONING-CONTEXT is the retention mode its response metadata reports."
            (agent
              (agent-tests--compaction-agent
               configuration conversation
-              (append (list (agent-test-result "first" (list (agent-test-checkpoint-call))
-                                               :turn-completion ':end))
+              (append (list (agent-test-result
+                             "first" (list (agent-test-checkpoint-call
+                                            "{\"intent\":\"Work on task A.\",\"notes\":[],\"next\":\"Edit A.\",\"next_refs\":[]}"))
+                             :turn-completion ':end))
                       (loop repeat *agent-compaction-maximum-generations*
                             collect (agent-test-result "empty" nil :turn-completion ':end))
-                      (list (agent-test-result "refusal" (list (agent-test-refusal)))))))
+                      (list (agent-test-result
+                             "recovered" (list (agent-test-checkpoint-call
+                                                "{\"intent\":\"Work on task B.\",\"notes\":[],\"next\":\"Verify B.\",\"next_refs\":[]}"))
+                             :turn-completion ':end)
+                            (agent-test-result "refusal" (list (agent-test-refusal)))))))
            (sample
              (let ((empty (provider-cache-prefix--entry #())))
                (list :format 2 :soft-header empty :policy empty :prompt empty :tool-header empty
                      :history-count 0 :history-digest empty :wire-fields nil :encoder-fields nil
                      :wire-count 0 :wire-digest empty :tokens 1200 :temporary-characters 0))))
-      (conversation-append-user-message conversation "first request")
-      (let ((carried (1- (conversation-next-sequence conversation))))
-        (agent-compact-conversation agent observer)
-        (conversation-append-user-message conversation "second request")
-        (test-assert (= *agent-compaction-maximum-generations*
-                        (agent-compact-conversation agent observer))
-                     "every generation is spent before compaction stops asking")
-        (let ((continuation (conversation-continuation conversation)))
-          (test-assert (and (equal "Resume the pending request." (getf continuation :intent))
-                            (equal (list (list (conversation-identifier conversation)
-                                               carried carried))
-                                   (getf continuation :unsummarized)))
-                       "the fallback checkpoint keeps the earlier notes and names the record nobody summarized, which the first checkpoint carried forward"))
-        (test-assert (search "second request" (json-encode (conversation-input-items conversation)))
-                     "the fallback checkpoint retains the recent tail verbatim"))
-      (conversation-append-record conversation (list :context-usage :sample sample))
-      (setf (conversation-context-usage-sample conversation) sample)
-      (let ((records (length (test-conversation-records (conversation-pathname conversation)))))
-        (test-assert (handler-case
-                         (progn (agent-compact-conversation agent observer) nil)
-                       (provider-protocol-error ()
-                         t))
-                     "a refusal ends compaction with a provider protocol error")
-        (test-assert (equal '(:provider)
-                            (mapcar #'first
-                                    (nthcdr records (test-conversation-records
-                                                     (conversation-pathname conversation)))))
-                     "a refused request records its usage and publishes no checkpoint"))
-      (dolist (current (list conversation (conversation-load (conversation-pathname conversation))))
-        (test-assert (equal sample (conversation-context-usage-sample current))
-                     "failed compaction preserves the measured context anchor"))))
+      (labels ((verify-replay (historical-p intent)
+                 "Test that live and reloaded checkpoints encode the same recovery state and INTENT."
+                 (dolist (current (list conversation (conversation-load (conversation-pathname conversation))))
+                   (test-assert (eq historical-p (getf (conversation-continuation current) :historical-p))
+                                "the historical state survives checkpoint publication and reload")
+                   (dolist (provider (list (provider-create configuration)
+                                           (anthropic-provider-create
+                                            (configuration-copy configuration :model "claude-haiku-5-5"))))
+                    (let* ((wire            (json-encode (provider-request-object provider current #())))
+                           (warning         (search "Historical checkpoint:" wire))
+                           (intent-position (search intent wire)))
+                      (test-assert
+                       (and intent-position
+                            (if historical-p
+                                (and warning (< warning intent-position)
+                                     (search "recover the latest request" wire)
+                                     (search "Historical intent:" wire)
+                                     (search "Historical next:" wire))
+                                (null warning)))
+                       "Responses and Messages replay recovery instructions before historical intent and next"))))))
+        (conversation-append-user-message conversation "Work on task A.")
+        (let ((carried (1- (conversation-next-sequence conversation))))
+          (agent-compact-conversation agent observer)
+          (conversation-append-user-message conversation "Task A is complete. Switch to task B.")
+          (let ((omitted-through (1- (conversation-next-sequence conversation))))
+            (conversation-append-user-message conversation "Continue task B.")
+            (test-assert (= *agent-compaction-maximum-generations*
+                            (agent-compact-conversation agent observer))
+                         "every generation is spent before compaction stops asking")
+            (let ((continuation (conversation-continuation conversation)))
+              (test-assert (and (equal "Work on task A." (getf continuation :intent))
+                                (equal (list (list (conversation-identifier conversation)
+                                                   carried omitted-through))
+                                       (getf continuation :unsummarized)))
+                           "the fallback keeps the prior intent and identifies the omitted task change"))
+            (test-assert (search "Continue task B." (json-encode (conversation-input-items conversation)))
+                         "the fallback retains the latest request verbatim")
+            (verify-replay t "Work on task A.")
+            (agent-compact-conversation agent observer)
+            (verify-replay nil "Work on task B.")
+            (test-assert (getf (conversation-continuation conversation) :unsummarized)
+                         "a later successful summary retains earlier gaps without historical instructions")))
+        (conversation-append-record conversation (list :context-usage :sample sample))
+        (setf (conversation-context-usage-sample conversation) sample)
+        (let ((records (length (test-conversation-records (conversation-pathname conversation)))))
+          (test-assert (handler-case
+                           (progn (agent-compact-conversation agent observer) nil)
+                         (provider-protocol-error ()
+                           t))
+                       "a refusal ends compaction with a provider protocol error")
+          (test-assert (equal '(:provider)
+                              (mapcar #'first
+                                      (nthcdr records (test-conversation-records
+                                                       (conversation-pathname conversation)))))
+                       "a refused request records its usage and publishes no checkpoint"))
+        (dolist (current (list conversation (conversation-load (conversation-pathname conversation))))
+          (test-assert (equal sample (conversation-context-usage-sample current))
+                       "failed compaction preserves the measured context anchor")))))
   nil)
 
 (-> agent-tests--revision (conversation string) string)
