@@ -5,9 +5,6 @@
 (defparameter *application-client-upload-chunk-limit* (* 2 1024 1024)
   "The maximum decoded size of one upload request.")
 
-(defparameter *application-client-upload-byte-limit* (* 1024 1024 1024)
-  "The maximum decoded size of one uploaded file.")
-
 (defstruct application-client-upload-entry
   "A partial, ready or reserved upload for one connection."
   channel pathname name mime (kind ':image) (size 0) more-p reserved-p)
@@ -171,9 +168,6 @@
              (bytes  (application-client-upload--decode content :empty-p (and file-p (not resource-id) (not more-p))))
              (size   (+ (or offset 0) (length bytes)))
              (kept-p nil))
-        (unless (<= size (- (if file-p *application-client-upload-byte-limit* *image-input-maximum-source-bytes*)
-                           (if more-p 1 0)))
-          (world-mux-reject ':invalid-arguments "The file exceeds the upload size limit."))
         (unwind-protect
              (progn
                (if entry
@@ -256,8 +250,6 @@ available again unless the store is closed."
       (with-open-file (input pathname :element-type '(unsigned-byte 8))
         (let ((size   (file-length input))
               (buffer (make-array 65536 :element-type '(unsigned-byte 8))))
-          (unless (<= 0 size *application-client-upload-byte-limit*)
-            (world-mux-reject ':invalid-arguments "A queued file exceeds the upload limit."))
           (loop with copied = 0
                 for count = (read-sequence buffer input)
                 while (plusp count)

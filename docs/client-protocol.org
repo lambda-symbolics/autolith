@@ -552,8 +552,8 @@ it for the agent.
 1. Send =:upload= with a file name in =:name=, optional =:mime= and
    base64 data in =:content=. Add =:kind :file= for general files. Omit
    =:kind= for image validation and previews. Limit each chunk to 2 MiB
-   before encoding and general files to 1 GiB. Set =:more-p t= if more bytes
-   follow. For an empty file, send =:content ""= without =:more-p=.
+   before encoding. Set =:more-p t= if more bytes follow. For an empty file,
+   send =:content ""= without =:more-p=.
 2. For each subsequent chunk, use a new operation identifier. Omit =:name=,
    =:mime= and =:kind=. Include the returned =:resource-id= and set =:offset=
    to the cumulative =:size= in the previous reply. Omit =:more-p= on the
