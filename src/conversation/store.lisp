@@ -2291,16 +2291,12 @@ translating a condition signaled by the record visitor."
                    :sequence (when (typep condition 'sexp-store:segment-error)
                                (sexp-store:segment-error-sequence condition))))))))
 
-(-> conversation--segment-options
-    (pathname &key (:on-header (option function))) list)
-(defun conversation--segment-options (identity &key on-header)
+(-> conversation--segment-options (pathname) list)
+(defun conversation--segment-options (identity)
   "Supply the conversation header schema and checkpoint policy to segmented logs."
   (list :header-function
         (lambda (pathname header)
-          (let ((conversation (conversation--from-header identity pathname header)))
-            (when on-header
-              (funcall on-header conversation))
-            (conversation-next-sequence conversation)))
+          (conversation-next-sequence (conversation--from-header identity pathname header)))
         :record-sequence       (lambda (record) (getf (rest record) :seq))
         :validate-record
         (lambda (pathname record)
@@ -2324,19 +2320,30 @@ translating a condition signaled by the record visitor."
             :expected-start-sequence expected-start-sequence
             (conversation--segment-options identity)))))
 
+(-> conversation--segments-after (pathname (integer 0)) list)
+(defun conversation--segments-after (identity sequence)
+  "Return the segments of IDENTITY that can contain records after SEQUENCE, oldest first."
+  (loop for segments on (conversation-storage-pathnames identity)
+        for next = (second segments)
+        when (or (null next) (> (conversation-chunk-start-sequence next) (1+ sequence)))
+          return segments))
+
 (-> conversation--map-storage-records
-    (pathname function &key (:on-header (option function)))
+    (pathname function &key (:after (integer 0)))
     (values boolean integer))
-(defun conversation--map-storage-records (pathname function &key on-header)
-  "Map validated durable records, calling ON-HEADER with each segment's metadata."
+(defun conversation--map-storage-records (pathname function &key (after 0))
+  "Map the validated records in the order of the conversation.
+
+Only read the segments that can contain records after the sequence AFTER. The
+first segment can also contain older records."
   (let ((identity (conversation-storage-identity-pathname pathname)))
     (conversation--call-with-record-mapper
      function
      (lambda (visit)
        (multiple-value-bind (incomplete-p count next)
            (apply #'sexp-store:segments-map visit
-                  (conversation-storage-pathnames identity)
-                  (conversation--segment-options identity :on-header on-header))
+                  (conversation--segments-after identity after)
+                  (conversation--segment-options identity))
          (declare (ignore next))
          (values incomplete-p count))))))
 

@@ -135,20 +135,33 @@ each validated input; its caller must discard tentative results if validation fa
 (-> conversation-input-history--rebuild
     (conversation &key (:input-function (option function)) (:call-with-publication (option function))) null)
 (defun conversation-input-history--rebuild (conversation &key input-function call-with-publication)
-  "Stream authoritative inputs into a fresh cache, optionally guarding only publication."
-  (let ((sequence 0))
+  "Stream all inputs into a fresh cache, optionally guarding only publication.
+
+Copy the inputs of a valid cache and only read the newer records from the history."
+  (let ((pathname (conversation-input-history-pathname (conversation-pathname conversation)))
+        (sequence 0))
     (log-write-streaming
-     (conversation-input-history-pathname (conversation-pathname conversation))
+     pathname
      (lambda (emit)
-       (funcall emit (conversation-input-history--header conversation))
-       (conversation--map-storage-records
-        (conversation-pathname conversation)
-        (lambda (record)
-          (conversation-maintenance-check)
-          (when-let ((input (conversation-input-history--record-input record)))
-            (setf sequence (getf (rest record) :seq))
-            (funcall emit (list :input :seq sequence :source input))
-            (when input-function (funcall input-function input))))))
+       (flet ((note (next input)
+                "Write INPUT with the sequence NEXT."
+                (setf sequence next)
+                (funcall emit (list :input :seq next :source input))
+                (when input-function (funcall input-function input))))
+         (funcall emit (conversation-input-history--header conversation))
+         (when (nth-value 1 (conversation-input-history--read conversation))
+           (log-map (lambda (record)
+                      (when (eq (first record) ':input)
+                        (note (getf (rest record) :seq) (getf (rest record) :source))))
+                    pathname))
+         (conversation--map-storage-records
+          (conversation-pathname conversation)
+          (lambda (record)
+            (conversation-maintenance-check)
+            (when (> (getf (rest record) :seq) sequence)
+              (when-let ((input (conversation-input-history--record-input record)))
+                (note (getf (rest record) :seq) input))))
+          :after sequence)))
      :call-with-publication
      (lambda (publish)
        (funcall (or call-with-publication #'funcall)

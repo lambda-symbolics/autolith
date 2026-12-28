@@ -160,13 +160,13 @@ START is inclusive. BEFORE is an exclusive upper index for older entries."
 
 (-> conversation-maintenance-run (conversation &key (:check-function (option function))) list)
 (defun conversation-maintenance-run (conversation &key check-function)
-  "Rebuild the input index of CONVERSATION if it is missing or damaged.
+  "Repair the input index of CONVERSATION if it is missing or damaged.
 
-Return the plist (:INPUT-COMPLETE-P BOOLEAN), or (:STATUS :BUSY) if a rebuild is
+Return the plist (:INPUT-COMPLETE-P BOOLEAN), or (:STATUS :BUSY) if a repair is
 already running. CHECK-FUNCTION is called for each record and can stop the
-rebuild with a nonlocal exit. The records are read without the append lock and
+repair with a nonlocal exit. The records are read without the append lock and
 the source lock. Both locks are held to publish the index. If an input was added
-during the rebuild, the index is not published and the rebuild starts again."
+during the repair, the next pass only reads the records after the published index."
   (with-recursive-lock-held ((conversation-append-lock conversation))
     (when (conversation-maintenance-running-p conversation)
       (return-from conversation-maintenance-run (list :status ':busy)))
@@ -176,21 +176,16 @@ during the rebuild, the index is not published and the rebuild starts again."
          (dotimes (retry 3)
            (conversation-maintenance-check)
            (when (conversation-input-history-repair-pending-p conversation)
-             (block attempt
-               (let ((expected (with-recursive-lock-held ((conversation-append-lock conversation))
-                                 (conversation-input-history-last-sequence conversation))))
-                 (conversation-input-history--rebuild
-                  conversation
-                  :call-with-publication
-                  (lambda (publish)
-                    (with-recursive-lock-held ((conversation-append-lock conversation))
-                      (call-with-file-lock
-                       (conversation-picker-source-lock-pathname (conversation-pathname conversation))
-                       (lambda ()
-                         (conversation-maintenance-check)
-                         (unless (= expected (conversation-input-history-last-sequence conversation))
-                           (return-from attempt))
-                         (funcall publish)))))))))
+             (conversation-input-history--rebuild
+              conversation
+              :call-with-publication
+              (lambda (publish)
+                (with-recursive-lock-held ((conversation-append-lock conversation))
+                  (call-with-file-lock
+                   (conversation-picker-source-lock-pathname (conversation-pathname conversation))
+                   (lambda ()
+                     (conversation-maintenance-check)
+                     (funcall publish)))))))
            (with-recursive-lock-held ((conversation-append-lock conversation))
              (setf (conversation-input-history-repair-pending-p conversation)
                    (null (conversation-input-history-index--read conversation))))

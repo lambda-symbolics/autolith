@@ -83,7 +83,17 @@
                    '("retired" "active" "next"))
             "the rebuilt sidecar supports later appends and reloads"))))
       (test-assert (and (= scans 1) (= publications 1))
-                   "only the initial rebuild scans storage and publishes a complete file")))
+                   "only the initial rebuild scans storage and publishes a complete file")
+      (delete-file (conversation-input-history-index-pathname identity))
+      (with-open-file (stream (first (conversation-storage-pathnames identity))
+                              :direction ':output :if-exists ':supersede)
+        (write-string "(" stream))
+      (let ((loaded (conversation-load identity)))
+        (conversation-append-user-message loaded "last")
+        (conversation-maintenance-run loaded)
+        (multiple-value-bind (page total complete-p) (conversation-input-history-page loaded :limit 4)
+          (test-assert (and complete-p (= total 4) (equal page '("retired" "active" "next" "last")))
+                       "a repair keeps the valid inputs and only reads the chunks after them")))))
   nil)
 
 (-> test-conversation-input-history-streaming () null)
@@ -387,15 +397,16 @@
       (conversation-input-history-page conversation :limit 3)
       (test-call-with-function-replacements
        (list (list 'conversation--map-storage-records
-                   (lambda (pathname function)
-                     (funcall map pathname
-                              (lambda (record)
-                                (when first-p
-                                  (setf first-p nil)
-                                  (sb-thread:signal-semaphore entered)
-                                  (unless (sb-thread:wait-on-semaphore release :timeout 20)
-                                    (error "Repair barrier timed out.")))
-                                (funcall function record))))))
+                   (lambda (pathname function &rest options)
+                     (apply map pathname
+                            (lambda (record)
+                              (when first-p
+                                (setf first-p nil)
+                                (sb-thread:signal-semaphore entered)
+                                (unless (sb-thread:wait-on-semaphore release :timeout 20)
+                                  (error "Repair barrier timed out.")))
+                              (funcall function record))
+                            options))))
        (lambda ()
          (unwind-protect
               (progn

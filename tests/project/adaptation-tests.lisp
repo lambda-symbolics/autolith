@@ -116,11 +116,13 @@
              (setf visited nil)
              (test-call-with-function-replacements
               (list (list 'conversation--segment-options
-                          (lambda (pathname &key on-header)
-                            (funcall options pathname :on-header
-                                     (lambda (segment)
-                                       (push (conversation-log-pathname segment) visited)
-                                       (when on-header (funcall on-header segment)))))))
+                          (lambda (pathname)
+                            (let* ((options (funcall options pathname))
+                                   (read    (getf options :header-function)))
+                              (list* :header-function (lambda (segment header)
+                                                        (push segment visited)
+                                                        (funcall read segment header))
+                                     options)))))
               (lambda () (project-adaptation--conversation-metadata identity key)))))
       (conversation-append-user-message conversation "older")
       (conversation-append-summary conversation (make-continuation :intent "First checkpoint"))
