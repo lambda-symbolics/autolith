@@ -34,7 +34,7 @@
 
 (-> test-continuation-validity () null)
 (defun test-continuation-validity ()
-  "Accept only well-formed checkpoints that keep what they cite and stay within their bounds."
+  "Test that only valid checkpoints that contain the cited references are accepted."
   (test-assert (continuation-p (continuation-tests--checkpoint))
                "a checkpoint that keeps the reference it cites is valid")
   (test-assert (continuation-p (make-continuation :unsummarized '(("elsewhere" 1 9))))
@@ -49,14 +49,10 @@
                    :notes (list (list :kind ':open :text "" :refs nil)))
                   (continuation-tests--checkpoint :references nil)
                   (continuation-tests--checkpoint :unsummarized '(("elsewhere" 0 9)))
-                  (continuation-tests--checkpoint
-                   :references (list (list :handle "r1" :kind ':tool-result
-                                           :label  (make-string *continuation-maximum-octets*
-                                                                :initial-element #\x))))
                   (append (continuation-tests--checkpoint) (list :verified t))
                   "Ship the parser."))
     (test-assert (not (continuation-p invalid))
-                 "a malformed, unbounded or dangling checkpoint is rejected"))
+                 "a malformed or dangling checkpoint is rejected"))
 
   (let* ((declaration  (aref (continuation-tool-namespaces) 0))
          (parameters   (json-get (aref (json-get declaration "tools") 0) "parameters"))
@@ -235,7 +231,7 @@
                        "its label gives the address the conversation resource reads it at")
           (test-assert (equal "doing" (getf step :observed))
                        "a plan step holds the state it had at capture")
-          (let ((*continuation-maximum-references* 2))
+          (let ((*continuation-catalog-maximum-references* 2))
             (test-assert (equal (subseq offered 0 2) (references))
                          "a full catalog keeps its first references"))
           (setf (scripted-provider-results (agent-provider agent))

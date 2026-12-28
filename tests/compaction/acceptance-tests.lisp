@@ -92,11 +92,6 @@ it submits a checkpoint."
                     (list (list (submit (arguments) "status" "incomplete")) ':end nil)
                     (list (list (submit "{\"intent\":")) ':end nil)
                     (list (list (submit (arguments :intent ""))) ':end nil)
-                    (list (list (submit (arguments
-                                         :intent (make-string
-                                                  (1+ *continuation-intent-maximum-characters*)
-                                                  :initial-element #\i))))
-                          ':end nil)
                     (list (list (submit (arguments :extra ",\"verified\":true"))) ':end nil)
                     (list (list (submit (arguments :extra ",\"intent\":\"Twice.\""))) ':end nil)
                     (list (list (submit (arguments
@@ -104,11 +99,6 @@ it submits a checkpoint."
                           ':end nil)
                     (list (list (submit (arguments
                                          :notes (format nil "[~A]" (note "open" "")))))
-                          ':end nil)
-                    (list (list (submit (arguments
-                                         :notes (format nil "[~{~A~^,~}]"
-                                                        (loop repeat (1+ *continuation-maximum-notes*)
-                                                              collect (note "open" "More."))))))
                           ':end nil)
                     (list (list (submit (arguments :next-refs "[\"unknown\"]"))) ':end nil)
                     ;; The next step is a string, never an object.

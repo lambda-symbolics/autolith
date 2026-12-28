@@ -771,7 +771,7 @@ An active review is cancelled if you disable annealing.
 During later reviews, Autolith can revise or retire procedures and rules.
 Active rules are evaluated locally without model calls.
 
-During compaction, the model can record up to seven experience traces. Each
+During compaction, the model can record distinct experience traces. Each
 has its own ID, a conversation range, and any cited references. Pending traces
 survive compaction and restart in the fact store.
 Invalid traces are omitted without rejecting a valid compaction checkpoint.

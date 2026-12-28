@@ -26,42 +26,9 @@
 (defparameter *continuation-submit-tool* '("compaction" "submit")
   "The namespace and name of the one tool a compaction request offers.")
 
-(defparameter *continuation-maximum-octets* 65536
-  "Maximum UTF-8 octets of one stored checkpoint.")
-
-(defparameter *continuation-submission-maximum-octets* 32768
-  "Maximum UTF-8 octets of the arguments of one compaction.submit call.")
-
-(defparameter *continuation-intent-maximum-characters* 1024
-  "Maximum characters of a checkpoint's intent.")
-
-(defparameter *continuation-next-maximum-characters* 512
-  "Maximum characters of a checkpoint's next step.")
-
-(defparameter *continuation-note-maximum-characters* 768
-  "Maximum characters of one note.")
-
-(defparameter *continuation-maximum-notes* 16
-  "Maximum notes in one checkpoint.")
-
-(defparameter *continuation-row-maximum-references* 8
-  "Maximum references one note or the next step cites.")
-
-(defparameter *continuation-maximum-references* 64
-  "Maximum distinct references one checkpoint cites, and one catalog offers.")
-
-(defparameter *continuation-experience-limit* 7
-  "The most distinct experience traces submitted with a checkpoint.")
-
-(defparameter *continuation-experience-field-maximum-characters* 1024
-  "Maximum characters retained in one experience narrative field.")
-
-(defparameter *continuation-experience-maximum-references* 16
-  "Maximum reference handles retained in one experience trace.")
-
 (defparameter *continuation-experience-fields*
   '(:goal :circumstances :approaches :corrections :outcomes :uncertainty)
-  "The bounded narrative fields of an experience trace.")
+  "The narrative fields of an experience trace.")
 
 (defparameter *continuation-submission-schema*
   (flet ((object (&rest properties)
@@ -189,9 +156,6 @@ experiences are omitted without rejecting an otherwise valid checkpoint."
       ((let ((title (gethash "title" object ':null)))
          (not (or (stringp title) (eq title ':null))))
        (values nil "the title must be a string or null" nil))
-      ((> (utf8-string-length (json-encode core)) *continuation-submission-maximum-octets*)
-       (values nil (format nil "the checkpoint arguments are larger than ~:D bytes"
-                           *continuation-submission-maximum-octets*) nil))
       ((not (cl-llm-provider-api:output-schema-valid-p
              (let ((copy (alexandria:copy-hash-table core)))
                (remhash "title" copy)
@@ -218,62 +182,29 @@ experiences are omitted without rejecting an otherwise valid checkpoint."
 
 (-> continuation-problem (list) (option string))
 (defun continuation-problem (continuation)
-  "Return why CONTINUATION breaks a bound or cites a reference it does not keep, or NIL."
+  "Return the reason why CONTINUATION is invalid, or NIL."
   (destructuring-bind (&key intent notes next references experiences &allow-other-keys) continuation
     (let* ((cited   (continuation--cited-handles (append notes experiences) next))
            (unknown (set-difference cited
                                     (mapcar (lambda (reference) (getf reference :handle))
                                             references)
                                     :test #'string=)))
-      (flet ((note-text (note)
-               "Return NOTE's text."
-               (getf note :text))
-
-             (reference-count (row)
-               "Return how many references ROW cites."
-               (length (getf row :refs))))
-        (cond
-          ;; Only a checkpoint without notes may leave the intent out.
-          ((not (or (non-empty-string-p intent)
-                    (and (null intent) (null notes))))
-           "the intent is empty")
-          ((> (length intent) *continuation-intent-maximum-characters*)
-           (format nil "the intent has more than ~:D characters"
-                   *continuation-intent-maximum-characters*))
-          ((> (length (getf next :text)) *continuation-next-maximum-characters*)
-           (format nil "the next step has more than ~:D characters"
-                   *continuation-next-maximum-characters*))
-          ((and experiences
-                 (not (and (<= (length experiences) *continuation-experience-limit*)
-                          (= (length experiences) (length (remove-duplicates experiences :test #'equal)))
-                          (every #'continuation-experience-p experiences))))
-           "experiences must contain at most seven distinct bounded traces")
-          ((> (length notes) *continuation-maximum-notes*)
-           (format nil "there are more than ~D notes" *continuation-maximum-notes*))
-          ((notevery #'non-empty-string-p (mapcar #'note-text notes))
-           "a note has no text")
-          ((find *continuation-note-maximum-characters* notes
-                 :key (lambda (note) (length (note-text note))) :test #'<)
-           (format nil "a note has more than ~:D characters"
-                   *continuation-note-maximum-characters*))
-          ((find *continuation-row-maximum-references* (cons next notes)
-                 :key #'reference-count :test #'<)
-           (format nil "a note or the next step cites more than ~D references"
-                   *continuation-row-maximum-references*))
-          ((> (length cited) *continuation-maximum-references*)
-           (format nil "the checkpoint cites more than ~D references"
-                   *continuation-maximum-references*))
-          (unknown
-           (format nil "the reference catalog does not list ~{~A~^, ~}" unknown))
-          ((> (utf8-string-length
-               (with-standard-io-syntax (prin1-to-string continuation)))
-              *continuation-maximum-octets*)
-           (format nil "the checkpoint is larger than ~:D bytes"
-                   *continuation-maximum-octets*)))))))
+      (cond
+        ;; Only a checkpoint without notes may leave the intent out.
+        ((not (or (non-empty-string-p intent)
+                  (and (null intent) (null notes))))
+         "the intent is empty")
+        ((not (and (= (length experiences) (length (remove-duplicates experiences :test #'equal)))
+                   (every #'continuation-experience-p experiences)))
+         "the experiences are not valid and distinct traces")
+        ((notevery (lambda (note) (non-empty-string-p (getf note :text))) notes)
+         "a note has no text")
+        (unknown
+         (format nil "the reference catalog does not list ~{~A~^, ~}" unknown))))))
 
 (-> continuation-p (t) boolean)
 (defun continuation-p (value)
-  "Return true when VALUE is a well-formed checkpoint within its bounds."
+  "Return true if VALUE is a valid checkpoint."
   (flet ((handles-p (handles)
            "Return true when HANDLES is a list of strings."
            (and (listp handles) (every #'stringp handles)))
@@ -393,20 +324,15 @@ An entry that is :RETAINED-P stays after the checkpoint and is left out."
 
 (-> continuation-experience-p (t) boolean)
 (defun continuation-experience-p (value)
-  "Return true when VALUE is a bounded six-field trace with reference handles."
+  "Return true if VALUE is a trace that contains all narrative fields and reference handles."
   (and (proper-list-p value)
        (record-check value :properties-p t :allow-other-keys nil
                      :fields (mapcar (lambda (field) (list :indicator field :required t))
                                      (append *continuation-experience-fields* '(:refs))))
-       (every (lambda (field)
-                (let ((text (getf value field)))
-                  (and (stringp text)
-                       (<= (length text) *continuation-experience-field-maximum-characters*))))
-              *continuation-experience-fields*)
+       (every (lambda (field) (stringp (getf value field))) *continuation-experience-fields*)
        (non-empty-string-p (getf value :goal))
        (proper-list-p (getf value :refs))
        (every #'stringp (getf value :refs))
-       (<= (length (getf value :refs)) *continuation-experience-maximum-references*)
        t))
 
 (-> continuation--with-experiences (hash-table list list) (values list list))
@@ -424,10 +350,7 @@ An entry that is :RETAINED-P stays after the checkpoint and is left out."
       (t
        (loop for row across rows
              for index from 1
-             do (when (> index *continuation-experience-limit*)
-                  (push (list :index index :problem "the experience limit was reached") omissions)
-                  (return))
-                (setf (gethash "experiences" candidate) (vector row))
+             do (setf (gethash "experiences" candidate) (vector row))
                 (let* ((trace (when (cl-llm-provider-api:output-schema-valid-p
                                      candidate *continuation-submission-schema*)
                                 (continuation--experience row)))
@@ -457,12 +380,7 @@ An entry that is :RETAINED-P stays after the checkpoint and is left out."
 
 (-> continuation--experience (hash-table) list)
 (defun continuation--experience (object)
-  "Return OBJECT as a portable trace, truncating narrative fields and reference handles."
+  "Return OBJECT as a portable trace."
   (append (loop for field in *continuation-experience-fields*
-                for text = (json-get object (string-downcase field))
-                append (list field (subseq text 0 (min (length text)
-                                                      *continuation-experience-field-maximum-characters*))))
-          (let ((references (json-get object "refs")))
-            (list :refs (coerce (subseq references 0 (min (length references)
-                                                        *continuation-experience-maximum-references*))
-                                'list)))))
+                append (list field (json-get object (string-downcase field))))
+          (list :refs (coerce (json-get object "refs") 'list))))
