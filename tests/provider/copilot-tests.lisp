@@ -5,13 +5,7 @@
 (-> copilot-test--http-backend-request () symbol)
 (defun copilot-test--http-backend-request ()
   "Return the transport entry point, preserving Dexador's public argument validation."
-  (uiop:find-symbol*
-   "REQUEST"
-   (ecase dexador:*dexador-backend*
-     (:usocket
-      '#:dexador.backend.usocket)
-     (:winhttp
-      '#:dexador.backend.winhttp))))
+  (uiop:find-symbol* "REQUEST" '#:dexador.backend.usocket))
 
 (-> copilot-test--credentials (configuration &key (:expired-p boolean)) oauth-credentials)
 (defun copilot-test--credentials (configuration &key expired-p)

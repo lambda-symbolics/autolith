@@ -10,7 +10,6 @@ ql opticl 2022-02-20
 ql quri 2026-01-01
 ql serapeum 2026-01-01
 ql trivial-gray-streams 2026-01-01
-ql winhttp 2026-01-01
 ql yason 2026-01-01
 
 git agentcomms https://github.com/lambda-symbolics/agentcomms.git :ref faec0f0ff0420e86e5b104587683f3d142883112
