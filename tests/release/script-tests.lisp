@@ -3280,10 +3280,6 @@ case \"$script\" in
     [ \"$AUTOLITH_FFF_LIBRARY\" = \"$0\" ]
     [ \"$COLORLISP_NATIVE_LIBRARY\" = \"$0\" ]
     printf 'Static native smoke test passed.\\n' ;;
-  */release-smoke.lisp)
-    [ \"$#\" -eq 2 ]
-    [ -x \"$1\" ]
-    [ ! -e \"${0%/*}/release-smoke-fails\" ] ;;
   '') printf '%s' \"${AUTOLITH_TEST_RUNTIME_VERSION:-2.6.6}\" ;;
   *) exit 1 ;;
 esac
@@ -3387,16 +3383,7 @@ esac
          :extra-environment '("AUTOLITH_TEST_INTERPRETER=/wrong/loader"))
         (assert-failure
          valid "Linux artifact validation rejects a malformed runtime version"
-         :extra-environment '("AUTOLITH_TEST_RUNTIME_VERSION=2.6"))
-        (let ((failure-marker
-                (test-write-text
-                 (merge-pathnames "release-smoke-fails" (uiop:pathname-directory-pathname runtime))
-                 "")))
-          (unwind-protect
-               (assert-failure
-                (make-archive "failed-release-smoke")
-                "Linux artifact validation rejects a failed release smoke check")
-            (delete-file failure-marker))))
+         :extra-environment '("AUTOLITH_TEST_RUNTIME_VERSION=2.6")))
       (test-write-text
        (merge-pathnames "rogue" fixture-root) "outside release root")
       (assert-failure

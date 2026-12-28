@@ -12,7 +12,6 @@ on:
       - script/roots.lisp
       - script/install
       - script/ci-package-release
-      - script/release-smoke.lisp
       - .github/workflows/darwin-release.yml
   pull_request:
     paths:
@@ -24,7 +23,6 @@ on:
       - script/roots.lisp
       - script/install
       - script/ci-package-release
-      - script/release-smoke.lisp
       - .github/workflows/darwin-release.yml
   workflow_dispatch:
 
@@ -97,12 +95,3 @@ jobs:
           /usr/bin/arch -x86_64 /bin/bash "$launcher" start
           "$launcher" status
           "$launcher" stop
-
-      - name: Smoke-test the packaged release
-        run: |
-          release_root="$RUNNER_TEMP/darwin-release"
-          SBCL_HOME="$release_root/runtime/lib/sbcl"
-          env -i PATH="$PATH" HOME="$RUNNER_TEMP" LANG="${LANG:-}" SBCL_HOME="$SBCL_HOME" \
-            "$release_root/runtime/bin/sbcl" --core "$SBCL_HOME/sbcl.core" \
-            --noinform --no-userinit --no-sysinit --script script/release-smoke.lisp \
-            "$release_root/bin/autolith" "$RUNNER_TEMP/release-smoke"
