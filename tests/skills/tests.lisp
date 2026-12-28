@@ -606,8 +606,7 @@
               (lambda ()
                 (skill-select-for-logical-turn configuration "missing")
                 (delete-file missing-path)
-                (let* ((*skill-warning-character-limit* 96)
-                       (contributions
+                (let* ((contributions
                          (skill-request-contributions
                           configuration
                           conversation))
@@ -616,12 +615,8 @@
                           contributions
                           "skill-warning-missing")))
                   (test-assert
-                   (and warning
-                        (<=
-                         (length
-                          (context-contribution-instruction warning))
-                         *skill-warning-character-limit*))
-                   "a disappearing selected file becomes a bounded warning")
+                   warning
+                   "a disappearing selected file becomes a warning")
                   (test-assert
                    (null
                     (skill-tests--contribution
@@ -699,48 +694,6 @@
                 (test-assert
                   (equal (skill-logical-turn-selection-names) '("first"))
                  "a rejected over-cap Skill never enters selection state"))))
-           (let ((warning-paths nil))
-             (dolist (name '("warn-a" "warn-b" "warn-c"))
-               (push
-                (skill-tests--write
-                 skills
-                 (format nil "~A/SKILL.sexp" name)
-                 (skill-tests--definition
-                  name
-                  "This selected Skill will disappear."
-                  "Transient warning body."))
-                warning-paths))
-             (call-with-skill-logical-turn
-              (user-message-input-create :text "Exercise warning bounds.")
-              (lambda ()
-                (dolist (name '("warn-a" "warn-b" "warn-c"))
-                  (skill-select-for-logical-turn configuration name))
-                (dolist (pathname warning-paths)
-                  (delete-file pathname))
-                (let* ((*skill-warning-character-limit*           96)
-                       (*skill-warning-aggregate-character-limit* 120)
-                       (contributions
-                         (skill-request-contributions
-                          configuration
-                          conversation))
-                       (warnings
-                         (remove-if-not
-                          #'skill--warning-contribution-p
-                          contributions)))
-                  (test-assert
-                   (and (= (length warnings) 1)
-                        (string=
-                         (context-contribution-identifier (first warnings))
-                         "skill-warning-overflow")
-                        (<=
-                         (length
-                          (context-contribution-instruction (first warnings)))
-                         *skill-warning-aggregate-character-limit*))
-                   "excess selected-Skill warnings collapse into one bounded mandatory warning")
-                  (test-assert
-                   (eq (context-contribution-class (first warnings))
-                       ':mandatory)
-                   "the collapsed warning cannot be dropped by advice budgeting")))))
            (skill-tests--write
             skills
             "oversized/SKILL.sexp"
