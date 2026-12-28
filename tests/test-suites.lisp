@@ -525,6 +525,7 @@
 (define-test-suite knowledge
   test-knowledge-claim-identity
   test-knowledge-store
+  test-knowledge-saved-state
   test-knowledge-retracted-history
   test-knowledge-applicability
   test-knowledge-quotation-context

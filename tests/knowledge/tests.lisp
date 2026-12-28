@@ -50,6 +50,49 @@
   (clrhash *knowledge-base-cache*)
   (knowledge-base-read configuration))
 
+(-> test-knowledge-saved-state () null)
+(defun test-knowledge-saved-state ()
+  "Test that a new process continues the fold of the log from the saved state."
+  (with-test-configuration (configuration)
+    (let ((*knowledge-state-write-distance* 1)
+          (schema                           (knowledge-tests--event-schema))
+          (positions                        nil)
+          (fold                             (symbol-function 'knowledge--fold-from)))
+      (flet ((claims ()
+               "Return the sorted claim identifiers of the log, as after a restart."
+               (sort (alexandria:hash-table-keys
+                      (knowledge-base-claims (knowledge-tests--reread configuration)))
+                     #'string<))
+
+             (assert-time (time)
+               "Assert that the review takes place at TIME."
+               (knowledge-assert configuration (knowledge-make-proposition schema (list "review" time))
+                                 :evidence (knowledge-tests--statement time)
+                                 :basis    ':user-assertion)))
+        (knowledge-define-schema configuration schema)
+        (assert-time "2026-10-22T13:00:00Z")
+        (test-call-with-function-replacements
+         (list (list 'knowledge--fold-from
+                     (lambda (pathname base position)
+                       (push position positions)
+                       (funcall fold pathname base position))))
+         (lambda ()
+           (let ((claims (claims)))
+             (test-assert (and (= 1 (length claims)) (plusp (first positions)))
+                          "The fold continues at the position of the saved state")
+             (delete-file (configuration-fact-state-path configuration))
+             (test-assert (and (equal claims (claims)) (eql 0 (first positions)))
+                          "The complete log is read if the saved state is missing")
+             (let ((*knowledge-state-source-digest* "another version of the code"))
+               (test-assert (and (equal claims (claims)) (eql 0 (first positions)))
+                            "The complete log is read if the code has changed"))
+             (platform-delete-file *platform* (configuration-fact-path configuration))
+             (clrhash *knowledge-base-cache*)
+             (knowledge-define-schema configuration schema)
+             (test-assert (and (null (claims)) (probe-file (configuration-fact-state-path configuration)))
+                          "The saved state of another log is not used")))))))
+  nil)
+
 (-> test-knowledge-store () null)
 (defun test-knowledge-store ()
   "Test knowledge persistence, support identity, retraction, schemas, and log tolerance."

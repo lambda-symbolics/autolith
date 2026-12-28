@@ -187,6 +187,7 @@
                                           (:file "knowledge/experience")
                                           (:file "knowledge/annealing")
                                           (:file "knowledge/annealing-progress")
+                                          (:file "knowledge/saved-state")
                                           (:file "agent/procedure-context")
                                           (:file "agent/interpreter-discipline")
                                           (:file "agent/resume-context")

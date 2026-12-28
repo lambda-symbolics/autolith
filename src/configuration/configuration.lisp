@@ -803,6 +803,11 @@ selects its own registration, rather than inheriting the previous provider."
   "Return the append-only fact ledger pathname."
   (merge-pathnames "facts.sexp" (config :data-root configuration)))
 
+(-> configuration-fact-state-path (configuration) pathname)
+(defun configuration-fact-state-path (configuration)
+  "Return the pathname of the saved state of the fact ledger."
+  (merge-pathnames "facts-state.sexp" (config :cache-root configuration)))
+
 (-> configuration-papercut-path (configuration) pathname)
 (defun configuration-papercut-path (configuration)
   "Return the append-only persistent papercut pathname."

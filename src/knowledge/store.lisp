@@ -14,6 +14,9 @@
 (defparameter *knowledge-excerpt-limit* 400
   "The maximum characters of evidence text retained in the log.")
 
+(defparameter *knowledge-state-write-distance* (* 1024 1024)
+  "The number of bytes by which the log grows before the state is saved again.")
+
 (defparameter *knowledge-diagnosis-case-limit* 20
   "The most recent diagnosis cases kept per workspace for listing.")
 
@@ -25,12 +28,13 @@
   "Serialize same-process knowledge transactions.")
 
 (defvar *knowledge-base-cache* (make-hash-table :test #'equal :synchronized t)
-  "(IDENTITY SIZE POSITION BASE INCOMPLETE-P) of each folded log by namestring.
+  "(IDENTITY SIZE POSITION BASE INCOMPLETE-P SAVED) of each folded log by namestring.
 
 Entries and their bases are immutable after publication.
 
 IDENTITY and SIZE describe the file BASE reflects, POSITION is where reading
-stopped, and INCOMPLETE-P whether an incomplete final record follows it.")
+stopped, and INCOMPLETE-P whether an incomplete final record follows it. SAVED is
+the position of the state that was last read from the cache or saved there.")
 
 (defclass knowledge-base ()
   ((revision
@@ -124,6 +128,15 @@ stopped, and INCOMPLETE-P whether an incomplete final record follows it.")
     :type          hash-table
     :documentation "Each workspace's recent diagnosis cases, newest first."))
   (:documentation "The folded state of the knowledge log, with lookup indexes."))
+
+(defparameter *knowledge-base-table-readers*
+  '(knowledge-base-schemas knowledge-base-retired-definition-versions knowledge-base-evidence
+    knowledge-base-supports knowledge-base-claims knowledge-base-predicate-index
+    knowledge-base-term-index knowledge-base-evidence-index knowledge-base-rules
+    knowledge-base-contracts-table knowledge-base-experience-traces-table
+    knowledge-base-annealing-table knowledge-base-procedures-table
+    knowledge-base-diagnoses-table knowledge-base-diagnosis-cases-table)
+  "The readers of all tables of a knowledge base.")
 
 
 ;;;; -- Activation --
@@ -558,33 +571,10 @@ into the copy leaves BASE, which readers may still be using, unchanged."
   (let ((copy (make-instance 'knowledge-base :pathname (knowledge-base-pathname base))))
     (setf (knowledge-base-revision copy)    (knowledge-base-revision base)
           (knowledge-base-graph-token copy) (knowledge-base-graph-token base))
-    (loop for (source target) in (list (list #'knowledge-base-schemas #'knowledge-base-schemas)
-                                       (list #'knowledge-base-retired-definition-versions
-                                             #'knowledge-base-retired-definition-versions)
-                                       (list #'knowledge-base-evidence #'knowledge-base-evidence)
-                                       (list #'knowledge-base-supports #'knowledge-base-supports)
-                                       (list #'knowledge-base-claims #'knowledge-base-claims)
-                                       (list #'knowledge-base-predicate-index
-                                             #'knowledge-base-predicate-index)
-                                       (list #'knowledge-base-term-index #'knowledge-base-term-index)
-                                       (list #'knowledge-base-evidence-index
-                                             #'knowledge-base-evidence-index)
-                                       (list #'knowledge-base-rules #'knowledge-base-rules)
-                                       (list #'knowledge-base-contracts-table
-                                             #'knowledge-base-contracts-table)
-                                       (list #'knowledge-base-experience-traces-table
-                                             #'knowledge-base-experience-traces-table)
-                                       (list #'knowledge-base-annealing-table
-                                             #'knowledge-base-annealing-table)
-                                       (list #'knowledge-base-procedures-table
-                                             #'knowledge-base-procedures-table)
-                                       (list #'knowledge-base-diagnoses-table
-                                             #'knowledge-base-diagnoses-table)
-                                       (list #'knowledge-base-diagnosis-cases-table
-                                             #'knowledge-base-diagnosis-cases-table))
-          do (let ((into (funcall target copy)))
-               (maphash (lambda (key value) (setf (gethash key into) value))
-                        (funcall source base))))
+    (dolist (reader *knowledge-base-table-readers*)
+      (let ((into (funcall reader copy)))
+        (maphash (lambda (key value) (setf (gethash key into) value))
+                 (funcall reader base))))
     copy))
 
 (-> knowledge--header () list)
@@ -598,21 +588,22 @@ into the copy leaves BASE, which readers may still be using, unchanged."
   (readable-state-lock-pathname (configuration-fact-path configuration) "facts.lock"))
 
 (defvar *annealing-replay-revisions* nil
-  "A table of annealing revisions by entry identity, or NIL outside a full replay.")
+  "A table of annealing revisions by entry identity, or NIL outside a fold of the log.")
 
 (defvar *annealing-replay-credits* nil
-  "The unpublished base and its table of reusable turn credits by workspace during a full replay.")
+  "The unpublished base and its table of reusable turn credits by workspace during a fold of the log.")
 
 (-> knowledge--fold-from (pathname knowledge-base integer)
     (values knowledge-base integer boolean))
 (defun knowledge--fold-from (pathname base position)
   "Fold PATHNAME's complete records after byte POSITION into BASE.
 
-Return BASE, the position after the last complete record, and whether an
-incomplete final record remains. Position zero starts with the header."
+BASE must not be shared yet. Return BASE, the position after the last complete
+record, and whether an incomplete final record remains. Position zero starts
+with the header."
   (let* ((header-p                     (zerop position))
-         (*annealing-replay-revisions* (and header-p (make-hash-table :test #'eq :weakness ':key)))
-         (*annealing-replay-credits*   (and header-p (cons base (make-hash-table :test #'equal)))))
+         (*annealing-replay-revisions* (make-hash-table :test #'eq :weakness ':key))
+         (*annealing-replay-credits*   (cons base (make-hash-table :test #'equal))))
     (multiple-value-bind (next incomplete-p)
         (sexp-store:log-map
          (lambda (form)
@@ -634,35 +625,41 @@ incomplete final record remains. Position zero starts with the header."
 
 (-> knowledge--read-current (configuration) (values knowledge-base boolean))
 (defun knowledge--read-current (configuration)
-  "Return CONFIGURATION's current base, folding only records added since the cached read.
+  "Return the current base of CONFIGURATION and fold only records added since the last read.
 
-The second value is true when the log ends in an incomplete record. Appends
-keep the file's identity, so the cache continues from its position; any other
-replacement rereads the whole log."
+The second value is true if the log ends in an incomplete record. Appends keep
+the identity of the file, so the fold continues from the cached base. For a new
+or replaced log, the fold continues from the saved state. The complete log is
+only read if no saved state matches the log."
   (let* ((pathname (configuration-fact-path configuration))
          (name     (namestring pathname)))
     (with-recursive-lock-held (*knowledge-lock*)
       (let ((status (platform-path-status *platform* pathname :follow-links-p t)))
         (if (null status)
             (values (make-instance 'knowledge-base :pathname pathname) nil)
-            (destructuring-bind (&optional identity size position base incomplete-p)
+            (destructuring-bind (&optional identity (size 0) (position 0) base incomplete-p (saved 0))
                 (gethash name *knowledge-base-cache*)
               (let ((same-p (and base (equal identity (platform-file-status-identity status)))))
-                (cond
-                  ((and same-p (= size (platform-file-status-size status)))
-                   (values base incomplete-p))
-                  (t
-                   (multiple-value-bind (folded next incomplete-p)
-                       (if (and same-p (< size (platform-file-status-size status)))
-                           (knowledge--fold-from pathname (knowledge--copy-base base) position)
-                           (knowledge--fold-from pathname
-                                                 (make-instance 'knowledge-base :pathname pathname)
-                                                 0))
-                     (setf (gethash name *knowledge-base-cache*)
-                           (list (platform-file-status-identity status)
-                                 (platform-file-status-size status)
-                                 next folded incomplete-p))
-                     (values folded incomplete-p)))))))))))
+                (if (and same-p (= size (platform-file-status-size status)))
+                    (values base incomplete-p)
+                    (progn
+                      (if (and same-p (< size (platform-file-status-size status)))
+                          (setf base (knowledge--copy-base base))
+                          (progn
+                            (multiple-value-setq (base position) (knowledge-state-read configuration))
+                            (setf saved position)))
+                      (multiple-value-bind (folded next incomplete-p)
+                          (knowledge--fold-from pathname
+                                                (or base (make-instance 'knowledge-base :pathname pathname))
+                                                position)
+                        (when (>= (- next saved) *knowledge-state-write-distance*)
+                          (knowledge-state-write configuration folded next)
+                          (setf saved next))
+                        (setf (gethash name *knowledge-base-cache*)
+                              (list (platform-file-status-identity status)
+                                    (platform-file-status-size status)
+                                    next folded incomplete-p saved))
+                        (values folded incomplete-p)))))))))))
 
 (-> knowledge--translate-store-errors (function) t)
 (defun knowledge--translate-store-errors (function)
@@ -686,9 +683,9 @@ The returned base is shared; callers must not modify it."
    (knowledge--translate-store-errors
     (lambda ()
       (let ((pathname (configuration-fact-path configuration)))
-        (destructuring-bind (&optional identity size position base incomplete-p)
+        (destructuring-bind (&optional identity size position base incomplete-p saved)
             (gethash (namestring pathname) *knowledge-base-cache*)
-          (declare (ignore position))
+          (declare (ignore position saved))
           (or (when (and base (not incomplete-p))
                 (let ((status (platform-path-status *platform* pathname :follow-links-p t)))
                   (when (and status
