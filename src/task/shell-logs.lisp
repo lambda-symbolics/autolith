@@ -8,9 +8,6 @@
 (defparameter *shell-log-retention-age* (* 30 24 60 60)
   "The age in seconds at which the output of a finished command is deleted.")
 
-(defparameter *shell-log-manifest-byte-limit* 16384
-  "Maximum size of a manifest in bytes.")
-
 (defvar *shell-log-active* (make-hash-table :test #'equal :synchronized t)
   "The leases of the capture directories used by running commands in this process.")
 
@@ -170,9 +167,6 @@ the files in DIRECTORY. The manifest file is not changed."
   "Write the manifest of ARTIFACT and return the pathname of the file."
   (let ((metadata (shell-log-artifact-metadata artifact))
         (path     (shell-log--manifest-path (shell-log-capture-directory artifact))))
-    (when (> (utf8-string-length (task--write-readable-sexp metadata))
-             *shell-log-manifest-byte-limit*)
-      (shell-log--fail "Shell capture ownership metadata exceeds its finite allowance."))
     (shell-log--safe-path (shell-log-artifact-configuration artifact) path)
     (task-continuity--write path metadata)
     (platform-make-private *platform* path)

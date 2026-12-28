@@ -111,7 +111,7 @@
                             "Recovered durable child output.")
                    (string= (getf artifact :path) (namestring artifact-path))
                    (getf artifact :available-p))
-              "job.get reconstructs a bounded terminal record from its artifact"))
+              "job.get reconstructs a terminal record from its artifact"))
            (snapshot-write artifact-path '(:status :success :status :failed))
            (test-assert
             (handler-case (progn (execute-get primary-a execution-identifier) nil)
@@ -119,11 +119,6 @@
                 t))
             "job.get reports malformed durable result records at the task boundary")
            (snapshot-write artifact-path durable-result)
-           (let ((*task-result-maximum-octets* 16))
-             (test-assert
-              (handler-case (progn (execute-get primary-a execution-identifier) nil)
-                            (task-error nil t))
-              "job.get bounds durable artifacts before reconstructing results"))
            (test-assert
             (handler-case (progn (execute-get primary-b execution-identifier) nil)
               (task-error (condition)

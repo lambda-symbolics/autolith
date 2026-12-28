@@ -94,16 +94,13 @@ boundary cannot fit within that budget."
              (conversation--inherited-reference-wire-byte-length nil))
          limit)))
 
-(defparameter *task-result-maximum-octets* (* 16 1024 1024)
-  "The largest durable child result accepted by task inspection.")
-
 (-> task--result-grammar () source-grammar)
 (defun task--result-grammar ()
-  "Return the bounded portable data dialect used by durable child results."
+  "Return the grammar of the data files that tasks write."
   (make-source-grammar
    :label                                     "Child result artifact"
-   :maximum-depth 128 :maximum-nodes 262144
-   :maximum-string-characters                 *task-result-maximum-octets*
+   :maximum-depth                             128
+   :maximum-nodes                             most-positive-fixnum
    :qualified-common-lisp-symbols-permitted-p t
    :readable-strings-permitted-p              t
    :read-default-float-format                 'single-float
@@ -134,12 +131,13 @@ boundary cannot fit within that budget."
              (list :indicator key :validate (lambda (value) (typep value 'boolean))))
            '(:detached))))
 
-(-> task--read-result-artifact
-    ((or pathname string) &key (:maximum-octets (integer 1))) list)
-(defun task--read-result-artifact
-    (pathname &key (maximum-octets *task-result-maximum-octets*))
-  "Read exactly one bounded, schema-checked durable child result."
+(-> task--read-result-artifact ((or pathname string)) list)
+(defun task--read-result-artifact (pathname)
+  "Return the child result that is stored at PATHNAME after a check of the fields."
   (sexp-store:snapshot-read-record
-   pathname :grammar (task--result-grammar) :maximum-octets maximum-octets
-   :properties-p t :keyword-keys-p t :maximum-length 128
-   :fields (task--result-fields)))
+   pathname
+   :grammar        (task--result-grammar)
+   :properties-p   t
+   :keyword-keys-p t
+   :maximum-length 128
+   :fields         (task--result-fields)))
