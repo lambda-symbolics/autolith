@@ -30,13 +30,14 @@ generations, and the original pointer archived as
 - Behavior: Read the matched full path in the warning. Do not intentionally access
   or mention that folder. Continue work outside it.
 - Scope and location: The tracked fix is =272ad29157a07110b9632a0b8caf4706dfb974b7=.
-  The active override is private image commit
+  The private override was recorded in image commit
   =7c278a38-5a97-4c52-83f9-b60d985d8e8e=.
 - Verification: Both registered interpreter-discipline cases passed. The focused
   live exercise and clean-process replay passed. Scoped Cheque and Parinfer passed
   for the published source and test hashes. Papercut =a3p8DXL= is closed.
-- Retirement: Remove the private override after the running base image contains
-  the tracked fix.
+- Retirement: Private image commit =14349493-8122-42ee-8dce-9079ab005aca=
+  removed the override on 2026-12-28 after its source matched the tracked
+  definition. The clean-process replay passed.
 
 ** Temporary removal of aggregate fact source limits
 
@@ -64,8 +65,9 @@ generations, and the original pointer archived as
 - Verification: the three-case integration batch passed 73 checks. Two isolated
   active-image provider failures retained readable short and bounded long
   reports. The clean-process private replay passed.
-- Retirement: retire the override once the tracked reporting function runs
-  in the base image.
+- Retirement: Private image commit =14349493-8122-42ee-8dce-9079ab005aca=
+  removed the override on 2026-12-28 after its source matched the tracked
+  definition. The clean-process replay passed.
 
 ** Live pending-input corrections
 
@@ -81,8 +83,9 @@ generations, and the original pointer archived as
   counts. The clean-process private replay passed. After normal publication,
   the owning application reported zero follow-ups while retaining 37 raw work
   items.
-- Retirement: retire the overrides once the tracked input functions run in
-  the base image.
+- Retirement: Private image commit =14349493-8122-42ee-8dce-9079ab005aca=
+  removed both overrides on 2026-12-28 after their sources matched the tracked
+  definitions. The clean-process replay passed.
 
 ** Autolith website source checks
 
