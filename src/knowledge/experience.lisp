@@ -86,7 +86,7 @@
 
 (-> experience-trace-record-valid-p (t) boolean)
 (defun experience-trace-record-valid-p (record)
-  "Return true if RECORD contains one bounded trace and the provenance of that trace."
+  "Return true if RECORD contains one trace and the provenance of that trace."
   (and (consp record)
        (eq (first record) ':experience-trace-recorded)
        (let* ((properties (rest record))
@@ -102,7 +102,6 @@
               (let ((sources (getf properties :sources)))
                 (and (consp sources)
                      (proper-list-p sources)
-                     (<= (length sources) (1+ *continuation-maximum-references*))
                      (experience-trace--range-source-p (first sources))
                      (every #'experience-trace--reference-source-p (rest sources))))))
        t))

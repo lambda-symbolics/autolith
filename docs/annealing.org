@@ -88,14 +88,12 @@ Annealing is a background review for improving *workspace procedures and rules*.
 
 * Experience traces
 
-- Capture up to *seven fresh traces per compaction*.
+- Capture the *distinct fresh traces of each compaction*.
 - Record six fields: *goal, circumstances, approaches, corrections, outcomes
   and uncertainty*. Require a nonempty goal.
-- Keep the first *1,024 characters per field* and the first *16 references per
-  trace*. Truncate excess text and citations. There is no combined field limit.
 - Store the ID, workspace, capture time and conversation range with the trace.
   The reviewer must retrieve evidence before relying on the account.
-- Omit invalid or excess traces without rejecting a valid checkpoint. Record
+- Omit invalid or repeated traces without rejecting a valid checkpoint. Record
   omission diagnostics in provider metadata.
 - Write traces with the durable summary before indexing. Retry failed indexing
   at later request boundaries. Deduplicate by ID and do not recapture traces

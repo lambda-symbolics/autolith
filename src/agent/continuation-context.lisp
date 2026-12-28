@@ -11,6 +11,9 @@
 (defparameter *continuation-label-characters* 120
   "Maximum characters of the text a reference's label quotes.")
 
+(defparameter *continuation-catalog-maximum-references* 64
+  "The maximum number of references that one catalog offers.")
+
 (defparameter *continuation-maximum-claims* 16
   "Maximum facts given to the conversation that one catalog offers.")
 
@@ -100,12 +103,12 @@ at capture."
 Plan steps, mission gates, facts the conversation was given and the jobs of
 the UNFINISHED-WORK snapshot come first, then the references the PRIOR
 checkpoint kept, then EVIDENCE, the captured user messages and tool results,
-up to *CONTINUATION-MAXIMUM-REFERENCES*. A thing named twice keeps
+up to *CONTINUATION-CATALOG-MAXIMUM-REFERENCES*. A thing named twice keeps
 its first reference, so a plan step, gate or fact the prior checkpoint cited
 shows its state now."
   (let ((configuration (agent-configuration agent))
         (conversation  (agent-conversation agent)))
-    (take *continuation-maximum-references*
+    (take *continuation-catalog-maximum-references*
           (remove-duplicates
            (append (continuation--authority-references
                     configuration conversation

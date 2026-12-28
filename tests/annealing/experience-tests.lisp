@@ -109,7 +109,7 @@
                                       "experiences" (coerce traces 'vector))))
         (setf continuation (continuation-submission (json-encode submission) (list reference)))
         (test-assert (and continuation (= 7 (length (getf continuation :experiences))))
-                     "one compaction submission accepts seven distinct bounded experiences")
+                     "one compaction submission accepts several distinct experiences")
         (setf (gethash "experiences" submission) #())
         (let ((empty (continuation-submission (json-encode submission) (list reference))))
           (test-assert (and empty (null (getf empty :experiences)))
@@ -131,7 +131,7 @@
             (continuation-submission (json-encode submission) (list reference))
           (test-assert (and (continuation-p checkpoint) (null problem) omissions
                             (= 7 (length (getf checkpoint :experiences))))
-                       "the trace count is bounded without rejecting the checkpoint")))
+                       "a repeated trace is omitted without rejecting the checkpoint")))
       (conversation-append-provider-metadata conversation '(:response-id "earlier-response"))
       (setf records (getf (rest (conversation-append-summary conversation continuation :workspace workspace))
                           :experience-traces))
