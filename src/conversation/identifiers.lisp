@@ -291,6 +291,13 @@ only changes replaceable output; its source lock and anchors never move."
                                     (if block (format nil "page.~D" block) "index"))
                    :defaults base)))
 
+(-> conversation-web-retrievals-pathname (pathname) pathname)
+(defun conversation-web-retrievals-pathname (conversation-pathname)
+  "Return the cache file that lists the web pages retrieved in CONVERSATION-PATHNAME."
+  (let ((metadata-pathname (conversation-picker-metadata-pathname conversation-pathname)))
+    (make-pathname :name     (format nil "~A.web" (pathname-name metadata-pathname))
+                   :defaults metadata-pathname)))
+
 (-> conversation-context-anchors-pathname (pathname) pathname)
 (defun conversation-context-anchors-pathname (conversation-pathname)
   "Return the request-context anchor sidecar owned by CONVERSATION-PATHNAME."
@@ -308,7 +315,7 @@ only changes replaceable output; its source lock and anchors never move."
 
 (-> conversation-picker-sidecar-pathnames (pathname) list)
 (defun conversation-picker-sidecar-pathnames (conversation-pathname)
-  "Return the existing cache files of CONVERSATION-PATHNAME: the picker metadata and the input history."
+  "Return the existing files of CONVERSATION-PATHNAME in the cache directory."
   (let ((metadata (conversation-picker-metadata-pathname conversation-pathname)))
     (append (when (probe-file metadata) (list metadata))
             (uiop:directory-files (uiop:pathname-directory-pathname metadata)

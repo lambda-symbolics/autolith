@@ -1008,7 +1008,8 @@
 (define-test-suite conversation-resource
   test-conversation-resource-search
   test-conversation-resource-windows
-  test-conversation-resource-segment-prefilter)
+  test-conversation-resource-segment-prefilter
+  test-conversation-web-retrievals)
 
 (define-test-suite plan
   test-workspace-plan)

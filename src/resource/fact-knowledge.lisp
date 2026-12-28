@@ -757,72 +757,46 @@ omission notice. With storage, verify the complete object's retrieval digest."
         ((typep retained-length `(integer 0 ,(length output)))
          (subseq output 0 retained-length))))))
 
-(-> fact-knowledge--gist-result-p (list) boolean)
-(defun fact-knowledge--gist-result-p (record)
-  "Return true for a successful web_extra.gist result with a call ID and text."
-  (let ((fields (rest record)))
-    (and (eq (first record) ':tool-result)
-         (equal (getf fields :tool) "web_extra.gist")
-         (non-empty-string-p (getf fields :call-id))
-         (eq (getf fields :status) ':ok)
-         (stringp (getf fields :output)))))
-
-(-> fact-knowledge--url-completions (conversation string) hash-table)
-(defun fact-knowledge--url-completions (conversation url)
-  "Index each successful result sequence by its nearest preceding eligible receipt for URL."
-  (let ((pending     (make-hash-table :test #'equal))
-        (completions (make-hash-table)))
-    (conversation-map-records-reverse
+(-> fact-knowledge--retrieved-page (conversation list (option configuration)) (option string))
+(defun fact-knowledge--retrieved-page (conversation receipt configuration)
+  "Return the retained text of the page that RECEIPT describes, or NIL."
+  (let ((sequence (getf receipt :result))
+        (output   nil))
+    (conversation--map-record-window
      conversation
      (lambda (record)
-       (let* ((fields (rest record))
-              (call   (getf fields :call-id)))
-         (cond
-           ((fact-knowledge--gist-result-p record)
-            (push (getf fields :seq) (gethash call pending)))
-           ((and (eq (first record) ':web-retrieval)
-                 (equal (getf fields :tool) "web_extra.gist")
-                 (equal (getf fields :url) url)
-                 (gethash call pending)
-                 (fact-source-digest-p (getf fields :result-digest))
-                 (typep (getf fields :observed-at) 'timestamp)
-                 (<= (getf fields :observed-at) (knowledge-now)))
-            (dolist (sequence (gethash call pending))
-              (setf (gethash sequence completions) fields))
-            (remhash call pending))))))
-    completions))
+       (setf output (getf (rest record) :output)))
+     :forward-p t :low sequence :high sequence)
+    (and (stringp output)
+         (fact-knowledge--receipt-content receipt output configuration))))
 
 (-> fact-knowledge--url-receipt
     (conversation string (option string) &key (:configuration (option configuration)))
     (option list))
 (defun fact-knowledge--url-receipt (conversation url quote &key configuration)
   "Return the latest verified retrieval receipt for URL containing QUOTE.
-On equal observation times prefer the earliest completion. Reread matching
-results after validating the full history to avoid retaining their output."
-  (handler-case
-      (let ((completions (fact-knowledge--url-completions conversation url))
-            (found       nil))
-        (unless (zerop (hash-table-count completions))
-          (conversation-map-records-reverse
-           conversation
-           (lambda (record)
-             (let* ((fields   (rest record))
-                    (sequence (getf fields :seq))
-                    (receipt  (gethash sequence completions)))
-               (when receipt
-                 (unless (and (fact-knowledge--gist-result-p record)
-                              (equal (getf fields :call-id) (getf receipt :call-id)))
-                   (return-from fact-knowledge--url-receipt nil))
-                 (when-let ((content (fact-knowledge--receipt-content receipt (getf fields :output) configuration)))
-                   (when (and (or (null quote) (fact-source-quote-found-p quote content))
-                              (or (null found) (>= (getf receipt :observed-at) (getf found :observed-at))))
-                     (setf found receipt)))
-                 (remhash sequence completions)
-                 (when (zerop (hash-table-count completions))
-                   (return-from fact-knowledge--url-receipt found)))))))
-        nil)
-    (error ()
-      nil)))
+On equal observation times prefer the earliest completion."
+  (flet ((eligible-p (receipt)
+           (and (equal (getf receipt :url) url)
+                (getf receipt :result)
+                (fact-source-digest-p (getf receipt :result-digest))
+                (typep (getf receipt :observed-at) 'timestamp)
+                (<= (getf receipt :observed-at) (knowledge-now))))
+
+         (preferred-p (receipt other)
+           (let ((time       (getf receipt :observed-at))
+                 (other-time (getf other :observed-at)))
+             (or (> time other-time)
+                 (and (= time other-time)
+                      (< (getf receipt :result) (getf other :result)))))))
+    (handler-case
+        (find-if (lambda (receipt)
+                   (when-let ((page (fact-knowledge--retrieved-page conversation receipt configuration)))
+                     (or (null quote) (fact-source-quote-found-p quote page))))
+                 (sort (remove-if-not #'eligible-p (conversation-web-retrievals conversation))
+                       #'preferred-p))
+      (error ()
+        nil))))
 
 (-> fact-resource--retract (fact-resource tool-context hash-table &key (:guard function)) string)
 (defun fact-resource--retract (resource context operation &key guard)

@@ -266,3 +266,53 @@
                                    (utf8-string-to-octets "ab")))
                      "every term with a literal run contributes one folded fragment"))))
   nil)
+
+(-> test-conversation-web-retrievals () null)
+(defun test-conversation-web-retrievals ()
+  "Test that receipts are found once and that a later search only reads new chunks."
+  (with-test-configuration (configuration)
+    (let* ((conversation (conversation-create configuration))
+           (map          (symbol-function 'conversation--map-segment-records))
+           (reads        nil))
+      (flet ((retrieve (call &key (status ':ok))
+               "Append a receipt and a tool result with STATUS for the tool call CALL."
+               (conversation-append-record conversation
+                                           (list :web-retrieval :tool "web_extra.gist" :call-id call))
+               (getf (rest (conversation-append-record
+                            conversation
+                            (list :tool-result :tool "web_extra.gist" :call-id call :status status :output call)))
+                     :seq))
+
+             (compact ()
+               "Start a new chunk of the conversation."
+               (conversation-append-summary conversation (make-continuation :intent "checkpoint")))
+
+             (receipts ()
+               "Return the call and the result of each receipt and note the chunks that are read."
+               (setf reads nil)
+               (test-call-with-function-replacements
+                (list (list 'conversation--map-segment-records
+                            (lambda (identity segment function)
+                              (push segment reads)
+                              (funcall map identity segment function))))
+                (lambda ()
+                  (mapcar (lambda (receipt) (list (getf receipt :call-id) (getf receipt :result)))
+                          (conversation-web-retrievals conversation))))))
+        (conversation-append-user-message conversation "Read two pages.")
+        (let ((first (retrieve "first")))
+          (compact)
+          (conversation-append-user-message conversation "This chunk contains no page.")
+          (compact)
+          (retrieve "failed" :status ':error)
+          (let ((expected (list (list "failed" nil) (list "first" first))))
+            (test-assert (and (equal expected (receipts)) (= 2 (length reads)))
+                         "Only the chunks that contain a page are read")
+            (conversation-append-user-message conversation "Read another page.")
+            (push (list "second" (retrieve "second")) expected)
+            (test-assert (and (equal expected (receipts))
+                              (equal reads (list (conversation-log-pathname conversation))))
+                         "The next search only reads the newest chunk")
+            (delete-file (conversation-web-retrievals-pathname (conversation-pathname conversation)))
+            (test-assert (equal expected (receipts))
+                         "The receipts are found again if the cache file is missing"))))))
+  nil)

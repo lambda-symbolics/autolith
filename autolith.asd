@@ -330,6 +330,7 @@
                                           (:file "application/compaction-reports")
                                           (:file "conversation/replay")
                                           (:file "conversation/search")
+                                          (:file "conversation/web-retrievals")
                                           (:file "resource/conversation")
                                           (:file "world/resource")
                                           (:file "management/repl")
