@@ -787,6 +787,25 @@
                             results)
                      (= before (store-revision)))
                 "invalid fact URI-operation combinations and content append nothing"))
+             (let* ((expiring
+                      (fact-remember
+                       configuration
+                       :title   "Expiring item"
+                       :content "Its resource alias will expire."
+                       :tags    nil))
+                    (uri      (resource-item-uri "fact" (node-identifier expiring)))
+                    (observed (read-resource other-context uri))
+                    (alias    (revision observed)))
+               (resource-observation-state-prune (tool-context-conversation other-context))
+               (test-assert
+                (not
+                 (tool-result-success-p
+                  (edit-resource
+                   other-context uri alias
+                   (json-object
+                    "op" "fact-replace" "title" "Expired edit"
+                    "content" "This must not append."))))
+                "expired fact resource aliases cannot mutate"))
              (let ((denied (edit-resource
                             unregistered-context "fact:workspace" nil
                             (json-object

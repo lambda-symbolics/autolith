@@ -2086,6 +2086,18 @@ REASONING-CONTEXT is the retention mode its response metadata reports."
                      "failed compaction preserves the measured context anchor"))))
   nil)
 
+(-> agent-tests--revision (conversation string) string)
+(defun agent-tests--revision (conversation name)
+  "Observe a file with the name NAME in CONVERSATION and return the revision alias."
+  (resource-observation-state-alias
+   (resource-observation-state-ensure
+    conversation
+    (make-instance 'workspace-file-observation :uri      (format nil "workspace:~A" name)
+                                               :revision name
+                                               :content  name
+                                               :kind     ':file)
+    :visible-ranges nil)))
+
 (-> test-agent-compaction () null)
 (defun test-agent-compaction ()
   "Test threshold-triggered compaction through the scripted provider."
@@ -2095,8 +2107,18 @@ REASONING-CONTEXT is the retention mode its response metadata reports."
          (let* ((conversation (conversation-create configuration
                                                    :identifier
                                                    "agent-compaction"))
+                (cited        (agent-tests--revision conversation "cited"))
+                (forgotten    (agent-tests--revision conversation "forgotten"))
+                (agenda       (resource-observation-state-alias
+                               (resource-observation-state-ensure
+                                conversation
+                                (make-instance 'agenda-observation :uri       "agenda:current"
+                                                                   :revision  "agenda"
+                                                                   :directory "/"
+                                                                   :snapshot  nil))))
                 (summary-item (agent-test-checkpoint-call
-                               "{\"intent\":\"Resume the pending request.\",\"title\":\"  revised topic!  \",\"notes\":[],\"next\":\"Verify.\",\"next_refs\":[]}"))
+                               (format nil "{\"intent\":\"Resume the pending request.\",\"title\":\"  revised topic!  \",\"notes\":[],\"next\":\"Edit revision ~A.\",\"next_refs\":[]}"
+                                       cited)))
                 (answer-item
                   (json-object
                    "type" "message"
@@ -2150,6 +2172,11 @@ REASONING-CONTEXT is the retention mode its response metadata reports."
                                   (search "hello" (json-encode items)))
                                 snapshots)
                           "the user question survives compaction verbatim"))
+           (let ((states (conversation-resource-observations conversation)))
+             (test-assert (and (gethash cited states)
+                               (gethash agenda states)
+                               (not (gethash forgotten states)))
+                          "a compaction removes the file revisions that the checkpoint does not mention"))
            (test-assert (search (format nil "Current conversation title, quoted as data: ~S"
                                         "Original topic")
                                 (first (scripted-provider-compaction-instructions provider)))

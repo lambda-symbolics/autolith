@@ -94,6 +94,13 @@
     (declare (ignore observation initargs))
     state))
 
+(defgeneric resource-observation-state-permanent-p (state)
+  (:documentation "Return true if STATE is kept after the alias of STATE leaves the context of the model.")
+  (:method ((state resource-observation-state))
+    "Return NIL."
+    (declare (ignore state))
+    nil))
+
 (-> resource-observation-state-ensure
     (conversation resource-observation &rest t)
     resource-observation-state)
@@ -116,6 +123,22 @@ observation has the alias of the existing state."
               (setf (gethash alias states)
                     (apply #'make-instance family
                            :alias alias :key key :observation observation initargs))))))))
+
+(-> resource-observation-state-prune (conversation) null)
+(defun resource-observation-state-prune (conversation)
+  "Remove the revisions of CONVERSATION whose aliases do not occur in the context of the model.
+Permanent revisions are kept."
+  (let ((visible (make-hash-table :test #'equal)))
+    (dolist (item (conversation-input-items conversation))
+      (cl-ppcre:do-matches-as-strings (alias "R[0-9A-F]{16}" (json-encode item))
+        (setf (gethash alias visible) t)))
+    (with-recursive-lock-held
+        ((conversation-resource-observation-lock conversation))
+      (let ((states (conversation-resource-observations conversation)))
+        (loop for alias being the hash-keys of states using (hash-value state)
+              unless (or (gethash alias visible) (resource-observation-state-permanent-p state))
+                do (remhash alias states)))))
+  nil)
 
 (-> resource-snapshot-digest
     ((simple-array (unsigned-byte 8) (*)) string)
