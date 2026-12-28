@@ -65,7 +65,7 @@ or filesystem failures as absence."
   "Return PATH below directory ROOT as a slash-separated identifier, or \".\" for ROOT.
 
 Pathname components retain their literal characters. Directory identifiers end
-with a slash; all separators are slashes, regardless of the host's native syntax."
+with a slash."
   (let* ((relative    (uiop:enough-pathname path root))
          (directories (rest (pathname-directory relative)))
          (file        (uiop:native-namestring

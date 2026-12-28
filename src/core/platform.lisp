@@ -324,10 +324,7 @@ if the mode cannot be set."))
   (:documentation "Return the host's restorable access-permission value for PATHNAME."))
 
 (defgeneric platform-permission-error-code-p (platform code)
-  (:documentation "Return true when native CODE denotes a permission refusal on PLATFORM.")
-  (:method ((platform platform) code)
-    (declare (ignore code))
-    nil))
+  (:documentation "Return true if CODE is a native error code for a permission refusal. CODE can be NIL."))
 
 (defgeneric platform-open-new-file (platform pathname)
   (:documentation
@@ -361,7 +358,7 @@ The caller owns the returned stream. Signal PLATFORM-ERROR on creation failure."
 
 (defgeneric platform-delete-file (platform pathname)
   (:documentation
-   "Remove one file, handling host read-only attributes and restoring them on failure."))
+   "Remove the file PATHNAME. Signal PLATFORM-ERROR with operation :DELETE on failure."))
 
 (defgeneric platform-copy-file-permissions (platform source target)
   (:documentation
@@ -374,8 +371,7 @@ Signal PLATFORM-ERROR with operation :PROTECT when either file is unavailable.")
    "Atomically make SOURCE's content appear at absent TARGET.
 
 Signal PLATFORM-ERROR with operation :PUBLISH and reason :EXISTS when TARGET is
-already occupied, leaving it untouched. Whether SOURCE remains afterwards is
-platform-specific, so callers delete it only when it still exists."))
+already occupied, leaving it untouched. SOURCE is not deleted."))
 
 (defgeneric platform-replace-file (platform source target)
   (:documentation
@@ -584,7 +580,7 @@ Return the socket with a queue of up to BACKLOG pending connections."))
   nil)
 
 (defmethod platform-truename ((platform platform) pathname)
-  "Resolve PATHNAME through every symbolic link, junction included, with ls-compat."
+  "Resolve PATHNAME through every symbolic link with ls-compat."
   (declare (ignore platform))
   (handler-case
       (resolve-pathname pathname)
