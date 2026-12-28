@@ -512,10 +512,10 @@ the portable metadata its transcript entry shows in place of the text."))
 
 A client-executed tool search is answered locally and needs the follow-up
 request that carries its expansion."
-  (declare (ignore agent))
   (and (null (provider-result-tool-calls result))
        (null (provider-result-tool-search-calls result))
-       (not (eq (provider-result-turn-completion result) ':continue))))
+       (or (not (eq (provider-result-turn-completion result) ':continue))
+           (typep (agent-provider agent) 'openai-compatible-provider))))
 
 (defgeneric agent-restricted-final-tool-choice (agent)
   (:documentation "Return the forced tool choice for the final request of a restricted turn, or NIL."))
@@ -2360,6 +2360,10 @@ compaction before the user message."
                (calls
                  (remove-if-not #'function-call-item-p
                                 (provider-result-output-items result)))
+               (empty-p
+                 (and (null calls)
+                      (null (provider-result-tool-search-calls result))
+                      (every #'serapeum:whitespacep (provider-result-assistant-text result))))
                (completion-details
                  (list :request-number    request-number
                        :response-id       (provider-result-response-id result)
@@ -2375,6 +2379,14 @@ compaction before the user message."
                           (and (agent-restricted-final-tool-choice agent)
                                (agent-turn-complete-p agent result))))))
           (conversation-note-provider-response conversation)
+          (when (and empty-p (not (task-completion-wakeup-p agent)))
+            (agent--record-provider-result-usage agent result :request-number request-number)
+            (agent-observer-status observer :provider-request-completed completion-details)
+            (error 'provider-error
+                   :code        "empty_completion"
+                   :response-id (provider-result-response-id result)
+                   :message
+                   "The provider returned no answer or tool calls. No completion can resume this turn."))
           (let ((call-plans            nil)
                 (persistence-started-p nil))
             (handler-case
@@ -2435,7 +2447,7 @@ compaction before the user message."
             (agent--note-persisted-assistant-response
              observer result request-number)
             (agent-observer-status observer :provider-request-completed completion-details)
-            (when (or submission-p
+            (when (or empty-p submission-p
                       (agent-turn-complete-p agent result)
                       (and (null calls) (mission-agent-terminal-p agent)))
               (agent-observer-status

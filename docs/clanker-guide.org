@@ -2278,10 +2278,11 @@ The same behavior applies when a synchronous call outlasts the blocking
 grace period. Interfaces without an input controller deliver results on
 ordinary turns.
 
-Continue independent work while jobs run. Yield the turn if all you need is
-the results. An empty reply shows a yield notice that counts the unfinished
-jobs eligible to wake the conversation. Use =job.get= to inspect a result when
-the completion preview is not enough.
+Continue independent work while jobs run. If you only need a result and
+completion will resume the conversation, end the turn. An empty reply counts
+as a yield if a job or a subscribed agent can resume the conversation.
+Otherwise, the turn ends with a provider error. Use =job.get= if you need
+more detail than the completion preview contains.
 
 A goal or mission waits for eligible job results before resuming automatic
 continuations. Only the conversation that owns the work gets a wakeup.

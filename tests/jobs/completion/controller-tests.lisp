@@ -509,11 +509,13 @@
                             "nonempty replies do not create yield metadata")
                (setf (application-input-controller-queued-work-paused-p controller) t)
                (test-assert
-                (zerop (application-job-completions-awaited-count application))
-                "paused automatic work has no wakeup authority")
-               (application-run-message application "Finish silently while paused.")
-               (test-assert (= 1 (length (yield-records)))
-                            "an empty response with no admitted wakeups stays invisible")
+                (and (zerop (application-job-completions-awaited-count application))
+                     (not (task-completion-wakeup-p parent (first held-jobs)))
+                     (not (task-completion-wakeup-p parent)))
+                "A paused controller cannot resume a running job or accept a yield.")
+               (test-assert
+                (eq ':failed (application--run-message-input application "Finish silently while paused."))
+                "An empty reply without a wakeup fails the turn without stopping the controller.")
                (setf (application-input-controller-queued-work-paused-p controller) nil)
                ;; Finish between the provider's final persistence and turn finalization.
                (let ((present
