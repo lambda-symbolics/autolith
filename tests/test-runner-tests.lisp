@@ -610,8 +610,7 @@ Require a clean process first; this is not recovery for a real shutdown failure.
 (-> test-check-process-lifecycle () null)
 (defun test-check-process-lifecycle ()
   "Test concurrent process admission, exit failures and descendant cleanup."
-  (with-test-fixture (':posix-shell "check processes driven by shell commands")
-    (test-check--process-lifecycle))
+  (test-check--process-lifecycle)
   nil)
 
 (-> test-check--process-lifecycle () null)
@@ -676,8 +675,7 @@ Require a clean process first; this is not recovery for a real shutdown failure.
 (-> test-check-worker-temporary-cleanup () null)
 (defun test-check-worker-temporary-cleanup ()
   "Test parent-owned cleanup after worker success, crash, and unwind."
-  (with-test-fixture (':posix-shell "check workers replaced by shell commands")
-    (test-check--worker-temporary-cleanup))
+  (test-check--worker-temporary-cleanup)
   nil)
 
 (-> test-check--worker-temporary-cleanup () null)

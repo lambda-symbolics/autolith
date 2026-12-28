@@ -242,10 +242,9 @@
       (test-assert (not (equal (getf (shell-log-artifact-metadata first) :execution-id)
                                (getf (shell-log-artifact-metadata second) :execution-id)))
                    "Two commands without a job have different execution identities")
-      (with-test-fixture (':file-modes "private shell artifact permissions")
-        (test-assert (= 0 (logand #o077 (platform-file-permissions
-                                         *platform* (shell-log-capture-directory first))))
-                     "Private capture directories exclude group and other access"))))
+      (test-assert (= 0 (logand #o077 (platform-file-permissions
+                                       *platform* (shell-log-capture-directory first))))
+                   "Private capture directories exclude group and other access")))
   (shell-log-tests--public-inventory)
   (shell-log-tests--pre-executor-failure)
   nil)
@@ -337,19 +336,18 @@
          (tool-error (condition)
            (and (search "Malformed shell-log URI" (princ-to-string condition)) t)))
        "a URI of the wrong shape is reported as malformed, with the shape to use")
-      (with-test-fixture (':symbolic-links "shell capture substitution")
-        (let* ((path   (merge-pathnames "output.bin" (shell-log-capture-directory artifact)))
-               (secret (merge-pathnames "secret.bin" root)))
-          (with-open-file (stream secret :direction ':output :if-exists ':supersede)
-            (write-string "foreign" stream))
-          (platform-delete-file *platform* path)
-          (test-fixture-make-symbolic-link *platform* (namestring secret) (namestring path))
-          (test-assert
-           (handler-case
-               (progn (shell-log-tests--read (shell-log-tests--resolve artifact owner)
-                                             owner (json-object)) nil)
-             (shell-log-error () t))
-           "Capture symlinks are refused before opening foreign bytes")))))
+      (let* ((path   (merge-pathnames "output.bin" (shell-log-capture-directory artifact)))
+             (secret (merge-pathnames "secret.bin" root)))
+        (with-open-file (stream secret :direction ':output :if-exists ':supersede)
+          (write-string "foreign" stream))
+        (platform-delete-file *platform* path)
+        (test-fixture-make-symbolic-link *platform* (namestring secret) (namestring path))
+        (test-assert
+         (handler-case
+             (progn (shell-log-tests--read (shell-log-tests--resolve artifact owner)
+                                           owner (json-object)) nil)
+           (shell-log-error () t))
+         "Capture symlinks are refused before opening foreign bytes"))))
   (shell-log-tests--reference-handoff)
   nil)
 

@@ -171,52 +171,51 @@
                                     (string= contents (uiop:read-file-string path))
                                     (uiop:directory-exists-p path)))
                            (format nil "refuse creation over the existing entry ~A" relative)))))
-        (with-test-fixture (':symbolic-links "create-new refuses final symbolic links")
-          (dolist (case '(("linked.txt" "nonempty.txt" "keep") ("dangling.txt" "absent.txt" nil)))
-            (destructuring-bind (relative referent contents) case
-              (let ((path   (merge-pathnames relative workspace))
-                    (target (merge-pathnames referent workspace)))
-                (test-fixture-make-symbolic-link *platform* (namestring target) (namestring path))
-                (unwind-protect
-                     (test-assert
-                      (and (not (tool-result-success-p (create-file (concatenate 'string "workspace:" relative))))
-                           (let ((status (platform-path-status *platform* path :follow-links-p nil)))
-                             (and status (eq (platform-file-status-kind status) ':symbolic-link)))
-                           (if contents
-                               (string= contents (uiop:read-file-string target))
-                               (not (probe-file target))))
-                      (format nil "refuse creation over ~A without modifying its referent" relative))
-                  (when (platform-path-status *platform* path :follow-links-p nil)
-                   (test-fixture-remove-link *platform* (namestring path)))))))
-          (dolist (remove-link-p '(nil t))
-            (let* ((relative (if remove-link-p "removed-link.txt" "newly-dangling.txt"))
-                   (uri      (concatenate 'string "workspace:" relative))
-                   (path     (merge-pathnames relative workspace))
-                   (target   (merge-pathnames "resolved-target.txt" workspace)))
-              (test-write-text target "original referent")
+        (dolist (case '(("linked.txt" "nonempty.txt" "keep") ("dangling.txt" "absent.txt" nil)))
+          (destructuring-bind (relative referent contents) case
+            (let ((path   (merge-pathnames relative workspace))
+                  (target (merge-pathnames referent workspace)))
               (test-fixture-make-symbolic-link *platform* (namestring target) (namestring path))
               (unwind-protect
-                   (let ((resource (resource-registry-resolve
-                                    (tool-registry-resource-registry registry) uri context)))
-                     (platform-delete-file *platform* target)
-                     (when remove-link-p
-                       (test-fixture-remove-link *platform* (namestring path)))
-                     (let* ((tool      (tool-registry-find registry "resource" "edit"))
-                            (arguments (json-object "uri" uri "create-new" create-flag "operations" replacement))
-                            (refused-p (handler-case
-                                           (not (tool-result-success-p (resource-tool-edit resource tool context arguments)))
-                                         (tool-error () t)))
-                            (status    (platform-path-status *platform* path :follow-links-p nil)))
-                       (test-assert (and refused-p
-                                         (not (platform-path-status *platform* target :follow-links-p nil))
-                                         (if remove-link-p
-                                             (null status)
-                                             (and status (eq (platform-file-status-kind status) ':symbolic-link))))
-                                    (if remove-link-p
-                                        "refuse creation after both the resolved link and its referent disappear"
-                                        "refuse creation after the resolved link becomes dangling"))))
+                   (test-assert
+                    (and (not (tool-result-success-p (create-file (concatenate 'string "workspace:" relative))))
+                         (let ((status (platform-path-status *platform* path :follow-links-p nil)))
+                           (and status (eq (platform-file-status-kind status) ':symbolic-link)))
+                         (if contents
+                             (string= contents (uiop:read-file-string target))
+                             (not (probe-file target))))
+                    (format nil "refuse creation over ~A without modifying its referent" relative))
                 (when (platform-path-status *platform* path :follow-links-p nil)
-                  (test-fixture-remove-link *platform* (namestring path)))))))
+                 (test-fixture-remove-link *platform* (namestring path)))))))
+        (dolist (remove-link-p '(nil t))
+          (let* ((relative (if remove-link-p "removed-link.txt" "newly-dangling.txt"))
+                 (uri      (concatenate 'string "workspace:" relative))
+                 (path     (merge-pathnames relative workspace))
+                 (target   (merge-pathnames "resolved-target.txt" workspace)))
+            (test-write-text target "original referent")
+            (test-fixture-make-symbolic-link *platform* (namestring target) (namestring path))
+            (unwind-protect
+                 (let ((resource (resource-registry-resolve
+                                  (tool-registry-resource-registry registry) uri context)))
+                   (platform-delete-file *platform* target)
+                   (when remove-link-p
+                     (test-fixture-remove-link *platform* (namestring path)))
+                   (let* ((tool      (tool-registry-find registry "resource" "edit"))
+                          (arguments (json-object "uri" uri "create-new" create-flag "operations" replacement))
+                          (refused-p (handler-case
+                                         (not (tool-result-success-p (resource-tool-edit resource tool context arguments)))
+                                       (tool-error () t)))
+                          (status    (platform-path-status *platform* path :follow-links-p nil)))
+                     (test-assert (and refused-p
+                                       (not (platform-path-status *platform* target :follow-links-p nil))
+                                       (if remove-link-p
+                                           (null status)
+                                           (and status (eq (platform-file-status-kind status) ':symbolic-link))))
+                                  (if remove-link-p
+                                      "refuse creation after both the resolved link and its referent disappear"
+                                      "refuse creation after the resolved link becomes dangling"))))
+              (when (platform-path-status *platform* path :follow-links-p nil)
+                (test-fixture-remove-link *platform* (namestring path))))))
         (let ((uri  "workspace:invalid.txt")
               (path (merge-pathnames "invalid.txt" workspace)))
           (dolist (case (list (list "a string flag" "yes" replacement)
@@ -387,37 +386,35 @@
                          (string= canonical-uri "workspace:src/c%2B%2B/x.cpp")
                          (search "plus path" (tool-result-content result)))
                     "workspace URIs preserve literal plus characters")))
-              (with-test-fixture (':wildcard-file-names
-                                  "workspace paths holding pathname metacharacters")
-                (let* ((relative "src/notes*[1]?\\x.md")
-                       (path
-                         (merge-pathnames
-                          (uiop:parse-native-namestring relative) workspace)))
-                  (test-write-text path "native path")
-                  (multiple-value-bind (result canonical-uri revision)
-                      (read-resource
-                       first-context "workspace:src/notes*[1]?\\x.md")
+              (let* ((relative "src/notes*[1]?\\x.md")
+                     (path
+                       (merge-pathnames
+                        (uiop:parse-native-namestring relative) workspace)))
+                (test-write-text path "native path")
+                (multiple-value-bind (result canonical-uri revision)
+                    (read-resource
+                     first-context "workspace:src/notes*[1]?\\x.md")
+                  (test-assert
+                   (and (tool-result-success-p result)
+                        (string=
+                         canonical-uri
+                         "workspace:src/notes%2A%5B1%5D%3F%5Cx.md")
+                        (search "native path" (tool-result-content result)))
+                   "workspace resources preserve native pathname metacharacters")
+                  (let ((edited
+                          (edit-resource
+                           first-context canonical-uri revision
+                           (list
+                            (workspace-resource-tests--operation
+                             "replace-lines"
+                             "start-line" 1
+                             "end-line" 1
+                             "content" "edited native path")))))
                     (test-assert
-                     (and (tool-result-success-p result)
-                          (string=
-                           canonical-uri
-                           "workspace:src/notes%2A%5B1%5D%3F%5Cx.md")
-                          (search "native path" (tool-result-content result)))
-                     "workspace resources preserve native pathname metacharacters")
-                    (let ((edited
-                            (edit-resource
-                             first-context canonical-uri revision
-                             (list
-                              (workspace-resource-tests--operation
-                               "replace-lines"
-                               "start-line" 1
-                               "end-line" 1
-                               "content" "edited native path")))))
-                      (test-assert
-                       (and (tool-result-success-p edited)
-                            (search "edited native path"
-                                    (tool-result-content edited)))
-                       "resource.edit publishes files with native pathname metacharacters")))))
+                     (and (tool-result-success-p edited)
+                          (search "edited native path"
+                                  (tool-result-content edited)))
+                     "resource.edit publishes files with native pathname metacharacters"))))
               (let ((path (merge-pathnames "descriptor-growth.txt" workspace)))
                 (test-write-text path "before")
                 (test-assert
@@ -690,79 +687,77 @@
                   (handler-case (progn (observe first-context) nil)
                     (tool-error () t))
                   "direct resource observers still refuse unapproved out-of-root paths"))
-               (with-test-fixture (':symbolic-links
-                                   "out-of-root resources reached through symlinks")
-                 (let ((escape (merge-pathnames "escape" workspace)))
-                   (unwind-protect
-                        (progn
-                          (test-fixture-make-symbolic-link
-                           *platform*
-                           (namestring outside-directory)
-                           (namestring escape))
-                          (dolist (uri '(("workspace:escape" . "outside/")
-                                         ("workspace:escape/new.txt"
-                                          . "outside/new.txt")))
-                            (let ((resource
-                                    (resource-registry-resolve
-                                     (tool-registry-resource-registry registry)
-                                     (first uri) first-context)))
-                              (test-assert
-                               (uiop:pathname-equal
-                                (workspace-file-resource-pathname resource)
-                                (merge-pathnames (rest uri) root))
-                               (format nil
-                                       "workspace resource resolution preserves symlink target ~A"
-                                       (first uri)))))
-                          (multiple-value-bind (result canonical-uri revision)
-                              (read-resource full-access-context
-                                             "workspace:escape/new.txt")
+               (let ((escape (merge-pathnames "escape" workspace)))
+                 (unwind-protect
+                      (progn
+                        (test-fixture-make-symbolic-link
+                         *platform*
+                         (namestring outside-directory)
+                         (namestring escape))
+                        (dolist (uri '(("workspace:escape" . "outside/")
+                                       ("workspace:escape/new.txt"
+                                        . "outside/new.txt")))
+                          (let ((resource
+                                  (resource-registry-resolve
+                                   (tool-registry-resource-registry registry)
+                                   (first uri) first-context)))
                             (test-assert
-                             (and (not (tool-result-success-p result))
-                                  (eq (tool-result-error-code result) ':not-found)
-                                  (search "Kind: missing"
-                                          (tool-result-content result)))
-                             "resource.read fails with an observation for an approved missing out-of-root path")
-                            (let ((denied
-                                    (edit-resource
-                                     first-context canonical-uri revision
-                                     (list
-                                      (workspace-resource-tests--operation
-                                       "replace-empty" "content" "created")))))
-                              (test-assert
-                               (and (not (tool-result-success-p denied))
-                                    (not (probe-file
-                                          (merge-pathnames "new.txt"
-                                                           outside-directory))))
-                               "resource.edit denies an unapproved out-of-root creation"))
-                            (let ((edited
-                                    (edit-resource
-                                     full-access-context canonical-uri revision
-                                     (list
-                                      (workspace-resource-tests--operation
-                                       "replace-empty" "content" "created")))))
-                              (test-assert
-                               (and (tool-result-success-p edited)
-                                    (string=
-                                     (workspace-file--read-content
-                                      (merge-pathnames "new.txt" outside-directory))
-                                     "created"))
-                               "resource.edit accepts full-access approval for out-of-root creation"))))
-                     (when (probe-file escape)
-                       (test-fixture-remove-link *platform* (namestring escape)))))
-                 (test-assert
-                  (and (some (lambda (request)
-                               (uiop:string-prefix-p "resource.read -- "
-                                                     (first request)))
-                             authorization-requests)
-                       (some (lambda (request)
-                               (uiop:string-prefix-p "resource.edit -- "
-                                                     (first request)))
-                             authorization-requests)
-                       (every (lambda (request)
-                                (uiop:pathname-equal (second request) workspace))
-                              authorization-requests))
-                  "out-of-root resource authorization uses the active workspace directory")))
-             (with-test-fixture (':permission-denials "resource.read permission failures")
+                             (uiop:pathname-equal
+                              (workspace-file-resource-pathname resource)
+                              (merge-pathnames (rest uri) root))
+                             (format nil
+                                     "workspace resource resolution preserves symlink target ~A"
+                                     (first uri)))))
+                        (multiple-value-bind (result canonical-uri revision)
+                            (read-resource full-access-context
+                                           "workspace:escape/new.txt")
+                          (test-assert
+                           (and (not (tool-result-success-p result))
+                                (eq (tool-result-error-code result) ':not-found)
+                                (search "Kind: missing"
+                                        (tool-result-content result)))
+                           "resource.read fails with an observation for an approved missing out-of-root path")
+                          (let ((denied
+                                  (edit-resource
+                                   first-context canonical-uri revision
+                                   (list
+                                    (workspace-resource-tests--operation
+                                     "replace-empty" "content" "created")))))
+                            (test-assert
+                             (and (not (tool-result-success-p denied))
+                                  (not (probe-file
+                                        (merge-pathnames "new.txt"
+                                                         outside-directory))))
+                             "resource.edit denies an unapproved out-of-root creation"))
+                          (let ((edited
+                                  (edit-resource
+                                   full-access-context canonical-uri revision
+                                   (list
+                                    (workspace-resource-tests--operation
+                                     "replace-empty" "content" "created")))))
+                            (test-assert
+                             (and (tool-result-success-p edited)
+                                  (string=
+                                   (workspace-file--read-content
+                                    (merge-pathnames "new.txt" outside-directory))
+                                   "created"))
+                             "resource.edit accepts full-access approval for out-of-root creation"))))
+                   (when (probe-file escape)
+                     (test-fixture-remove-link *platform* (namestring escape)))))
+               (test-assert
+                (and (some (lambda (request)
+                             (uiop:string-prefix-p "resource.read -- "
+                                                   (first request)))
+                           authorization-requests)
+                     (some (lambda (request)
+                             (uiop:string-prefix-p "resource.edit -- "
+                                                   (first request)))
+                           authorization-requests)
+                     (every (lambda (request)
+                              (uiop:pathname-equal (second request) workspace))
+                            authorization-requests))
+                "out-of-root resource authorization uses the active workspace directory"))
+             (with-permission-denials ("resource.read permission failures")
                (let ((path (merge-pathnames "unreadable.txt" workspace)))
                  (test-write-text path "private content")
                  (unwind-protect
@@ -798,21 +793,20 @@
                   (and (not (tool-result-success-p result))
                        (search "valid UTF-8" (tool-result-content result)))
                   "resource.read rejects invalid UTF-8 without retaining a snapshot")))
-             (with-test-fixture (':fifos "resource.read of special files")
-               (let ((fifo (merge-pathnames "not-regular" workspace)))
-                 (unwind-protect
-                      (progn
-                        (test-fixture-make-fifo *platform* fifo)
-                        (let ((result
-                                (read-resource first-context
-                                               "workspace:not-regular")))
-                          (test-assert
-                           (and (not (tool-result-success-p result))
-                                (search "not a regular file"
-                                        (tool-result-content result)))
-                           "resource.read rejects special files before opening them")))
-                   (when (probe-file fifo)
-                     (sb-posix:unlink (namestring fifo))))))
+             (let ((fifo (merge-pathnames "not-regular" workspace)))
+               (unwind-protect
+                    (progn
+                      (test-fixture-make-fifo *platform* fifo)
+                      (let ((result
+                              (read-resource first-context
+                                             "workspace:not-regular")))
+                        (test-assert
+                         (and (not (tool-result-success-p result))
+                              (search "not a regular file"
+                                      (tool-result-content result)))
+                         "resource.read rejects special files before opening them")))
+                 (when (probe-file fifo)
+                   (sb-posix:unlink (namestring fifo)))))
              (let* ((path   (merge-pathnames "overlong-window.txt" workspace))
                     (states (conversation-resource-observations first-conversation))
                     (before (fifo-cache-count states)))
@@ -1143,8 +1137,7 @@
                     (read-splits    0)
                     (response-reads 0))
                (test-write-text path original)
-               (when (test-fixture-available-p *platform* ':file-modes)
-                 (test-fixture-set-file-mode *platform* path #o640))
+               (test-fixture-set-file-mode *platform* path #o640)
                (test-call-with-function-replacements
                 (list (list 'text--split-lines
                             (lambda (content)
@@ -1174,9 +1167,8 @@
                     (test-assert
                      (string= (workspace-file--read-content path) updated)
                      "resource.edit preserves CRLF and the final newline")
-                    (with-test-fixture (':file-modes "resource.edit preserving file modes")
-                      (test-assert (= (test-fixture-file-mode *platform* path) #o640)
-                                   "resource.edit preserves file permissions where practical")))))
+                    (test-assert (= (test-fixture-file-mode *platform* path) #o640)
+                                 "resource.edit preserves file permissions where practical"))))
               (let* ((crlf     (format nil "~C~C" #\Return #\Newline))
                      (path     (merge-pathnames "mixed-line-endings.txt" workspace))
                      (original (format nil "one~%two~Athree~%" crlf)))
@@ -1599,38 +1591,37 @@
                      "workspace directory resources are read-only through capabilities")))
                 (unwind-protect
                      (progn
-                       (with-test-fixture (':fifos "directory reads classifying FIFOs")
-                         (test-fixture-make-fifo *platform* fifo)
-                         (let ((result nil)
-                               (thread nil))
-                           (unwind-protect
-                                (progn
-                                  (setf thread
-                                        (make-thread
-                                         (lambda ()
-                                           (setf result
-                                                 (read-resource
-                                                  first-context
-                                                  "workspace:listing")))
-                                         :name "bounded FIFO directory resource read"))
-                                  (multiple-value-bind (value join-status)
-                                      (sb-thread:join-thread thread
-                                                             :timeout 2
-                                                             :default ':timed-out)
-                                    (declare (ignore value))
-                                    (test-assert
-                                     (and (not (eq join-status ':timeout))
-                                          result
-                                          (tool-result-success-p result)
-                                          (search "o           named-pipe"
-                                                  (tool-result-content result)))
-                                     "directory reads classify FIFOs without opening or blocking")))
-                             (when (and thread (thread-alive-p thread))
-                               (sb-thread:terminate-thread thread))
-                             (when thread
-                               (ignore-errors
-                                 (sb-thread:join-thread
-                                  thread :timeout 0.2 :default nil))))))
+                       (test-fixture-make-fifo *platform* fifo)
+                       (let ((result nil)
+                             (thread nil))
+                         (unwind-protect
+                              (progn
+                                (setf thread
+                                      (make-thread
+                                       (lambda ()
+                                         (setf result
+                                               (read-resource
+                                                first-context
+                                                "workspace:listing")))
+                                       :name "bounded FIFO directory resource read"))
+                                (multiple-value-bind (value join-status)
+                                    (sb-thread:join-thread thread
+                                                           :timeout 2
+                                                           :default ':timed-out)
+                                  (declare (ignore value))
+                                  (test-assert
+                                   (and (not (eq join-status ':timeout))
+                                        result
+                                        (tool-result-success-p result)
+                                        (search "o           named-pipe"
+                                                (tool-result-content result)))
+                                   "directory reads classify FIFOs without opening or blocking")))
+                           (when (and thread (thread-alive-p thread))
+                             (sb-thread:terminate-thread thread))
+                           (when thread
+                             (ignore-errors
+                               (sb-thread:join-thread
+                                thread :timeout 0.2 :default nil)))))
                        (test-write-text extra-file "extra")
                        (let* ((*workspace-file-resource-maximum-directory-entries* 2)
                               (*workspace-file-resource-maximum-result-characters* 96)
@@ -1675,27 +1666,23 @@
                                    (format nil "created~%")))
                      "replace-empty creates an observed missing file and its parents"))))
               (dolist (race
-                       (append
-                        (list
-                         (list ':file
-                               (lambda (path)
-                                 (test-write-text path "racer"))
-                               nil)
-                         (list ':directory
-                               (lambda (path)
-                                 (ensure-directories-exist
-                                  (merge-pathnames
-                                   "marker"
-                                   (uiop:ensure-directory-pathname path))))
-                               nil))
-                        (if (test-fixture-available-p *platform* ':fifos)
-                            (list
-                             (list ':other
-                                   (lambda (path)
-                                     (test-fixture-make-fifo *platform* path))
-                                   (lambda (path)
-                                     (sb-posix:unlink (namestring path)))))
-                            (test-withheld ':fifos "a missing resource racing with a FIFO"))))
+                       (list
+                        (list ':file
+                              (lambda (path)
+                                (test-write-text path "racer"))
+                              nil)
+                        (list ':directory
+                              (lambda (path)
+                                (ensure-directories-exist
+                                 (merge-pathnames
+                                  "marker"
+                                  (uiop:ensure-directory-pathname path))))
+                              nil)
+                        (list ':other
+                              (lambda (path)
+                                (test-fixture-make-fifo *platform* path))
+                              (lambda (path)
+                                (sb-posix:unlink (namestring path))))))
                 (destructuring-bind (kind creator cleanup) race
                   (let* ((name (format nil "missing-race-~(~A~)" kind))
                          (path (merge-pathnames name workspace))

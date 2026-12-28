@@ -1453,8 +1453,7 @@
 (-> test-conversation--single-thread-p () boolean)
 (defun test-conversation--single-thread-p ()
   "Return true when this image may safely fork a child."
-  (and (test-fixture-available-p *platform* ':fork)
-       (= 1 (length (sb-thread:list-all-threads)))))
+  (= 1 (length (sb-thread:list-all-threads))))
 
 (-> test-conversation--child-configuration-form (configuration) string)
 (defun test-conversation--child-configuration-form (configuration)
@@ -1698,29 +1697,28 @@ process without releasing the lease, exercising kernel cleanup."
 (-> test-conversation-lease-owner-diagnostic () null)
 (defun test-conversation-lease-owner-diagnostic ()
   "Test that startup reports the owner of the conversation lease."
-  (with-test-fixture (:posix-adapter "POSIX conversation owner diagnostics")
-    (with-test-configuration (configuration)
-      (let ((identifier "K8vQ2mp"))
-        (test-conversation--call-with-diagnostic-holder
-         configuration identifier
-         (lambda (pid)
-           (let* ((other     (configuration-copy
-                              configuration :state-root
-                              (merge-pathnames "other-state/" (config :state-root configuration))))
-                  (condition (test-conversation--busy-condition other identifier)))
-             (test-assert (= pid (conversation-in-use-owner-pid condition))
-                          "The reported PID is the process that holds the lease.")
-             (test-assert (search (write-to-string pid) (main--startup-error-text condition))
-                          "The startup error includes the PID of the lease owner."))))
-        (let ((lease (conversation-lease-acquire configuration identifier)))
-          (unwind-protect
-               (let* ((other     (configuration-copy configuration))
-                      (condition (test-conversation--busy-condition other identifier)))
-                 (test-assert (= (current-process-id) (conversation-in-use-owner-pid condition))
-                              "A copy of the configuration reports the same process as the owner.")
-                 (test-assert (not (search "kill " (main--startup-error-text condition)))
-                              "The startup error does not advise stopping the current process."))
-            (conversation-lease-release lease))))))
+  (with-test-configuration (configuration)
+    (let ((identifier "K8vQ2mp"))
+      (test-conversation--call-with-diagnostic-holder
+       configuration identifier
+       (lambda (pid)
+         (let* ((other     (configuration-copy
+                            configuration :state-root
+                            (merge-pathnames "other-state/" (config :state-root configuration))))
+                (condition (test-conversation--busy-condition other identifier)))
+           (test-assert (= pid (conversation-in-use-owner-pid condition))
+                        "The reported PID is the process that holds the lease.")
+           (test-assert (search (write-to-string pid) (main--startup-error-text condition))
+                        "The startup error includes the PID of the lease owner."))))
+      (let ((lease (conversation-lease-acquire configuration identifier)))
+        (unwind-protect
+             (let* ((other     (configuration-copy configuration))
+                    (condition (test-conversation--busy-condition other identifier)))
+               (test-assert (= (current-process-id) (conversation-in-use-owner-pid condition))
+                            "A copy of the configuration reports the same process as the owner.")
+               (test-assert (not (search "kill " (main--startup-error-text condition)))
+                            "The startup error does not advise stopping the current process."))
+          (conversation-lease-release lease)))))
   nil)
 
 (-> test-conversation-inherited-reference () null)

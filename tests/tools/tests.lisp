@@ -1094,11 +1094,10 @@
                                        "the command sandbox permits workspace writes")
                           (let* ((home (platform-truename *platform* (user-homedir-pathname)))
                                  (temporary-home-p
-                                   (and (test-fixture-available-p *platform* ':posix-shell)
-                                        (or (uiop:subpathp home (platform-truename *platform* #p"/tmp/"))
-                                            (uiop:subpathp
-                                             home
-                                             (platform-truename *platform* (uiop:temporary-directory)))))))
+                                   (or (uiop:subpathp home (platform-truename *platform* #p"/tmp/"))
+                                       (uiop:subpathp
+                                        home
+                                        (platform-truename *platform* (uiop:temporary-directory))))))
                             (test-assert
                              (eq (not (null (probe-file outside))) (not (null temporary-home-p)))
                              "the sandbox permits temporary roots and rejects other host writes")

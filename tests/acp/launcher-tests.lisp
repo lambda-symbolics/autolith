@@ -20,60 +20,56 @@
 (-> test-acp-launcher-forwards-pristine-and-permissions () null)
 (defun test-acp-launcher-forwards-pristine-and-permissions ()
   "Exercise forwarding of ACP pristine selection and permission arguments."
-  (with-test-fixture (':posix-shell "shared shell launcher parser")
-    (let ((lines (uiop:split-string
-                  (acp-launcher-tests--run-parser "--pristine" "acp" "--permissions" "auto")
-                  :separator '(#\Newline))))
-      (test-assert (equal (subseq lines 0 5) '("true" "false" "false" "false" "false"))
-                   "pristine selects source mode")
-      (test-assert (equal (seventh lines) "--pristine acp --permissions auto")
-                   "the launcher forwards protocol arguments verbatim")))
+  (let ((lines (uiop:split-string
+                (acp-launcher-tests--run-parser "--pristine" "acp" "--permissions" "auto")
+                :separator '(#\Newline))))
+    (test-assert (equal (subseq lines 0 5) '("true" "false" "false" "false" "false"))
+                 "pristine selects source mode")
+    (test-assert (equal (seventh lines) "--pristine acp --permissions auto")
+                 "the launcher forwards protocol arguments verbatim"))
   nil)
 
 (-> test-acp-launcher-terminator-preserves-acp-arguments () null)
 (defun test-acp-launcher-terminator-preserves-acp-arguments ()
   "Exercise the application argument terminator through the shared launcher parser."
-  (with-test-fixture (':posix-shell "shared shell launcher parser")
-    (let ((lines (uiop:split-string
-                  (acp-launcher-tests--run-parser "acp" "--" "--pristine" "--permissions" "full")
-                  :separator '(#\Newline))))
-      (test-assert (equal (subseq lines 0 5) '("false" "false" "false" "false" "false"))
-                   "options after the terminator belong to the application")
-      (test-assert (equal (seventh lines) "acp -- --pristine --permissions full")
-                   "the application receives the terminated argument sequence")))
+  (let ((lines (uiop:split-string
+                (acp-launcher-tests--run-parser "acp" "--" "--pristine" "--permissions" "full")
+                :separator '(#\Newline))))
+    (test-assert (equal (subseq lines 0 5) '("false" "false" "false" "false" "false"))
+                 "options after the terminator belong to the application")
+    (test-assert (equal (seventh lines) "acp -- --pristine --permissions full")
+                 "the application receives the terminated argument sequence"))
   nil)
 
 (-> test-acp-launcher-detects-command-not-option-values () null)
 (defun test-acp-launcher-detects-command-not-option-values ()
   "Select protocol diagnostic routing only for the ACP application command."
-  (with-test-fixture (':posix-shell "shared shell launcher parser")
-    (dolist (case '((("acp") t)
-                    (("--pristine" "acp") t)
-                    (("--permissions" "auto" "acp") t)
-                    (("acp" "--" "--pristine") t)
-                    (("--model" "custom/model" "acp") t)
-                    (("--provider" "custom" "--model" "shared" "acp") t)
-                    (("--model" "acp") nil)
-                    (("--provider" "acp") nil)
-                    (("--permissions" "acp") nil)
-                    (("replay" "acp") nil)))
-      (destructuring-bind (arguments expected) case
-        (let ((lines (uiop:split-string
-                      (apply #'acp-launcher-tests--run-parser arguments)
-                      :separator '(#\Newline))))
-          (test-assert (eql (not (null (string= "true" (sixth lines)))) expected)
-                       "ACP routing follows the command, not an operand")))))
+  (dolist (case '((("acp") t)
+                  (("--pristine" "acp") t)
+                  (("--permissions" "auto" "acp") t)
+                  (("acp" "--" "--pristine") t)
+                  (("--model" "custom/model" "acp") t)
+                  (("--provider" "custom" "--model" "shared" "acp") t)
+                  (("--model" "acp") nil)
+                  (("--provider" "acp") nil)
+                  (("--permissions" "acp") nil)
+                  (("replay" "acp") nil)))
+    (destructuring-bind (arguments expected) case
+      (let ((lines (uiop:split-string
+                    (apply #'acp-launcher-tests--run-parser arguments)
+                    :separator '(#\Newline))))
+        (test-assert (eql (not (null (string= "true" (sixth lines)))) expected)
+                     "ACP routing follows the command, not an operand"))))
   nil)
 
 (-> test-acp-launcher-caller-environment () null)
 (defun test-acp-launcher-caller-environment ()
   "Observe caller values after dependency loading through a real ACP launch."
-  (with-test-fixture (':posix-shell "ACP caller environment")
-    (let ((result (acp-launcher-tests--initialize-with-caller-environment
-                   (namestring (asdf:system-relative-pathname :autolith "bin/autolith")))))
-      (test-assert (equal "autolith" (agentcomms:json-get
-                                      (agentcomms:json-get result "agentInfo") "name"))
-                   "ACP initializes after caller environment restoration")))
+  (let ((result (acp-launcher-tests--initialize-with-caller-environment
+                 (namestring (asdf:system-relative-pathname :autolith "bin/autolith")))))
+    (test-assert (equal "autolith" (agentcomms:json-get
+                                    (agentcomms:json-get result "agentInfo") "name"))
+                 "ACP initializes after caller environment restoration"))
   nil)
 
 (-> test-acp-launcher-source-stdio-roundtrip () null)
@@ -132,14 +128,13 @@
 (-> test-protocol-launcher-exit-status () null)
 (defun test-protocol-launcher-exit-status ()
   "Test that the shell launcher forwards protocol arguments, streams and exit status."
-  (with-test-fixture (':posix-shell "the stable shell launcher")
-    (with-test-configuration (configuration root)
-      (declare (ignore configuration))
-      (let ((fake-sbcl (merge-pathnames "bin/fake-sbcl" root))
-            (log       (merge-pathnames "calls.log" root)))
-        (recovery-tests--write-executable
-         fake-sbcl
-         (format nil "#!/bin/sh
+  (with-test-configuration (configuration root)
+    (declare (ignore configuration))
+    (let ((fake-sbcl (merge-pathnames "bin/fake-sbcl" root))
+          (log       (merge-pathnames "calls.log" root)))
+      (recovery-tests--write-executable
+       fake-sbcl
+       (format nil "#!/bin/sh
 ~Aprintf '%s\\n' \"$@\" >> \"$AUTOLITH_TEST_LOG\"
 if [ \"$AUTOLITH_TEST_STATUS\" != 1 ]; then
   printf 'child stdout\\n'
@@ -147,75 +142,74 @@ if [ \"$AUTOLITH_TEST_STATUS\" != 1 ]; then
 fi
 exit \"$AUTOLITH_TEST_STATUS\"
 "
-                 (test-fake-sbcl-version)))
-        (dolist (case '((1 "acp")
-                        (75 "client" "--" "program" "--recovery" "" "two words")
-                        (76 "client" "--" "program" "--from-source")))
-          (destructuring-bind (expected-status &rest arguments) case
-            (multiple-value-bind (output diagnostics status)
-                (uiop:run-program
-                 (append (list "env"
-                               (format nil "AUTOLITH_SBCL=~A" (namestring fake-sbcl))
-                               (format nil "AUTOLITH_TEST_LOG=~A" (namestring log))
-                               (format nil "AUTOLITH_TEST_STATUS=~D" expected-status)
-                               (format nil "XDG_DATA_HOME=~A" (namestring (merge-pathnames "data/" root)))
-                               (format nil "XDG_STATE_HOME=~A" (namestring (merge-pathnames "state/" root)))
-                               (namestring (asdf:system-relative-pathname :autolith "bin/autolith"))
-                               "--from-source")
-                         arguments)
-                 :directory           root
-                 :input               nil
-                 :output              ':string
-                 :error-output        ':string
-                 :ignore-error-status t)
-              (test-assert (= status expected-status) "The status is passed through unchanged.")
-              (test-assert (equal output (if (= status 1) "" (format nil "child stdout~%")))
-                           "Only child stdout is written to stdout.")
-              (test-assert (equal diagnostics (if (= status 1) "" (format nil "child stderr~%")))
-                           "Only child stderr is written to stderr."))
-            (test-assert (equal (nthcdr 4 (uiop:read-file-lines log)) arguments)
-                         "SBCL is called once with the exact arguments.")
-            (delete-file log))))))
+               (test-fake-sbcl-version)))
+      (dolist (case '((1 "acp")
+                      (75 "client" "--" "program" "--recovery" "" "two words")
+                      (76 "client" "--" "program" "--from-source")))
+        (destructuring-bind (expected-status &rest arguments) case
+          (multiple-value-bind (output diagnostics status)
+              (uiop:run-program
+               (append (list "env"
+                             (format nil "AUTOLITH_SBCL=~A" (namestring fake-sbcl))
+                             (format nil "AUTOLITH_TEST_LOG=~A" (namestring log))
+                             (format nil "AUTOLITH_TEST_STATUS=~D" expected-status)
+                             (format nil "XDG_DATA_HOME=~A" (namestring (merge-pathnames "data/" root)))
+                             (format nil "XDG_STATE_HOME=~A" (namestring (merge-pathnames "state/" root)))
+                             (namestring (asdf:system-relative-pathname :autolith "bin/autolith"))
+                             "--from-source")
+                       arguments)
+               :directory           root
+               :input               nil
+               :output              ':string
+               :error-output        ':string
+               :ignore-error-status t)
+            (test-assert (= status expected-status) "The status is passed through unchanged.")
+            (test-assert (equal output (if (= status 1) "" (format nil "child stdout~%")))
+                         "Only child stdout is written to stdout.")
+            (test-assert (equal diagnostics (if (= status 1) "" (format nil "child stderr~%")))
+                         "Only child stderr is written to stderr."))
+          (test-assert (equal (nthcdr 4 (uiop:read-file-lines log)) arguments)
+                       "SBCL is called once with the exact arguments.")
+          (delete-file log)))))
   nil)
 
 (-> test-acp-launcher-interrupt-exits-quietly () null)
 (defun test-acp-launcher-interrupt-exits-quietly ()
   "Ctrl-C ends a serving ACP launcher with status 130 and no failure report."
-  (with-test-fixture (':posix-shell "process-group interrupts")
-    (with-test-configuration (configuration root)
-      (declare (ignore configuration))
-      (acp-launcher-tests--call-with-roots
-       root
-       (lambda ()
-         (with-test-environment (("AUTOLITH_ACTIVE_CORE" (uiop:getenv "AUTOLITH_TEST_ACTIVE_CORE")))
-           (let* ((channel (agentcomms:acp-launch-agent
-                            (namestring (asdf:system-relative-pathname :autolith "bin/autolith"))
-                            :arguments '("acp")
-                            :directory root))
-                  (process (agentcomms:acp-process-channel-process channel))
-                  (client  (make-instance 'agentcomms:acp-client)))
-             (unwind-protect
-                  (progn
-                    (agentcomms:acp-client-connect client channel)
-                    (agentcomms:client-initialize client :timeout 180)
-                    ;; The launcher leads its own process group, as a shell job does.
-                    (uiop:run-program (list "kill" "-INT" "--"
-                                            (format nil "-~D" (uiop:process-info-pid process))))
-                    ;; Channel cleanup owns reaping, including on reader EOF.
-                    ;; A second blocking wait races SBCL's process event pipe.
-                    (test-assert
-                     (task-tests--wait-until (lambda () (not (uiop:process-alive-p process))) 10)
-                     "the interrupt ends the launcher before channel cleanup"))
-               (agentcomms:channel-close channel)
-               ;; The interrupted client does not stop the world server that it started.
-               (world-startup-call (main--world-configuration) ':stop))
-             (let ((diagnostics (agentcomms:acp-process-channel-stderr-text channel)))
-               (test-assert (eql 130 (agentcomms:acp-process-channel-exit-code channel))
-                            "the interrupted launcher exits with status 130")
-               (test-assert (not (search "failed" diagnostics))
-                            "the interrupt reports no failure")
-               (test-assert (not (search "RECOVERY" diagnostics))
-                            "the interrupt starts no recovery"))))))))
+  (with-test-configuration (configuration root)
+    (declare (ignore configuration))
+    (acp-launcher-tests--call-with-roots
+     root
+     (lambda ()
+       (with-test-environment (("AUTOLITH_ACTIVE_CORE" (uiop:getenv "AUTOLITH_TEST_ACTIVE_CORE")))
+         (let* ((channel (agentcomms:acp-launch-agent
+                          (namestring (asdf:system-relative-pathname :autolith "bin/autolith"))
+                          :arguments '("acp")
+                          :directory root))
+                (process (agentcomms:acp-process-channel-process channel))
+                (client  (make-instance 'agentcomms:acp-client)))
+           (unwind-protect
+                (progn
+                  (agentcomms:acp-client-connect client channel)
+                  (agentcomms:client-initialize client :timeout 180)
+                  ;; The launcher leads its own process group, as a shell job does.
+                  (uiop:run-program (list "kill" "-INT" "--"
+                                          (format nil "-~D" (uiop:process-info-pid process))))
+                  ;; Channel cleanup owns reaping, including on reader EOF.
+                  ;; A second blocking wait races SBCL's process event pipe.
+                  (test-assert
+                   (task-tests--wait-until (lambda () (not (uiop:process-alive-p process))) 10)
+                   "the interrupt ends the launcher before channel cleanup"))
+             (agentcomms:channel-close channel)
+             ;; The interrupted client does not stop the world server that it started.
+             (world-startup-call (main--world-configuration) ':stop))
+           (let ((diagnostics (agentcomms:acp-process-channel-stderr-text channel)))
+             (test-assert (eql 130 (agentcomms:acp-process-channel-exit-code channel))
+                          "the interrupted launcher exits with status 130")
+             (test-assert (not (search "failed" diagnostics))
+                          "the interrupt reports no failure")
+             (test-assert (not (search "RECOVERY" diagnostics))
+                          "the interrupt starts no recovery")))))))
   nil)
 
 
@@ -283,53 +277,52 @@ exit \"$AUTOLITH_TEST_STATUS\"
 (-> test-caller-asdf-environment () null)
 (defun test-caller-asdf-environment ()
   "Keep absent, empty and literal caller settings across runtime injection and reentry."
-  (with-test-fixture (':posix-shell "the caller's launcher environment")
-    (with-test-configuration (configuration root)
-      (declare (ignore configuration))
-      (acp-launcher-tests--call-with-roots
-       root
-       (lambda ()
-         (let ((registry             (format nil "~Acaller//" root))
-               (translations         (format nil "~Acaller//:~Acompiled//" root root))
-               (private-registry     (uiop:getenv "CL_SOURCE_REGISTRY"))
-               (private-translations (uiop:getenv "ASDF_OUTPUT_TRANSLATIONS")))
-           (test--write-lisp-worker-text
-            (merge-pathnames "caller/caller-environment-fixture.asd" root)
-            "(asdf:defsystem :caller-environment-fixture :components ((:file \"probe\")))")
-           (test--write-lisp-worker-text
-            (merge-pathnames "caller/probe.lisp" root)
-            "(defun cl-user::caller-environment-probe () :caller)")
-           (dolist (case (list (list nil nil nil nil)
-                              (list "" "" nil nil)
-                              (list registry translations nil nil)
-                              (list nil translations nil nil)
-                              (list registry "" nil nil)
-                              (list "" nil nil nil)
-                              (list registry translations t nil)
-                              (list registry translations nil t)))
-             (destructuring-bind (source output reenter source-p) case
-               (with-test-environment
-                   (("AUTOLITH_TEST_CALLER_SYSTEM" (when (equal source registry) "yes"))
-                    ("CL_SOURCE_REGISTRY" source)
-                    ("ASDF_OUTPUT_TRANSLATIONS" output)
-                    ("AUTOLITH_TEST_PRIVATE_REGISTRY" private-registry)
-                    ("AUTOLITH_TEST_PRIVATE_TRANSLATIONS" private-translations)
-                    ("AUTOLITH_TEST_REENTER" (when reenter "yes"))
-                    ("AUTOLITH_CALLER_CL_SOURCE_REGISTRY_STATE" nil)
-                    ("AUTOLITH_CALLER_CL_SOURCE_REGISTRY" nil)
-                    ("AUTOLITH_CALLER_ASDF_OUTPUT_TRANSLATIONS_STATE" nil)
-                    ("AUTOLITH_CALLER_ASDF_OUTPUT_TRANSLATIONS" nil))
-                 (let ((observed (caller-environment-tests--probe root :source-p source-p)))
-                   (test-assert (equal observed
-                                       (list source output
-                                             (format nil "~A|~A|~A|~A"
-                                                     (if source "x" "") (or source "")
-                                                     (if output "x" "") (or output ""))
-                                             nil nil nil nil t
-                                             (when (equal source registry)
-                                               (list (namestring (merge-pathnames "caller/" root))
-                                                     :caller))))
-                                "the worker and its shell receive exact caller values without markers"))))))))))
+  (with-test-configuration (configuration root)
+    (declare (ignore configuration))
+    (acp-launcher-tests--call-with-roots
+     root
+     (lambda ()
+       (let ((registry             (format nil "~Acaller//" root))
+             (translations         (format nil "~Acaller//:~Acompiled//" root root))
+             (private-registry     (uiop:getenv "CL_SOURCE_REGISTRY"))
+             (private-translations (uiop:getenv "ASDF_OUTPUT_TRANSLATIONS")))
+         (test--write-lisp-worker-text
+          (merge-pathnames "caller/caller-environment-fixture.asd" root)
+          "(asdf:defsystem :caller-environment-fixture :components ((:file \"probe\")))")
+         (test--write-lisp-worker-text
+          (merge-pathnames "caller/probe.lisp" root)
+          "(defun cl-user::caller-environment-probe () :caller)")
+         (dolist (case (list (list nil nil nil nil)
+                            (list "" "" nil nil)
+                            (list registry translations nil nil)
+                            (list nil translations nil nil)
+                            (list registry "" nil nil)
+                            (list "" nil nil nil)
+                            (list registry translations t nil)
+                            (list registry translations nil t)))
+           (destructuring-bind (source output reenter source-p) case
+             (with-test-environment
+                 (("AUTOLITH_TEST_CALLER_SYSTEM" (when (equal source registry) "yes"))
+                  ("CL_SOURCE_REGISTRY" source)
+                  ("ASDF_OUTPUT_TRANSLATIONS" output)
+                  ("AUTOLITH_TEST_PRIVATE_REGISTRY" private-registry)
+                  ("AUTOLITH_TEST_PRIVATE_TRANSLATIONS" private-translations)
+                  ("AUTOLITH_TEST_REENTER" (when reenter "yes"))
+                  ("AUTOLITH_CALLER_CL_SOURCE_REGISTRY_STATE" nil)
+                  ("AUTOLITH_CALLER_CL_SOURCE_REGISTRY" nil)
+                  ("AUTOLITH_CALLER_ASDF_OUTPUT_TRANSLATIONS_STATE" nil)
+                  ("AUTOLITH_CALLER_ASDF_OUTPUT_TRANSLATIONS" nil))
+               (let ((observed (caller-environment-tests--probe root :source-p source-p)))
+                 (test-assert (equal observed
+                                     (list source output
+                                           (format nil "~A|~A|~A|~A"
+                                                   (if source "x" "") (or source "")
+                                                   (if output "x" "") (or output ""))
+                                           nil nil nil nil t
+                                           (when (equal source registry)
+                                             (list (namestring (merge-pathnames "caller/" root))
+                                                   :caller))))
+                              "the worker and its shell receive exact caller values without markers")))))))))
   nil)
 
 (-> test-caller-asdf-environment-legacy () null)
@@ -390,59 +383,58 @@ exit \"$AUTOLITH_TEST_STATUS\"
 (-> test-source-worker-bootstrap-output () null)
 (defun test-source-worker-bootstrap-output ()
   "Keep bootstrap streams off the real worker protocol without hiding evaluated output."
-  (with-test-fixture (':posix-shell "the source worker bootstrap boundary")
-    (with-test-configuration (configuration root)
-      (declare (ignore configuration))
-      ;; The worker loads the setup file only for locked dependencies. A
-      ;; caller with inherited dependencies has no qlot setup to load, and the
-      ;; worker inherits its source registry instead.
-      (let* ((setup       (merge-pathnames "setup.lisp" root))
-             (inherited-p (equal (uiop:getenv "AUTOLITH_DEPENDENCY_SOURCE") "asdf"))
-             (real-setup  (and (not inherited-p)
-                               (or (uiop:getenv "AUTOLITH_PROJECT_SETUP")
-                                   (namestring (asdf:system-relative-pathname
-                                                :autolith ".qlot/setup.lisp"))))))
-        (test--write-lisp-worker-text
-         setup
-         (format nil "(write-line ~S)~%(write-line ~S *trace-output*)~%(finish-output)~%(finish-output *trace-output*)~%~@[(load ~S)~%~]"
-                 "bootstrap-stdout" "bootstrap-trace" real-setup))
-        (acp-launcher-tests--call-with-roots
-         root
-         (lambda ()
-           (with-test-environment (("AUTOLITH_PROJECT_SETUP"      (namestring setup))
-                                   ("AUTOLITH_DEPENDENCY_SOURCE" "qlot"))
-             (with-input-from-string
-                 (input (format nil "(:request :id 1 :operation :eval :arguments (:forms (~S)))~%"
-                                "(write-string \"worker-evaluation\")"))
-               (multiple-value-bind (output diagnostics status)
-                   (uiop:run-program
-                    (list "bash" (namestring (asdf:system-relative-pathname
-                                              :autolith "bin/autolith"))
-                          "--from-source" "--worker")
-                    :directory root :input input :output ':string :error-output ':string
-                    :ignore-error-status t)
-                 (test-assert (zerop status)
-                              (format nil "The source worker exited with status ~D.~%Child stderr:~%~A"
-                                      status diagnostics))
-                 (test-assert (search "bootstrap-stdout" diagnostics)
-                              "bootstrap standard output reaches stderr")
-                 (test-assert (search "bootstrap-trace" diagnostics)
-                              "bootstrap trace output reaches stderr")
-                 (let ((*read-eval* nil))
-                   (with-input-from-string (stream output)
-                     (let ((banner   (read stream nil nil))
-                           (response (read stream nil nil)))
-                       (test-assert (and (listp banner)
-                                         (eq (first banner) :autolith-worker))
-                                    "the first output is the worker banner")
-                       (test-assert (and (listp response)
-                                         (eq (first response) :response)
-                                         (eq (getf (rest response) :status) :ok))
-                                    "the next output is the successful evaluation response")
-                       (test-assert (and (listp response)
-                                         (equal (getf (rest response) :output)
-                                                "worker-evaluation"))
-                                    "evaluated standard output belongs to the response")
-                       (test-assert (eq (read stream nil :eof) :eof)
-                                    "no raw evaluated output follows the response"))))))))))))
+  (with-test-configuration (configuration root)
+    (declare (ignore configuration))
+    ;; The worker loads the setup file only for locked dependencies. A
+    ;; caller with inherited dependencies has no qlot setup to load, and the
+    ;; worker inherits its source registry instead.
+    (let* ((setup       (merge-pathnames "setup.lisp" root))
+           (inherited-p (equal (uiop:getenv "AUTOLITH_DEPENDENCY_SOURCE") "asdf"))
+           (real-setup  (and (not inherited-p)
+                             (or (uiop:getenv "AUTOLITH_PROJECT_SETUP")
+                                 (namestring (asdf:system-relative-pathname
+                                              :autolith ".qlot/setup.lisp"))))))
+      (test--write-lisp-worker-text
+       setup
+       (format nil "(write-line ~S)~%(write-line ~S *trace-output*)~%(finish-output)~%(finish-output *trace-output*)~%~@[(load ~S)~%~]"
+               "bootstrap-stdout" "bootstrap-trace" real-setup))
+      (acp-launcher-tests--call-with-roots
+       root
+       (lambda ()
+         (with-test-environment (("AUTOLITH_PROJECT_SETUP"      (namestring setup))
+                                 ("AUTOLITH_DEPENDENCY_SOURCE" "qlot"))
+           (with-input-from-string
+               (input (format nil "(:request :id 1 :operation :eval :arguments (:forms (~S)))~%"
+                              "(write-string \"worker-evaluation\")"))
+             (multiple-value-bind (output diagnostics status)
+                 (uiop:run-program
+                  (list "bash" (namestring (asdf:system-relative-pathname
+                                            :autolith "bin/autolith"))
+                        "--from-source" "--worker")
+                  :directory root :input input :output ':string :error-output ':string
+                  :ignore-error-status t)
+               (test-assert (zerop status)
+                            (format nil "The source worker exited with status ~D.~%Child stderr:~%~A"
+                                    status diagnostics))
+               (test-assert (search "bootstrap-stdout" diagnostics)
+                            "bootstrap standard output reaches stderr")
+               (test-assert (search "bootstrap-trace" diagnostics)
+                            "bootstrap trace output reaches stderr")
+               (let ((*read-eval* nil))
+                 (with-input-from-string (stream output)
+                   (let ((banner   (read stream nil nil))
+                         (response (read stream nil nil)))
+                     (test-assert (and (listp banner)
+                                       (eq (first banner) :autolith-worker))
+                                  "the first output is the worker banner")
+                     (test-assert (and (listp response)
+                                       (eq (first response) :response)
+                                       (eq (getf (rest response) :status) :ok))
+                                  "the next output is the successful evaluation response")
+                     (test-assert (and (listp response)
+                                       (equal (getf (rest response) :output)
+                                              "worker-evaluation"))
+                                  "evaluated standard output belongs to the response")
+                     (test-assert (eq (read stream nil :eof) :eof)
+                                  "no raw evaluated output follows the response")))))))))))
   nil)

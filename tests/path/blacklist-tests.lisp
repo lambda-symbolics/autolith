@@ -124,56 +124,55 @@
 (-> test-tool-path-blacklist-aliases () null)
 (defun test-tool-path-blacklist-aliases ()
   "Check aliases in both directions, missing tails, link retargeting, and resolution failures."
-  (with-test-fixture (':symbolic-links "mandatory folder policy through filesystem aliases")
-    (with-test-configuration (configuration root)
-      (declare (ignore configuration))
-      (let* ((denied  (merge-pathnames "private/" root))
-             (allowed (merge-pathnames "allowed/" root))
-             (alias   (merge-pathnames "alias" root))
-             (escape  (merge-pathnames "escape" denied)))
-        (test-write-text (merge-pathnames "secret.txt" denied) "private")
-        (test-write-text (merge-pathnames "visible.txt" allowed) "visible")
-        (test-fixture-make-symbolic-link *platform* (namestring denied) (namestring alias))
-        (test-fixture-make-symbolic-link *platform* (namestring allowed) (namestring escape))
-        (unwind-protect
-             (progn
-               (let ((*tool-path-blacklist* (list denied)))
-                 (dolist (path '("alias/secret.txt" "alias/new/child.txt" "private/escape/visible.txt"))
-                   (test-assert
-                    (path-blacklist-tests--denied-p
-                     (lambda () (tool-path-blacklist-check (merge-pathnames path root))))
-                    (format nil "deny alias path ~A" path))))
-               (dolist (pair '(("alias/sec*" "private/secret.txt") ("priv*" "alias/new/child.txt")
-                               ("priv*" "private/escape/visible.txt")))
-                 (let ((*tool-path-blacklist* (list (concatenate 'string (uiop:native-namestring root) (first pair)))))
-                   (test-assert
-                    (path-blacklist-tests--denied-p
-                     (lambda () (tool-path-blacklist-check (merge-pathnames (second pair) root))))
-                    "Glob checks cover the requested name and resolved aliases.")))
-               (let ((*tool-path-blacklist* (list alias)))
+  (with-test-configuration (configuration root)
+    (declare (ignore configuration))
+    (let* ((denied  (merge-pathnames "private/" root))
+           (allowed (merge-pathnames "allowed/" root))
+           (alias   (merge-pathnames "alias" root))
+           (escape  (merge-pathnames "escape" denied)))
+      (test-write-text (merge-pathnames "secret.txt" denied) "private")
+      (test-write-text (merge-pathnames "visible.txt" allowed) "visible")
+      (test-fixture-make-symbolic-link *platform* (namestring denied) (namestring alias))
+      (test-fixture-make-symbolic-link *platform* (namestring allowed) (namestring escape))
+      (unwind-protect
+           (progn
+             (let ((*tool-path-blacklist* (list denied)))
+               (dolist (path '("alias/secret.txt" "alias/new/child.txt" "private/escape/visible.txt"))
                  (test-assert
                   (path-blacklist-tests--denied-p
-                   (lambda () (tool-path-blacklist-check (merge-pathnames "secret.txt" denied))))
-                  "a configured alias also denies its canonical directory")
-                 (test-fixture-remove-link *platform* (namestring alias))
-                 (test-fixture-make-symbolic-link *platform* (namestring allowed) (namestring alias))
+                   (lambda () (tool-path-blacklist-check (merge-pathnames path root))))
+                  (format nil "deny alias path ~A" path))))
+             (dolist (pair '(("alias/sec*" "private/secret.txt") ("priv*" "alias/new/child.txt")
+                             ("priv*" "private/escape/visible.txt")))
+               (let ((*tool-path-blacklist* (list (concatenate 'string (uiop:native-namestring root) (first pair)))))
                  (test-assert
                   (path-blacklist-tests--denied-p
-                   (lambda () (tool-path-blacklist-check (merge-pathnames "visible.txt" allowed))))
-                  "retargeting a configured link changes its denied target immediately")
-                 (test-assert (pathnamep (tool-path-blacklist-check (merge-pathnames "secret.txt" denied)))
-                              "the former link target can be accessed after retargeting")
-                 (test-fixture-remove-link *platform* (namestring alias))
-                 (test-fixture-make-symbolic-link *platform* (namestring alias) (namestring alias))
-                 (test-assert
-                  (handler-case
-                      (progn (tool-path-blacklist-check (merge-pathnames "visible.txt" allowed)) nil)
-                    (tool-error () t)
-                    (file-operation-failed () t)
-                    (platform-error () t))
-                  "an unresolvable configured root fails closed")))
-          (test-fixture-remove-link *platform* (namestring alias))
-          (test-fixture-remove-link *platform* (namestring escape))))))
+                   (lambda () (tool-path-blacklist-check (merge-pathnames (second pair) root))))
+                  "Glob checks cover the requested name and resolved aliases.")))
+             (let ((*tool-path-blacklist* (list alias)))
+               (test-assert
+                (path-blacklist-tests--denied-p
+                 (lambda () (tool-path-blacklist-check (merge-pathnames "secret.txt" denied))))
+                "a configured alias also denies its canonical directory")
+               (test-fixture-remove-link *platform* (namestring alias))
+               (test-fixture-make-symbolic-link *platform* (namestring allowed) (namestring alias))
+               (test-assert
+                (path-blacklist-tests--denied-p
+                 (lambda () (tool-path-blacklist-check (merge-pathnames "visible.txt" allowed))))
+                "retargeting a configured link changes its denied target immediately")
+               (test-assert (pathnamep (tool-path-blacklist-check (merge-pathnames "secret.txt" denied)))
+                            "the former link target can be accessed after retargeting")
+               (test-fixture-remove-link *platform* (namestring alias))
+               (test-fixture-make-symbolic-link *platform* (namestring alias) (namestring alias))
+               (test-assert
+                (handler-case
+                    (progn (tool-path-blacklist-check (merge-pathnames "visible.txt" allowed)) nil)
+                  (tool-error () t)
+                  (file-operation-failed () t)
+                  (platform-error () t))
+                "an unresolvable configured root fails closed")))
+        (test-fixture-remove-link *platform* (namestring alias))
+        (test-fixture-remove-link *platform* (namestring escape)))))
   nil)
 
 (-> test-tool-path-blacklist-retained-change () null)
@@ -251,44 +250,42 @@
          (not (path-blacklist-tests--denied-p
                (lambda () (tool-path-blacklist-check (merge-pathnames name root)))))
          (format nil "Check the host case policy for ~A." name)))
-      (with-test-fixture (':wildcard-file-names "literal wildcard folder names")
-        (let* ((literal               (uiop:parse-native-namestring (concatenate 'string base "a*?[b]\\c/")))
-               (*tool-path-blacklist* (list literal)))
-          (test-assert (path-blacklist-tests--denied-p (lambda () (tool-path-blacklist-check literal)))
-                       "Pathname entries protect literal wildcard characters.")
-          (test-assert (pathnamep (tool-path-blacklist-check (merge-pathnames "axb/" root)))
-                       "Pathname entries match only literal names.")))))
+      (let* ((literal               (uiop:parse-native-namestring (concatenate 'string base "a*?[b]\\c/")))
+             (*tool-path-blacklist* (list literal)))
+        (test-assert (path-blacklist-tests--denied-p (lambda () (tool-path-blacklist-check literal)))
+                     "Pathname entries protect literal wildcard characters.")
+        (test-assert (pathnamep (tool-path-blacklist-check (merge-pathnames "axb/" root)))
+                     "Pathname entries match only literal names."))))
   nil)
 
 (-> test-tool-path-blacklist-inherited-shell-directory () null)
 (defun test-tool-path-blacklist-inherited-shell-directory ()
   "Recheck a named shell's retained cwd even when the next call omits directory."
-  (with-test-fixture (':posix-shell "blacklisted retained shell working directories")
-    (with-test-configuration (base root)
-      (let* ((configuration (configuration-copy base :working-directory root))
-             (registry      (make-default-tool-registry :configuration configuration))
-             (denied        (merge-pathnames "private/" root))
-             (context       (make-instance 'tool-context :configuration configuration :registry registry
-                                           :worker nil :conversation (conversation-create configuration)
-                                           :command-authorization-function
-                                           (lambda (command directory)
-                                             (declare (ignore command directory))
-                                             ':full-access))))
-        (ensure-directories-exist denied)
-        (unwind-protect
-             (progn
+  (with-test-configuration (base root)
+    (let* ((configuration (configuration-copy base :working-directory root))
+           (registry      (make-default-tool-registry :configuration configuration))
+           (denied        (merge-pathnames "private/" root))
+           (context       (make-instance 'tool-context :configuration configuration :registry registry
+                                         :worker nil :conversation (conversation-create configuration)
+                                         :command-authorization-function
+                                         (lambda (command directory)
+                                           (declare (ignore command directory))
+                                           ':full-access))))
+      (ensure-directories-exist denied)
+      (unwind-protect
+           (progn
+             (test-assert
+              (tool-result-success-p
+               (test-resource-call registry context :namespace "shell" :name "run"
+                                   :arguments '("session" "blacklist-cwd" "directory" "private/" "command" ":")))
+              "start a full-access shell in a currently allowed folder")
+             (let ((*tool-path-blacklist* (list denied)))
                (test-assert
-                (tool-result-success-p
+                (tool-result-denied-p
                  (test-resource-call registry context :namespace "shell" :name "run"
-                                     :arguments '("session" "blacklist-cwd" "directory" "private/" "command" ":")))
-                "start a full-access shell in a currently allowed folder")
-               (let ((*tool-path-blacklist* (list denied)))
-                 (test-assert
-                  (tool-result-denied-p
-                   (test-resource-call registry context :namespace "shell" :name "run"
-                                       :arguments '("session" "blacklist-cwd" "command" ":")))
-                  "deny the retained cwd after its folder is blacklisted")))
-          (test-resource-call registry context :namespace "shell" :name "close"
-                              :arguments '("session" "blacklist-cwd"))
-          (tool-registry-close-runtime-state registry)))))
+                                     :arguments '("session" "blacklist-cwd" "command" ":")))
+                "deny the retained cwd after its folder is blacklisted")))
+        (test-resource-call registry context :namespace "shell" :name "close"
+                            :arguments '("session" "blacklist-cwd"))
+        (tool-registry-close-runtime-state registry))))
   nil)

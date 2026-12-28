@@ -400,24 +400,23 @@
              (lode-deactivate (lode-run-for system) :registry registry)
              (lode-activate system :configuration configuration :registry registry :force-p t)
              (check-marker)
-             (with-test-fixture (':symbolic-links "lode source aliases")
-              (let* ((link  (merge-pathnames (format nil "~A/alias" system) root))
-                     (alias (uiop:ensure-directory-pathname link)))
-                (test-fixture-make-symbolic-link *platform* (namestring selected)
-                                                (namestring link))
-                (unwind-protect
-                     (progn
-                       (lode--registry-restore nil)
-                       (declare-lode :system system :source (list ':file (namestring alias)))
-                       (test-assert (eq (asdf:registered-system system)
-                                        (lode-register-declared-system
-                                         system :configuration configuration))
-                                    "canonical aliases identify the registered manifest")
-                       (lode-deactivate (lode-run-for system) :registry registry)
-                       (lode-activate system :configuration configuration
-                                            :registry registry :force-p t)
-                       (check-marker))
-                 (test-fixture-remove-link *platform* (namestring link)))))))
+             (let* ((link  (merge-pathnames (format nil "~A/alias" system) root))
+                    (alias (uiop:ensure-directory-pathname link)))
+               (test-fixture-make-symbolic-link *platform* (namestring selected)
+                                               (namestring link))
+               (unwind-protect
+                    (progn
+                      (lode--registry-restore nil)
+                      (declare-lode :system system :source (list ':file (namestring alias)))
+                      (test-assert (eq (asdf:registered-system system)
+                                       (lode-register-declared-system
+                                        system :configuration configuration))
+                                   "canonical aliases identify the registered manifest")
+                      (lode-deactivate (lode-run-for system) :registry registry)
+                      (lode-activate system :configuration configuration
+                                           :registry registry :force-p t)
+                      (check-marker))
+                (test-fixture-remove-link *platform* (namestring link))))))
       (when-let ((run (lode-run-for system)))
         (lode-deactivate run :registry registry))
       (tool-registry-close-runtime-state registry)

@@ -2,14 +2,8 @@
 
 ;;;; -- POSIX Host Fixtures --
 
-(defmethod test-fixture-available-p ((platform posix-platform) fixture)
-  "Expose POSIX host facilities. Permission enforcement has a separate probe."
-  (declare (ignore platform))
-  (check-type fixture test-fixture-kind)
-  t)
-
-(defmethod test-fixture-available-p ((platform posix-platform) (fixture (eql :permission-denials)))
-  "Check whether this process is denied access to a mode-000 file."
+(defmethod test-fixture-permission-denials-p ((platform posix-platform))
+  "Try to read a file of mode 000."
   (let* ((root (test-make-temporary-root))
          (file (merge-pathnames "permission-probe" root)))
     (unwind-protect
@@ -283,7 +277,7 @@
 (defmethod test-fixture-supervised-request-cancellation ((platform posix-platform) delay)
   "Withhold the Linux pipe-sizing fixture on other POSIX hosts."
   (declare (ignore platform delay))
-  (test-withheld ':posix-adapter "Linux supervised request pipe sizing"))
+  (test-withheld ':pipe-resize "Linux supervised request pipe sizing"))
 
 #+linux
 (defmethod test-fixture-supervised-request-cancellation ((platform posix-platform) delay)

@@ -100,72 +100,71 @@
             release-tag
             :platform "x86_64-linux")
            (ensure-directories-exist (merge-pathnames ".keep" install-root))
-           (with-test-fixture (':symbolic-links "packaged release provenance")
-             (test-fixture-make-symbolic-link
-              *platform*
-              (format nil "releases/~A" release-tag)
-              (uiop:native-namestring (merge-pathnames "current" install-root)))
-             (let* ((packaged-configuration
-                      (update-tests--packaged-configuration
-                       configuration packaged-source))
-                    (release
-                      (installation-provenance-detect
-                       packaged-configuration
-                       :kind         "release"
-                       :release-root (namestring release-root))))
-               (test-assert (eq (installation-provenance-method release) ':release)
-                            "selected packaged topology validates release provenance")
-               (test-assert
-                (string= (installation-provenance-current-tag release) release-tag)
-                "release provenance carries its validated current tag")
-               (let ((qualified
-                       (update-tests--qualified-release-provenance
-                        configuration install-root
-                        :release-tag     release-tag
-                        :directory-name  (format nil "~A-x86_64-netbsd" release-tag)
-                        :record-platform "x86_64-netbsd")))
-                 (test-assert
-                  (and (eq (installation-provenance-method qualified) ':release)
-                       (string= (installation-provenance-current-tag qualified)
-                                release-tag))
-                  "a platform-qualified release directory validates release provenance"))
-               (test-assert
-                (eq (installation-provenance-method
+           (test-fixture-make-symbolic-link
+            *platform*
+            (format nil "releases/~A" release-tag)
+            (uiop:native-namestring (merge-pathnames "current" install-root)))
+           (let* ((packaged-configuration
+                    (update-tests--packaged-configuration
+                     configuration packaged-source))
+                  (release
+                    (installation-provenance-detect
+                     packaged-configuration
+                     :kind         "release"
+                     :release-root (namestring release-root))))
+             (test-assert (eq (installation-provenance-method release) ':release)
+                          "selected packaged topology validates release provenance")
+             (test-assert
+              (string= (installation-provenance-current-tag release) release-tag)
+              "release provenance carries its validated current tag")
+             (let ((qualified
                      (update-tests--qualified-release-provenance
                       configuration install-root
                       :release-tag     release-tag
                       :directory-name  (format nil "~A-x86_64-netbsd" release-tag)
-                      :record-platform "x86_64-linux"))
-                    ':source)
-                "a release directory qualified by another platform remains source")
-               (let ((current (uiop:native-namestring
-                               (merge-pathnames "current" install-root))))
-                 (test-fixture-remove-link *platform* current)
-                 (test-fixture-make-symbolic-link
-                  *platform* (format nil "releases/~A" release-tag) current))
+                      :record-platform "x86_64-netbsd")))
+               (test-assert
+                (and (eq (installation-provenance-method qualified) ':release)
+                     (string= (installation-provenance-current-tag qualified)
+                              release-tag))
+                "a platform-qualified release directory validates release provenance"))
+             (test-assert
+              (eq (installation-provenance-method
+                   (update-tests--qualified-release-provenance
+                    configuration install-root
+                    :release-tag     release-tag
+                    :directory-name  (format nil "~A-x86_64-netbsd" release-tag)
+                    :record-platform "x86_64-linux"))
+                  ':source)
+              "a release directory qualified by another platform remains source")
+             (let ((current (uiop:native-namestring
+                             (merge-pathnames "current" install-root))))
+               (test-fixture-remove-link *platform* current)
+               (test-fixture-make-symbolic-link
+                *platform* (format nil "releases/~A" release-tag) current))
 
-               (snapshot-write state-path
-                               (list :update-state :version 1
-                                     :last-attempt-at 100 :last-success-at 100
-                                     :latest-tag newer-tag :dismissed-tag newer-tag))
-               (test-assert
-                (not (update-state-check-due-p
-                      (update-state-load configuration)
-                      :now      101
-                      :interval 20))
-                "a fresh cache suppresses another network request")
-               (test-assert
-                (update-state-check-due-p
-                 (update-state-load configuration)
-                 :now      120
-                 :interval 20)
-                "a stale cache permits another bounded request")
-               (test-assert
-                (string=
-                 (update-availability-tag
-                  (update-availability-current configuration release))
-                 newer-tag)
-                "the latest release in a v1 cache is available even if it was previously dismissed")))
+             (snapshot-write state-path
+                             (list :update-state :version 1
+                                   :last-attempt-at 100 :last-success-at 100
+                                   :latest-tag newer-tag :dismissed-tag newer-tag))
+             (test-assert
+              (not (update-state-check-due-p
+                    (update-state-load configuration)
+                    :now      101
+                    :interval 20))
+              "a fresh cache suppresses another network request")
+             (test-assert
+              (update-state-check-due-p
+               (update-state-load configuration)
+               :now      120
+               :interval 20)
+              "a stale cache permits another bounded request")
+             (test-assert
+              (string=
+               (update-availability-tag
+                (update-availability-current configuration release))
+               newer-tag)
+              "the latest release in a v1 cache is available even if it was previously dismissed"))
 
            (snapshot-write state-path '(:update-state :version 999))
            (let ((state (update-state-load configuration)))
