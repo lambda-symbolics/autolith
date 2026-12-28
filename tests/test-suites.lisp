@@ -1685,6 +1685,7 @@
 (define-test-suite recovery-input-vault
   test-recovery-input-vault-corruption
   test-recovery-input-vault-restore
+  test-recovery-input-vault-restorable-input
   test-recovery-input-vault-active-restore-crash
   test-recovery-input-vault-restore-rollback
   test-recovery-input-vault-post-delete-rollback

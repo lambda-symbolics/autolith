@@ -169,6 +169,72 @@
       (platform-delete-directory-tree *platform* root :validate t :if-does-not-exist ':ignore)))
   nil)
 
+(-> test-recovery-input-vault-restorable-input () null)
+(defun test-recovery-input-vault-restorable-input ()
+  "Test that vault inspection offers only input that restore can admit."
+  (with-test-configuration (configuration)
+    (let* ((application  (recovery-input-vault-tests--startup-application configuration "vault-restorable"))
+           (conversation (application-conversation application))
+           (pending-path (configuration-pending-inputs-path configuration (conversation-pathname conversation)))
+           (vault-path   (configuration-recovery-input-vault-path configuration (conversation-pathname conversation)))
+           (payload      '(:active-work nil :steering-in-flight nil
+                           :steering ("resumed steering") :work nil
+                           :vault-capture-identifiers nil :steering-promotion-prefix-count 0))
+           (controller   nil))
+      (ensure-directories-exist pending-path)
+      (snapshot-write pending-path
+                      (append (list :pending-inputs :version 2 :snapshot-identifier "resumed"
+                                    :conversation-id (conversation-identifier conversation))
+                              payload)
+                      :mode #o600)
+      (snapshot-write vault-path
+                      (recovery-input-vault-tests--vault-form
+                       conversation (list (append (list :id "resumed" :captured-at 1) payload)))
+                      :mode #o600)
+      (unwind-protect
+           (progn
+             (setf controller (application-input-controller-create application))
+             (let* ((captures (application-recovery-input-vault-captures application))
+                    (bytes    (read-file-into-byte-vector vault-path))
+                    (document (application-recovery-input-vault-document application captures)))
+               (test-assert
+                (and (= (length captures) 1)
+                     (not (application-recovery-input-vault-present-startup-warning application))
+                     (notany (lambda (span) (and (eq (second span) ':command)
+                                                 (equal (getf span :text) "(vault-restore)")))
+                             (test-document-spans document))
+                     (equalp bytes (read-file-into-byte-vector vault-path))
+                     (= (length (application-input-controller--state controller :steering-items)) 1))
+                "startup resumes mirrored input without offering another restore or changing its backup"))
+             (conversation-append-user-message conversation "received steering" :pending-input-identifier "received")
+             (application-recovery-input-vault--write-captures
+              application
+              (append (application-recovery-input-vault-captures application)
+                      (list (list :id "orphan" :captured-at 2
+                                  :steering-in-flight-items
+                                  (list (agent-steering-input-create :identifier "received" :content "received steering"))
+                                  :work-items '((:message "needs restore"))))))
+             (let* ((captures (application-recovery-input-vault-captures application))
+                    (ready    (application-recovery-input-vault--restorable-captures
+                               captures (application-recovery-input-vault--represented-identifiers application) conversation)))
+               (test-assert
+                (and (= (length ready) 1) (= (input-state-count (first ready)) 1)
+                     (application-recovery-input-vault-present-startup-warning application)
+                     (some (lambda (span) (and (eq (second span) ':command)
+                                               (equal (getf span :text) "(vault-restore)")))
+                           (test-document-spans (application-recovery-input-vault-document application captures))))
+                "inspection offers the orphaned input after excluding pending and receipted input"))
+             (test-assert (= (application-input-controller-vault-restore controller) 1)
+                          "restore admits exactly the input offered by inspection")
+             (test-assert
+              (and (zerop (application-input-controller-vault-restore controller))
+                   (= (length (application-input-controller--state controller :work-items)) 1)
+                   (= (length (application-input-controller--state controller :steering-items)) 1))
+              "repeat restore does not duplicate either the resumed steering or the restored work"))
+        (when controller
+          (application-input-controller-stop controller)))))
+  nil)
+
 (-> test-recovery-input-vault-active-restore-crash () null)
 (defun test-recovery-input-vault-active-restore-crash ()
   "Test a crash during restored active work preserves its steering barrier."

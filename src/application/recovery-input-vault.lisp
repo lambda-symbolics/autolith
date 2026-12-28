@@ -357,26 +357,43 @@ The caller must hold the active controller's publication lock when one exists."
      (mapcar #'application-recovery-input-vault--copy-work
              (nthcdr prefix-count work-items)))))
 
+(-> application-recovery-input-vault--represented-identifiers (application) list)
+(defun application-recovery-input-vault--represented-identifiers (application)
+  "Return capture identities already represented by the live pending queues."
+  (let ((controller (and (slot-boundp application 'input-controller)
+                         (application-input-controller application))))
+    (when (typep controller 'application-input-controller)
+      (with-lock-held ((application-input-controller-lock controller))
+        (remove nil
+                (cons (application-input-controller-pending-snapshot-identifier controller)
+                      (copy-list (application-input-controller-vault-capture-identifiers controller))))))))
+
+(-> application-recovery-input-vault--restorable-captures (list list conversation) list)
+(defun application-recovery-input-vault--restorable-captures (captures represented conversation)
+  "Return captures whose inputs are neither pending nor durably received."
+  (loop for capture in captures
+        for state = (unless (member (getf capture :id) represented :test #'equal)
+                      (input-state-filter-persisted capture conversation))
+        when (and state (plusp (input-state-count state)))
+          collect state))
+
 (-> application-recovery-input-vault--restore-state (list list conversation) list)
 (defun application-recovery-input-vault--restore-state (captures represented conversation)
   "Return the work, steering and capture identities for one restore."
   (loop with promoted-work and ordinary-work and reserved and steering
-        for capture in captures
-        for identifier = (getf capture :id)
-        collect identifier into identifiers
-        unless (member identifier represented :test #'equal)
-          do (let ((state (input-state-filter-persisted capture conversation)))
-               (multiple-value-bind (promoted ordinary) (input-state-queued-work state)
-                 (setf promoted-work (nreconc promoted promoted-work)
-                       ordinary-work (nreconc (copy-list ordinary) ordinary-work)
-                       reserved      (nreconc (copy-list (getf state :steering-in-flight-items)) reserved)
-                       steering      (nreconc (copy-list (getf state :steering-items)) steering))))
+        for state in (application-recovery-input-vault--restorable-captures
+                      captures represented conversation)
+        do (multiple-value-bind (promoted ordinary) (input-state-queued-work state)
+             (setf promoted-work (nreconc promoted promoted-work)
+                   ordinary-work (nreconc (copy-list ordinary) ordinary-work)
+                   reserved      (nreconc (copy-list (getf state :steering-in-flight-items)) reserved)
+                   steering      (nreconc (copy-list (getf state :steering-items)) steering)))
         finally (let ((prefix-count (length promoted-work)))
                   (return (list :work-items                      (nreconc promoted-work (nreverse ordinary-work))
                                 :steering-promotion-prefix-count prefix-count
                                 :steering-in-flight-items        (nreverse reserved)
                                 :steering-items                  (nreverse steering)
-                                :vault-capture-identifiers       identifiers)))))
+                                :vault-capture-identifiers       (mapcar (lambda (capture) (getf capture :id)) captures))))))
 
 (-> application-input-controller--commit-vault-restore-locked (application-input-controller list) null)
 (defun application-input-controller--commit-vault-restore-locked (controller state)
@@ -418,13 +435,7 @@ The caller must hold the active controller's publication lock when one exists."
       (let* ((captures
                (application-recovery-input-vault-captures application))
              (represented-identifiers
-               (with-lock-held ((application-input-controller-lock controller))
-                 (remove nil
-                         (cons
-                          (application-input-controller-pending-snapshot-identifier
-                           controller)
-                          (application-input-controller-vault-capture-identifiers
-                           controller)))))
+               (application-recovery-input-vault--represented-identifiers application))
              (state
                (application-recovery-input-vault--restore-state
                 captures represented-identifiers (application-conversation application)))
@@ -581,7 +592,10 @@ The caller must hold the active controller's publication lock when one exists."
       (unless failure
         (handler-case
             (setf captures
-                  (application-recovery-input-vault-captures application))
+                  (application-recovery-input-vault--restorable-captures
+                   (application-recovery-input-vault-captures application)
+                   (application-recovery-input-vault--represented-identifiers application)
+                   (application-conversation application)))
           (recovery-input-vault-error (condition)
             (setf failure condition
                   (application-recovery-input-vault-failure application)
@@ -625,7 +639,11 @@ The caller must hold the active controller's publication lock when one exists."
 (-> application-recovery-input-vault-document (application list) list)
 (defun application-recovery-input-vault-document (application captures)
   "Return the document of the chronological CAPTURES and the storage failure of APPLICATION."
-  (let ((failure (application-recovery-input-vault-failure application)))
+  (let ((failure  (application-recovery-input-vault-failure application))
+        (captures (application-recovery-input-vault--restorable-captures
+                   captures
+                   (application-recovery-input-vault--represented-identifiers application)
+                   (application-conversation application))))
     (document
      (append
       (list (document-heading "recovery input vault")
