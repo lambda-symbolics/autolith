@@ -419,7 +419,7 @@
 
 (-> test-application-conversation-maintenance-repair () null)
 (defun test-application-conversation-maintenance-repair ()
-  "Test that a managed job repairs the input index and the image projection."
+  "Test that a managed job rebuilds a missing input index."
   (with-test-configuration (configuration)
     (let* ((conversation (conversation-create configuration))
            (application  (make-instance 'application :configuration configuration
@@ -432,19 +432,15 @@
           (conversation-input-history-page conversation :limit 3)
         (test-assert (and (not complete-p) (= total 1) (equal page '("recent")))
                      "readiness exposes only the local active window before repair"))
-      (setf (conversation-image-artifact-repair-pending-p conversation) t
-            (conversation-image-artifact-manifest-complete-p conversation) nil
-            (application-conversation-lease application)
+      (setf (application-conversation-lease application)
             (conversation-lease-acquire configuration (conversation-identifier conversation)))
       (unwind-protect
            (let* ((job      (application-conversation-maintenance-start application))
                   (snapshot (job-await job :timeout-seconds 10)))
              (test-assert (eq (getf snapshot :state) ':completed)
-                          "the managed job completes real input and image repair")
-             (test-assert (and (not (conversation-maintenance-running-p conversation))
-                               (not (conversation-image-artifact-repair-pending-p conversation))
-                               (conversation-image-artifact-manifest-complete-p conversation))
-                          "both projections are complete")
+                          "the managed job completes the rebuild of the input index")
+             (test-assert (not (conversation-maintenance-running-p conversation))
+                          "the rebuild has ended")
              (conversation-append-user-message conversation "after")
              (multiple-value-bind (page total complete-p)
                  (conversation-input-history-page conversation :limit 3)

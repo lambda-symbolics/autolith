@@ -228,15 +228,6 @@
            (last-response :initform nil :accessor conversation-last-response :type list
             :documentation
             "The request identity and universal time of the latest durable completed response.")
-           (image-artifact-names :initform (make-hash-table :test #'equal) :reader
-            conversation-image-artifact-names :type hash-table :documentation
-            "The basenames of image artifacts referenced by durable records.")
-           (image-artifact-manifest-complete-p :initform t :accessor
-            conversation-image-artifact-manifest-complete-p :type boolean :documentation
-            "Whether image references cover every retained durable segment.")
-           (image-artifact-repair-pending-p :initform nil :accessor
-            conversation-image-artifact-repair-pending-p :type boolean :documentation
-            "Whether optional maintenance must repair archival image references.")
            (resource-observations :initform
             (make-fifo-cache :test #'equal :weight-function
                              #'resource-observation-state-weight)
@@ -780,12 +771,7 @@ person's inbox says it is one."
          (conversation-model conversation) :model-provider
          (conversation-model-provider conversation) :reasoning-effort
          (conversation-reasoning-effort conversation) :chunk-start-sequence
-         chunk-start-sequence :image-artifact-manifest
-         (when (conversation-image-artifact-manifest-complete-p conversation)
-           (list :complete-p t :names
-                 (loop for name being the hash-keys of (conversation-image-artifact-names
-                                                        conversation)
-                       collect name)))
+         chunk-start-sequence
          :working-seconds (conversation-working-seconds conversation) :user-turn-count
          (conversation-user-turn-count conversation) :last-activity-at
          (conversation-last-activity-at conversation)
@@ -1642,32 +1628,12 @@ copied."
              (conversation-identifier conversation))
      data-root)))
 
-(-> conversation--remember-image-attachment
-    (conversation image-attachment)
-    image-attachment)
-(defun conversation--remember-image-attachment (conversation attachment)
-  "Record ATTACHMENT as durably referenced by CONVERSATION."
-  (setf (gethash (file-namestring (image-attachment-pathname attachment))
-                 (conversation-image-artifact-names conversation))
-        t)
-  (image-input--release-publication-root (image-attachment-pathname attachment))
-  attachment)
-
-(-> conversation--remember-image-attachments (conversation list) list)
-(defun conversation--remember-image-attachments (conversation attachments)
-  "Record ATTACHMENTS as durably referenced by CONVERSATION."
-  (dolist (attachment attachments)
-    (conversation--remember-image-attachment conversation attachment))
-  attachments)
-
 (-> conversation--note-image-record (conversation list) null)
 (defun conversation--note-image-record (conversation record)
-  "Retain image descriptors immediately after durable RECORD publication."
+  "Release the images in CONVERSATION that the durable RECORD now references."
   (dolist (descriptor (conversation--record-image-descriptors record))
-    (let ((name (getf descriptor :artifact)))
-      (setf (gethash name (conversation-image-artifact-names conversation)) t)
-      (image-input--release-publication-root
-       (merge-pathnames name (conversation-image-artifact-root conversation)))))
+    (image-input--release-publication-root
+     (merge-pathnames (getf descriptor :artifact) (conversation-image-artifact-root conversation))))
   nil)
 
 (-> conversation--record-image-descriptors (list) list)
@@ -1677,47 +1643,6 @@ copied."
           (loop for block in (getf (rest record) :content-blocks)
                 when (and (listp block) (getf block :image))
                   collect (getf block :image))))
-
-(-> conversation--restore-image-manifest (conversation t) null)
-(defun conversation--restore-image-manifest (conversation manifest)
-  "Restore complete archival roots, retaining everything when metadata is suspect."
-  (let ((valid-p
-          (handler-case
-              (and (listp manifest)
-                   (eq (getf manifest :complete-p) t)
-                   (conversation--header-string-list-p (getf manifest :names))
-                   (every (lambda (name)
-                            (equal name (file-namestring (pathname name))))
-                          (getf manifest :names)))
-            (error ()
-              nil))))
-    (setf (conversation-image-artifact-manifest-complete-p conversation) (not (null valid-p))
-          (conversation-image-artifact-repair-pending-p conversation) (not valid-p))
-    (when valid-p
-      (dolist (name (getf manifest :names))
-        (setf (gethash name (conversation-image-artifact-names conversation)) t))))
-  nil)
-
-(-> conversation-image-artifacts-repair (conversation) null)
-(defun conversation-image-artifacts-repair (conversation)
-  "Scan archival reachability outside the append lock, then merge and publish roots."
-  (let ((names (make-hash-table :test #'equal)))
-    (conversation-map-records-reverse
-     conversation
-     (lambda (record)
-       (conversation-maintenance-check)
-       (dolist (descriptor (conversation--record-image-descriptors record))
-         (setf (gethash (getf descriptor :artifact) names) t))))
-    (with-recursive-lock-held ((conversation-append-lock conversation))
-      (conversation-maintenance-check)
-      (maphash (lambda (name present) (when present (setf (gethash name names) t)))
-               (conversation-image-artifact-names conversation))
-      (let ((record (conversation-append-record
-                     conversation
-                     (list :image-artifact-manifest :complete-p t
-                           :names                   (loop for name being the hash-keys of names collect name)))))
-        (conversation--restore-image-manifest conversation (rest record)))))
-  nil)
 
 (-> user-message-item (string &optional list) json-object)
 (defun user-message-item (content &optional attachments)
@@ -1824,7 +1749,6 @@ A false admission result returns NIL without appending. NIL admits unconditional
         (unwind-protect
              (when (or (null admit-function) (funcall admit-function))
                (setf record (conversation-append-record conversation raw))
-               (conversation--remember-image-attachments conversation attachments)
                (setf durable-p t)
                (values (conversation--append-record-item conversation item record) record))
           (unless durable-p
@@ -2185,7 +2109,6 @@ output for one identifier, so it fails instead of poisoning replay."
                                   :real-microseconds real-microseconds))
                           (unless attachments
                             (list :wire-json (json-encode item)))))))
-                  (conversation--remember-image-attachments conversation attachments)
                   (setf retained-p t)
                   (when (eq category ':failure)
                     (conversation-note-failed-call conversation call-id))
@@ -2672,35 +2595,26 @@ test one."
     ((and (listp descriptor)
           (getf descriptor :image)
           (null (getf descriptor :text)))
-     (conversation--remember-image-attachment
-      conversation
-      (image-attachment-from-record
-       (getf descriptor :image)
-       (conversation-image-artifact-root conversation))))
+     (image-attachment-from-record
+      (getf descriptor :image)
+      (conversation-image-artifact-root conversation)))
     (t
      (conversation--record-error
       conversation properties "A persisted tool content block is invalid."))))
 
 (-> conversation--record-images (conversation list) list)
 (defun conversation--record-images (conversation descriptors)
-  "Restore and remember image DESCRIPTORS for CONVERSATION."
-  (conversation--remember-image-attachments
-   conversation
-   (mapcar
-    (lambda (descriptor)
-      (image-attachment-from-record
-       descriptor (conversation-image-artifact-root conversation)))
-    descriptors)))
+  "Return the image attachments of CONVERSATION described by DESCRIPTORS."
+  (mapcar
+   (lambda (descriptor)
+     (image-attachment-from-record
+      descriptor (conversation-image-artifact-root conversation)))
+   descriptors))
 
 (defgeneric conversation--project-record (kind conversation properties)
   (:documentation "Project KIND-specific record PROPERTIES into CONVERSATION.")
   (:method ((kind t) conversation properties)
     nil))
-
-(defmethod conversation--project-record
-    ((kind (eql :image-artifact-manifest)) conversation properties)
-  "Restore an explicitly repaired archival image manifest."
-  (conversation--restore-image-manifest conversation properties))
 
 (-> conversation--invalidate-context-usage (conversation keyword) null)
 (defun conversation--invalidate-context-usage (conversation kind)
@@ -3148,11 +3062,6 @@ malformed current evidence returns NIL."
                             (and (non-empty-string-p reasoning-effort) reasoning-effort)
                             :next-sequence chunk-start-sequence :input-items nil)))
 
-        (conversation--restore-image-manifest conversation
-                                              (getf properties :image-artifact-manifest))
-        (when (= chunk-start-sequence 1)
-          (setf (conversation-image-artifact-manifest-complete-p conversation) t
-                (conversation-image-artifact-repair-pending-p conversation) nil))
         ;; Headers written before usage totals existed leave them unknown.
         (setf (conversation-usage-totals conversation) (copy-list usage-totals))
         (setf (conversation-working-seconds conversation) working-seconds

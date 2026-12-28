@@ -3111,37 +3111,36 @@ the version the client says it is, when it says one."
 
 (-> test-conversation-maintenance-admission-probe () null)
 (defun test-conversation-maintenance-admission-probe ()
-  "Admit only persisted conversations with actual projection repair pending."
+  "Test that only stored conversations with a damaged input index start a repair."
   (with-test-configuration (configuration)
-    (dolist (case '((nil nil nil nil) (nil t t nil) (t nil nil nil) (t t nil t) (t nil t t)))
-      (destructuring-bind (persisted-p input-pending-p image-pending-p expected-job-p) case
+    (dolist (case '((nil nil nil) (nil t nil) (t nil nil) (t t t)))
+      (destructuring-bind (persisted-p input-pending-p expected-job-p) case
         (let* ((conversation (conversation-create configuration))
                (application  (make-instance 'application :configuration configuration :conversation conversation))
                (runs         0))
           (when persisted-p (conversation-append-user-message conversation "persisted admission fixture"))
-          (setf (conversation-input-history-repair-pending-p conversation) input-pending-p
-                (conversation-image-artifact-repair-pending-p conversation) image-pending-p)
+          (setf (conversation-input-history-repair-pending-p conversation) input-pending-p)
           (unwind-protect
                (let ((job (application-conversation-maintenance-start
                            application
                            :run-function (lambda (candidate &key check-function)
                                            (declare (ignore candidate)) (incf runs) (funcall check-function)
-                                           (list :input-complete-p input-pending-p :images-complete-p image-pending-p)))))
+                                           (list :input-complete-p t)))))
                  (if expected-job-p
                      (test-assert (and job (eq (getf (job-await job :timeout-seconds 3) :state) ':completed)
                                        (= runs 1))
-                                  "persisted dirty input or image projections receive one managed repair")
+                                  "a damaged input index of a stored conversation is repaired by one job")
                      (test-assert (and (null job) (null (application-conversation-maintenance-pool application))
                                        (zerop runs))
-                                  "fresh and valid projections admit no job, pool or archive scan")))
+                                  "no job starts for a new conversation or a valid index")))
             (application-conversation-maintenance-stop application))))))
   nil)
 
 (-> test-application-conversation-maintenance () null)
 (defun test-application-conversation-maintenance ()
-  "Exercise nonblocking admission, retained shutdown ownership and timeout."
+  "Exercise nonblocking admission and retained shutdown ownership."
   (with-test-configuration (configuration)
-   (dolist (scenario '(:close :complete :timeout))
+   (dolist (scenario '(:close :complete))
      (let* ((conversation (conversation-create configuration))
             (lease
              (conversation-lease-acquire configuration
@@ -3152,11 +3151,7 @@ the version the client says it is, when it says one."
                             :conversation conversation :conversation-lease
                             lease))
             (ready        (sb-thread:make-semaphore))
-            (gate         (sb-thread:make-semaphore))
-            (*conversation-maintenance-runtime-milliseconds*
-             (if (eq scenario ':timeout)
-                 30
-                 30000)))
+            (gate         (sb-thread:make-semaphore)))
        (conversation-append-user-message conversation "pending repair fixture")
        (setf (conversation-input-history-repair-pending-p conversation) t)
        (unwind-protect
@@ -3169,7 +3164,7 @@ the version the client says it is, when it says one."
                       (sb-thread:signal-semaphore ready)
                       (sb-thread:wait-on-semaphore gate)
                       (funcall check-function)
-                      '(:input-complete-p t :images-complete-p t))))
+                      '(:input-complete-p t))))
                   (pool
                    (application-conversation-maintenance-pool application)))
              (test-assert (sb-thread:wait-on-semaphore ready :timeout 3)
@@ -3228,14 +3223,7 @@ the version the client says it is, when it says one."
                       (null
                        (application-conversation-maintenance-start
                         application)))
-                 "a stop closes its pool, retains the lease and prevents an accidental restart"))
-               (:timeout
-                (let ((snapshot (job-await job :timeout-seconds 3)))
-                  (test-assert
-                   (and (eq (getf snapshot :state) ':aborted)
-                        (eq (getf snapshot :cancellation-reason) ':timeout)
-                        (conversation-lease-held-p lease))
-                   "bounded maintenance times out without releasing its conversation owner")))))
+                 "a stop closes its pool, retains the lease and prevents an accidental restart"))))
          (application-release-conversation-lease application)))))
   nil)
 

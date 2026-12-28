@@ -105,39 +105,10 @@
                   (lambda ()
                     (multiple-value-setq (loaded lease)
                       (application--conversation-load-owned nil configuration "image-archive"))))
-                 (test-assert (and (= opens 1) (plusp bytes)
-                                   (every #'probe-file artifacts)
-                                   (conversation-image-artifact-manifest-complete-p loaded))
-                              "one active-segment load preserves complete archival image roots"))
+                 (test-assert (and (= opens 1) (plusp bytes) loaded
+                                   (every #'probe-file artifacts))
+                              "The images are kept when only the active chunk is read."))
             (when lease (conversation-lease-release lease)))))))
-  nil)
-
-(-> test-conversation-image-manifest-repair () null)
-(defun test-conversation-image-manifest-repair ()
-  "Test that an owned open keeps unreferenced images and that a repair restores the image manifest."
-  (with-test-configuration (configuration root)
-    (let* ((source       (test-conversation--write-tiny-png (merge-pathnames "source.png" root)))
-           (conversation (conversation-create configuration :identifier "image-maintenance")))
-      (conversation-append-user-message
-       conversation (user-message-input-create :text "image" :image-pathnames (list source)))
-      (conversation-append-record conversation (list :summary :content "compact" :through-seq 1))
-      (let ((orphan (merge-pathnames "orphan.png" (conversation-image-artifact-root conversation)))
-            (lease  nil))
-        (uiop:copy-file source orphan)
-        (unwind-protect
-             (multiple-value-bind (loaded acquired)
-                 (application--conversation-load-owned nil configuration "image-maintenance")
-               (setf lease acquired)
-               (test-assert (probe-file orphan) "owned open performs no optional deletion")
-               (conversation--restore-image-manifest loaded nil)
-               (test-assert (and (probe-file orphan)
-                                 (conversation-image-artifact-repair-pending-p loaded))
-                            "unknown archival roots retain artifacts and request repair")
-               (conversation-image-artifacts-repair loaded)
-               (test-assert (conversation-image-artifact-manifest-complete-p
-                             (conversation-load-by-id configuration "image-maintenance"))
-                            "explicit repair publishes reconstructible archival roots"))
-          (when lease (conversation-lease-release lease))))))
   nil)
 
 (-> test-conversation-image-publication-roots () null)

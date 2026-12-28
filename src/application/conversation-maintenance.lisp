@@ -2,10 +2,6 @@
 
 ;;;; -- Deferred Conversation Maintenance --
 
-(defparameter *conversation-maintenance-runtime-milliseconds*
-  30000
-  "The wall-clock allowance for one channel's deferred archive repair.")
-
 (define-condition conversation-maintenance-stop-error
     (autolith-error)
     ((snapshot :initarg :snapshot :reader
@@ -33,11 +29,7 @@ starting performs no archive traversal and does not wait for the job."
           (let ((conversation (application-conversation application)))
             (when
                 (and (conversation-persisted-p conversation)
-                     (or
-                      (conversation-input-history-repair-pending-p
-                       conversation)
-                      (conversation-image-artifact-repair-pending-p
-                       conversation)))
+                     (conversation-input-history-repair-pending-p conversation))
               (let ((pool
                      (or
                       (application-conversation-maintenance-pool application)
@@ -48,9 +40,7 @@ starting performs no archive traversal and does not wait for the job."
                                            :maximum-concurrency      1
                                            :maximum-live-jobs        1
                                            :maximum-batch-size       1
-                                           :terminal-retention-limit 1
-                                           :maximum-runtime-milliseconds
-                                           *conversation-maintenance-runtime-milliseconds*)))))
+                                           :terminal-retention-limit 1)))))
                 (setf (application-conversation-maintenance-job application)
                       (job-pool-submit pool
                                        (lambda (job)

@@ -160,9 +160,13 @@ START is inclusive. BEFORE is an exclusive upper index for older entries."
 
 (-> conversation-maintenance-run (conversation &key (:check-function (option function))) list)
 (defun conversation-maintenance-run (conversation &key check-function)
-  "Repair optional projections optimistically with bounded managed-job cancellation.
-Archive traversal takes no append/source lock. Only source-validated publication
-holds them; concurrent input invalidates that attempt rather than waiting for a scan."
+  "Rebuild the input index of CONVERSATION if it is missing or damaged.
+
+Return the plist (:INPUT-COMPLETE-P BOOLEAN), or (:STATUS :BUSY) if a rebuild is
+already running. CHECK-FUNCTION is called for each record and can stop the
+rebuild with a nonlocal exit. The records are read without the append lock and
+the source lock. Both locks are held to publish the index. If an input was added
+during the rebuild, the index is not published and the rebuild starts again."
   (with-recursive-lock-held ((conversation-append-lock conversation))
     (when (conversation-maintenance-running-p conversation)
       (return-from conversation-maintenance-run (list :status ':busy)))
@@ -191,10 +195,7 @@ holds them; concurrent input invalidates that attempt rather than waiting for a 
              (setf (conversation-input-history-repair-pending-p conversation)
                    (null (conversation-input-history-index--read conversation))))
            (unless (conversation-input-history-repair-pending-p conversation) (return)))
-         (when (conversation-image-artifact-repair-pending-p conversation)
-           (conversation-image-artifacts-repair conversation))
-         (list :input-complete-p  (not (conversation-input-history-repair-pending-p conversation))
-               :images-complete-p (not (conversation-image-artifact-repair-pending-p conversation))))
+         (list :input-complete-p (not (conversation-input-history-repair-pending-p conversation))))
     (with-recursive-lock-held ((conversation-append-lock conversation))
       (setf (conversation-maintenance-running-p conversation) nil
             (conversation-input-history-repair-pending-p conversation)
