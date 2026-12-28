@@ -1358,7 +1358,6 @@ use the line numbers in OPERATION."
              (evenp (length (rest details))))
     (let ((sections (getf (rest details) :sections)))
       (when (and (proper-list-p sections)
-                 (<= (length sections) (1+ *mcp-maximum-content-blocks*))
                  (every (lambda (section)
                           (and (proper-list-p section)
                                (= (length section) 3)

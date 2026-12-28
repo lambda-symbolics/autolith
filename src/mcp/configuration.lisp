@@ -5,35 +5,11 @@
 (defparameter *mcp-configuration-version* 1
   "The only native MCP configuration version accepted by Autolith.")
 
-(defparameter *mcp-configuration-maximum-bytes* (* 256 1024)
-  "The maximum byte length of one native MCP configuration file.")
-
-(defparameter *mcp-configuration-maximum-servers* 64
-  "The maximum number of effective MCP servers.")
-
-(defparameter *mcp-configuration-maximum-depth* 64
-  "The maximum nested list depth in native MCP configuration.")
-
-(defparameter *mcp-configuration-maximum-nodes* 32768
-  "The maximum number of values in native MCP configuration.")
-
-(defparameter *mcp-server-name-maximum-characters* 64
-  "The maximum character length of an MCP server name.")
-
-(defparameter *mcp-trusted-read-only-tool-name-maximum-characters* 256
-  "The maximum character length of a raw MCP tool name in :TRUSTED-READ-ONLY-TOOLS.")
-
-(defparameter *mcp-maximum-trusted-read-only-tools* 128
-  "The maximum exact tool names trusted for read-only MCP annotations.")
-
 (defparameter *mcp-default-startup-timeout-seconds* 15
   "The default timeout for MCP initialization and discovery, in seconds.")
 
 (defparameter *mcp-default-tool-timeout-seconds* 60
   "The default timeout for an MCP tool call, in seconds.")
-
-(defparameter *mcp-maximum-timeout-seconds* 3600
-  "The maximum configurable MCP transport or operation timeout, in seconds.")
 
 (defparameter *mcp-approval-policies*
   '(:read-only :prompt :allow :deny)
@@ -168,18 +144,11 @@
          :field       field
          :cause       cause))
 
-(-> mcp-configuration--bounded-string-p
-    (t integer &key (:empty-p boolean))
-    boolean)
-(defun mcp-configuration--bounded-string-p
-    (value maximum-characters &key empty-p)
-  "Return true when VALUE is a bounded, single-line string.
-
-An empty string is accepted only when EMPTY-P is true. NUL and terminal
-control characters are rejected even when the native reader accepted them."
-  (and (stringp value)
-       (<= (length value) maximum-characters)
-       (or empty-p (plusp (length value)))
+(-> mcp-configuration--single-line-string-p (t) boolean)
+(defun mcp-configuration--single-line-string-p (value)
+  "Return true if VALUE is a nonempty string on a single line.
+NUL and terminal control characters are rejected."
+  (and (non-empty-string-p value)
        (loop for character across value
              always
              (and (not (char= character #\Null))
@@ -197,15 +166,14 @@ control characters are rejected even when the native reader accepted them."
 
 (-> mcp-configuration--source-grammar () source-grammar)
 (defun mcp-configuration--source-grammar ()
-  "Return the bounded native data grammar one MCP configuration may use.
+  "Return the native data grammar of an MCP configuration.
 
-The grammar is rebuilt for every read so that a live change to the keyword or
-bound policy takes effect without reloading this file."
+The grammar is rebuilt for every read so that a live change to the keywords
+takes effect without reloading this file."
   (make-source-grammar
    :label                      "Native MCP configuration"
    :keywords                   *mcp-configuration-native-keywords*
-   :maximum-depth              *mcp-configuration-maximum-depth*
-   :maximum-nodes              *mcp-configuration-maximum-nodes*
+   :maximum-nodes              most-positive-fixnum
    :improper-lists-permitted-p t
    :allowed-atom-predicate     #'mcp-configuration--native-value-p))
 
@@ -261,15 +229,10 @@ bound policy takes effect without reloading this file."
     real)
 (defun mcp-configuration--positive-timeout
     (value field &key pathname server-name)
-  "Return a positive bounded real timeout VALUE or reject FIELD."
-  (unless (and (realp value)
-               (plusp value)
-               (<= value *mcp-maximum-timeout-seconds*))
+  "Return VALUE if it is a positive real number. Otherwise reject FIELD."
+  (unless (and (realp value) (plusp value))
     (mcp-configuration--error
-     (format nil
-             "MCP timeout ~S must be positive and no greater than ~D seconds."
-             field
-             *mcp-maximum-timeout-seconds*)
+     (format nil "MCP timeout ~S must be a positive number of seconds." field)
      :pathname    pathname
      :server-name server-name
      :field       field))
@@ -282,8 +245,7 @@ bound policy takes effect without reloading this file."
 (defun mcp-configuration--transport (form &key pathname server-name)
   "Read a shared declarative transport and attach native error context."
   (handler-case
-      (mcparen:mcp-read-transport-configuration
-       form :maximum-timeout-seconds *mcp-maximum-timeout-seconds*)
+      (mcparen:mcp-read-transport-configuration form)
     (mcparen:mcp-configuration-error (condition)
       (mcp-configuration--error
        (mcparen:mcp-error-message condition)
@@ -309,11 +271,9 @@ bound policy takes effect without reloading this file."
       (trusted-read-only-tools nil)
       pathname)
   "Create one validated MCP server configuration from native Lisp values."
-  (unless
-      (mcp-configuration--bounded-string-p
-       name *mcp-server-name-maximum-characters*)
+  (unless (mcp-configuration--single-line-string-p name)
     (mcp-configuration--error
-     "An MCP server name must be a bounded non-empty string."
+     "An MCP server name must be a nonempty string on a single line."
      :pathname pathname
      :field    ':name))
   (unless (or (null required-p) (eq required-p t))
@@ -331,19 +291,12 @@ bound policy takes effect without reloading this file."
   (unless
       (and
        (proper-list-p trusted-read-only-tools)
-       (<= (length trusted-read-only-tools)
-           *mcp-maximum-trusted-read-only-tools*)
-       (every
-        (lambda (tool-name)
-          (mcp-configuration--bounded-string-p
-           tool-name
-           *mcp-trusted-read-only-tool-name-maximum-characters*))
-        trusted-read-only-tools)
+       (every #'mcp-configuration--single-line-string-p trusted-read-only-tools)
        (= (length trusted-read-only-tools)
           (length
            (remove-duplicates trusted-read-only-tools :test #'string=))))
     (mcp-configuration--error
-     "MCP :TRUSTED-READ-ONLY-TOOLS must be a bounded proper list of unique bounded raw tool names."
+     "MCP :TRUSTED-READ-ONLY-TOOLS must be a proper list of unique raw tool names."
      :pathname    pathname
      :server-name name
      :field       ':trusted-read-only-tools))
@@ -422,17 +375,12 @@ bound policy takes effect without reloading this file."
 
 (-> mcp-configuration--read-source (pathname) string)
 (defun mcp-configuration--read-source (pathname)
-  "Read regular PATHNAME once as bounded UTF-8 without blocking or racing."
+  "Read the regular file PATHNAME once as UTF-8 without blocking or racing."
   (handler-case
-      (read-file-text pathname :maximum-octets *mcp-configuration-maximum-bytes*
-                               :follow-links-p t)
+      (read-file-text pathname :follow-links-p t)
     (not-regular-file ()
       (mcp-configuration--error
        "The native MCP configuration must be a regular file."
-       :pathname pathname))
-    (file-too-large ()
-      (mcp-configuration--error
-       "The native MCP configuration exceeds its byte bound."
        :pathname pathname))
     (serious-condition (cause)
       (mcp-configuration--error
@@ -472,7 +420,7 @@ bound policy takes effect without reloading this file."
 
 (-> mcp-configuration--read-form (pathname) t)
 (defun mcp-configuration--read-form (pathname)
-  "Read exactly one bounded native MCP form from PATHNAME."
+  "Read exactly one native MCP form from PATHNAME."
   (let ((source (mcp-configuration--read-source pathname)))
     (handler-case
         (read-source source (mcp-configuration--source-grammar))
@@ -503,12 +451,6 @@ bound policy takes effect without reloading this file."
       (unless (proper-list-p servers)
         (mcp-configuration--error
          "MCP :SERVERS must be a proper list."
-         :pathname pathname
-         :field    ':servers))
-      (when (> (length servers) *mcp-configuration-maximum-servers*)
-        (mcp-configuration--error
-         (format nil "MCP :SERVERS exceeds the limit of ~D."
-                 *mcp-configuration-maximum-servers*)
          :pathname pathname
          :field    ':servers))
       (let ((definitions
@@ -562,8 +504,7 @@ bound policy takes effect without reloading this file."
   (unless (proper-list-p registrations)
     (mcp-configuration--error
      "The MCP server registry snapshot must be a proper list."))
-  (let ((seen         (make-hash-table :test #'equal))
-        (server-names (make-hash-table :test #'equal)))
+  (let ((seen (make-hash-table :test #'equal)))
     (dolist (registration registrations)
       (unless (typep registration 'mcp-server-registration)
         (mcp-configuration--error
@@ -577,9 +518,7 @@ bound policy takes effect without reloading this file."
            "The MCP server registry contains an invalid registration layer."))
         (mcp--registration-source-rank source)
         (let ((name (mcp-server-configuration-name configuration)))
-          (unless
-              (mcp-configuration--bounded-string-p
-               name *mcp-server-name-maximum-characters*)
+          (unless (mcp-configuration--single-line-string-p name)
             (mcp-configuration--error
              "The MCP server registry contains an invalid server name."))
           (let ((key (cons source name)))
@@ -587,13 +526,7 @@ bound policy takes effect without reloading this file."
               (mcp-configuration--error
                "The MCP server registry contains a duplicate source and server layer."
                :server-name (rest key)))
-            (setf (gethash key seen) t)
-            (setf (gethash name server-names) t)))))
-    (when (> (hash-table-count server-names)
-             *mcp-configuration-maximum-servers*)
-      (mcp-configuration--error
-       (format nil "The MCP server registry exceeds the limit of ~D effective servers."
-               *mcp-configuration-maximum-servers*))))
+            (setf (gethash key seen) t))))))
   registrations)
 
 (-> mcp--effective-registrations (list) list)

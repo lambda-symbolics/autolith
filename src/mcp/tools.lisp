@@ -19,29 +19,6 @@
     :documentation "The missing parent environment variable name."))
   (:documentation "An environment-backed MCP value is unavailable."))
 
-(define-condition mcp-aggregate-budget-exceeded (mcp-server-startup-error)
-  ((resource
-    :initarg       :resource
-    :reader        mcp-aggregate-budget-exceeded-resource
-    :type          keyword
-    :documentation "The aggregate resource that overflowed, currently input schema bytes.")
-   (allocated
-    :initarg       :allocated
-    :reader        mcp-aggregate-budget-exceeded-allocated
-    :type          (integer 0)
-    :documentation "The budget already allocated to higher-priority servers.")
-   (requested
-    :initarg       :requested
-    :reader        mcp-aggregate-budget-exceeded-requested
-    :type          (integer 0)
-    :documentation "The additional budget requested by the failing server.")
-   (limit
-    :initarg       :limit
-    :reader        mcp-aggregate-budget-exceeded-limit
-    :type          (integer 0)
-    :documentation "The configured aggregate budget limit."))
-  (:documentation "An MCP server exceeded one manager-wide discovery budget."))
-
 (defparameter *mcp-credential-redaction-marker*
   "[MCP CREDENTIAL REDACTED]"
   "The preferred replacement for an exact configured MCP credential echo.")
@@ -584,38 +561,11 @@ McParen may already hold its lifecycle lock or be joining the listener."
    (mcp-server-configuration-tool-timeout-seconds server-configuration)))
 
 
-;;;; -- MCP Tool Metadata Bounds --
-
-(defparameter *mcp-maximum-tool-name-characters* 256
-  "The maximum character length of one server-provided MCP tool name.")
-
-(defparameter *mcp-maximum-tool-title-characters* 1000
-  "The maximum character length of one server-provided MCP tool title.")
-
-(defparameter *mcp-maximum-tool-description-characters* 8000
-  "The maximum character length of one server-provided MCP tool description.")
-
-(defparameter *mcp-maximum-tool-schema-bytes* (* 64 1024)
-  "The maximum encoded byte length of one MCP input schema.")
-
-(defparameter *mcp-maximum-tool-schema-string-characters* 16384
-  "The maximum character length of one string in an MCP input schema.")
-
-(defparameter *mcp-maximum-tool-schema-depth* 32
-  "The maximum nesting depth of one MCP input schema.")
-
-(defparameter *mcp-maximum-tool-schema-nodes* 4096
-  "The maximum objects, arrays, and scalar nodes in one MCP input schema.")
+;;;; -- MCP Tool Metadata --
 
 (defparameter *mcp-task-required-tool-unavailable-reason*
   "MCP task execution is not supported by Autolith."
   "The observable reason task-required MCP tools are not provider-visible.")
-
-(defparameter *mcp-activated-tool-limit* 24
-  "The maximum number of discovered MCP tools one registry keeps active.")
-
-(defparameter *mcp-activated-tool-schema-character-limit* 24000
-  "The maximum encoded schema characters one registry keeps active.")
 
 (-> mcp-tools--identifier-map
     (list &key (:prefix string) (:limit integer)
@@ -648,9 +598,6 @@ McParen may already hold its lifecycle lock or be joining the listener."
             :documentation "The deterministic provider namespace for this server."))
           (:documentation
            "Autolith configuration and provider namespace for a managed MCP server."))
-
-(defparameter *mcp-serialized-discovery-manager* nil
-  "Manager whose explicit refresh uses McParen's ordered aggregate budget.")
 
 (defstruct (mcp-manager-pool (:constructor mcp-manager-pool-create ()))
   "World-local cache of managers with live registry leases."
@@ -893,40 +840,6 @@ Keep server instructions verbatim. Redact credentials or project the other field
            runtime function :snapshot snapshot
            :missing-condition         missing-condition)))))
 
-(-> mcp-tools--aggregate-budget-error
-    (mcp-server-runtime
-     &key (:resource keyword)
-          (:allocated (integer 0))
-          (:requested (integer 0))
-          (:limit (integer 0)))
-    nil)
-(defun mcp-tools--aggregate-budget-error
-    (runtime &key resource allocated requested limit)
-  "Signal a structured aggregate RESOURCE budget failure for RUNTIME."
-  (let* ((configuration (mcp-server-runtime-configuration runtime))
-         (label
-           (ecase resource
-             (:input-schema-bytes
-              "encoded input schema bytes")))
-         (message
-           (format nil
-                   "MCP server ~A exceeds the manager-wide ~A limit of ~:D: ~:D already allocated, ~:D requested."
-                   (mcp-server-runtime-name runtime)
-                   label
-                   limit
-                   allocated
-                   requested)))
-    (error 'mcp-aggregate-budget-exceeded
-           :message     message
-           :server-name (mcp-server-runtime-name runtime)
-           :required-p
-           (mcp-server-configuration-required-p configuration)
-           :cause       nil
-           :resource    resource
-           :allocated   allocated
-           :requested   requested
-           :limit       limit)))
-
 (-> mcp-tools--portable-pattern (string) (option string))
 (defun mcp-tools--portable-pattern (pattern)
   "Convert Unicode escapes in PATTERN to literal characters or hexadecimal escapes.
@@ -1009,15 +922,9 @@ Return NIL if the pattern contains an escape that cannot be converted safely."
     (mcp-server-runtime t)
     (values json-object (integer 0)))
 (defun mcp-tools--provider-schema (runtime schema)
-  "Validate and detach SCHEMA within Autolith's retained metadata bounds."
+  "Validate SCHEMA and return a detached copy."
   (handler-case
-      (mcparen:mcp-validate-input-schema
-       schema
-       :maximum-bytes             *mcp-maximum-tool-schema-bytes*
-       :maximum-depth             *mcp-maximum-tool-schema-depth*
-       :maximum-nodes             *mcp-maximum-tool-schema-nodes*
-       :maximum-string-characters *mcp-maximum-tool-schema-string-characters*
-       :maximum-key-characters    256)
+      (mcparen:mcp-validate-input-schema schema)
     (mcparen:mcp-input-schema-error (condition)
       (mcp-tools--server-error
        (mcp-server-runtime-configuration runtime)
@@ -1027,7 +934,7 @@ Return NIL if the pattern contains an escape that cannot be converted safely."
 
 (-> mcp-tools--prepare-provider-tools (mcp-server-runtime list) list)
 (defun mcp-tools--prepare-provider-tools (runtime tools)
-  "Apply provider metadata bounds, schema projection and product redaction."
+  "Apply schema projection and product redaction to the metadata of TOOLS."
   (let ((prepared-tools nil))
     (dolist (tool tools)
       (unless (typep tool 'mcp-tool)
@@ -1038,36 +945,24 @@ Return NIL if the pattern contains an escape that cannot be converted safely."
       (let ((name        (mcp-tool-name tool))
             (title       (mcp-tool-title tool))
             (description (mcp-tool-description tool)))
-        (unless (and (stringp name) (plusp (length name))
-                     (<= (length name) *mcp-maximum-tool-name-characters*))
+        (unless (non-empty-string-p name)
           (mcp-tools--server-error
            (mcp-server-runtime-configuration runtime) name
            (format nil "MCP server ~A advertised an invalid tool name."
                    (mcp-server-runtime-name runtime))))
-        (unless (or (null title)
-                    (and (stringp title)
-                         (<= (length title) *mcp-maximum-tool-title-characters*)))
+        (unless (typep title '(option string))
           (mcp-tools--server-error
            (mcp-server-runtime-configuration runtime) name
            (format nil "MCP server ~A advertised an invalid title for ~S."
                    (mcp-server-runtime-name runtime) name)))
-        (unless (and (stringp description)
-                     (<= (length description) *mcp-maximum-tool-description-characters*))
+        (unless (stringp description)
           (mcp-tools--server-error
            (mcp-server-runtime-configuration runtime) name
-           (format nil "MCP server ~A advertised an oversized description for ~S."
+           (format nil "MCP server ~A advertised an invalid description for ~S."
                    (mcp-server-runtime-name runtime) name))))
-      (let* ((provider-schema
-               (mcp-tools--provider-schema runtime (mcp-tool-input-schema tool)))
-             (prepared-tool (mcp-tools--sanitize-tool tool :input-schema provider-schema))
-             (retained-bytes
-               (utf8-string-length (json-encode (mcp-tool-input-schema prepared-tool)))))
-        (when (> retained-bytes *mcp-maximum-tool-schema-bytes*)
-          (mcp-tools--server-error
-           (mcp-server-runtime-configuration runtime) nil
-           (format nil "MCP server ~A advertised an oversized input schema."
-                   (mcp-server-runtime-name runtime))))
-        (push prepared-tool prepared-tools)))
+      (push (mcp-tools--sanitize-tool
+             tool :input-schema (mcp-tools--provider-schema runtime (mcp-tool-input-schema tool)))
+            prepared-tools))
     (nreverse prepared-tools)))
 
 (-> mcp-manager--runtime-required
@@ -1320,15 +1215,6 @@ Return NIL if the pattern contains an escape that cannot be converted safely."
   (list :mcp-content        :sections (mcp-content-result-sections result)
         :structured-content (mcp-content-result-structured-content result)))
 
-(defparameter *mcp-image-encoded-maximum-characters* (* 48 1024 1024)
-  "The maximum base64 characters accepted from one MCP image block.")
-
-(defparameter *mcp-maximum-content-blocks* 256
-  "The maximum MCP content blocks projected from one result.")
-
-(defparameter *mcp-maximum-result-text-bytes* (* 1024 1024)
-  "The maximum UTF-8 text bytes accepted from one MCP tool result.")
-
 (-> mcp-tools--json-sequence (t) list)
 (defun mcp-tools--json-sequence (value)
   "Return JSON array VALUE as a list without accepting Lisp list stand-ins."
@@ -1344,14 +1230,9 @@ Return NIL if the pattern contains an escape that cannot be converted safely."
 (defun mcp-tools--image-attachment
     (context encoded &key mime-type source-name index)
   "Prepare one base64 MCP image as a private conversation attachment."
-  (unless (and (stringp encoded)
-               (plusp (length encoded))
-               (<= (length encoded)
-                   *mcp-image-encoded-maximum-characters*))
+  (unless (non-empty-string-p encoded)
     (error 'tool-error
-           :message
-           (format nil "MCP image ~D has invalid or oversized base64 data."
-                   index)))
+           :message (format nil "MCP image ~D has invalid base64 data." index)))
   (let ((format (yolokuva:image-format-for-mime-type mime-type)))
     (unless format
       (error 'tool-error
@@ -1506,11 +1387,6 @@ Return NIL if the pattern contains an escape that cannot be converted safely."
     (context blocks source-name
      &key structured-content (include-images-p t))
   "Render MCP BLOCKS and return text, images, provider blocks, and display ranges."
-  (when (> (length blocks) *mcp-maximum-content-blocks*)
-    (error 'tool-error
-           :message
-           (format nil "An MCP result exceeds the ~D content-block limit."
-                   *mcp-maximum-content-blocks*)))
   (let ((sections        nil)
         (attachments     nil)
         (provider-blocks nil)
@@ -1545,20 +1421,9 @@ Return NIL if the pattern contains an escape that cannot be converted safely."
                              (json-encode structured-content))))
                (push section sections)
                (push section provider-blocks)))
-           (let* ((ordered-sections (nreverse sections))
-                  (rendered-text    (format nil "~{~A~^~2%~}" ordered-sections))
-                  (rendered-bytes
-                    (length
-                     (utf8-string-to-octets
-                      rendered-text))))
-             (when (> rendered-bytes *mcp-maximum-result-text-bytes*)
-               (error 'tool-error
-                      :message
-                      (format nil
-                              "An MCP result exceeds the ~:D-byte text limit; request a narrower result."
-                              *mcp-maximum-result-text-bytes*)))
+           (let ((ordered-sections (nreverse sections)))
              (setf complete-p t)
-             (values rendered-text
+             (values (format nil "~{~A~^~2%~}" ordered-sections)
                      (nreverse attachments)
                      (nreverse provider-blocks)
                      (loop for tail on ordered-sections
@@ -1787,14 +1652,9 @@ Return NIL if the pattern contains an escape that cannot be converted safely."
   "Project a resolved MCP prompt RESULT into ordered provider content."
   (let ((description (json-get result "description"))
         (messages    (json-get result "messages")))
-    (unless (and (or (null description) (stringp description))
-                 (vectorp messages)
-                 (<= (length messages) *mcp-maximum-content-blocks*))
+    (unless (and (typep description '(option string)) (vectorp messages))
       (error 'tool-error
-             :message
-             (format nil
-                     "An MCP prompt result has invalid description or more than ~D messages."
-                     *mcp-maximum-content-blocks*)))
+             :message "An MCP prompt result has an invalid description or invalid messages."))
     (let ((sections        nil)
           (provider-blocks nil)
           (attachments     nil)
@@ -2127,11 +1987,6 @@ Return NIL if the pattern contains an escape that cannot be converted safely."
                        :test #'string=)
                       t))))))))
 
-(-> mcp-tools--schema-characters (tool) (integer 0))
-(defun mcp-tools--schema-characters (tool)
-  "Return TOOL's encoded parameter schema length in characters."
-  (length (json-encode (tool-parameters tool))))
-
 (-> mcp-tool-registry-discovered-tools (tool-registry) list)
 (defun mcp-tool-registry-discovered-tools (registry)
   "Return REGISTRY's discovered MCP tools that a search can activate."
@@ -2214,77 +2069,30 @@ Return NIL if the pattern contains an escape that cannot be converted safely."
                      :code ':mcp-search-result-too-large)))))
 
 (-> mcp-tools--render-search-result
-    (string list &key (:discovered-count integer) (:bounded list) (:active list))
+    (string list &key (:discovered-count integer) (:active list))
     tool-result)
-(defun mcp-tools--render-search-result (query matches &key discovered-count bounded active)
-  "Return the model-visible result of one MCP tool search."
-  (let ((activated
-          (remove-if-not
-           (lambda (tool)
-             (member (tool-canonical-name tool) active :test #'string=))
-           bounded)))
-    (cond
-      ((null matches)
-       (tool-failure
-        (format nil
-                "No discovered MCP tool matches ~S. ~:D tool~:P are discoverable; try other words."
-                query discovered-count)))
-      ((null activated)
-       (tool-failure
-        (format nil
-                "~:D tool~:P matched ~S but none fits the activation bound of ~:D tools and ~:D schema characters. Narrow the query."
-                (length matches)
-                query
-                *mcp-activated-tool-limit*
-                *mcp-activated-tool-schema-character-limit*)))
-      (t
-       (mcp-tools--search-success
-        (with-output-to-string (stream)
-          (format stream
-                  "~:D matching MCP tool~:P; activated ~:D of ~:D requested, ~:D active (bounds: ~D tools, ~:D schema characters).~%"
-                  (length matches)
-                  (length activated)
-                  (length bounded)
-                  (length active)
-                  *mcp-activated-tool-limit*
-                  *mcp-activated-tool-schema-character-limit*)
-          (dolist (tool activated)
+(defun mcp-tools--render-search-result (query matches &key discovered-count active)
+  "Return the model-visible result of an MCP tool search for QUERY.
+MATCHES are the matching tools. ACTIVE are the names of the active tools."
+  (if (null matches)
+      (tool-failure
+       (format nil
+               "No discovered MCP tool matches ~S. ~:D tool~:P are discoverable; try other words."
+               query discovered-count))
+      (mcp-tools--search-success
+       (with-output-to-string (stream)
+         (format stream "~:D matching MCP tool~:P.~%" (length matches))
+         (dolist (tool matches)
+           (when (member (tool-canonical-name tool) active :test #'string=)
              (format stream "  ~A - ~A~%"
                      (tool-canonical-name tool)
                      (mcp-tools--bounded-description tool))
              (when *mcp-fallback-search-p*
-               (format stream "    Parameters: ~A~%" (json-encode (tool-parameters tool)))))
-          (let ((skipped (- (length bounded) (length activated))))
-            (when (plusp skipped)
-              (format stream
-                      "~:D requested tool~:P did not fit the bound; refine the query to reach them.~%"
-                      skipped)))
-          (format stream
-                   "~A"
-                   (if *mcp-fallback-search-p*
-                       "Call mcp.call with an exact name and a JSON object encoded in the arguments string."
-                        "Call an activated tool by its exact name."))))))))
-
-(-> mcp-tools--trimmed-activation-names (list list) list)
-(defun mcp-tools--trimmed-activation-names (held names)
-  "Return NAMES within the activation bounds, dropping the oldest first."
-  (let* ((by-name  (make-hash-table :test #'equal))
-         (retained nil))
-    (dolist (tool held)
-      (setf (gethash (tool-canonical-name tool) by-name) tool))
-    (dolist (name names)
-      (when-let ((tool (gethash name by-name)))
-        (push tool retained)))
-    (setf retained (nreverse retained))
-    (labels ((total ()
-               (loop for tool in retained
-                     sum (mcp-tools--schema-characters tool))))
-      (loop while (and retained
-                       (or (> (length retained) *mcp-activated-tool-limit*)
-                           (> (total)
-                              *mcp-activated-tool-schema-character-limit*)))
-            do (pop retained)))
-    (mapcar #'tool-canonical-name retained)))
+               (format stream "    Parameters: ~A~%" (json-encode (tool-parameters tool))))))
+         (write-string (if *mcp-fallback-search-p*
+                           "Call mcp.call with an exact name and a JSON object encoded in the arguments string."
+                           "Call an activated tool by its exact name.")
+                       stream)))))
 
 (-> mcp-tool-registry--reconcile-active-tools (tool-registry) tool-registry)
 (defun mcp-tool-registry--reconcile-active-tools (registry)
@@ -2294,13 +2102,10 @@ Return NIL if the pattern contains an escape that cannot be converted safely."
          (held    (and binding (mcp-registry-binding-discovered-tools binding)))
          (order   (and binding (mcp-registry-binding-activation-order binding))))
     (when binding
-      (let ((names
-              (mcp-tools--trimmed-activation-names
-               held
-               (remove-if-not
-                (lambda (name)
-                  (find name held :test #'string= :key #'tool-canonical-name))
-                order))))
+      (let ((names (remove-if-not
+                    (lambda (name)
+                      (find name held :test #'string= :key #'tool-canonical-name))
+                    order)))
         (setf (mcp-registry-binding-activation-order binding) names)
         (tool-registry-delete-if
          registry
@@ -2321,52 +2126,18 @@ Return NIL if the pattern contains an escape that cannot be converted safely."
 
 (-> mcp-tool-registry-activate-tools (tool-registry list) (option list))
 (defun mcp-tool-registry-activate-tools (registry tools)
-  "Activate TOOLS in REGISTRY and return the active names, oldest first.
-
-Evict the oldest activation first when either activation bound is exceeded."
+  "Activate TOOLS in REGISTRY and return the active names, oldest first."
   (when-let ((binding (mcp-tool-registry-binding registry)))
-    (let* ((held    (mcp-registry-binding-discovered-tools binding))
-           (order   (copy-list (mcp-registry-binding-activation-order binding)))
-           (by-name (make-hash-table :test #'equal)))
-      (dolist (tool held)
-        (setf (gethash (tool-canonical-name tool) by-name) tool))
-      (labels
-          ((active-characters ()
-             (loop for name in order
-                   for held-tool = (gethash name by-name)
-                   when held-tool
-                     sum (mcp-tools--schema-characters held-tool)))
-
-           (fits-p (tool)
-             (and (< (length order) *mcp-activated-tool-limit*)
-                  (<= (+ (active-characters)
-                         (mcp-tools--schema-characters tool))
-                      *mcp-activated-tool-schema-character-limit*)))
-
-           (evict-oldest ()
-             (let ((oldest (first order)))
-               (setf order (rest order))
-               (tool-registry-delete-if
-                registry
-                (lambda (candidate)
-                  (and (typep candidate 'mcp-provider-tool)
-                       (string= (tool-canonical-name candidate) oldest))))
-               (setf (mcp-registry-binding-selections binding)
-                     (mcp-tool-registry-selections registry)))))
-        (dolist (tool tools)
-          (let ((name (tool-canonical-name tool)))
-            (when (and (eq tool (gethash name by-name))
-                       (not (member name order :test #'string=)))
-              (loop while (and order (not (fits-p tool)))
-                    do (evict-oldest))
-              (when (fits-p tool)
-                (tool-registry-register
-                 registry tool
-                 :source (mcp-server-runtime-registration-source
-                          (mcp-provider-tool-runtime tool)))
-                (setf order (append order (list name)))))))
-        (setf (mcp-registry-binding-activation-order binding) order)
-        (copy-list order)))))
+    (dolist (tool tools)
+      (let ((name (tool-canonical-name tool)))
+        (when (and (member tool (mcp-registry-binding-discovered-tools binding))
+                   (not (member name (mcp-registry-binding-activation-order binding) :test #'string=)))
+          (tool-registry-register
+           registry tool
+           :source (mcp-server-runtime-registration-source (mcp-provider-tool-runtime tool)))
+          (setf (mcp-registry-binding-activation-order binding)
+                (append (mcp-registry-binding-activation-order binding) (list name))))))
+    (copy-list (mcp-registry-binding-activation-order binding))))
 
 (defmethod tool-execute
     ((tool mcp-search-tool)
@@ -2389,16 +2160,12 @@ Evict the oldest activation first when either activation bound is exceeded."
        (let* ((terms      (mcp-tools--search-terms query))
               (discovered (mcp-tool-registry-discovered-tools registry))
               (matches    (mcp-tools--search-matches discovered terms))
-              (bounded    (subseq matches
-                                  0 (min (length matches)
-                                         *mcp-activated-tool-limit*)))
-              (active     (mcp-tool-registry-activate-tools registry bounded)))
+              (active     (mcp-tool-registry-activate-tools registry matches)))
          (let ((result (mcp-tools--render-search-result query matches
                                                        :discovered-count (length discovered)
-                                                       :bounded          bounded
                                                        :active           active)))
            (when (and *mcp-fallback-search-p* (tool-result-success-p result))
-             (dolist (candidate bounded)
+             (dolist (candidate matches)
                (mcp-tool-registry-note-selection registry candidate ':fallback)))
            result))))))
 
@@ -2661,14 +2428,9 @@ Wait until the required servers are discovered. Optional servers are discovered 
 
 (defmethod mcparen:mcp-managed-prepare-tools
     ((runtime mcp-server-runtime) tools &key (allocated-schema-bytes 0))
-  "Project provider metadata before generic identity and aggregate validation."
-  (multiple-value-bind (prepared bytes)
-      (call-next-method runtime (mcp-tools--prepare-provider-tools runtime tools)
-                        :allocated-schema-bytes allocated-schema-bytes)
-    (let ((manager (mcp-server-runtime-manager runtime)))
-      (unless (eq manager *mcp-serialized-discovery-manager*)
-        (mcp-discovery--reserve-schema manager runtime bytes)))
-    (values prepared bytes)))
+  "Project provider metadata before generic identity validation."
+  (call-next-method runtime (mcp-tools--prepare-provider-tools runtime tools)
+                    :allocated-schema-bytes allocated-schema-bytes))
 
 (defmethod mcparen:mcp-managed-error ((runtime mcp-server-runtime) cause &optional message)
   "Signal a credential-safe Autolith startup condition."
@@ -2688,12 +2450,6 @@ Wait until the required servers are discovered. Optional servers are discovered 
                   :cause       nil
                   :message     (or (mcp-server-runtime-failure runtime)
                                    "MCP server unavailable.")))
-
-(defmethod mcparen:mcp-managed-budget-error
-    ((runtime mcp-server-runtime) &key resource allocated requested limit)
-  "Preserve structured product budget diagnostics at the library boundary."
-  (mcp-tools--aggregate-budget-error runtime :resource resource :allocated allocated
-                                           :requested requested :limit limit))
 
 (defmethod mcparen:mcp-managed-project-result ((runtime mcp-server-runtime) items)
   "Redact configured credentials before retaining resource or prompt discovery."

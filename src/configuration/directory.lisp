@@ -5,12 +5,6 @@
 (defparameter *directory-configuration-version* 1
   "The directory-scope trust manifest version accepted by Autolith.")
 
-(defparameter *directory-configuration-maximum-directories* 64
-  "The maximum number of trusted directory anchors in one manifest.")
-
-(defparameter *directory-configuration-path-maximum-characters* 4096
-  "The maximum character length of one trusted directory pathname.")
-
 (-> configuration-directory-mcp-path (pathname) pathname)
 (defun configuration-directory-mcp-path (directory)
   "Return the inherited native MCP pathname beneath trusted DIRECTORY."
@@ -28,11 +22,9 @@
     pathname)
 (defun directory-configuration--canonical-directory (value manifest-pathname)
   "Return trusted directory VALUE as an existing canonical directory."
-  (unless
-      (mcp-configuration--bounded-string-p
-       value *directory-configuration-path-maximum-characters*)
+  (unless (mcp-configuration--single-line-string-p value)
     (mcp-configuration--error
-     "A trusted directory must be a bounded non-empty pathname string."
+     "A trusted directory must be a nonempty pathname string on a single line."
      :pathname manifest-pathname
      :field    ':directories))
   (let ((expanded (configuration--expanded-working-directory value)))
@@ -88,13 +80,6 @@
         (unless (proper-list-p directories)
           (mcp-configuration--error
            "Directory-scope :DIRECTORIES must be a proper list."
-           :pathname pathname
-           :field    ':directories))
-        (when (> (length directories)
-                 *directory-configuration-maximum-directories*)
-          (mcp-configuration--error
-           (format nil "Directory-scope :DIRECTORIES exceeds the limit of ~D."
-                   *directory-configuration-maximum-directories*)
            :pathname pathname
            :field    ':directories))
         (let ((result nil)
