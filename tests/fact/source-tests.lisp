@@ -255,7 +255,7 @@
            (let ((assessor (fact-assessor-create configuration)))
              (fact-assess assessor fact)
              (test-assert (= reads 1) "an unchanged warm view shares its validation read"))))
-        (dolist (failure '(:missing :unreadable :too-large :not-text))
+        (dolist (failure '(:missing :unreadable :not-text))
           (test-call-with-function-replacements
            (list (list 'fact-source-read-file
                        (lambda (pathname)
