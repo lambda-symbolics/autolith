@@ -133,6 +133,11 @@
         (error "Archive digest for ~A at ~A is ~A, expected ~A." project tag digest sha256)))
     (stage--run (list "tar" "-xzf" archive))))
 
+(defun stage--native-path (name)
+  "Return the path of NAME under the install prefix for native dependencies."
+  (merge-pathnames name (uiop:ensure-directory-pathname
+                         (or (uiop:getenvp "AUI_NATIVE_PREFIX") (stage--absolute "prefix")))))
+
 ;; These archives extract to the FLTK and ImageMagick trees from nixpkgs
 ;; d482ef84049d9b7276b83a06e4e4d76983830097, as checked by their NAR hashes.
 (defun stage--build-fltk ()
@@ -145,7 +150,7 @@
                      '("-DFLTK_BACKEND_WAYLAND=OFF" "-DFLTK_USE_PANGO=ON" "-DFLTK_GRAPHICS_CAIRO=ON"))))
     (stage--run
      (append (list "cmake" "-S" "fltk-release-1.4.5" "-B" "fltk-build"
-                   (format nil "-DCMAKE_INSTALL_PREFIX=~A" (stage--absolute "prefix"))
+                   (format nil "-DCMAKE_INSTALL_PREFIX=~A" (stage--native-path ""))
                    "-DCMAKE_BUILD_TYPE=Release" "-DCMAKE_POSITION_INDEPENDENT_CODE=ON"
                    "-DFLTK_BUILD_TEST=OFF" "-DFLTK_BUILD_GL=OFF" "-DFLTK_BUILD_FORMS=OFF"
                    "-DFLTK_BUILD_FLUID=OFF" "-DFLTK_BUILD_FLTK_OPTIONS=OFF")
@@ -190,6 +195,34 @@
   (ensure-directories-exist destination)
   (uiop:copy-file source destination))
 
+(defun stage--native-licenses ()
+  "Return the source file and installed name of each native dependency license."
+  (cons '("fltk-release-1.4.5/COPYING" "FLTK")
+        (if *darwin-p*
+            '(("fltk-release-1.4.5/png/LICENSE" "libpng")
+              ("fltk-release-1.4.5/jpeg/README" "libjpeg")
+              ("fltk-release-1.4.5/zlib/README" "zlib"))
+            '(("ImageMagick-7.1.2-29/LICENSE" "ImageMagick")))))
+
+(defun stage--prepare-native-dependencies ()
+  "Install the pinned dependencies and their licenses if the prefix is incomplete."
+  ;; fltk-config embeds the absolute install prefix.
+  (let ((prefix (namestring (stage--native-path "")))
+        (marker (stage--native-path "installed-prefix")))
+    (unless (and (probe-file marker) (equal prefix (uiop:read-file-line marker))
+                 (probe-file (stage--native-path "bin/fltk-config"))
+                 (or *darwin-p* (probe-file (stage--native-path "bin/magick")))
+                 (every (lambda (entry) (probe-file (stage--native-path (second entry))))
+                        (stage--native-licenses)))
+      (stage--build-fltk)
+      (unless *darwin-p*
+        (stage--build-magick)
+        (stage--copy-file "ImageMagick-7.1.2-29/utilities/magick" (stage--native-path "bin/magick")))
+      (loop for (source name) in (stage--native-licenses)
+            do (stage--copy-file source (stage--native-path name)))
+      (with-open-file (stream marker :direction ':output :if-exists ':supersede)
+        (write-line prefix stream)))))
+
 (defun stage--license (source relative)
   "Install the notice SOURCE as RELATIVE under the native license directory."
   (stage--copy-file source (merge-pathnames relative "stage/share/aui/licenses/")))
@@ -211,19 +244,13 @@
 
 (defun stage--source-licenses ()
   "Install the licenses for source builds and the ColorLisp grammar collection."
-  (cond
-    (*darwin-p*
-     (stage--license "fltk-release-1.4.5/png/LICENSE" "libpng")
-     (stage--license "fltk-release-1.4.5/jpeg/README" "libjpeg")
-     (stage--license "fltk-release-1.4.5/zlib/README" "zlib"))
-    (t
-     (stage--license "ImageMagick-7.1.2-29/LICENSE" "ImageMagick")
-     ;; Debian package notices refer to these shared license texts.
-     (when (stage--debian-p)
-       (dolist (file (uiop:directory-files "/usr/share/common-licenses/"))
-         (stage--license file (merge-pathnames (file-namestring file) "common-licenses/"))))))
+  (loop for (nil name) in (stage--native-licenses)
+        do (stage--license (stage--native-path name) name))
+  ;; Debian package notices refer to these shared license texts.
+  (when (stage--debian-p)
+    (dolist (file (uiop:directory-files "/usr/share/common-licenses/"))
+      (stage--license file (merge-pathnames (file-namestring file) "common-licenses/"))))
   (stage--license "lightfast/LICENSE.lisp" "Lightfast")
-  (stage--license "fltk-release-1.4.5/COPYING" "FLTK")
   (let ((root (stage--colorlisp-root)))
     (stage--license (merge-pathnames "LICENSE" root) "ColorLisp/LICENSE")
     (dolist (file (uiop:directory-files (merge-pathnames "vendor/licenses/" root)))
@@ -390,7 +417,7 @@
          (colorlisp         (when (eq *stage-abi* 'musl)
                               (merge-pathnames "libcolorlisp-tree-sitter.so" library-directory)))
          (seen              (make-hash-table :test #'equal)))
-    (stage--copy-file "ImageMagick-7.1.2-29/utilities/magick" magick)
+    (stage--copy-file (stage--native-path "bin/magick") magick)
     (stage--run (list "chmod" "755" magick))
     (dolist (dependency (append (remove-if (lambda (entry)
                                             (stage--elf-system-library-p (first entry) (rest entry)))
@@ -522,7 +549,7 @@
              (list (format nil "AUTOLITH_SBCL=~A" (stage--absolute "autolith/script/stage-aui-sbcl"))
                    (format nil "AUTOLITH_PROJECT_SETUP=~A" (stage--absolute "autolith/script/stage-aui-setup.lisp"))
                    (format nil "AUI_OPENSSL_LIBDIR=~A" (uiop:pathname-directory-pathname ssl-file))
-                   (format nil "LDFLAGS=-L~A~A" (stage--absolute "prefix/lib")
+                   (format nil "LDFLAGS=-L~A~A" (stage--native-path "lib")
                            (if (eq *stage-abi* 'netbsd)
                                " -L/usr/X11R7/lib -Wl,-rpath,/usr/X11R7/lib"
                                ""))
@@ -530,7 +557,7 @@
                    (format nil "AUI_LIGHTFAST_ROOT=~A" (stage--absolute "lightfast"))
                    (format nil "AUI_LIGHTFAST_REF=~A" (stage--client-revision "lightfast"))
                    (format nil "AUI_LOCKED_SETUP=~A" (stage--absolute "autolith/.qlot/setup.lisp"))
-                   (format nil "FLTK_CONFIG=~A" (stage--absolute "prefix/bin/fltk-config"))
+                   (format nil "FLTK_CONFIG=~A" (stage--native-path "bin/fltk-config"))
                    (format nil "AUI_SSL=~A" ssl-name)
                    (format nil "AUI_CRYPTO=~A" crypto-name))
              command))))
@@ -630,9 +657,7 @@
          (bridge         (if *darwin-p* "stage/lib/aui/liblightfast.dylib" "stage/lib/aui/liblightfast.so")))
     (let ((revision (stage--prepare-sources))
           (openssl  (stage--openssl)))
-      (stage--build-fltk)
-      (unless *darwin-p*
-        (stage--build-magick))
+      (stage--prepare-native-dependencies)
       (stage--run-aui openssl (list "bash" (if (stage--bsd-p) (stage--adapt-bsd-stage) "aui/script/stage")
                                    "stage"))
       (stage--verify-build revision bridge)

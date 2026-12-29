@@ -9,13 +9,22 @@ command, use its canonical parenthesized Common Lisp form, such as
 
 * Release archives
 
-GitHub Actions is the factory for release archives. The tag workflow validates
-the tag, creates the GitHub release, and uploads Linux x86-64 and aarch64
-archives for glibc and musl, macOS x86-64 and arm64 archives, and FreeBSD,
-NetBSD, and OpenBSD x86-64 archives through =script/ci-package-release=.
+On a tag push, publish the GitHub release metadata and dispatch the package jobs
+on the default branch. GitHub Actions caches are scoped to a ref. Dispatching on
+the default branch lets successive tags share dependencies. Each package job uses
+the verified tag commit for =script/ci-package-release=. The targets are Linux
+x86-64 and aarch64 with glibc and musl, macOS x86-64 and arm64, and FreeBSD,
+NetBSD and OpenBSD x86-64.
+
 Package jobs bootstrap the runtime, locked Lisp dependencies and native libraries.
 They build archives without starting Autolith or AUI. Linux jobs check the archive
 layout, ELF architecture and linkage.
+
+Each target has separate caches for SBCL and its sources, the installed fff
+libraries, locked Lisp sources with ColorLisp, and native AUI dependencies.
+The cache keys include the build environment and the inputs for each group.
+Each build stages AUI and creates a new archive. Both musl jobs relink the
+static runtime with the selected native libraries.
 
 For a NetBSD rebuild, dispatch =Package NetBSD= with =tag= set to an existing
 release tag. The NetBSD job verifies the checksum before uploading the archive

@@ -3735,7 +3735,7 @@ esac
          (tools   (release-script-tests--install-linux-host-tools
                    (merge-pathnames "tools/" fixture) :libc "musl"))
          (home    (merge-pathnames "home/" fixture))
-         (data    (merge-pathnames "data/" fixture))
+         (data    (merge-pathnames ".cache/package/data/" fixture))
          (runtime (merge-pathnames "autolith/runtimes/2.6.10/" data))
          (server  (merge-pathnames "installation/bin/sbcl" runtime))
          (builder (merge-pathnames "static-build/installation/bin/sbcl" runtime)))
@@ -3760,7 +3760,7 @@ esac
                       (list "env" (format nil "PATH=~A:~A" (namestring tools) (uiop:getenv "PATH"))
                             (format nil "HOME=~A" (namestring home))
                             (format nil "TMPDIR=~A" (namestring fixture))
-                            (format nil "XDG_DATA_HOME=~A" (string-right-trim "/" (namestring data)))
+                            "AUTOLITH_PACKAGE_CACHE=1"
                             "AUTOLITH_PACKAGE_AUI=1" "bash" (namestring script) "package-output")))
            (observed (remove-if-not (lambda (line) (find #\= line))
                                     (uiop:split-string output :separator '(#\Newline))))

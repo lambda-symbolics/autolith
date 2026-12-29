@@ -6,6 +6,9 @@ on:
       tag:
         required: true
         type: string
+      commit:
+        type: string
+        required: true
       provision_only:
         default: false
         type: boolean
@@ -31,6 +34,7 @@ jobs:
     env:
       RELEASE_TAG: ${{ inputs.tag }}
       PROVISION_ONLY: ${{ inputs.provision_only }}
+      AUTOLITH_PACKAGE_CACHE: "1"
     steps:
       - name: Validate release tag
         run: '[[ $RELEASE_TAG =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]'
@@ -38,21 +42,32 @@ jobs:
       - uses: actions/checkout@v5
         with:
           ref: refs/tags/${{ inputs.tag }}
+          persist-credentials: false
 
       - name: Validate release source
         env:
           GH_TOKEN: ${{ github.token }}
+          RELEASE_COMMIT: ${{ inputs.commit }}
         run: |
+          if [[ -n $RELEASE_COMMIT ]]; then
+            test "$(git rev-parse HEAD)" = "$RELEASE_COMMIT"
+          fi
           version=$(cat VERSION)
           test "v$version" = "$RELEASE_TAG"
           gh release view "$RELEASE_TAG" >/dev/null
+
+      - name: Cache NetBSD dependencies
+        if: ${{ !inputs.provision_only && hashFiles('.github/actions/package-cache/action.yml') != '' }}
+        uses: ./.github/actions/package-cache
+        with:
+          target: package-netbsd-x86_64
 
       - name: Package NetBSD release
         uses: vmactions/netbsd-vm@v1
         with:
           release: "10"
           mem: 8192
-          envs: RELEASE_TAG PROVISION_ONLY
+          envs: RELEASE_TAG PROVISION_ONLY AUTOLITH_PACKAGE_CACHE
           cache-after-prepare: false
           prepare: |
             set -eu

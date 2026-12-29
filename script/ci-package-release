@@ -92,6 +92,14 @@ if [[ $(uname -s) == OpenBSD && ${HOME:-} == /root ]]; then
   export HOME=/tmp/autolith-home
   mkdir -p "$HOME"
 fi
+if [[ ${AUTOLITH_PACKAGE_CACHE:-} == 1 ]]; then
+  # Use paths inside the Docker mount and the BSD guest sync tree.
+  package_cache=$source_root/.cache/package
+  export XDG_DATA_HOME=$package_cache/data
+  export XDG_CACHE_HOME=$package_cache/cache
+  export QLOT_CACHE_DIRECTORY=$package_cache/qlot
+  export AUI_NATIVE_PREFIX=$package_cache/aui
+fi
 export PATH="$HOME/bin:/usr/local/bin:/usr/pkg/bin:$PATH"
 ensure_sha256sum
 ensure_gnu_tar
@@ -152,6 +160,10 @@ fi
 
 printf 'Bootstrapping Autolith dependencies.\n'
 AUTOLITH_BOOTSTRAP_DEPENDENCIES_ONLY=1 AUTOLITH_SBCL=$bootstrap_sbcl ./script/bootstrap
+if [[ ${AUTOLITH_PACKAGE_CACHE:-} == 1 ]]; then
+  # Only the installed fff libraries need to travel back from the guest.
+  rm -rf -- "$package_cache/cache/autolith/build/fff"
+fi
 if [[ $static_musl == true ]]; then
   printf 'Linking the static musl runtime and native helper.\n'
   ./script/build-static-release-runtime "$runtime_root/installation"

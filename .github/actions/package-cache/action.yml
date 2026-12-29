@@ -1,0 +1,44 @@
+name: Cache release dependencies
+description: Reuse the pinned dependencies of one native release target.
+inputs:
+  target:
+    description: Package job name including guest OS, architecture and Linux ABI.
+    required: true
+runs:
+  using: composite
+  steps:
+    # The workflows pin the toolchains, container images and guest releases.
+    - name: Identify the build environment
+      id: build
+      shell: bash
+      env:
+        TARGET: ${{ inputs.target }}
+        RECIPE: ${{ hashFiles('.github/workflows/release.yml', '.github/workflows/package-netbsd.yml', 'script/prepare-openbsd-release', 'script/ci-package-release') }}
+      run: echo "key=$TARGET-$RECIPE" >> "$GITHUB_OUTPUT"
+
+    - name: Cache SBCL and its sources
+      uses: actions/cache@v6
+      with:
+        path: .cache/package/data/autolith/runtimes
+        key: ${{ steps.build.outputs.key }}-sbcl-${{ hashFiles('sbcl.version', 'sbcl-source.sha256', 'sbcl-bootstrap.sha256', 'bin/autolith-runtime', 'script/build-release-runtime*', 'script/launcher-cli.sh') }}
+
+    - name: Cache the installed fff libraries
+      uses: actions/cache@v6
+      with:
+        path: .cache/package/data/autolith/native/fff
+        key: ${{ steps.build.outputs.key }}-fff-${{ hashFiles('native/fff/commit', 'script/build-fff.lisp') }}
+
+    - name: Cache locked Lisp sources and native ColorLisp
+      uses: actions/cache@v6
+      with:
+        path: |
+          .qlot
+          .cache/package/qlot
+          .cache/package/cache/colorlisp
+        key: ${{ steps.build.outputs.key }}-lisp-${{ hashFiles('qlfile', 'qlfile.lock', 'script/qlot-install.lisp') }}
+
+    - name: Cache FLTK and ImageMagick
+      uses: actions/cache@v6
+      with:
+        path: .cache/package/aui
+        key: ${{ steps.build.outputs.key }}-aui-${{ hashFiles('script/stage-aui-release', 'script/stage-aui-release.lisp') }}

@@ -1,9 +1,12 @@
 name: Release
+run-name: Release ${{ inputs.tag || github.event.client_payload.tag || github.ref_name }}
 
 on:
   push:
     tags:
       - "v*.*.*"
+  repository_dispatch:
+    types: [package-release]
   workflow_dispatch:
     inputs:
       tag:
@@ -23,7 +26,8 @@ permissions:
   contents: write
 
 env:
-  AUTOLITH_RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
+  AUTOLITH_RELEASE_TAG: ${{ inputs.tag || github.event.client_payload.tag || github.ref_name }}
+  AUTOLITH_PACKAGE_CACHE: "1"
 
 jobs:
   publish-metadata:
@@ -31,10 +35,13 @@ jobs:
     runs-on: ubuntu-22.04
     steps:
       - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
 
       - name: Validate tag
         shell: bash
         run: |
+          [[ $GITHUB_REF_NAME =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
           version=$(cat VERSION)
           test "v$version" = "$GITHUB_REF_NAME"
           test -s "docs/releases/$GITHUB_REF_NAME.md"
@@ -52,9 +59,45 @@ jobs:
               --title "Autolith ${GITHUB_REF_NAME#v}"
           fi
 
+      # Tag-scoped Actions caches cannot be read from other tags. Dispatch the
+      # build on the default branch and carry the exact release commit with it.
+      - name: Dispatch release packages
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/dispatches" -f event_type=package-release \
+            -f "client_payload[tag]=$GITHUB_REF_NAME" -f "client_payload[sha]=$GITHUB_SHA"
+
+  release-source:
+    if: github.event_name != 'push'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      commit: ${{ steps.source.outputs.commit }}
+    steps:
+      - name: Validate release tag
+        run: '[[ $AUTOLITH_RELEASE_TAG =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]'
+      - uses: actions/checkout@v5
+        id: source
+        with:
+          ref: refs/tags/${{ env.AUTOLITH_RELEASE_TAG }}
+          persist-credentials: false
+      - name: Verify release source
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PUSH_SHA: ${{ github.event.client_payload.sha }}
+        run: |
+          if [[ $GITHUB_EVENT_NAME == repository_dispatch ]]; then
+            test "$(git rev-parse HEAD)" = "$PUSH_SHA"
+          fi
+          test "v$(cat VERSION)" = "$AUTOLITH_RELEASE_TAG"
+          gh release view "$AUTOLITH_RELEASE_TAG" >/dev/null
+
   package-linux-x86_64:
     name: Package Linux x86-64
-    needs: publish-metadata
+    needs: release-source
+    if: github.event_name == 'repository_dispatch'
     runs-on: ubuntu-22.04
     env:
       AUTOLITH_PACKAGE_AUI: "1"
@@ -71,7 +114,7 @@ jobs:
             libfontconfig1-dev libpango1.0-dev libx11-dev libxext-dev libxft-dev \
             libxinerama-dev libxcursor-dev libxfixes-dev libxrender-dev \
             libpng-dev libjpeg-dev
-          mkdir -p -m 755 /etc/apt/keyrings
+          install -d -m 755 /etc/apt/keyrings
           curl -fsSL https://cli.github.com/packages/githubcli-archive-keyring.gpg |
             tee /etc/apt/keyrings/githubcli-archive-keyring.gpg > /dev/null
           chmod go+r /etc/apt/keyrings/githubcli-archive-keyring.gpg
@@ -81,7 +124,17 @@ jobs:
           DEBIAN_FRONTEND=noninteractive apt-get install --yes gh
           git config --system --add safe.directory '*'
 
-      - uses: actions/checkout@v5
+      - &checkout-release
+        uses: actions/checkout@v5
+        with:
+          ref: ${{ needs.release-source.outputs.commit }}
+          persist-credentials: false
+
+      - &cache-release
+        if: hashFiles('.github/actions/package-cache/action.yml') != ''
+        uses: ./.github/actions/package-cache
+        with:
+          target: ${{ github.job }}
 
       - name: Configure safe directory
         run: git config --global --add safe.directory '*'
@@ -99,21 +152,22 @@ jobs:
       - name: Validate Linux release
         run: |
           ./script/validate-linux-release-artifact \
-            dist/autolith-"$GITHUB_REF_NAME"-x86_64-linux.tar.gz \
+            dist/autolith-"$AUTOLITH_RELEASE_TAG"-x86_64-linux.tar.gz \
             x86_64-linux x86_64 /lib64/ld-linux-x86-64.so.2
 
       - name: Upload Linux release artifacts
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release upload "$GITHUB_REF_NAME" \
-            dist/autolith-"$GITHUB_REF_NAME"-x86_64-linux.tar.gz \
-            dist/autolith-"$GITHUB_REF_NAME"-x86_64-linux.tar.gz.sha256 \
+          gh release upload "$AUTOLITH_RELEASE_TAG" \
+            dist/autolith-"$AUTOLITH_RELEASE_TAG"-x86_64-linux.tar.gz \
+            dist/autolith-"$AUTOLITH_RELEASE_TAG"-x86_64-linux.tar.gz.sha256 \
             --clobber
 
   package-linux-aarch64:
     name: Package Linux aarch64
-    needs: publish-metadata
+    needs: release-source
+    if: github.event_name == 'repository_dispatch'
     runs-on: ubuntu-24.04-arm
     env:
       AUTOLITH_PACKAGE_AUI: "1"
@@ -130,7 +184,7 @@ jobs:
             libfontconfig1-dev libpango1.0-dev libx11-dev libxext-dev libxft-dev \
             libxinerama-dev libxcursor-dev libxfixes-dev libxrender-dev \
             libpng-dev libjpeg-dev
-          mkdir -p -m 755 /etc/apt/keyrings
+          install -d -m 755 /etc/apt/keyrings
           curl -fsSL https://cli.github.com/packages/githubcli-archive-keyring.gpg |
             tee /etc/apt/keyrings/githubcli-archive-keyring.gpg > /dev/null
           chmod go+r /etc/apt/keyrings/githubcli-archive-keyring.gpg
@@ -140,7 +194,8 @@ jobs:
           DEBIAN_FRONTEND=noninteractive apt-get install --yes gh
           git config --system --add safe.directory '*'
 
-      - uses: actions/checkout@v5
+      - *checkout-release
+      - *cache-release
 
       - name: Configure safe directory
         run: git config --global --add safe.directory '*'
@@ -158,33 +213,32 @@ jobs:
       - name: Validate Linux release
         run: |
           ./script/validate-linux-release-artifact \
-            dist/autolith-"$GITHUB_REF_NAME"-aarch64-linux.tar.gz \
+            dist/autolith-"$AUTOLITH_RELEASE_TAG"-aarch64-linux.tar.gz \
             aarch64-linux aarch64 /lib/ld-linux-aarch64.so.1
 
       - name: Upload Linux release artifacts
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release upload "$GITHUB_REF_NAME" \
-            dist/autolith-"$GITHUB_REF_NAME"-aarch64-linux.tar.gz \
-            dist/autolith-"$GITHUB_REF_NAME"-aarch64-linux.tar.gz.sha256 \
+          gh release upload "$AUTOLITH_RELEASE_TAG" \
+            dist/autolith-"$AUTOLITH_RELEASE_TAG"-aarch64-linux.tar.gz \
+            dist/autolith-"$AUTOLITH_RELEASE_TAG"-aarch64-linux.tar.gz.sha256 \
             --clobber
 
   package-linux-x86_64-musl:
     name: Package Linux x86-64 (musl)
-    needs: publish-metadata
-    if: ${{ !cancelled() && ((github.event_name == 'workflow_dispatch' && inputs.platform == 'linux-musl') || needs.publish-metadata.result == 'success') }}
+    needs: release-source
+    if: github.event_name == 'repository_dispatch' || inputs.platform == 'linux-musl'
     runs-on: ubuntu-22.04
     timeout-minutes: 75
     steps:
-      - uses: actions/checkout@v5
-        with:
-          ref: ${{ inputs.tag && format('refs/tags/{0}', inputs.tag) || github.ref }}
+      - *checkout-release
+      - *cache-release
 
       - name: Package and validate Linux musl release
         run: |
-          test "v$(cat VERSION)" = "$AUTOLITH_RELEASE_TAG"
-          docker run --rm --env GITHUB_REF_NAME="$AUTOLITH_RELEASE_TAG" -v "$PWD":/workspace -w /workspace \
+          docker run --rm --env AUTOLITH_PACKAGE_CACHE --env GITHUB_REF_NAME="$AUTOLITH_RELEASE_TAG" \
+            -v "$PWD":/workspace -w /workspace \
             alpine:3.22.5@sha256:7c8cb692ae09657cbc4a3f3cbd0e8d5a2690ba38386aaaf252dbb060bf5eb2e6 \
             sh -c '
               set -eu
@@ -206,6 +260,9 @@ jobs:
                 dist/autolith-"$GITHUB_REF_NAME"-x86_64-linux-musl.tar.gz \
                 x86_64-linux-musl x86_64 static
             '
+          if [ -d .cache/package ]; then
+            sudo chown -R --reference=. .cache/package .qlot
+          fi
 
       - name: Upload Linux musl release artifacts
         env:
@@ -218,19 +275,18 @@ jobs:
 
   package-linux-aarch64-musl:
     name: Package Linux aarch64 (musl)
-    needs: publish-metadata
-    if: ${{ !cancelled() && ((github.event_name == 'workflow_dispatch' && inputs.platform == 'linux-musl') || needs.publish-metadata.result == 'success') }}
+    needs: release-source
+    if: github.event_name == 'repository_dispatch' || inputs.platform == 'linux-musl'
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 90
     steps:
-      - uses: actions/checkout@v5
-        with:
-          ref: ${{ inputs.tag && format('refs/tags/{0}', inputs.tag) || github.ref }}
+      - *checkout-release
+      - *cache-release
 
       - name: Package and validate Linux musl release
         run: |
-          test "v$(cat VERSION)" = "$AUTOLITH_RELEASE_TAG"
-          docker run --rm --env GITHUB_REF_NAME="$AUTOLITH_RELEASE_TAG" -v "$PWD":/workspace -w /workspace \
+          docker run --rm --env AUTOLITH_PACKAGE_CACHE --env GITHUB_REF_NAME="$AUTOLITH_RELEASE_TAG" \
+            -v "$PWD":/workspace -w /workspace \
             alpine:3.22.5@sha256:2c9d26f410d032d5b1525aa8a873e238b05b90c4ae8618743d4311f0cc827e37 \
             sh -c '
               set -eu
@@ -252,6 +308,9 @@ jobs:
                 dist/autolith-"$GITHUB_REF_NAME"-aarch64-linux-musl.tar.gz \
                 aarch64-linux-musl aarch64 static
             '
+          if [ -d .cache/package ]; then
+            sudo chown -R --reference=. .cache/package .qlot
+          fi
 
       - name: Upload Linux musl release artifacts
         env:
@@ -263,16 +322,15 @@ jobs:
             --clobber
   package-macos-arm64:
     name: Package macOS arm64
-    needs: publish-metadata
-    if: ${{ !cancelled() && ((github.event_name == 'workflow_dispatch' && inputs.platform == 'macos-arm64') || needs.publish-metadata.result == 'success') }}
+    needs: release-source
+    if: github.event_name == 'repository_dispatch' || inputs.platform == 'macos-arm64'
     runs-on: macos-15
     env:
       AUTOLITH_PACKAGE_AUI: "1"
     timeout-minutes: 45
     steps:
-      - uses: actions/checkout@v5
-        with:
-          ref: ${{ inputs.tag && format('refs/tags/{0}', inputs.tag) || github.ref }}
+      - *checkout-release
+      - *cache-release
 
       - name: Install dependencies
         run: |
@@ -281,7 +339,6 @@ jobs:
 
       - name: Package macOS release
         run: |
-          test "v$(cat VERSION)" = "$AUTOLITH_RELEASE_TAG"
           GITHUB_REF_NAME="$AUTOLITH_RELEASE_TAG" ./script/ci-package-release dist/
 
       - name: Upload macOS release artifacts
@@ -295,15 +352,14 @@ jobs:
 
   package-macos-x86_64:
     name: Package macOS x86-64
-    needs: publish-metadata
-    if: ${{ !cancelled() && ((github.event_name == 'workflow_dispatch' && inputs.platform == 'macos-x86_64') || needs.publish-metadata.result == 'success') }}
+    needs: release-source
+    if: github.event_name == 'repository_dispatch' || inputs.platform == 'macos-x86_64'
     runs-on: macos-15-intel
     env:
       AUTOLITH_PACKAGE_AUI: "1"
     steps:
-      - uses: actions/checkout@v5
-        with:
-          ref: ${{ inputs.tag && format('refs/tags/{0}', inputs.tag) || github.ref }}
+      - *checkout-release
+      - *cache-release
 
       - name: Prepare build dependencies
         run: |
@@ -317,7 +373,6 @@ jobs:
 
       - name: Package macOS release
         run: |
-          test "v$(cat VERSION)" = "$AUTOLITH_RELEASE_TAG"
           GITHUB_REF_NAME="$AUTOLITH_RELEASE_TAG" ./script/ci-package-release dist/
 
       - name: Upload macOS release artifacts
@@ -362,7 +417,7 @@ jobs:
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add Formula/autolith.rb
           git commit -m "Update Homebrew formula for ${AUTOLITH_RELEASE_TAG}"
-          for attempt in 1 2 3; do
+          for _ in 1 2 3; do
             if git pull --rebase && git push; then
               exit 0
             fi
@@ -371,18 +426,23 @@ jobs:
 
   package-freebsd-x86_64:
     name: Package FreeBSD x86-64
-    needs: publish-metadata
+    needs: release-source
+    if: github.event_name == 'repository_dispatch'
     runs-on: ubuntu-latest
     timeout-minutes: 90
     steps:
-      - uses: actions/checkout@v5
+      - *checkout-release
+      - *cache-release
 
       - name: Package FreeBSD release
         uses: vmactions/freebsd-vm@v1
         with:
           release: "15"
           mem: 8192
-          cache-after-prepare: true
+          envs: AUTOLITH_PACKAGE_CACHE
+          # A prepared disk includes the old source tree. The next sync does
+          # not remove obsolete files, so only reuse the base VM and dependencies.
+          cache-after-prepare: false
           prepare: |
             set -eu
             pkg install -y bash curl git gmake rust cmake zstd pkgconf coreutils gtar icu openssl \
@@ -396,30 +456,35 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release upload "$GITHUB_REF_NAME" \
-            dist/autolith-"$GITHUB_REF_NAME"-x86_64-freebsd.tar.gz \
-            dist/autolith-"$GITHUB_REF_NAME"-x86_64-freebsd.tar.gz.sha256 \
+          gh release upload "$AUTOLITH_RELEASE_TAG" \
+            dist/autolith-"$AUTOLITH_RELEASE_TAG"-x86_64-freebsd.tar.gz \
+            dist/autolith-"$AUTOLITH_RELEASE_TAG"-x86_64-freebsd.tar.gz.sha256 \
             --clobber
 
   package-netbsd-x86_64:
-    needs: publish-metadata
+    needs: release-source
+    if: github.event_name == 'repository_dispatch'
     uses: ./.github/workflows/package-netbsd.yml
     with:
-      tag: ${{ github.ref_name }}
+      tag: ${{ github.event.client_payload.tag }}
+      commit: ${{ needs.release-source.outputs.commit }}
 
   package-openbsd-x86_64:
     name: Package OpenBSD x86-64
-    needs: publish-metadata
+    needs: release-source
+    if: github.event_name == 'repository_dispatch'
     runs-on: ubuntu-latest
     timeout-minutes: 90
     steps:
-      - uses: actions/checkout@v5
+      - *checkout-release
+      - *cache-release
 
       - name: Package OpenBSD release
         uses: vmactions/openbsd-vm@v1
         with:
           release: "7.9"
           mem: 8192
+          envs: AUTOLITH_PACKAGE_CACHE
           cache-after-prepare: false
           prepare: |
             sh ./script/prepare-openbsd-release --disposable-ci-guest
@@ -439,7 +504,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release upload "$GITHUB_REF_NAME" \
-            dist/autolith-"$GITHUB_REF_NAME"-x86_64-openbsd.tar.gz \
-            dist/autolith-"$GITHUB_REF_NAME"-x86_64-openbsd.tar.gz.sha256 \
+          gh release upload "$AUTOLITH_RELEASE_TAG" \
+            dist/autolith-"$AUTOLITH_RELEASE_TAG"-x86_64-openbsd.tar.gz \
+            dist/autolith-"$AUTOLITH_RELEASE_TAG"-x86_64-openbsd.tar.gz.sha256 \
             --clobber

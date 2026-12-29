@@ -5,7 +5,7 @@ if [[ $# != 1 || -z ${1:-} ]]; then
   echo 'Usage: script/stage-aui-release DESTINATION' >&2
   exit 64
 fi
-root=$(CDPATH= cd -P "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
+root=$(CDPATH='' cd -P "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 version=$(tr -d '[:space:]' < "$root/sbcl.version")
 runtime=${XDG_DATA_HOME:-$HOME/.local/share}/autolith/runtimes/$version/installation
 sbcl=${AUTOLITH_SBCL:-$runtime/bin/sbcl}
@@ -39,5 +39,6 @@ trap 'rm -rf -- "$work"' EXIT
 cd -P "$work"
 env -i PATH="$PATH" HOME="$PWD" TMPDIR="$PWD" LANG="$locale" \
   PKG_CONFIG_PATH="$pkg_config_path" \
+  AUI_NATIVE_PREFIX="${AUI_NATIVE_PREFIX:-$PWD/prefix}" \
   AUI_RELEASE_SBCL="$sbcl" \
   "$sbcl" --noinform --no-userinit --no-sysinit --script "$root/script/stage-aui-release.lisp" "$destination"
