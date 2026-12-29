@@ -1135,14 +1135,14 @@ PREPARE receives the two renderers and canonical record before settlement."
 (-> test-terminal-channel-record-reasoning-summary () null)
 (defun test-terminal-channel-record-reasoning-summary ()
   "Test that reasoning summaries preserve Markdown and expand on click in the TUI."
-  (let* ((terminal  (make-instance 'recording-terminal :columns 100 :rows 30 :styled-p t))
-         (ui        (terminal-ui-create :terminal terminal))
-         (renderer  (terminal-channel-records-create ui))
-         (presenter (terminal-channel-records-presenter renderer))
-         (short     "Short **reasoning** with a [link](https://example.test).")
-         (long      (format nil "~{~A~^ ~}" (loop for index from 1 to 25 collect (format nil "word~D" index))))
-         (bold-long (format nil "~{~A~^ ~} **word20 word21** word22"
-                            (loop for index from 1 to 19 collect (format nil "word~D" index))))
+  (let* ((terminal   (make-instance 'recording-terminal :columns 100 :rows 30 :styled-p t))
+         (ui         (terminal-ui-create :terminal terminal))
+         (renderer   (terminal-channel-records-create ui))
+         (presenter  (terminal-channel-records-presenter renderer))
+         (short      "Short **reasoning** with a [link](https://example.test).")
+         (long       (format nil "~{~A~^ ~}" (loop for index from 1 to 25 collect (format nil "word~D" index))))
+         (bold-long  (format nil "~{~A~^ ~} **word20 word21** word22"
+                             (loop for index from 1 to 19 collect (format nil "word~D" index))))
          (two-paragraphs
            (format nil "~{~A~^ ~}~2%~{~A~^ ~}"
                    (loop for index from 1 to 22 collect (format nil "a~D" index))
@@ -1207,7 +1207,7 @@ PREPARE receives the two renderers and canonical record before settlement."
         (test-assert (not (search "six" text)) "Paragraphs beyond the limit are hidden.")
         (test-assert (not (search "seven" text)) "The final omitted paragraph is hidden."))
       (labels ((find-toggle (key)
-                 (let ((action  (list ':toggle-reasoning key))
+                 (let ((action   (list ':toggle-reasoning key))
                        (viewport (terminal-ui-viewport ui)))
                    (loop for row from 1 to (clinedi:transcript-viewport-row-count viewport)
                          thereis (loop for column from 1 to (terminal-columns terminal)
