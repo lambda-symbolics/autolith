@@ -141,8 +141,10 @@ KNOWLEDGE-P enables proposition proofs and structured views in fact: resources."
                                "description" "Include this many lines on either side of substring matches in select.")
         "start-line" (tool-integer-property
                       "The first line of the window, starting at 1.")
+        "end-line" (json-object "type" "integer" "minimum" 1
+                                "description" "The last source line to include. Use line-count to limit returned rows further.")
         "line-count" (tool-integer-property
-                      "The number of lines. Defaults to 400, up to 1000.")
+                      "The row limit, up to 1000. Defaults to 400 unless end-line is given.")
         "byte-offset" (tool-integer-property
                        "The zero-based shell-log byte offset. Defaults to 0.")
         "byte-count" (tool-integer-property

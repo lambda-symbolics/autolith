@@ -279,28 +279,42 @@ A read that starts with an overlong line fails before retaining its snapshot."
                        (setf covered end))))
         selected))))
 
+(-> resource-read-line-count
+    (json-object (integer 1) &key (:default (integer 1)) (:maximum (integer 1)))
+    (values (integer 1) (option (integer 1))))
+(defun resource-read-line-count (arguments start &key default maximum)
+  "Return the row limit and the optional inclusive source line bound for a read from START."
+  (let* ((end   (tool-integer-argument arguments "end-line"))
+         (count (tool-integer-argument arguments "line-count" :minimum 1 :maximum maximum)))
+    (when (and end (< end start))
+      (error 'tool-error :message "The end line must be at or after the start line."))
+    (values (if end
+                (min (or count maximum) (1+ (- end start)))
+                (or count default))
+            end)))
+
 (defmethod resource-tool-read
     ((resource text-resource) (tool resource-read-tool) (context tool-context) (arguments hash-table))
   "Read one bounded text window and establish its fully visible edit ranges."
   (declare (ignore tool))
-  (let* ((start-line  (tool-integer-argument arguments "start-line" :fallback 1 :minimum 1))
-         (line-count  (tool-integer-argument
-                       arguments "line-count"
-                       :fallback *workspace-file-resource-default-line-count*
-                       :minimum  1
-                       :maximum  *workspace-file-resource-maximum-line-count*))
-         (observation (resource-observe resource context))
-         (lines       (text-resource-observation-lines observation))
-         (selection   (text-resource--selection lines arguments))
-         (start       (if selection
-                          start-line
-                          (text-resource-read-start resource :start-line  start-line
-                                                             :line-count  line-count
-                                                             :total-lines (length lines)))))
-    (multiple-value-bind (content details)
-        (text-resource--window-result context observation lines :start-line start :line-count line-count
-                                                               :selection selection :reading-p t)
-      (text-resource-read-tool-result observation content :details details))))
+  (let ((start-line (tool-integer-argument arguments "start-line" :fallback 1 :minimum 1)))
+    (multiple-value-bind (line-count end-line)
+        (resource-read-line-count arguments start-line :default *workspace-file-resource-default-line-count*
+                                                       :maximum *workspace-file-resource-maximum-line-count*)
+      (let* ((observation (resource-observe resource context))
+             (lines       (text-resource-observation-lines observation))
+             (selection   (text-resource--selection lines arguments))
+             (start       (if selection
+                              start-line
+                              (text-resource-read-start resource :start-line  start-line
+                                                                 :line-count  line-count
+                                                                 :total-lines (length lines)))))
+        (when (and selection end-line (< end-line (length selection)))
+          (fill selection 0 :start end-line))
+        (multiple-value-bind (content details)
+            (text-resource--window-result context observation lines :start-line start :line-count line-count
+                                                                    :selection selection :reading-p t)
+          (text-resource-read-tool-result observation content :details details))))))
 
 (defmethod resource-tool-edit
     ((resource text-resource) (tool resource-edit-tool) (context tool-context) (arguments hash-table))

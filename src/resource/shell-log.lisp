@@ -134,7 +134,7 @@ The next offset resumes without skipping matches spanning the scan boundary."
      (context tool-context) (arguments hash-table))
   "Read one byte window or finite search page without conversation overflow."
   (declare (ignore tool))
-  (dolist (key '("start-line" "line-count" "start-sequence" "record-count"))
+  (dolist (key '("start-line" "end-line" "line-count" "start-sequence" "record-count"))
     (when (nth-value 1 (gethash key arguments))
       (error 'tool-error
              :message "Shell logs page by byte-offset and byte-count.")))

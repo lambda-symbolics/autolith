@@ -187,8 +187,11 @@ knowledge.
   loaded systems. These URIs are read-only. For sources outside the workspace
   and source roots, approve access to the file for a read or to the system
   directory for a search.
-- Use =start-line= and =line-count= for line windows. Fact resources ignore
-  these fields. Other resources without line windows reject them.
+- Use =start-line= and =end-line= for an inclusive range. The first line is 1.
+  Use =line-count= to limit the number of returned rows within or instead of
+  that range. The limit defaults to 400 without an end line and 1000 with one.
+  Fact resources ignore these fields. Other resources without line windows
+  reject them.
 - For text files, pass =select= to combine line numbers, inclusive ranges and
   case-sensitive substrings, for example =[[10,18],"tool-calls-p",52]=.
   Add =context= for lines before and after each substring match. Read each

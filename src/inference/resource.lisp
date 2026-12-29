@@ -111,11 +111,8 @@ count, so a follow-up read can target any region, including the tail."
          (total (length lines))
          (start (tool-integer-argument
                  arguments "start-line" :fallback 1 :minimum 1 :maximum (max 1 total)))
-         (count (tool-integer-argument
-                 arguments "line-count"
-                 :fallback *rlm-resource-default-line-count*
-                 :minimum  1
-                 :maximum  *rlm-resource-maximum-line-count*))
+         (count (resource-read-line-count arguments start :default *rlm-resource-default-line-count*
+                                                           :maximum *rlm-resource-maximum-line-count*))
          (end   (min total (1- (+ start count)))))
     (rlm--window-render
      (loop for line-number from start to end
@@ -190,12 +187,10 @@ bounded window lines, the total line count, and the bounded newest line."
 
 Streams the segments line by line, so memory stays proportional to the
 requested window rather than the complete trace."
-  (let ((requested-start
-          (tool-integer-argument arguments "start-line" :fallback 1 :minimum 1))
-        (count (tool-integer-argument arguments "line-count"
-                                      :fallback *rlm-resource-default-line-count*
-                                      :minimum  1
-                                      :maximum  *rlm-resource-maximum-line-count*)))
+  (let* ((requested-start (tool-integer-argument arguments "start-line" :fallback 1 :minimum 1))
+         (count           (resource-read-line-count arguments requested-start
+                                                    :default *rlm-resource-default-line-count*
+                                                    :maximum *rlm-resource-maximum-line-count*)))
     (multiple-value-bind (lines total newest)
         (rlm--segment-window-lines segments requested-start count)
       (let* ((start (min requested-start (max 1 total)))

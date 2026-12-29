@@ -702,7 +702,7 @@
                     (selectors #(8 "match" #(1 2) 1 5)))
                (test-write-text path (format nil "one~%two~%hidden~%before~%match~%after~%seven~%eight~%"))
                (let* ((result   (call first-context "resource" "read" "uri" uri
-                                      "select" selectors "context" 1 "line-count" 5))
+                                      "select" selectors "context" 1 "end-line" 6))
                       (details  (getf (tool-result-details result) :resource-read))
                       (revision (test-resource-field (tool-result-content result) "Revision: ")))
                  (test-assert (equal '(1 2 4 5 6) (mapcar #'first (getf details :lines)))
@@ -715,7 +715,7 @@
                                                 "delete-lines" "start-line" line "end-line" line)))))
                     "neither skipped lines nor matches beyond the page are editable"))
                  (let ((page (call first-context "resource" "read" "uri" uri
-                                   "select" selectors "context" 1 "start-line" 7)))
+                                   "start-line" 8 "end-line" 8)))
                    (test-assert (equal '(8) (mapcar #'first (getf (getf (tool-result-details page) :resource-read) :lines)))
                                 "the next page starts at the requested source line"))
                  (test-assert
