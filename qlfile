@@ -48,7 +48,7 @@ git lisp-layout https://github.com/lambda-symbolics/lisp-layout.git :ref b848397
 git ls-compat https://github.com/lambda-symbolics/ls-compat.git :ref dd088a1c46a0ecff0adf47055be2cf94a399623c
 git ls-flock https://github.com/lambda-symbolics/ls-flock.git :ref 4c69de24b6da0b5e8749159049abe8424a9a3e7e
 git idsmall https://github.com/lambda-symbolics/idsmall.git :ref 5ce4b69fc27b56644af5eb8f094e9d03ccbc0ab6
-git mcparen https://github.com/lambda-symbolics/mcparen.git :ref 759041148db983219370d933652faded6813a20c
+git mcparen https://github.com/lambda-symbolics/mcparen.git :ref afeeaa54a0f82ddd638d9c86876ae869e753b35d
 git sbcl-generations https://github.com/lambda-symbolics/sbcl-generations.git :ref f623d1e001d7fb6a3505d932a9e6d905fc3f9a54
 git sexp-config https://github.com/lambda-symbolics/sexp-config.git :ref e32f763ede30334b77426bdefc3351e5fd95a795
 git sexp-store https://github.com/lambda-symbolics/sexp-store.git :ref 8745812c9aa39f41bd938d16ce3debc4125cc6c8
