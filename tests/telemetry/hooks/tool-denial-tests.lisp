@@ -197,20 +197,18 @@
                                 (find "mutate" (mcp-tool-registry-discovered-tools registry)
                                       :test #'string=
                                       :key  (lambda (tool) (mcp-tool-name (mcp-provider-tool-raw-tool tool)))))
-                              (search-call
-                                (agent-test-call :call-id "mcp-search" :namespace "mcp" :name "search"
-                                                 :arguments "{\"query\":\"mutate\"}"))
                               (denied-call
-                                (agent-test-call :call-id "mcp-deny" :namespace "mcp" :name "call"
-                                                 :arguments
-                                                 (json-encode (json-object "name" (tool-canonical-name target) "arguments" "{}")))))
+                                (json-object "type" "function_call" "call_id" "mcp-deny" "name" "use"
+                                             "arguments"
+                                             (json-encode (json-object "name" (tool-canonical-name target)
+                                                                       "arguments" (json-object))))))
                          (multiple-value-bind (spans outputs)
-                             (test-telemetry-hooks--tool-attempts configuration (list search-call denied-call)
+                             (test-telemetry-hooks--tool-attempts configuration (list denied-call)
                                                                   :registry registry :observer observer)
-                           (test-assert (= (length spans) 2) "Discovery and the denied call each produce a tool span.")
-                           (test-assert (search attribution (second outputs))
+                           (test-assert (= (length spans) 1) "The denied call produces a tool span.")
+                           (test-assert (search attribution (first outputs))
                                         (format nil "The provider receives the MCP refusal: ~A." attribution))
-                           (test-telemetry-hooks--assert-failure (second spans) "permission_denied" "permission-denied"))))
+                           (test-telemetry-hooks--assert-failure (first spans) "permission_denied" "permission-denied"))))
                   (mcp-manager-close manager))))))
   nil)
 

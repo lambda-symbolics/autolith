@@ -435,7 +435,6 @@ overridden. Model discovery uses only HEADERS."
   (let* ((configuration   (provider-configuration provider))
          (request-namespaces
           (provider-request-tool-namespaces provider tool-namespaces))
-         (effective-tools (openai-compatible--wire-tools request-namespaces))
          (delivery
           (unless compaction-p
             (context-resolve-request configuration conversation request-namespaces
@@ -480,7 +479,7 @@ overridden. Model discovery uses only HEADERS."
                      :cache-breakpoint-fields cache-fields
                      :durable-items
                      (if ephemeral-p durable-history (append shared items)))))))
-         (request         (provider-request-object provider projection effective-tools)))
+         (request         (provider-request-object provider projection request-namespaces)))
     (values request (and (not compaction-p) delivery))))
 
 

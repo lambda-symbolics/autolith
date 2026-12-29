@@ -88,8 +88,7 @@
   (:documentation "Copilot bearer-authenticated Messages account adapter."))
 
 (defclass copilot-responses-provider
-    (copilot-provider-mixin session-preserving-provider-mixin
-     responses-function-name-mixin responses-api-provider) ()
+    (copilot-provider-mixin session-preserving-provider-mixin responses-api-provider) ()
   (:documentation "Copilot Responses account adapter without ChatGPT extensions."))
 
 (define-condition copilot-request-error (provider-error)

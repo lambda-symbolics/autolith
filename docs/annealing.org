@@ -2,7 +2,7 @@
 
 Annealing is a background review for improving *workspace procedures and rules*.
 
-- *Procedures* are reusable Lisp workflows, called with =procedure.run=.
+- *Procedures* are reusable Lisp workflows. Call them by name as =procedure.<id>=.
 - *Rules* are definitions for deriving facts from other facts.
 - Reviews change workspace-owned definitions. Global rules are context only.
 

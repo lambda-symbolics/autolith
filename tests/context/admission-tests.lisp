@@ -110,9 +110,7 @@
                (list 'request-context-session-state
                      (lambda (configuration)
                        (declare (ignore configuration)) ""))
-               (list 'tool-registry-provider-schemas
-                     (lambda (registry &key canonical-names tools)
-                       (declare (ignore registry canonical-names tools)) #())))
+               (list 'learn-tool-schemas (lambda (catalog) (declare (ignore catalog)) #())))
          (lambda ()
            (setf (conversation-last-total-tokens conversation) 100000)
            (test-assert (not (agent-should-compact-p agent))
@@ -1197,9 +1195,7 @@ admission."
                        (lambda (configuration &key web-run-p hosted-web-search-p)
                          (declare (ignore configuration web-run-p hosted-web-search-p))
                          prompt))
-                (list 'tool-registry-provider-schemas
-                      (lambda (registry &key canonical-names ((:tools selected-tools)))
-                        (declare (ignore registry canonical-names selected-tools)) tools)))
+                 (list 'learn-tool-schemas (lambda (catalog) (declare (ignore catalog)) tools)))
           (lambda ()
             (let* ((charge   7)
                    (expected (+ 1500 charge)))

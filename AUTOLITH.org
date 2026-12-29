@@ -91,7 +91,7 @@ generations, and the original pointer archived as
 
 - Problem: Cheque needs =lisp-layout=, but =autolith-www= does not declare it
   in its development tool manifest.
-- Behavior: run =check-autolith-website-source= with =procedure.run= to
+- Behavior: call =procedure.check-autolith-website-source= to
   preload the ASD from the installed pin in Autolith's =checks/qlfile=
   and run the website source check. This does not change either checkout.
 - Scope and location: workspace-local saved procedure. Only this ledger
@@ -103,10 +103,10 @@ generations, and the original pointer archived as
 
 - Problem: full procedure and papercut collections exceeded the tool-result
   limit, and collection search did not select individual procedure definitions.
-- Behavior: inspect one saved definition with =workspace-procedure-source=,
-  or find names and signatures with =workspace-procedure-find=.
-  Search current-workspace papercut summaries with =papercut-find-active=,
-  then read the exact report before assessing it. Run these with =procedure.run=.
+- Behavior: inspect one saved definition with =procedure.workspace-procedure-source=,
+  or find names and signatures with =procedure.workspace-procedure-find=.
+  Search current-workspace papercut summaries with =procedure.papercut-find-active=,
+  then read the exact report before assessing it.
 - Scope and location: workspace-local saved procedures using the caller's
   existing tool context. Only this ledger entry is tracked.
 - Verification: retrieved complete test-probe and reviewed Git definitions,

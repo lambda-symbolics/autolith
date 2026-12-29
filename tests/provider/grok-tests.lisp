@@ -15,16 +15,15 @@
             (json-object "type" "function_call"
                          "id" "transient-call"
                          "call_id" "call-1"
-                         "name" "resource.read"
+                         "name" "read"
                          "status" "completed"
                          "arguments" "{}")))
       (provider-normalize-output-item provider call)
       (test-assert
        (and (null (gethash "id" call))
             (null (gethash "status" call))
-            (string= (json-get call "namespace") "resource")
             (string= (json-get call "name") "read"))
-       "ordinary Grok function calls normalize to persisted tool identity"))
+       "Grok preserves the function name and removes transient fields."))
     (let ((reasoning
             (json-object "type" "reasoning"
                          "id" "reasoning-1"
@@ -60,7 +59,13 @@
                 (provider (grok-provider-create configuration)))
            (conversation-append-user-message conversation "hello")
            (let* ((request
-                    (provider-request-object provider conversation (json-array)))
+                    (provider-request-object
+                     provider conversation
+                     (json-array
+                      (json-object "type" "function" "name" "learn" "description" "Discover tools."
+                                   "parameters" (json-object "type" "object"))
+                      (json-object "type" "function" "name" "use" "description" "Call a tool."
+                                   "parameters" (json-object "type" "object")))))
                   (tools (json-get request "tools")))
             (test-assert
              (string= (json-get request "model") "grok-4.7")

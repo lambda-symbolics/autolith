@@ -143,8 +143,6 @@
                                        :test #'eq
                                        :key  (lambda (candidate)
                                                (mcp-provider-tool-runtime candidate))))
-                           (activated
-                             (mcp-tool-registry-activate-tools registry (list tool)))
                            (result
                             (mcparen:mcp-server-runtime-call
                              runtime
@@ -154,9 +152,6 @@
                                 (mcp-client-call-tool client (mcp-provider-tool-raw-tool tool)
                                                       (json-object)))))))
                       (test-assert tool "managed discovery publishes every server's tool")
-                      (test-assert (member (tool-canonical-name tool) activated
-                                          :test #'string=)
-                                   "discovery tools activate on demand")
                       (test-assert (not (search secret (tool-description tool)))
                                    "discovery metadata is redacted")
                       (test-assert (not (search secret (tool-result-content result)))

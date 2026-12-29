@@ -302,7 +302,7 @@ Evaluation fields contain strings and restart pairs. Execution metadata is priva
            (list :resource-edit (list :delimiter-warning-p warning)))))
       ((and (stringp name) (stringp text) (member status '(:ok :error)) (not (getf data :truncated-p))
             (or (uiop:string-prefix-p "lisp." name) (uiop:string-prefix-p "self." name)
-                (equal name "procedure.run")))
+                (uiop:string-prefix-p "procedure." name)))
        (application-tool-result-display--evaluation
         data (application-transcript--detail details ':evaluation))))))
 

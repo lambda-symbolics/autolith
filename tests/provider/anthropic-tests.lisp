@@ -45,7 +45,7 @@
 
 (-> anthropic-provider-test--tool-schemas () null)
 (defun anthropic-provider-test--tool-schemas ()
-  "Project the default tool registry for Messages and enforce search arguments locally."
+  "Test that Messages accepts the search schema and Autolith validates its arguments locally."
   (with-test-configuration (configuration)
     (setf (config :model-provider configuration) "anthropic"
           (config :model configuration)          "claude-haiku-4-5-20251001")
@@ -62,7 +62,7 @@
            (request      (json-decode
                           (json-encode
                            (provider-request-object
-                            provider conversation (tool-registry-provider-schemas registry)))))
+                            provider conversation (tool-registry-provider-schemas registry :tools (list search-tool))))))
            (tools        (json-get request "tools")))
       (test-assert
        (and (plusp (length tools))
@@ -73,7 +73,7 @@
                                       (nth-value 1 (gethash keyword schema)))
                                     '("oneOf" "allOf" "anyOf")))))
                    tools))
-       "the complete default toolset has Anthropic-compatible root schemas")
+       "the search function has an Anthropic-compatible root schema")
       (test-assert
        (and (gethash "oneOf" (tool-parameters search-tool))
             (string= canonical (json-encode (tool-parameters search-tool))))
@@ -336,7 +336,7 @@
          (and (json-get ordinary "thinking")
               (equal (json-get ordinary "model") (json-get forced "model"))
               (equal (json-get choice "type") "tool")
-              (equal (json-get choice "name") (provider-wire-tool-name provider "annealing" "submit"))
+              (equal (json-get choice "name") "submit")
               (null (json-get forced "thinking"))
               (null (json-get forced "output_config")))
          "the named choice omits incompatible thinking and retains the configured model"))))

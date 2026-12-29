@@ -135,18 +135,34 @@ A smaller drop in cache reads is not a lost prefix."))
                                                                   :credentials  credentials))))))
   nil)
 
-(-> provider-discovery-tools-p (vector) boolean)
-(defun provider-discovery-tools-p (tools)
-  "Recognize the ordinary declaration pair before or after provider conversion."
-  (flet ((named-p (entry name)
-           (json-string= (json-get (or (json-get entry "function") entry) "name") name)))
-    (and (= (length tools) 2)
-         (named-p (aref tools 0) "learn")
-         (named-p (aref tools 1) "use"))))
+(-> provider--declared-tools (vector) list)
+(defun provider--declared-tools (tools)
+  "Index direct tool names by namespace, leaving ambiguous names unmapped."
+  (let ((declared nil))
+    (loop for entry across tools
+          when (json-string= (json-get entry "type") "namespace")
+            do (loop for tool across (json-get entry "tools")
+                     for name = (json-get tool "name")
+                     for namespace = (json-get entry "name")
+                     for previous = (assoc name declared :test #'equal)
+                     do (if previous
+                            (unless (equal (rest previous) namespace)
+                              (setf (rest previous) nil))
+                            (push (cons name namespace) declared))))
+    declared))
 
-(-> provider--discovery-history (list) list)
-(defun provider--discovery-history (items)
-  "Project canonical calls onto use and omit old native discovery exchanges."
+(-> provider--restore-call-namespaces (list vector) null)
+(defun provider--restore-call-namespaces (calls tools)
+  "Restore the namespace of each direct call in CALLS from the offered TOOLS."
+  (let ((declared (provider--declared-tools tools)))
+    (dolist (call calls)
+      (unless (non-empty-string-p (json-get call "namespace"))
+        (when-let ((namespace (rest (assoc (json-get call "name") declared :test #'equal))))
+          (setf (gethash "namespace" call) namespace))))))
+
+(-> provider--discovery-history (list list) list)
+(defun provider--discovery-history (items declared)
+  "Project canonical calls onto declared tools or use, omitting retired searches."
   (loop for item in items
         unless (and (json-object-p item)
                     (member (json-get item "type") '("tool_search_call" "tool_search_output") :test #'equal))
@@ -154,29 +170,33 @@ A smaller drop in cache reads is not a lost prefix."))
                       (let ((copy (json-object-copy item)))
                         (remhash "namespace" copy)
                         (remhash "responses_wire_name" copy)
-                        (setf (gethash "name" copy) "use"
-                              (gethash "arguments" copy)
-                              (json-encode (json-object "name" (function-call-canonical-name item)
-                                                        "arguments" (json-decode (json-get item "arguments")))))
+                        (unless (equal (json-get item "namespace")
+                                       (rest (assoc (json-get item "name") declared :test #'equal)))
+                          (setf (gethash "name" copy) "use"
+                                (gethash "arguments" copy)
+                                (json-encode (json-object "name" (function-call-canonical-name item)
+                                                          "arguments" (json-decode (json-get item "arguments"))))))
                         copy)
                       item)))
 
-(-> provider--discovery-projection (cl-llm-provider-api:wire-request) cl-llm-provider-api:wire-request)
-(defun provider--discovery-projection (projection)
+(-> provider--discovery-projection (cl-llm-provider-api:wire-request list) cl-llm-provider-api:wire-request)
+(defun provider--discovery-projection (projection declared)
   "Copy the history segments of PROJECTION for the provider encoder."
   (let ((options (copy-list (cl-llm-provider-api:wire-request-options projection))))
-    (dolist (key '(:shared-items :durable-items :ephemeral-items))
-      (when (getf options key)
-        (setf (getf options key) (provider--discovery-history (getf options key)))))
-    (when (getf options :stall-durable-history)
-      (setf (getf options :stall-durable-history)
-            (mapcar #'provider--discovery-history (getf options :stall-durable-history))))
-    (make-instance 'cl-llm-provider-api:wire-request
-                   :model   (cl-llm-provider-api:wire-request-model projection)
-                   :prefix  (cl-llm-provider-api:wire-request-prefix projection)
-                   :items   (provider--discovery-history (cl-llm-provider-api:wire-request-items projection))
-                   :suffix  (cl-llm-provider-api:wire-request-suffix projection)
-                   :options options)))
+    (flet ((project (items)
+             (provider--discovery-history items declared)))
+      (dolist (key '(:shared-items :durable-items :ephemeral-items))
+        (when (getf options key)
+          (setf (getf options key) (project (getf options key)))))
+      (when (getf options :stall-durable-history)
+        (setf (getf options :stall-durable-history)
+              (mapcar #'project (getf options :stall-durable-history))))
+      (make-instance 'cl-llm-provider-api:wire-request
+                     :model   (cl-llm-provider-api:wire-request-model projection)
+                     :prefix  (cl-llm-provider-api:wire-request-prefix projection)
+                     :items   (project (cl-llm-provider-api:wire-request-items projection))
+                     :suffix  (cl-llm-provider-api:wire-request-suffix projection)
+                     :options options))))
 
 (defmethod provider-request-object :around
     ((provider model-provider) (projection cl-llm-provider-api:wire-request)
@@ -192,10 +212,13 @@ before bounding the prefix the next request may reuse."
           (getf *provider-context-request* :tools) tool-namespaces))
   ;; Compare the original items by identity before making copies for the wire.
   (flet ((encode ()
-           (let ((wire (if (provider-discovery-tools-p tool-namespaces)
-                           (provider--discovery-projection projection)
-                           projection)))
-             (call-next-method provider wire tool-namespaces :goal-context goal-context :compaction-p compaction-p))))
+           (call-next-method provider
+                             (provider--discovery-projection projection (provider--declared-tools tool-namespaces))
+                             ;; Only the Responses encoder accepts namespace groups itself.
+                             (if (typep provider 'responses-api-provider)
+                                 tool-namespaces
+                                 (provider-wire-tools provider tool-namespaces))
+                             :goal-context goal-context :compaction-p compaction-p)))
     (if (or compaction-p (null *provider-cache-prefix-function*))
         (encode)
         (multiple-value-bind (request volatile-items)
@@ -409,11 +432,6 @@ adjacent source items into one message. Do not move items in the sent request."
                 when projected collect projected)
           'vector))
 
-(-> provider-request--lazy-web-run-p (t) boolean)
-(defun provider-request--lazy-web-run-p (tool)
-  "Return true if TOOL is the local web.run discovery entry."
-  (and (json-object-p tool) (eq (json-get tool "autolith_lazy_web_run") t)))
-
 (defgeneric provider-request-hosted-tools (provider)
   (:documentation "Return the hosted tools for the current request to PROVIDER."))
 
@@ -494,168 +512,6 @@ adjacent source items into one message. Do not move items in the sent request."
 
 ;;;; -- Responses Protocol --
 
-(defgeneric provider-deferred-tool-loading-p (provider)
-  (:documentation
-   "Return true when PROVIDER supports native deferred namespace discovery."))
-
-(defmethod provider-deferred-tool-loading-p ((provider model-provider))
-  "Disable deferred discovery for providers without an explicit capability."
-  (declare (ignore provider))
-  nil)
-
-(-> provider-deferred-tool-model-p (string) boolean)
-(defun provider-deferred-tool-model-p (model)
-  "Return true when MODEL names documented GPT-5.4 or later.
-
-The name carries a major version and an optional dotted minor version, so
-gpt-5.6-terra and gpt-6.1-sol both qualify while gpt-5.3-codex does not. The
-Codex model catalog at https://github.com/openai/codex commit
-444da310e108da16aaeb18fd790b0ac464f08aca marks every GPT-5.6, GPT-6, and GPT-6.1
-entry with supports_search_tool."
-  (handler-case
-      (let* ((major-start 4)
-             (major-end   (and (uiop:string-prefix-p "gpt-" model)
-                               (or (position-if-not #'digit-char-p model
-                                                    :start major-start)
-                                   (length model))))
-             (major       (and major-end
-                               (> major-end major-start)
-                               (parse-integer model
-                                              :start major-start
-                                              :end   major-end)))
-             (minor-start (and major
-                               (< major-end (length model))
-                               (char= (char model major-end) #\.)
-                               (1+ major-end)))
-             (minor-end   (and minor-start
-                               (position-if-not #'digit-char-p model
-                                                :start minor-start)))
-             (minor       (cond
-                            ((null major)
-                             nil)
-                            ((null minor-start)
-                             0)
-                            ((> (or minor-end (length model)) minor-start)
-                             (parse-integer model
-                                            :start minor-start
-                                            :end   minor-end))
-                            (t
-                             nil))))
-        (and major minor
-             (or (> major 5)
-                 (and (= major 5) (>= minor 4)))
-             t))
-    (error ()
-      nil)))
-
-(defmethod provider-deferred-tool-loading-p
-    ((provider codex-subscription-provider))
-  "Enable native tool search on documented GPT-5.4 and later Codex models."
-  (provider-deferred-tool-model-p
-   (config :model (provider-configuration provider))))
-
-(defparameter *codex-tool-search-description*
-  (format nil "# Tool discovery~2%Searches available tools by namespace name, tool name, and description. Use the results on the next model call. A namespace name such as resource or shell loads that namespace. MCP tools can become inactive after discovery or refresh. Search again if an MCP tool is no longer active.")
-  "The model-visible description of Autolith's client-executed tool search.")
-
-(defgeneric provider-tool-search-namespaces (provider tool-namespaces)
-  (:documentation
-   "Return the subset of TOOL-NAMESPACES a tool search may expose for PROVIDER."))
-
-(defmethod provider-tool-search-namespaces
-    ((provider model-provider) (tool-namespaces vector))
-  "Apply the local tool filter to TOOL-NAMESPACES for PROVIDER."
-  (provider-request-tool-namespaces provider tool-namespaces))
-
-(defmethod provider-tool-search-namespaces
-    ((provider responses-api-provider) (tool-namespaces vector))
-  "Apply the Responses tool filters to TOOL-NAMESPACES for PROVIDER."
-  (provider-responses-request-namespaces provider (call-next-method)))
-
-(-> provider-answer-tool-search (model-provider json-object vector) json-object)
-(defun provider-answer-tool-search (provider call tool-namespaces)
-  "Return PROVIDER's tool_search_output for CALL over the offered TOOL-NAMESPACES."
-  (let* ((namespaces (provider-tool-search-namespaces provider tool-namespaces))
-         (output     (provider-tool-search-output call namespaces))
-         (web        (find-if (lambda (entry)
-                               (and (json-object-p entry)
-                                    (json-string= (json-get entry "type") "namespace")
-                                    (json-string= (json-get entry "name") "web")))
-                             namespaces)))
-    ;; The search projection copies function fields and drops local metadata.
-    (when (and web (some #'provider-request--lazy-web-run-p (json-get web "tools")))
-      (setf (gethash "tools" output)
-            (provider-request--map-web-run
-             (json-get output "tools")
-             (lambda (tool)
-               (if (json-object-p (json-get tool "parameters"))
-                   tool
-                   (let ((schema (web-run-provider-schema)))
-                     (setf (gethash "defer_loading" schema) t)
-                     schema))))))
-    output))
-
-(-> provider-map-tool-search-output-tools (json-object function) null)
-(defun provider-map-tool-search-output-tools (output function)
-  "Call FUNCTION with each namespace and tool name in OUTPUT, in order."
-  (let ((entries (json-get output "tools")))
-    (when (provider-cache-wire--array-p entries)
-      (loop for namespace across entries
-            for name = (json-get namespace "name")
-            do (map nil (lambda (tool) (funcall function name (json-get tool "name")))
-                    (json-get namespace "tools")))))
-  nil)
-
-(-> provider-tool-search-output-tools (json-object function) vector)
-(defun provider-tool-search-output-tools (output include-tool-p)
-  "Return the namespaces in OUTPUT with the tools accepted by INCLUDE-TOOL-P."
-  (let ((entries (json-get output "tools")))
-    (if (provider-cache-wire--array-p entries)
-        (coerce
-         (loop for namespace across entries
-               for name = (json-get namespace "name")
-               for tools = (remove-if-not (lambda (tool) (funcall include-tool-p name (json-get tool "name")))
-                                          (json-get namespace "tools"))
-               unless (zerop (length tools))
-                 collect (json-object "type" "namespace" "name" name
-                                      "description" (json-get namespace "description") "tools" tools))
-         'vector)
-        #())))
-
-(-> provider-history--without-mcp-expansions (list) list)
-(defun provider-history--without-mcp-expansions (history)
-  "Remove MCP schemas from search outputs while preserving their call IDs."
-  (mapcar (lambda (item)
-            (if (and (json-object-p item) (json-string= (json-get item "type") "tool_search_output"))
-                (let ((copy (json-object-copy item)))
-                  (setf (gethash "tools" copy)
-                        (provider-tool-search-output-tools
-                         item (lambda (namespace name)
-                                (declare (ignore name))
-                                (not (and (stringp namespace) (uiop:string-prefix-p "mcp__" namespace))))))
-                  copy)
-                item))
-          history))
-
-(defmethod provider-wire-tool-name
-    ((provider responses-function-name-mixin) (namespace string) (name string))
-  "Encode one tool name with the shared grammar-safe wire codec."
-  (declare (ignore provider))
-  (provider-wire-function-name--encode namespace name))
-
-(defmethod provider-normalize-output-item
-    ((provider responses-function-name-mixin) (item hash-table))
-  "Restore encoded Responses calls to their local namespace shape."
-  (call-next-method)
-  (when (and (function-call-item-p item)
-             (not (non-empty-string-p (json-get item "namespace"))))
-    (multiple-value-bind (namespace name)
-        (provider-wire-function-name--decode (json-get item "name"))
-      (when (and namespace name)
-        (setf (gethash "namespace" item) namespace
-              (gethash "name" item) name))))
-  item)
-
 (defmethod provider-responses-wire-effort
     ((provider codex-subscription-provider) configuration)
   "Return CONFIGURATION's Codex reasoning effort."
@@ -689,13 +545,6 @@ NIL leaves the service default in place."))
                :test #'string=)
        "all_turns"))
 
-(defmethod provider-responses-hosted-tools
-    ((provider codex-subscription-provider) configuration)
-  "Return Codex's enabled hosted tool declarations."
-  (declare (ignore provider))
-  (when-let ((web-search-tool (provider-web-search-tool configuration)))
-    (list web-search-tool)))
-
 (-> provider--responses-suffix-field-p (responses-api-provider string string) boolean)
 (defun provider--responses-suffix-field-p (provider name endpoint)
   "Return true if PROVIDER uses split instructions on the named built-in Responses route."
@@ -724,61 +573,6 @@ NIL leaves the service default in place."))
   (declare (ignore compaction-p))
   (provider--codex-responses-request-fields provider conversation))
 
-(-> provider-history--without-discovered-web-run (list) list)
-(defun provider-history--without-discovered-web-run (history)
-  "Omit old web.run declarations from tool search outputs in HISTORY."
-  (loop for item in history
-        for tools = (and (json-object-p item)
-                         (json-string= (json-get item "type") "tool_search_output")
-                         (json-get item "tools"))
-        collect (if (and (provider-cache-wire--array-p tools)
-                         (some (lambda (entry)
-                                 (and (json-object-p entry)
-                                      (json-string= (json-get entry "name") "web")))
-                               tools))
-                    (let ((copy (json-object-copy item)))
-                      (setf (gethash "tools" copy) (provider-request--without-web-run-namespaces tools))
-                      copy)
-                    item)))
-
-(-> provider-request--project-web-run (vector &key (:deferred-p boolean)) vector)
-(defun provider-request--project-web-run (namespaces &key deferred-p)
-  "Replace the local web.run entry with a full declaration or a tool_search declaration."
-  (let* ((forced-namespace (and (consp *provider-tool-choice*) (first *provider-tool-choice*)))
-         (lazy-web-p       (and deferred-p (not (equal forced-namespace "web"))))
-         (discover-web-p   nil)
-         (projected
-           (provider-request--map-web-run
-            namespaces
-            (lambda (tool)
-              (cond
-                 ((not (provider-request--lazy-web-run-p tool))
-                  tool)
-                (lazy-web-p
-                 (setf discover-web-p t)
-                 nil)
-                (t
-                 (web-run-provider-schema)))))))
-    ;; The wire encoder adds tool_search if there are other deferred namespaces.
-    (if (and discover-web-p
-             (notany (lambda (entry)
-                       (and (json-object-p entry)
-                            (json-string= (json-get entry "type") "namespace")
-                            (not (member (json-get entry "name")
-                                         (list forced-namespace (first *continuation-submit-tool*))
-                                         :test #'equal))))
-                     projected))
-        (concatenate 'vector projected
-                     (list (cl-llm-provider-api:provider-tool-search-tool
-                            :description *codex-tool-search-description*)))
-        projected)))
-
-(-> provider-responses--replay-history (list &key (:keep-mcp-p boolean) (:web-run-p boolean)) list)
-(defun provider-responses--replay-history (history &key keep-mcp-p web-run-p)
-  "Apply the Responses replay filters to HISTORY."
-  (let ((replay (if keep-mcp-p history (provider-history--without-mcp-expansions history))))
-    (if web-run-p replay (provider-history--without-discovered-web-run replay))))
-
 (defmethod provider-request-object
     ((provider responses-api-provider) (conversation conversation)
      (tool-namespaces vector)
@@ -789,8 +583,7 @@ Return the ordinary context delivery as a second value. Put request-local
 context after history or in the top-level instructions field, according to the
 provider placement policy. Compaction uses the compaction instructions instead."
   (let* ((configuration       (provider-configuration provider))
-         (discovery-p         (provider-discovery-tools-p tool-namespaces))
-         (hosted-tools        (unless discovery-p (provider-request-hosted-tools provider)))
+         (hosted-tools        (provider-request-hosted-tools provider))
          (hosted-web-search-p (provider-hosted-web-search-tools-p hosted-tools))
          (web-run-p           (and (provider-standalone-web-search-endpoint
                                     provider :hosted-web-search-p hosted-web-search-p)
@@ -798,20 +591,14 @@ provider placement policy. Compaction uses the compaction instructions instead."
          ;; The standalone search path is currently specialized only for Codex Responses.
          (request-namespaces  (if web-run-p tool-namespaces
                                   (provider-request--without-web-run-namespaces tool-namespaces)))
-         (deferred-p          (and (typep provider 'codex-subscription-provider)
-                                   (not discovery-p)
-                                   (provider-deferred-tool-loading-p provider)))
          (effective-namespaces
            (concatenate 'vector
-                        (provider-request--project-web-run
                          (provider-responses-request-namespaces provider request-namespaces)
-                         :deferred-p deferred-p)
-                        (coerce hosted-tools 'vector)))
+                         (coerce hosted-tools 'vector)))
          (delivery
            (unless compaction-p
              (context-resolve-request configuration conversation request-namespaces
-                                      :goal-context goal-context)))
-         (keep-mcp-p          (and deferred-p *provider-hosted-tools-enabled-p*)))
+                                       :goal-context goal-context))))
     (multiple-value-bind (history durable)
         (with-recursive-lock-held ((conversation-append-lock conversation))
           ;; Select both histories from the same append snapshot. An empty durable
@@ -829,25 +616,15 @@ provider placement policy. Compaction uses the compaction instructions instead."
                  (make-instance
                   'cl-llm-provider-api:wire-request
                   :model  (config :model configuration)
-                  :items  (provider-responses--replay-history history :keep-mcp-p keep-mcp-p
-                                                                     :web-run-p   web-run-p)
+                  :items  history
                   :prefix (list (system-prompt configuration :web-run-p           web-run-p
                                                              :hosted-web-search-p hosted-web-search-p))
                   :suffix suffix
                   :options
-                  (list :tool-choice             *provider-tool-choice*
-                        :deferred-tool-loading-p deferred-p
-                        :stall-durable-history
-                        (when durable
-                          (list (provider-responses--replay-history (first durable) :keep-mcp-p keep-mcp-p
-                                                                                   :web-run-p   web-run-p)))
+                  (list :tool-choice *provider-tool-choice*
+                        :stall-durable-history (when durable (list (first durable)))
                         :responses-instructions-placement
                         (provider-responses-instructions-placement provider)
-                        ;; Share the eager compaction prefix with ordinary requests.
-                        :always-eager-namespaces
-                        (and (typep provider 'codex-subscription-provider)
-                             (list (first *continuation-submit-tool*)))
-                        :tool-search-description *codex-tool-search-description*
                         :reasoning-effort
                         (provider-responses-wire-effort provider configuration)
                         :reasoning-summary

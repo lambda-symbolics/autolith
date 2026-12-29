@@ -12,12 +12,8 @@
   (:documentation
    "Mixin for providers whose reconfiguration preserves session state."))
 
-(defclass responses-function-name-mixin ()
-  ()
-  (:documentation "Use the grammar-safe function-name codec for Responses calls."))
-
 (defclass codex-subscription-provider
-    (session-preserving-provider-mixin responses-function-name-mixin responses-api-provider)
+    (session-preserving-provider-mixin responses-api-provider)
   ((reasoning-summaries-p
     :initarg       :reasoning-summaries-p
     :initform      nil
@@ -459,16 +455,6 @@ is smaller, the ceiling is that limit."
       (if limit
           (min limit *provider-maximum-output-tokens*)
           *provider-maximum-output-tokens*))))
-
-(-> provider-web-search-tool (configuration) (option json-object))
-(defun provider-web-search-tool (configuration)
-  "Return NIL because the subscription Responses endpoint does not execute web_search.
-
-Autolith exposes web.run instead. It calls the provider's authenticated
-standalone search endpoint and returns the cited result through the ordinary
-local tool protocol."
-  (declare (ignore configuration))
-  nil)
 
 (-> provider--codex-prompt-cache-key
     (codex-subscription-provider conversation)
@@ -930,6 +916,7 @@ are request-scoped and included in transport and result redaction."))
                                                      adapter request :credentials credentials
                                                      :conversation                conversation))
                          :completion              (lambda () (context-delivery-complete delivery)))))
+                  (provider--restore-call-namespaces (provider-result-tool-calls result) tool-namespaces)
                   (when *provider-result-diagnostic-function*
                     ;; Diagnostic capture cannot change paid request settlement.
                     (handler-case (funcall *provider-result-diagnostic-function* result)

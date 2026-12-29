@@ -35,15 +35,13 @@
 (-> make-learn-tool (configuration tool-registry (option model-provider)) learn-tool)
 (defun make-learn-tool (configuration registry provider)
   "Capture the operations available to PROVIDER without expanding their schemas."
-  (let* ((procedures-p (typep (tool-registry-find registry "procedure" "run") 'procedure-run-tool))
-         (discovered   (mcp-tool-registry-discovered-tools registry))
+  (let* ((procedures-p (tool-registry-procedures-p registry))
          (targets
            (append (loop for tool in (tool-registry-tools registry)
-                         unless (or (typep tool '(or mcp-search-tool mcp-call-tool mcp-provider-tool procedure-run-tool))
-                                    (and (typep tool 'web-run-tool)
-                                         (not (and provider (provider-standalone-web-search-endpoint provider)))))
+                         unless (and (typep tool 'web-run-tool)
+                                     (not (and provider (provider-standalone-web-search-endpoint provider))))
                            collect tool)
-                   discovered)))
+                   (mcp-tool-registry-discovered-tools registry))))
     (make-instance 'learn-tool
                    :namespace    "tool"
                    :name         "learn"
@@ -70,12 +68,14 @@
                                      "arguments" (json-object "type" "object" "additionalProperties" (json-boolean t)))
                         '("name" "arguments")))))
 
-(-> learn-tool--schema (tool) json-object)
-(defun learn-tool--schema (tool)
-  "Return the canonical name, documentation and argument schema of TOOL."
-  (let ((schema (if (typep tool 'web-run-tool)
-                    (web-run-provider-schema)
-                    (tool-provider-schema tool))))
+(-> learn-tool--schema (tool tool-context) json-object)
+(defun learn-tool--schema (tool context)
+  "Return the canonical name, documentation and argument schema for TOOL in CONTEXT."
+  (let* ((agent       (tool-context-agent context))
+         (declaration (tool-provider-schema tool))
+         (schema      (if (and agent (typep tool 'web-run-tool))
+                          (provider-request-web-run-schema (agent-provider agent) declaration)
+                          declaration)))
     (json-object "name" (tool-canonical-name tool)
                  "description" (json-get schema "description")
                  "parameters" (json-get schema "parameters"))))
@@ -109,7 +109,7 @@
          (count   (length matches))
          (start   (min offset count))
          (end     (min count (+ start *learn-tool-page-size*)))
-         (schemas (map 'vector #'learn-tool--schema (subseq matches start end))))
+         (schemas (map 'vector (lambda (target) (learn-tool--schema target context)) (subseq matches start end))))
     (learn-tool--page-result schemas start count)))
 
 (-> learn-tool--page-result (vector (integer 0) (integer 0)) tool-result)
@@ -133,35 +133,37 @@
                      (vector (json-object "name" (json-get schema "name") "schema_uri" uri)))
                (return (tool-success (json-encode page) :limit *learn-tool-page-limit*))))))
 
+(-> tool-resolve-target (string list) (option tool))
+(defun tool-resolve-target (name targets)
+  "Return the unique target with canonical NAME. Dots can occur in either component."
+  (let ((match nil))
+    (dolist (target targets match)
+      (when (string= name (tool-canonical-name target))
+        (when match
+          (error 'tool-error :message (format nil "Ambiguous tool name ~A." name)))
+        (setf match target)))))
+
 (-> learn-tool-resolve (learn-tool configuration json-object) (option tool))
 (defun learn-tool-resolve (catalog configuration call)
-  "Resolve CALL against CATALOG. A procedure name can contain additional dots."
-  (let ((namespace (json-get call "namespace"))
-        (name      (json-get call "name")))
-    (cond
-      ((not (non-empty-string-p namespace))
-       (and (json-string= name "learn") catalog))
-      (t
-       (or (find (function-call-canonical-name call) (learn-tool-targets catalog)
-                 :key #'tool-canonical-name :test #'string=)
-           (and (learn-tool-procedures-p catalog) (string= namespace "procedure")
-                (find name (procedure-tools configuration name) :key #'tool-name :test #'string=)))))))
-
-(-> tool-use-unwrap (json-object) (option string))
-(defun tool-use-unwrap (call)
-  "Replace a bare use envelope in CALL with the canonical call. Return a problem on malformed input."
-  (when (and (not (non-empty-string-p (json-get call "namespace")))
-             (json-string= (json-get call "name") "use"))
-    (let* ((envelope  (json-decode (json-get call "arguments")))
-           (name      (json-get envelope "name"))
-           (arguments (json-get envelope "arguments"))
-           (dot       (and (stringp name) (position #\. name))))
-      (cond
-        ((and dot (< 0 dot (1- (length name))) (json-object-p arguments) (= 2 (hash-table-count envelope)))
-         (remhash "responses_wire_name" call)
-         (setf (gethash "namespace" call) (subseq name 0 dot)
-               (gethash "name" call)      (subseq name (1+ dot))
-               (gethash "arguments" call) (json-encode arguments))
-         nil)
-        (t
-         "Pass name as namespace.name and arguments as a JSON object to use.")))))
+  "Resolve CALL against CATALOG. Replace a use envelope with the exact target and its arguments."
+  (let* ((direct-p (non-empty-string-p (json-get call "namespace")))
+         (name     (json-get call "name"))
+         (envelope (and (not direct-p) (json-string= name "use") (json-decode (json-get call "arguments"))))
+         (target   (if envelope (json-get envelope "name") (function-call-canonical-name call))))
+    (unless (or direct-p envelope)
+      (return-from learn-tool-resolve (and (json-string= name "learn") catalog)))
+    (when (and envelope
+               (not (and (non-empty-string-p target) (position #\. target)
+                         (json-object-p (json-get envelope "arguments")) (= 2 (hash-table-count envelope)))))
+      (error 'tool-error :message "Pass name as namespace.name and arguments as a JSON object to use."))
+    (let ((tool (or (tool-resolve-target target (learn-tool-targets catalog))
+                    (when (and (learn-tool-procedures-p catalog) (uiop:string-prefix-p "procedure." target))
+                      (let ((id (subseq target (length "procedure."))))
+                        (tool-resolve-target target (procedure-tools configuration id)))))))
+      (when envelope
+        (unless tool
+          (error 'tool-error :message (format nil "Unknown tool ~A." target)))
+        (setf (gethash "namespace" call) (tool-namespace tool)
+              (gethash "name" call)      (tool-name tool)
+              (gethash "arguments" call) (json-encode (json-get envelope "arguments"))))
+      tool)))

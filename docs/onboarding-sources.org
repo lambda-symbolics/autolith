@@ -567,7 +567,7 @@ The agent stores repeated work as *procedures*. Procedures are Lisp functions th
 
 =(procedures)=  list the procedures and their parameters
 
-Active procedures are listed in the request context. The agent runs them with =procedure.run=.
+The agent can look up active procedures with =learn= and call =procedure.<id>= with =use=.
 
 Use =(retire-procedure "NAME")= to stop a procedure until it is defined again.
 

@@ -331,7 +331,9 @@
         (dolist (sample
                  (list (list "lisp.eval" ':ok '(:output "lisp.eval failed: printed output" :values "(list :ok 7)"))
                        (list "self.eval" ':ok '(:output "" :values "NIL"))
-                       (list "procedure.run" ':ok '(:output "procedure output" :values ""))
+                       (list "procedure.example" ':ok '(:output "procedure output" :values ""))
+                       (list "procedure.example" ':error '(:condition "invalid input" :output "procedure output"
+                                                           :backtrace "procedure frame"))
                        (list "lisp.eval" ':error '(:condition "bad form" :output "before failure" :backtrace "frame"))
                        (list "self.eval" ':error '(:condition "choose a value" :restarts (("USE-VALUE" "Use a value"))
                                                    :retry "Retry the identical call with a restart."))))
@@ -366,6 +368,28 @@
                 (terminal-channel-records-prepend renderer (list call))
                 (test-assert (equal rows (channel-record-test--rows ui))
                              "Prepended evaluation calls match the live styled rows.")))))
+        (let* ((call     (application-transcript--durable
+                          "scope" (list :provider-item :seq 9 :wire-json
+                                        (json-encode (json-object "type" "function_call" "call_id" "procedure"
+                                                                  "namespace" "procedure" "name" "example"
+                                                                  "arguments" "{\"target\":\"node\"}")))))
+               (sections '(:condition "invalid input" :output "procedure output" :backtrace "procedure frame"))
+               (result   (application-transcript--durable
+                          "scope" (list :tool-result :seq 10 :tool "procedure.example" :call-id "procedure"
+                                        :category ':failure :output (evaluation-failure-text sections)
+                                        :details (list :evaluation sections)))))
+          (terminal-channel-records-reset renderer (list call) nil)
+          (terminal-channel-records-apply renderer (list :op ':insert :records (list result)))
+          (let* ((chunks (channel-record-test--contents ui))
+                 (text   (first chunks))
+                 (rows   (channel-record-test--rows ui)))
+            (test-assert (and (= 1 (length chunks)) (search "procedure.example" text)
+                              (search ":target" text) (search "node" text)
+                              (search "invalid input" text) (search "procedure frame" text))
+                         "A direct procedure call shows its name, keyword argument and evaluation failure.")
+            (terminal-channel-records-reset renderer (list call result) nil)
+            (test-assert (equal rows (channel-record-test--rows ui))
+                         "A direct procedure call and its evaluation failure replay with the live styling.")))
         (let ((result (application-transcript--durable
                        "scope" '(:tool-result :seq 9 :tool "lisp.eval" :call-id "malformed"
                                   :category :failure :output "canonical failure"))))

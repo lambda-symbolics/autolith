@@ -6,11 +6,7 @@
   ()
   (:documentation "A tool for defining procedures."))
 
-(defclass procedure-run-tool (tool)
-  ()
-  (:documentation "A tool for running procedures."))
-
-(defclass procedure-tool (procedure-run-tool)
+(defclass procedure-tool (tool)
   ((identifier
     :initarg       :identifier
     :reader        procedure-tool-identifier
@@ -23,10 +19,7 @@
     :documentation "An association list from JSON parameter names to Lisp keyword names."))
   (:documentation "A stored procedure exposed as a tool with direct keyword arguments."))
 
-(defgeneric procedure-tool--run (tool context arguments)
-  (:documentation "Run TOOL with ARGUMENTS in CONTEXT and return rendered text and evaluation sections."))
-
-(defmethod tool-execution-policy ((tool procedure-run-tool))
+(defmethod tool-execution-policy ((tool procedure-tool))
   "Return the exclusive execution policy for procedure calls."
   (declare (ignore tool))
   ':exclusive)
@@ -59,13 +52,6 @@ shell.run calls return native handoff records. Get the job ID with
                            (multiple-value-list
                             (apply (eval (procedure-form (getf entry :source))) arguments))))))
         (self-evaluation-result result-values output)))))
-
-(-> procedure--arguments ((option json-object)) list)
-(defun procedure--arguments (object)
-  "Return the keyword arguments named by the keys of the JSON OBJECT."
-  (when object
-    (loop for key being the hash-keys of object using (hash-value value)
-          append (list (intern (string-upcase key) '#:keyword) value))))
 
 (-> procedure--tool (list) procedure-tool)
 (defun procedure--tool (entry)
@@ -140,20 +126,30 @@ types. Their defaults are evaluated only by the existing procedure runner."
                  (knowledge-base-procedures-table base))))
     count))
 
-(defmethod procedure-tool--run ((tool procedure-run-tool) (context tool-context) arguments)
-  "Run the legacy procedure tool with its identifier and nested argument object."
-  (declare (ignore tool))
-  (procedure-run context (tool-argument arguments "id" :required t)
-                 (procedure--arguments (tool-argument arguments "arguments"))))
+(-> procedure.run (&rest t &key (:id t) (:arguments t)) string)
+(defun procedure.run (&rest options &key id arguments)
+  "Call a stored procedure with ID and its keyword ARGUMENTS object.
 
-(defmethod procedure-tool--run ((tool procedure-tool) (context tool-context) arguments)
-  "Pass every direct argument to the stored procedure without consuming metadata."
-  (procedure-run
-   context (procedure-tool-identifier tool)
-   (loop for name being the hash-keys of arguments using (hash-value value)
-         append (list (or (cdr (assoc name (procedure-tool-keywords tool) :test #'string=))
-                          (intern (string-upcase name) '#:keyword))
-                      value))))
+Require the current tool context and return the rendered result text.
+Nested shell calls retain their results."
+  (declare (ignore id arguments))
+  (let* ((context  *tool-lisp-context*)
+         (registry (and context (tool-context-registry context))))
+    (unless context
+      (error 'configuration-error :message "Operation procedure.run requires an active tool context."))
+    (unless (and registry (tool-registry-procedures-p registry))
+      (error 'tool-error :message "Procedure calls are unavailable in this context."))
+    (let* ((local      (application-operation--tool-arguments options))
+           (identifier (tool-argument local "id" :required t))
+           (parameters (tool-argument local "arguments")))
+      (unless (stringp identifier)
+        (error 'tool-error :message "The procedure id must be a string."))
+      (unless (or (null parameters) (json-object-p parameters))
+        (error 'tool-error :message "Procedure arguments must be a JSON object."))
+      (let ((tool (first (procedure-tools (tool-context-configuration context) identifier))))
+        (unless tool
+          (error 'tool-error :message (format nil "No active procedure is named ~A." identifier)))
+        (tool-result-content (application-operation--call-tool context tool (or parameters (json-object))))))))
 
 (defmethod tool-execute ((tool procedure-define-tool)
                          (context tool-context)
@@ -169,9 +165,9 @@ types. Their defaults are evaluated only by the existing procedure runner."
                                                     (conversation-identifier conversation)))
       (knowledge-error (condition)
         (error 'tool-error :message (autolith-error-message condition))))
-    (tool-success (format nil "Procedure ~A is defined. Run it with procedure.run." identifier))))
+    (tool-success (format nil "Procedure ~A is defined. Discover it with learn or call it with use." identifier))))
 
-(defmethod tool-execute ((tool procedure-run-tool)
+(defmethod tool-execute ((tool procedure-tool)
                          (context tool-context)
                          (arguments hash-table))
   "Run a procedure of the workspace."
@@ -204,7 +200,12 @@ types. Their defaults are evaluated only by the existing procedure runner."
                         shell-calls)))))
         (handler-case
             (multiple-value-bind (text evaluation)
-                (procedure-tool--run tool context arguments)
+                (procedure-run
+                 context (procedure-tool-identifier tool)
+                 (loop for name being the hash-keys of arguments using (hash-value value)
+                       append (list (or (cdr (assoc name (procedure-tool-keywords tool) :test #'string=))
+                                        (intern (string-upcase name) '#:keyword))
+                                    value)))
               (tool-success text :details (details evaluation)))
           (shell-command-error (condition)
             (let ((result (shell-command-error-result condition)))

@@ -144,7 +144,6 @@ MENTIONS are the bindings of the mentions in TEXT."
 (defparameter *tool-layouts*
   '(("shell.run"           :layout :shell-run :compact-visible-p t)
     ("papercut.report"     :layout :papercut-report :compact-visible-p t)
-    ("procedure.run"       :layout :procedure-run)
     ("procedure.define"    :layout :lisp-input :source-argument "source")
     ("plan.update"         :layout :plan-update)
     ("child.spawn"         :layout :child-spawn)

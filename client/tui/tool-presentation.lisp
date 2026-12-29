@@ -599,26 +599,6 @@ structural discriminator as a readable heading instead."
 
 ;;; Tool call specializations
 
-(-> application--procedure-call-entry (transcript-presenter list) (option list))
-(defun application--procedure-call-entry (application call)
-  "Return the named procedure call, or NIL if CALL has no faithful display form."
-  (let* ((arguments (getf call :arguments))
-         (name      (and arguments (json-get arguments "id"))))
-    (when (rule-name-p name)
-      (multiple-value-bind (keywords present-p) (gethash "arguments" arguments)
-        (when (and (= (hash-table-count arguments) (if present-p 2 1))
-                   (or (not present-p) (json-object-p keywords)))
-          (application--generic-tool-call-entry
-           application call
-           :name      (application--lisp-symbol-token name)
-           :arguments keywords
-           :detail    "procedure"))))))
-
-(defmethod application-tool-call-entry
-    ((layout (eql ':procedure-run)) (application transcript-presenter) (call list))
-  "Present CALL as the procedure name and direct keyword arguments."
-  (or (application--procedure-call-entry application call) (call-next-method)))
-
 (-> application--lisp-input-description (transcript-presenter list string) list)
 (defun application--lisp-input-description (application call argument-name)
   "Retain CALL's decoded display data without rendering its expanded source."
@@ -1371,18 +1351,6 @@ use the line numbers in OPERATION."
                                 '("child.spawn" "task.run" "task.agents" "job.list" "job.get"
                                   "job.cancel" "job.send" "job.continuity")
                                 :test #'equal)))))))
-
-(defmethod application-tool-result-entry
-    ((layout (eql ':procedure-run)) (application transcript-presenter) record)
-  "Show procedure output and values without nested tool metadata."
-  (declare (ignore layout))
-  (let ((output (or (getf (rest record) :output) "")))
-    (application--tool-result-entry
-     application record
-     :rows (or (application--evaluation-result-rows record)
-               (if (member (getf (rest record) :status) '(:ok :none))
-                  (application--tool-text-rows output)
-                  (application--failure-result-rows output))))))
 
 (-> application--generic-tool-result-entry (transcript-presenter list) list)
 (defun application--generic-tool-result-entry (application record)

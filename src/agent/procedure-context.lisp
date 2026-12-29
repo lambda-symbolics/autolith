@@ -2,12 +2,6 @@
 
 ;;;; -- Reusable Knowledge Catalogs --
 
-(defparameter *procedure-catalog-entry-limit* 32
-  "The maximum number of active procedures shown in name order.")
-
-(defparameter *procedure-catalog-character-budget* 4096
-  "The target number of characters in the procedure catalog rows.")
-
 (defparameter *symbolic-knowledge-catalog-character-budget* 8192
   "The target number of characters in the rule, predicate, diagnosis and contract catalog rows.")
 
@@ -55,9 +49,9 @@ BUDGET counts row characters. If the selectors exceed it, return zero."
 
 (-> knowledge-catalog--contribution
     (&key (:identifier string) (:introduction string) (:rows list) (:resource string)
-          (:description-limit integer) (:omitted integer))
+          (:description-limit integer))
     (option context-contribution))
-(defun knowledge-catalog--contribution (&key identifier introduction rows resource description-limit (omitted 0))
+(defun knowledge-catalog--contribution (&key identifier introduction rows resource description-limit)
   "Return a catalog of ROWS and a reference to RESOURCE for the full definitions."
   (when rows
     (make-context-contribution
@@ -68,40 +62,11 @@ BUDGET counts row characters. If the selectors exceed it, return zero."
        (loop for (selector description) in rows
              do (format stream "- ~A~@[: ~A~]~%" selector
                         (knowledge-catalog--description description description-limit)))
-       (when (plusp omitted)
-         (format stream "~D more procedure~:P omitted. Search by name or read the full catalog.~%" omitted))
        (format stream "Read full definitions at ~A with resource.read. Use the label before the colon as query for one definition."
                resource))
      :priority          800
      :class             ':mandatory
      :deduplication-key identifier)))
-
-(-> procedure-catalog-context (request-context) (option context-contribution))
-(defun procedure-catalog-context (request)
-  "Return the first active workspace procedures in name order and the omitted count."
-  (when (provider-discovery-tools-p (request-context-tool-namespaces request))
-    (return-from procedure-catalog-context nil))
-  (when-let ((base (knowledge-catalog--base request)))
-    (let* ((workspace (knowledge--workspace (request-context-configuration request)))
-           (entries   (remove-if (lambda (entry) (getf entry :retired-p))
-                                 (knowledge-base-procedures base workspace)))
-           (rows      (loop for entry in entries
-                            repeat *procedure-catalog-entry-limit*
-                            collect (knowledge-catalog--row
-                                     (format nil "~A workspace" (getf entry :id))
-                                     (handler-case (procedure-documentation entry)
-                                       (knowledge-error () nil))))))
-      (knowledge-catalog--contribution
-       :identifier        "procedure-catalog"
-       :introduction      "## Procedures
-
-Read the signature of an existing procedure before calling procedure.run."
-       :resource          "fact:procedures"
-       :rows              rows
-       :description-limit (knowledge-catalog--description-budget rows *procedure-catalog-character-budget*)
-       :omitted           (- (length entries) (length rows))))))
-
-(register-context-contributor "procedure-catalog" 'procedure-catalog-context :source ':built-in)
 
 
 ;;;; -- Symbolic Knowledge Catalogs --

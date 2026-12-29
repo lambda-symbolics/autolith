@@ -182,30 +182,11 @@
                                                                   "parameters" (json-object "type" "object" "properties" (json-object)))))))
                         (declare (ignore delivery))
                         (test-assert (= (length (json-get request "tools")) 2) "each Copilot protocol advertises the tools")
-                        (loop for tool across (json-get request "tools")
-                              for function = (json-get tool "function")
-                              for name = (if (hash-table-p function)
-                                             (json-get function "name") (json-get tool "name"))
-                              do (test-assert
-                                  (and (plusp (length name)) (<= (length name) 64)
-                                       (every (lambda (character)
-                                                (find character "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-")) name))
-                                  "every advertised tool obeys the Copilot function-name grammar"))
-                        (when (typep provider 'copilot-responses-provider)
-                          (loop for tool across (json-get request "tools")
-                                for expected in '(("shell" "run") ("mcp.test" "read_file"))
-                                for wire-name = (json-get tool "name")
-                                for call = (provider-normalize-output-item
-                                            provider (json-object "type" "function_call" "call_id" "test-call"
-                                                                  "name" wire-name "arguments" "{}"))
-                                for replay = (provider-wire-input-item provider call)
-                                do (test-assert
-                                    (and (equal (json-get call "namespace") (first expected))
-                                         (equal (json-get call "name") (second expected))
-                                         (equal (json-get replay "name") wire-name)
-                                         (equal (json-get replay "call_id") "test-call")
-                                         (null (json-get replay "namespace")))
-                                    "Responses tool calls decode for local dispatch and re-encode for follow-up requests")))
+                        (test-assert
+                         (equal '("run" "read_file")
+                                (loop for tool across (json-get request "tools")
+                                      collect (json-get (or (json-get tool "function") tool) "name")))
+                         "Copilot advertises the declared function names on each protocol.")
                         (test-assert (equal (json-get request "model") (first spec)) "local model prefixes never reach the API")
                         (provider-open-response-stream provider request :credentials credentials :conversation conversation))
                       (let ((headers (third (first posts))))
@@ -219,7 +200,9 @@
                                                           :event-callback                        (lambda (event) (declare (ignore event))))))
                         (test-assert (typep result 'provider-result)
                                      "each Copilot wire stream runs through the shared SSE parser"))
-                      (conversation-append-provider-item conversation (json-object "type" "function_call" "call_id" "call-1" "name" "shell.run" "arguments" "{}"))
+                     (conversation-append-provider-item
+                      conversation (json-object "type" "function_call" "call_id" "call-1"
+                                                "namespace" "shell" "name" "run" "arguments" "{}"))
                       (test-assert (equal (rest (assoc "X-Initiator" (copilot--request-headers credentials conversation (json-object)) :test #'string-equal)) "agent")
                                    "tool follow-ups are correctly marked agent-initiated")
                       (let* ((other    (configuration-copy selected :model "copilot/gpt-test"))

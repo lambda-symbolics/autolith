@@ -63,7 +63,7 @@
    :details   '(:output-streams ((:stream :combined :head "private" :tail "" :omitted-bytes 0))))
   (conversation-append-tool-result
    conversation "nested"
-   :tool-name "procedure.run" :output "value" :success-p t
+   :tool-name "procedure.example" :output "value" :success-p t
    :details   '(:shell-calls ((:details (:shell-logs ("private"))))))
   nil)
 

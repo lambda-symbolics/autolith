@@ -111,14 +111,6 @@ Compaction requests use the durable history followed by compaction instructions.
   (let* ((configuration   (provider-configuration provider))
          (request-namespaces
            (provider-request-tool-namespaces provider tool-namespaces))
-         (effective-tools
-           (if (provider-discovery-tools-p request-namespaces)
-               (map 'vector (lambda (tool)
-                              (json-object "name" (json-get tool "name")
-                                           "description" (json-get tool "description")
-                                           "input_schema" (json-get tool "parameters")))
-                    request-namespaces)
-               (provider-wire-tools provider request-namespaces)))
          (delivery
            (unless compaction-p
              (context-resolve-request configuration conversation request-namespaces
@@ -154,7 +146,7 @@ Compaction requests use the durable history followed by compaction instructions.
                              :cache-ttl             (provider-prompt-cache-ttl configuration)
                              :failed-output-p       (partial #'conversation-item-failed-p
                                                              conversation))))))
-    (let* ((request (provider-request-object provider projection effective-tools))
+    (let* ((request (provider-request-object provider projection request-namespaces))
            (choice  (json-get request "tool_choice")))
       ;; Claude does not allow adaptive thinking with a forced named tool.
       (when (and (eq (provider-family provider) ':anthropic)

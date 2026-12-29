@@ -12,6 +12,10 @@
                                          :configuration configuration :worker nil :registry registry
                                          :conversation (conversation-create configuration))))
       (test-write-text (merge-pathnames "notes.txt" root) "quarterly notes")
+      (procedure-define configuration "read-file"
+                        "(lambda (&key name)
+  \"Read the workspace file NAME.\"
+  (resource.read :uri (format nil \"workspace:~A\" name)))")
       (flet ((call (name &rest arguments)
                (test-resource-call registry context
                                    :namespace "procedure" :name name :arguments arguments)))
@@ -22,12 +26,8 @@
                       (call "define" "id" "read-note"
                             "source" "(lambda (&key name)
   \"Read the workspace file NAME.\"
-  (resource.read :uri (format nil \"workspace:~A\" name)))"))
+  (procedure.run :id \"read-file\" :arguments (json-object \"name\" name)))"))
                      "a procedure is defined")
-        (test-assert (search "quarterly notes"
-                             (tool-result-content
-                              (call "run" "id" "read-note" "arguments" (json-object "name" "notes.txt"))))
-                     "the procedure calls a tool as a function")
         (let* ((catalog (make-learn-tool configuration registry nil))
                (learned (tool-execute catalog context (json-object "namespace" "procedure" "query" "note")))
                (tools   (json-get (json-decode (tool-result-content learned)) "tools"))
@@ -37,16 +37,15 @@
                                                                             (json-object "name" "notes.txt"))))))
           (test-assert (and (= 1 (length tools)) (equal name "procedure.read-note"))
                        "the query finds the direct procedure name")
-          (tool-use-unwrap direct)
-          (test-assert (search "quarterly notes"
-                               (tool-result-content
-                                (tool-registry-execute-call registry direct context
-                                                            :resolved-tool (learn-tool-resolve catalog configuration direct))))
-                       "the learned name accepts keyword arguments directly"))
-        (procedure-retire configuration "read-note")
-        (test-assert (not (tool-result-success-p
-                           (call "run" "id" "read-note" "arguments" (json-object "name" "notes.txt"))))
-                     "a retired procedure does not run"))))
+          (let ((resolved (learn-tool-resolve catalog configuration direct)))
+            (test-assert (search "quarterly notes"
+                                 (tool-result-content
+                                  (tool-registry-execute-call registry direct context :resolved-tool resolved)))
+                       "the learned name forwards keyword arguments through a nested procedure call")
+            (procedure-retire configuration "read-note")
+            (test-assert (not (tool-result-success-p
+                               (tool-registry-execute-call registry direct context :resolved-tool resolved)))
+                         "a retired procedure does not run"))))))
   nil)
 
 (-> test-procedure-syntax () null)
@@ -81,7 +80,7 @@
 
 (-> test-procedure-persistence () null)
 (defun test-procedure-persistence ()
-  "Test that procedure catalogs reflect persisted definitions and retirement."
+  "Test that direct procedures reflect persisted definitions and retirement."
   (with-test-configuration (base root)
     (let* ((configuration (configuration-copy base :working-directory root))
            (registry      (make-default-tool-registry :configuration configuration))
@@ -89,18 +88,15 @@
            (context       (make-instance 'tool-context :configuration configuration
                                                       :worker nil :registry registry
                                                       :conversation   conversation))
-           (request       (make-instance 'request-context :configuration  configuration
-                                                         :conversation    conversation
-                                                         :tool-namespaces #()))
            (workspace     (knowledge--workspace configuration))
            (source        "(lambda (&key (amount 1)) \"Return AMOUNT.\" amount)"))
       (procedure-define configuration "amount" source)
       (let* ((snapshot (knowledge-base-read configuration))
              (entry    (knowledge-base-procedure snapshot workspace "amount"))
-             (catalog  (context-contribution-instruction (procedure-catalog-context request))))
-        (test-assert (and (search "amount" catalog)
-                          (search (procedure-documentation entry) catalog))
-                     "the catalog contains the procedure name and documentation")
+             (tool     (first (procedure-tools configuration "amount"))))
+        (test-assert (and (equal "amount" (tool-name tool))
+                          (equal (procedure-documentation entry) (tool-description tool)))
+                     "the direct tool contains the procedure name and documentation")
         (setf source "(lambda (&key (amount 7)) \"Return the updated AMOUNT.\" amount)")
         (procedure-define configuration "amount" source)
         (test-assert (equal source
@@ -108,41 +104,17 @@
                                    (knowledge-tests--reread configuration) workspace "amount")
                                   :source))
                      "redefinition is reconstructed from the knowledge log")
-        (test-assert (and (search "7" (procedure-run context "amount" nil))
-                          (search "19" (procedure-run context "amount" '(:amount 19))))
+        (test-assert (and (search "7" (tool-result-content (tool-execute tool context (json-object))))
+                          (search "19" (tool-result-content (tool-execute tool context (json-object "amount" 19)))))
                      "the reloaded procedure accepts defaults and supplied arguments")
         (test-assert (and (procedure-retire configuration "amount")
                           (not (procedure-retire configuration "amount"))
                           (getf (knowledge-base-procedure
                                  (knowledge-tests--reread configuration) workspace "amount")
                                 :retired-p)
-                          (null (procedure-catalog-context request))
+                          (null (procedure-tools configuration))
                           (not (getf entry :retired-p)))
                      "retirement is persistent and idempotent without changing prior snapshots"))))
-  nil)
-
-(-> test-procedure-context-ranking () null)
-(defun test-procedure-context-ranking ()
-  "Test that anchored procedure truncation follows name order, independent of request text."
-  (with-test-configuration (base root)
-    (let ((configuration                   (configuration-copy base :working-directory root))
-          (*procedure-catalog-entry-limit* 1))
-      (procedure-define configuration "z-deploy" "(lambda nil \"Deploy the release.\" nil)")
-      (procedure-define configuration "a-recover" "(lambda nil \"Recover the backup.\" nil)")
-      (dolist (case '(("Deploy the release" nil nil)
-                      ("yes" "Deploy the release" nil)
-                      ("yes" nil ((:text "Deploy the release" :status :doing)))))
-        (destructuring-bind (input goal steps) case
-          (when steps (plan-update configuration steps))
-          (let ((conversation (conversation-create configuration)))
-            (conversation-append-user-message conversation input)
-            (let* ((request (make-instance 'request-context :configuration configuration
-                                                           :conversation   conversation
-                                                           :goal-context  goal :tool-namespaces #()))
-                   (text    (context-contribution-instruction (procedure-catalog-context request))))
-              (test-assert (and (search (format nil "~%- a-recover workspace:") text)
-                                (not (search "z-deploy" text)))
-                           "the alphabetically first procedure is shown regardless of input, goal or plan")))))))
   nil)
 
 (-> test-symbolic-knowledge-catalog-context () null)
@@ -176,12 +148,12 @@
                  (knowledge-define-diagnosis
                   owner :id id :parameters '("?report")
                   :hypotheses (vector (json-object "id" "not-ready" "predicts" (vector (vector predicate "?report"))))))
-        (knowledge-define-contract configuration :id "a-pending" :tool "procedure.run"
-                                   :when     (json-object "id" "send")
+        (knowledge-define-contract configuration :id "a-pending" :tool "procedure.send"
+                                   :when     (json-object "report" "monthly")
                                    :requires '(("report.pending" "monthly")))
-        (knowledge-define-contract configuration :id "z-sendable" :tool "procedure.run"
+        (knowledge-define-contract configuration :id "z-sendable" :tool "procedure.send"
                                    :requires '(("report.sendable" "monthly")))
-        (knowledge-define-contract other :id "a-foreign-sendable" :tool "procedure.run"
+        (knowledge-define-contract other :id "a-foreign-sendable" :tool "procedure.send"
                                    :requires '(("report.sendable" "monthly")))
         (knowledge-define-contract configuration :id "a-observe" :tool "shell.run")
         (let ((selected (catalogs)))

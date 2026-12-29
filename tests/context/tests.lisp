@@ -393,9 +393,7 @@
     (let ((conversation  (conversation-create configuration))
           (registry      (make-instance 'tool-registry))
           (prompt        (make-string 64 :initial-element #\p))
-          (session-state "")
-          (schemas       (vector (json-object "description"
-                                              (make-string 800 :initial-element #\s)))))
+          (session-state ""))
       (test-call-with-function-replacements
        (list (list 'system-prompt
                    (lambda (configuration &key web-run-p hosted-web-search-p)
@@ -404,11 +402,7 @@
              (list 'request-context-session-state
                    (lambda (configuration)
                      (declare (ignore configuration))
-                     session-state))
-             (list 'tool-registry-provider-schemas
-                   (lambda (registry &key canonical-names)
-                     (declare (ignore registry canonical-names))
-                     schemas)))
+                    session-state)))
        (lambda ()
          (let ((base (context-estimate-known-tokens configuration conversation)))
            (test-assert (plusp base) "a known system prompt seeds a nonzero estimate")
@@ -455,9 +449,9 @@
                 (declare (ignore configuration))
                 (incf session-calls)
                 ""))
-        (list 'tool-registry-provider-schemas
-              (lambda (registry &key canonical-names)
-                (declare (ignore registry canonical-names))
+        (list 'learn-tool-schemas
+              (lambda (catalog)
+                (declare (ignore catalog))
                 (incf schema-calls)
                 #())))
        (lambda ()

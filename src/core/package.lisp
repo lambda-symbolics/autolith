@@ -541,8 +541,6 @@
                 #:provider-response-metadata-cache-write-tokens
                 #:provider-cache-write-tokens
                 #:provider-result-output-items
-                #:provider-result-tool-search-calls
-                #:provider-tool-search-output
                 #:provider-result-response-id
                 #:provider-result-tool-calls
                 #:provider-result-turn-completion
@@ -558,7 +556,6 @@
                 #:provider-wire-input-item
                 #:provider-wire-protocol
                 #:provider-wire-tool
-                #:provider-wire-tool-name
                 #:provider-wire-tools
                 #:provider-with-configuration
                 #:reasoning-delta-event
@@ -611,9 +608,6 @@
                 #:provider-incomplete-response
                 #:provider-protocol-error
                 #:provider-error
-                #:openai-compatible--wire-tools
-                #:openai-compatible--decode-wire-tool-name
-                #:openai-compatible--wire-tool-name
                 #:provider-note-doom-loop-event
                 #:provider--signal-http-status-failure
                 #:provider-retryable-status-p
@@ -627,9 +621,6 @@
                 #:*provider-credential-redaction-marker*
                 #:*provider-error-detail-limit*
                 #:*provider-retryable-event-error-codes*
-                #:provider-wire-function-name--valid-p
-                #:provider-wire-function-name--encode
-                #:provider-wire-function-name--decode
                 #:provider-usage-complete
                 #:provider-usage-normalize
                 #:provider-retryable-error
@@ -645,7 +636,6 @@
                 #:provider-call-with-response-deadline
                 #:provider--drain-error-body
                 #:provider--error-body-text
-                #:*openai-compatible-wire-tool-name-maximum-length*
                 #:provider-account-label
                 #:provider-note-response-headers
                 #:context-contribution

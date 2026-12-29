@@ -119,7 +119,7 @@ NAMES is the identifier of the model or a list of the identifier and the aliases
                                       "thinking" (vector (json-object "type" "text" "text" "Look first."))))
            (answer       (json-object "type" "text" "text" "I look."))
            (call         (json-object "index" 0 "id" "call-look" "function"
-                                      (json-object "name" (openai-compatible--wire-tool-name "fs" "read")
+                                      (json-object "name" "read"
                                                    "arguments" (json-object "path" "x")))))
       (conversation-append-user-message conversation "Look at the file.")
       (dolist (item (provider-result-output-items

@@ -568,7 +568,6 @@
   test-procedure-definition
   test-procedure-syntax
   test-procedure-persistence
-  test-procedure-context-ranking
   test-symbolic-knowledge-catalog-context)
 
 (define-test-suite annealing
@@ -1054,10 +1053,9 @@
   test-codex-reasoning-context
   test-codex-rendered-context-request
   test-codex-catalog-context-suffix
-  test-provider-deferred-tool-models
-  test-provider-deferred-tool-loading
   test-provider-request
   test-provider-request-tool-filtering
+  test-provider-history-projection
   test-provider-reserved-web-schema
   test-provider-failed-tool-results
   test-provider-tool-choice
@@ -1090,7 +1088,6 @@
   test-openai-compatible-provider-bootstrap
   test-openai-compatible-provider-deferred-main-validation
   test-openai-compatible-provider-bare-auth-selection
-  test-openai-compatible-tool-name-recovery
   test-openai-compatible-provider-tool-schemas
   test-openai-api-responses
   test-openai-compatible-provider-model-cache-boundary
@@ -1341,8 +1338,7 @@
   test-agent-tool-concurrency-key
   test-agent-exclusive-tool-waves
   test-agent-parallel-tool-failure
-  test-agent-parallel-fatal-propagation
-  test-agent-tool-search-round)
+  test-agent-parallel-fatal-propagation)
 
 (define-test-suite task-agent
   test-task-tool-default-argument-types)

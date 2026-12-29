@@ -863,15 +863,15 @@ the snapshot."
   "Call TOOL of REGISTRY in CONTEXT with native keyword ARGUMENTS or a JSON object.
 
 Signal TOOL-ERROR if the call fails. Return the tool result."
-  (let ((result (tool-registry-execute-native-call
-                 registry
-                 (json-object "namespace" (tool-namespace tool)
+  (let* ((call   (json-object "namespace" (tool-namespace tool)
                               "name"      (tool-name tool)
                               "call_id"   (tool-context-call-id context)
                               "arguments" (if (hash-table-p arguments)
                                               arguments
-                                              (application-operation--tool-arguments arguments tool)))
-                 context)))
+                                              (application-operation--tool-arguments arguments tool))))
+         (result (if (and (tool-registry-procedures-p registry) (typep tool 'procedure-tool))
+                     (tool-registry--execute-call registry call context :native-p t :resolved-tool tool)
+                     (tool-registry-execute-native-call registry call context))))
     (when (typep tool 'shell-run-tool)
       (when *procedure-shell-result-function*
         (funcall *procedure-shell-result-function* result))

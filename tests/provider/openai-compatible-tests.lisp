@@ -112,11 +112,11 @@
            (request
              (json-decode
               (json-encode
-               (provider-request-object provider conversation
-                                        (tool-registry-provider-schemas registry)))))
+              (provider-request-object
+               provider conversation (tool-registry-provider-schemas registry :tools (list search-tool))))))
            (tools        (json-get request "tools"))
            (search-function
-             (find (openai-compatible--wire-tool-name "search" "content") tools
+             (find "content" tools
                    :key  (lambda (tool) (json-get (json-get tool "function") "name"))
                    :test #'string=)))
       (test-assert
@@ -127,7 +127,7 @@
                             (notany (lambda (keyword) (nth-value 1 (gethash keyword schema)))
                                     '("oneOf" "anyOf" "allOf" "enum" "const" "not")))))
                    tools))
-       "the full built-in toolset has OpenAI-compatible root object schemas")
+       "the search function has an OpenAI-compatible root schema")
       (test-assert
        (let ((properties (json-get (json-get (json-get search-function "function") "parameters")
                                    "properties")))
@@ -1066,58 +1066,6 @@
                                                   ':ignore))))
     nil))
 
-(-> test-openai-compatible-tool-name-recovery () null)
-(defun test-openai-compatible-tool-name-recovery ()
-  "Dispatch unique, ambiguous and unknown wire tool names through the product registry."
-  (let* ((configuration (test-configuration))
-         (registry      (make-instance 'tool-registry))
-         (context       (make-instance 'tool-context
-                                       :configuration configuration
-                                       :worker        nil
-                                       :conversation  (conversation-create configuration)
-                                       :registry      registry))
-         (parameters    (tool-object-schema
-                         (json-object "value" (tool-string-property "Value."))
-                         '("value")))
-         (call          (json-object "type" "function_call"
-                                     "call_id" "bare-1"
-                                     "name" "echo"
-                                     "arguments" "{\"value\":\"hi\"}")))
-    (tool-registry-register
-     registry
-     (make-instance 'agent-test-echo-tool
-                    :namespace "first" :name "echo"
-                    :description "Echo a value."
-                    :parameters  parameters))
-    (test-assert
-     (tool-result-success-p (tool-registry-execute-call registry call context))
-     "a unique bare tool name dispatches to its only implementation")
-    (tool-registry-register
-     registry
-     (make-instance 'agent-test-echo-tool
-                    :namespace "second" :name "echo"
-                    :description "Echo a value."
-                    :parameters  parameters))
-    (let ((result (tool-registry-execute-call registry call context)))
-      (test-assert
-       (and (not (tool-result-success-p result))
-            (search "Ambiguous tool name echo" (tool-result-content result))
-            (search "first.echo" (tool-result-content result)))
-       "an ambiguous bare tool name fails with its candidates"))
-    (let ((result
-            (tool-registry-execute-call
-             registry
-             (json-object "type" "function_call"
-                          "call_id" "bare-2"
-                          "name" "missing"
-                          "arguments" "{}")
-             context)))
-      (test-assert
-       (and (not (tool-result-success-p result))
-            (search "Unknown tool missing." (tool-result-content result)))
-       "an unknown bare tool name fails with its own name")))
-  nil)
-
 (-> test-openai-api-responses () null)
 (defun test-openai-api-responses ()
   "Exercise public API projection, portable tools, transport, and key lifecycle."
@@ -1126,6 +1074,7 @@
          (with-test-configuration (configuration)
            (let* ((registry    (make-default-tool-registry :configuration configuration))
                   (search-tool (tool-registry-find registry "search" "content"))
+                  (schemas     (tool-registry-provider-schemas registry :tools (list search-tool)))
                   (canonical   (json-encode (tool-parameters search-tool))))
              (openai-compatible-provider-tests--save-key configuration "openai-api" "discovery-fixture-key")
              (test-call-with-function-replacements
@@ -1146,9 +1095,7 @@
                                                                       :model-provider "openai-api"))
                       (provider     (provider-create selected))
                       (conversation (conversation-create selected))
-                      (request      (provider-request-object
-                                     provider conversation
-                                     (tool-registry-provider-schemas registry))))
+                     (request      (provider-request-object provider conversation schemas)))
                  (test-assert (typep provider 'openai-api-provider)
                               "official models use the API-key Responses adapter")
                  (test-assert
@@ -1161,34 +1108,20 @@
                        (equal (json-get request "prompt_cache_key")
                               (conversation-prompt-cache-key conversation)))
                   "modern and legacy models use default reasoning, storage disabled, parallel calls, and the conversation's cache key")
-                 (test-assert
-                  (every (lambda (tool)
-                           (let ((schema (json-get tool "parameters"))
-                                 (name   (json-get tool "name")))
-                             (and (json-string= (json-get schema "type") "object")
-                                  (notany (lambda (key) (gethash key schema))
-                                          '("oneOf" "anyOf" "allOf" "enum" "const" "not"))
-                                  (<= (length name) 64)
-                                  (not (find #\. name)))))
-                         (json-get request "tools"))
-                  "built-in functions have acceptable Responses parameter roots and names")
+                  (test-assert
+                   (every (lambda (tool)
+                            (let ((schema (json-get tool "parameters")))
+                              (and (json-string= (json-get schema "type") "object")
+                                   (notany (lambda (key) (gethash key schema))
+                                           '("oneOf" "anyOf" "allOf" "enum" "const" "not")))))
+                          (json-get request "tools"))
+                   "built-in functions have acceptable Responses parameter roots")
                  (test-assert (string= canonical (json-encode (tool-parameters search-tool)))
                               "wire projection leaves canonical validation intact")
                  (let ((compaction (test-compaction-request provider conversation)))
                    (test-assert (and (eq yason:false (json-get compaction "store"))
                                      (not (gethash "reasoning" compaction)))
                                 "compaction uses the public API policy"))
-                 (dolist (pair '(("search" "content") ("custom__ns" "some.name")
-                                 ("_x000041_" "with space")))
-                   (let* ((wire    (provider-wire-tool-name provider (first pair) (second pair)))
-                          (item    (json-object "type" "function_call" "name" wire
-                                                "call_id" "codec" "arguments" "{}"))
-                          (decoded (provider-normalize-output-item provider item)))
-                     (test-assert
-                      (and (string= (first pair) (json-get decoded "namespace"))
-                           (string= (second pair) (json-get decoded "name"))
-                           (string= wire (json-get (provider-wire-input-item provider decoded) "name")))
-                      "function calls round-trip through dispatch and replay")))
                  (let ((reconfigured (provider-with-configuration provider selected)))
                    (test-assert
                     (and (typep reconfigured 'openai-api-provider)
@@ -1202,7 +1135,7 @@
                     (conversation (conversation-create selected))
                     (item         (json-object "type" "function_call" "id" "server-call"
                                                "call_id" "api-tool"
-                                               "name" (provider-wire-tool-name provider "search" "content")
+                                               "name" "content"
                                                "arguments" "{\"query\":\"fixture\"}"))
                     (source       (concatenate
                                    'string
@@ -1230,7 +1163,7 @@
                   (dolist (goal '("First temporary goal" "Second temporary goal"))
                     (let* ((result (provider-attempt-turn
                                     provider conversation
-                                    :tool-namespaces (tool-registry-provider-schemas registry)
+                                    :tool-namespaces schemas
                                     :goal-context    goal
                                     :event-callback  #'identity
                                     :force-refresh   nil))
@@ -1239,7 +1172,7 @@
                        (and (string= "public-response" (provider-result-response-id result))
                             (string= "search" (json-get call "namespace"))
                             (string= "content" (json-get call "name")))
-                       "the authenticated stream returns decoded function calls")))))
+                       "the authenticated stream returns canonical calls from the request's declarations")))))
                (destructuring-bind (second first) requests
                  (let ((input (json-get first "input")))
                    (test-assert
@@ -1401,7 +1334,7 @@
                 "reconfiguration preserves compatible credentials, session and headers")
                (conversation-append-user-message conversation "Read the file.")
                (let* ((request (provider-request-object provider conversation tools))
-                      (name    (provider-wire-tool-name provider "fs" "read"))
+                      (name    "read")
                       (source  (concatenate
                                 'string
                                 (format nil "data: ~A~%~%"
@@ -1430,22 +1363,19 @@
                                 (setf observed-endpoint url observed-headers headers)
                                 (values (make-string-input-stream source) 200 nil))))
                   (lambda ()
-                    (with-credentials (credentials (provider-credential-manager reconfigured))
-                      (with-open-stream (stream (provider-open-response-stream
-                                                 reconfigured request
-                                                 :credentials  credentials
-                                                 :conversation conversation))
-                        (let* ((result (provider-consume-stream reconfigured stream
-                                                                (lambda (event) (push event events))))
-                               (call   (first (provider-result-tool-calls result)))
-                               (replay (provider-wire-input-item reconfigured call)))
-                          (test-assert
-                           (and (equal (json-get call "namespace") "fs")
-                                (equal (json-get call "name") "read")
-                                (equal (json-get replay "name") name)
-                                (= (json-get (provider-result-usage result) "input_tokens") 7)
-                                (some (lambda (event) (typep event 'assistant-delta-event)) events))
-                           "streamed tool calls, text, usage and replay use the Responses codec"))))))
+                    (let* ((result (provider-attempt-turn
+                                    reconfigured conversation :tool-namespaces tools
+                                    :event-callback (lambda (event) (push event events))
+                                    :force-refresh nil))
+                           (call   (first (provider-result-tool-calls result)))
+                           (replay (provider-wire-input-item reconfigured call)))
+                      (test-assert
+                       (and (equal (json-get call "namespace") "fs")
+                            (equal (json-get call "name") "read")
+                            (equal (json-get replay "name") name)
+                            (= (json-get (provider-result-usage result) "input_tokens") 7)
+                            (some (lambda (event) (typep event 'assistant-delta-event)) events))
+                       "Responses returns the declared call, text and usage and replays the function name."))))
                  (test-assert
                   (and (equal observed-endpoint endpoint)
                        (equal (rest (assoc "Authorization" observed-headers :test #'string-equal))

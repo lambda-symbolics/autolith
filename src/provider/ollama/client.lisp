@@ -159,7 +159,6 @@
          (delivery      (unless compaction-p
                           (context-resolve-request configuration conversation namespaces
                                                    :goal-context goal-context)))
-         (tools         (provider-wire-tools provider namespaces))
          (thinking      (ollama-cloud--wire-thinking configuration)))
     (multiple-value-bind (history durable)
         (with-recursive-lock-held ((conversation-append-lock conversation))
@@ -181,7 +180,7 @@
                                                   :durable-items durable)
                                             (when thinking
                                               (list :think thinking))))
-            tools :compaction-p compaction-p)
+            namespaces :compaction-p compaction-p)
            delivery))))))
 
 (defmethod provider-open-response-stream ((provider ollama-cloud-provider) (request hash-table)

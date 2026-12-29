@@ -1259,7 +1259,7 @@
   "Append a call and its result to CONVERSATION. Return both items in that order."
   (let* ((call   (conversation-append-provider-item
                   conversation (json-object "type" "function_call" "call_id" call-id
-                                            "name" "t_4_test__inspect" "arguments" "{}")))
+                                            "namespace" "test" "name" "inspect" "arguments" "{}")))
          (result (conversation-append-tool-result
                   conversation call-id :tool-name "test.inspect" :success-p t :output output)))
     (values call result)))
@@ -1274,15 +1274,18 @@
             (private      (json-object "type" "reasoning" "summary" #())))
        (conversation-append-provider-item conversation private)
        (setf (gethash private (conversation-input-item-families conversation)) ':other-family)
-       (let* ((displaced
-                (multiple-value-list
+       (let* ((displaced-result
+                (nth-value 1
                  (compaction-owner-test--append-exchange
                   conversation "displaced"
                   (make-string (1+ *conversation-compaction-tail-characters*) :initial-element #\x))))
               (retained
                 (multiple-value-list
                  (compaction-owner-test--append-exchange conversation "retained" "Newest result.")))
-              (expected-prefix (mapcar #'json-encode (append start displaced)))
+              (wire-call
+                (json-object "type" "function_call" "call_id" "displaced" "name" "use"
+                             "arguments" "{\"name\":\"test.inspect\",\"arguments\":{}}"))
+              (expected-prefix (mapcar #'json-encode (append start (list wire-call displaced-result))))
               (expected-tail   (mapcar #'json-encode (cons (lastcar start) retained))))
          (funcall function application provider)
          ;; Codex puts the system prompt in a separate field and the summary instructions last.

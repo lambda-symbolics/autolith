@@ -194,14 +194,14 @@
 
 (-> ollama-provider-tests--namespaces () vector)
 (defun ollama-provider-tests--namespaces ()
-  "Return two namespaces with separate functions that share a local name."
+  "Return two namespaces with distinct direct functions."
   (map 'vector
-       (lambda (namespace)
+       (lambda (namespace name)
          (json-object "type" "namespace" "name" namespace "description" "Fixture namespace"
-                      "tools" (vector (json-object "type" "function" "name" "read"
+                      "tools" (vector (json-object "type" "function" "name" name
                                                   "description" "Read the fixture"
                                                   "parameters" (json-object "type" "object")))))
-       '("test_first" "test-second")))
+       '("test_first" "test-second") '("read" "inspect")))
 
 (-> ollama-provider-tests--stream (vector) stream)
 (defun ollama-provider-tests--stream (calls)
@@ -235,9 +235,8 @@
                               (let ((tools (json-get (json-decode content) "tools")))
                                 (setf wire-names
                                       (map 'list (lambda (tool) (json-get (json-get tool "function") "name")) tools))
-                                (test-assert (and (= (length wire-names) 2)
-                                                  (not (equal (first wire-names) (second wire-names))))
-                                             "the native request has distinct flat names for both tools")
+                                (test-assert (equal wire-names '("read" "inspect"))
+                                             "Ollama receives the declared function names.")
                                 (values (ollama-provider-tests--stream
                                          (map 'vector (lambda (name)
                                                         (json-object "function"
@@ -262,7 +261,7 @@
           (test-assert (and (equal (provider-result-assistant-text result) "I'll read both.")
                             (equal (mapcar (lambda (call) (json-get call "namespace")) calls)
                                    '("test_first" "test-second"))
-                            (every (lambda (call) (equal (json-get call "name") "read")) calls)
+                            (equal (mapcar (lambda (call) (json-get call "name")) calls) wire-names)
                             (every #'non-empty-string-p ids) (not (equal (first ids) (second ids))))
                        "the normalized response contains the text and two dispatchable, correlated calls")
           (agent--persist-provider-result (agent-create :configuration configuration
@@ -271,7 +270,7 @@
                                           result :request-number 1)
           (loop for call in calls for index from 1
                 do (conversation-append-tool-result conversation (json-get call "call_id")
-                                                    :tool-name (format nil "~A.read" (json-get call "namespace"))
+                                                    :tool-name (function-call-canonical-name call)
                                                     :output    (format nil "result ~D" index)
                                                     :success-p t))
           (let* ((loaded   (conversation-load (conversation-pathname conversation)))

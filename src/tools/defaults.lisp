@@ -355,7 +355,7 @@ KNOWLEDGE-P enables proposition proofs and structured views in fact: resources."
 
 (-> default-tools--register-procedure (tool-registry) tool-registry)
 (defun default-tools--register-procedure (registry)
-  "Register the tools defining and running procedures in REGISTRY."
+  "Register procedure definition in REGISTRY."
   (tool-registry-describe-namespace
    registry "procedure"
    "Lisp functions that are stored in the workspace and run in the active image.")
@@ -371,17 +371,6 @@ KNOWLEDGE-P enables proposition proofs and structured views in fact: resources."
            "source" (tool-string-property
                      "The LAMBDA form, such as (lambda (&key quarter) \"Write the report of QUARTER.\" ...)."))
           '("id" "source"))))
-  (default-tools--register
-   registry
-   (list 'procedure-run-tool
-         "procedure" "run"
-         "Call a procedure with keyword arguments. The tool calls have the permissions of this conversation. The result contains the values and the output of the procedure."
-         (tool-object-schema
-          (json-object
-           "id" (tool-string-property "The name of the procedure.")
-           "arguments" (json-object "type" "object"
-                                    "description" "The keyword arguments by name, such as {\"quarter\": \"q3\"}."))
-          '("id"))))
   registry)
 
 (-> default-tools--register-diagnosis (tool-registry) tool-registry)
@@ -745,7 +734,7 @@ them."
   "Remove every tool from REGISTRY that runs Lisp in the active image."
   (tool-registry-delete-if registry
                            (lambda (tool)
-                             (typep tool '(or mutable-self-tool procedure-run-tool)))))
+                             (typep tool '(or mutable-self-tool procedure-tool)))))
 
 (-> make-default-tool-registry
     (&key (:immutable-p boolean) (:configuration (option configuration)))
@@ -753,12 +742,13 @@ them."
 (defun make-default-tool-registry (&key immutable-p configuration)
   "Create the core registry and apply active lode initializers.
 
-Omit mutable self tools when IMMUTABLE-P is true."
-  (let ((registry                        (make-instance 'tool-registry))
-        (*extension-registration-source* ':builtin)
-        (search-worker                   (search-worker-create :configuration configuration)))
-    (default-tools--register-workspace registry
-                                       :knowledge-p (knowledge-active-p configuration))
+Omit mutable self tools and calls to stored procedures when IMMUTABLE-P is true."
+  (let* ((knowledge-p                     (knowledge-active-p configuration))
+         (registry                        (make-instance 'tool-registry
+                                                        :procedures-p (and knowledge-p (not immutable-p))))
+         (*extension-registration-source* ':builtin)
+         (search-worker                   (search-worker-create :configuration configuration)))
+    (default-tools--register-workspace registry :knowledge-p knowledge-p)
     (channel-register-tools registry)
     (default-tools--register-web registry configuration)
     (default-tools--register-search registry search-worker)
@@ -766,12 +756,11 @@ Omit mutable self tools when IMMUTABLE-P is true."
     (default-tools--register-papercut registry)
     (lode-register-tools registry)
     (lode-change-register-tools registry)
-    (default-tools--register-plan registry
-                                  :knowledge-p (knowledge-active-p configuration))
-    (when (knowledge-active-p configuration)
+    (default-tools--register-plan registry :knowledge-p knowledge-p)
+    (when knowledge-p
       (default-tools--register-procedure registry))
     (when (and configuration
-               (knowledge-active-p configuration)
+               knowledge-p
                (config :diagnosis-p configuration))
       (default-tools--register-diagnosis registry))
     (default-tools--register-lisp registry)

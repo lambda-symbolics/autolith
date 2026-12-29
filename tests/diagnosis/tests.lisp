@@ -65,8 +65,8 @@
   "Register a scripted tool with TOOL as its display alias."
   (let* ((dot      (position #\. tool))
          (instance (make-instance 'diagnosis-tests--wire-named-tool
-                                  :namespace   (format nil "mcp__~A_0a1b2c" (subseq tool 0 dot))
-                                  :name        (format nil "~A_3d4e5f" (subseq tool (1+ dot)))
+                                  :namespace   (format nil "remote.~A" (subseq tool 0 dot))
+                                  :name        (subseq tool (1+ dot))
                                   :display     tool
                                   :description "A scripted tool with a wire name."
                                   :parameters  (json-object "type" "object" "additionalProperties" t)

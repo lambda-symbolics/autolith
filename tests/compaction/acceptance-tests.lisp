@@ -131,8 +131,8 @@ it submits a checkpoint."
           (let ((before (mapcar #'json-encode (conversation-input-items conversation))))
             (test-call-with-function-replacements
              (list (list 'mcp-tool-registry-context-contributions
-                         (lambda (registry &key native-p)
-                           (declare (ignore registry native-p))
+                         (lambda (registry)
+                           (declare (ignore registry))
                            (when large-mcp-p
                             (loop for index below 2
                                   collect (make-context-contribution

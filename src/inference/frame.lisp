@@ -426,21 +426,17 @@ With no activity CALLBACK, return a no-op provider callback."
   "Return the response ITEMS that can be replayed with correlated outputs."
   (remove-duplicates
    (remove-if (lambda (item)
-                (or (cl-llm-provider-api:provider-tool-search-call-p item)
-                    (and (function-call-item-p item)
-                         (not (and (rlm--complete-submission-call-p item)
-                                   (non-empty-string-p (json-get item "name"))
-                                   (json-object-source-p (json-get item "arguments")))))))
+                (and (function-call-item-p item)
+                     (not (and (rlm--complete-submission-call-p item)
+                               (non-empty-string-p (json-get item "name"))
+                               (json-object-source-p (json-get item "arguments"))))))
               items)
    :test #'eq :from-end t))
 
 (-> rlm--submission-value (list list list) (values t boolean (option string)))
 (defun rlm--submission-value (items tool schema)
   "Return the validated arguments of the sole completed TOOL call in ITEMS."
-  (let ((calls (remove-if-not (lambda (item)
-                                (or (function-call-item-p item)
-                                    (cl-llm-provider-api:provider-tool-search-call-p item)))
-                              items)))
+  (let ((calls (remove-if-not #'function-call-item-p items)))
     (multiple-value-bind (arguments reason)
         (cl-llm-provider-api:provider-submission-arguments calls tool :call-id-p #'non-empty-string-p)
       (ecase reason

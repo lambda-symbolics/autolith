@@ -158,52 +158,26 @@
 
 (-> test-provider-reserved-web-schema () null)
 (defun test-provider-reserved-web-schema ()
-  "Test that web.run can be declared eagerly or loaded through native discovery."
+  "Test direct and forced web.run declarations across Codex models."
   (with-test-configuration (configuration)
     (let ((registry     (make-default-tool-registry :configuration configuration))
           (conversation (conversation-create configuration)))
       (unwind-protect
-           (let* ((schemas
-                    (tool-registry-provider-schemas registry :canonical-names '("web.run")))
-                  (eager
-                    (provider-family-create
-                     ':codex (configuration-copy configuration :model   "gpt-5.3-codex"
-                                                 :provider-validation-p nil)))
-                  (deferred
-                    (provider-family-create
-                     ':codex (configuration-copy configuration :model   "gpt-6.1-sol"
-                                                 :provider-validation-p nil)))
-                  (expected (web-run-provider-schema)))
-             (setf (gethash "name" expected) (provider-wire-tool-name eager "web" "run"))
-             (dolist (scenario (list (cons eager ':auto) (cons deferred '("web" "run"))))
-               (let* ((*provider-tool-choice* (rest scenario))
-                      (request                (provider-request-object (first scenario) conversation schemas))
-                      (tools                  (provider-tests--request-tools request)))
-                 ;; The encoder uses a different Lisp value for JSON false.
-                 (test-assert (equalp (json-decode (json-encode tools)) (vector expected))
-                              "Eager and forced requests declare the complete reserved web tool.")))
-             (let* ((request (provider-request-object deferred conversation schemas))
-                    (tools   (provider-tests--request-tools request))
-                    (search  (provider-tests--request-tool-of-type request "tool_search"))
-                    (call    (json-object "type" "tool_search_call" "call_id" "web-search"
-                                          "execution" "client" "status" "completed"
-                                          "arguments" (json-object "query" "web.run")))
-                    (output  (provider-answer-tool-search deferred call schemas)))
-               (test-assert (and (= (length tools) 1) (equal (json-get search "execution") "client"))
-                            "A web-only request starts with client tool discovery.")
-               (conversation-append-provider-item conversation call)
-               (conversation-append-provider-item conversation output)
-               (let* ((request   (provider-request-object deferred conversation schemas))
-                      (replayed  (find "tool_search_output" (json-get request "input") :test #'equal
-                                       :key                                                  (lambda (item) (json-get item "type"))))
-                      (namespace (and replayed (first (coerce (json-get replayed "tools") 'list))))
-                      (web       (web-run-provider-schema)))
-                 (setf (gethash "defer_loading" web) t)
-                 (test-assert (and (equal (json-get replayed "call_id") "web-search")
-                                   (equal (json-get namespace "name") "web")
-                                   (equalp (json-decode (json-encode (json-get namespace "tools")))
-                                           (vector web)))
-                              "The search result carries the complete reserved web tool on replay."))))
+           (let* ((web     (tool-registry-find registry "web" "run"))
+                  (schemas (tool-registry-provider-schemas registry :tools (list web))))
+             (dolist (model '("gpt-5.3-codex" "gpt-6.1-sol"))
+               (let ((provider (provider-family-create
+                                ':codex (configuration-copy configuration :model model
+                                                                         :provider-validation-p nil)))
+                     (expected (web-run-provider-schema)))
+                 (setf (gethash "name" expected) "run")
+                 (dolist (choice '(:auto ("web" "run")))
+                   (let* ((*provider-tool-choice* choice)
+                          (request (provider-request-object provider conversation schemas)))
+                     ;; The encoder uses a different Lisp value for JSON false.
+                     (test-assert (equalp (json-decode (json-encode (json-get request "tools")))
+                                          (vector expected))
+                                  "Direct and forced requests declare the complete reserved web tool."))))))
         (tool-registry-close-runtime-state registry))))
   nil)
 
@@ -320,7 +294,7 @@ a Responses function-call output has."
                              (let ((*provider-tool-choice* choice))
                                (provider-request-object
                                 provider conversation
-                                (tool-registry-provider-schemas registry)))))
+                                (learn-tool-schemas (make-learn-tool configuration registry provider))))))
                       (let ((automatic (encode ':auto))
                             (disabled  (encode ':none)))
                         (test-assert
@@ -580,20 +554,11 @@ a Responses function-call output has."
                     (progn
                       (conversation-append-user-message conversation "inspect")
                       (provider-request-object provider conversation schemas)))
-                  (tools     (json-get request "tools"))
-                  (namespace (aref tools 0))
-                  (web       (aref tools 1)))
+                  (tools (json-get request "tools")))
              (test-assert
-              (and (= (length tools) 3)
-                   (json-string= (json-get namespace "type") "namespace")
-                   (json-string= (json-get namespace "name") "resource")
-                   (json-string= (json-get web "name") "web")
-                   (= (length (json-get web "tools")) 1)
-                   (json-string=
-                    (json-get (aref (json-get web "tools") 0) "name")
-                    "gist")
-                   (json-string= (json-get (aref tools 2) "type")
-                                 "tool_search"))
+              (and (= (length tools) 2)
+                   (equal (json-get (aref tools 0) "name") "read")
+                   (equal (json-get (aref tools 1) "name") "gist"))
               "Responses keeps web_extra.gist but omits web.run when search is disabled"))
            (let* ((conversation
                     (conversation-create disabled-configuration
@@ -644,7 +609,7 @@ a Responses function-call output has."
               "Anthropic keeps web_extra.gist but omits web.run when search is disabled"))
            (dolist (configuration (list base-configuration disabled-configuration))
              (let* ((filtered
-                      (provider-tool-search-namespaces
+                      (provider-request-tool-namespaces
                        (grok-provider-create configuration) schemas))
                     (web (find "web" filtered
                                :key  (lambda (entry) (json-get entry "name"))
@@ -662,288 +627,55 @@ a Responses function-call output has."
              (test-assert
               (and (zerop (length (provider-request-tool-namespaces
                                    (provider-create disabled-configuration) search-only)))
-                   (zerop (length (provider-tool-search-namespaces
+                   (zerop (length (provider-request-tool-namespaces
                                    (grok-provider-create base-configuration)
                                    search-only))))
               "filtering the sole search tool omits the empty namespace")))
       (platform-delete-directory-tree *platform* root :validate t :if-does-not-exist ':ignore)))
   nil)
 
-(-> test-provider-deferred-tool-models () null)
-(defun test-provider-deferred-tool-models ()
-  "Test the deferred-tool capability gate over registered and hypothetical names."
-  (dolist (registered-model
-           (provider-registration-models (provider-registration-find "chatgpt")))
-    (test-assert
-     (provider-deferred-tool-model-p (provider-model-name registered-model))
-     (format nil "registered Codex model ~A defers tool loading"
-             (provider-model-name registered-model))))
-  (dolist (entry '(("gpt-6.1-sol" . t)
-                   ("gpt-6.1-terra" . t)
-                   ("gpt-6-astra" . t)
-                   ("gpt-6-sol" . t)
-                   ("gpt-6-luna" . t)
-                   ("gpt-6" . t)
-                   ("gpt-7.2-nova" . t)
-                   ("gpt-5.6-terra" . t)
-                   ("gpt-5.4-codex" . t)
-                   ("gpt-5.7-codex" . t)
-                   ("gpt-5.3-codex" . nil)
-                   ("gpt-5-codex" . nil)
-                   ("gpt-5." . nil)
-                   ("gpt-" . nil)
-                   ("gpt-x-sol" . nil)
-                   ("grok-4.5" . nil)))
-    (test-assert
-     (eq (provider-deferred-tool-model-p (first entry)) (rest entry))
-     (format nil "model ~A ~:[keeps eager tools~;defers tool loading~]"
-             (first entry) (rest entry))))
-  nil)
-
-(-> test-provider-deferred-tool-loading () null)
-(defun test-provider-deferred-tool-loading ()
-  "Test Codex native namespace discovery and exact eager fallback."
-  (let* ((base-configuration (test-configuration))
-         (root               (test-configuration-root base-configuration))
-         (schemas
-           (json-array
-            (json-object
-             "type" "namespace"
-             "name" "resource"
-             "description" "Read and edit model-addressable resources."
-             "tools"
-             (json-array
-              (json-object
-               "name" "read"
-               "description" "Read one resource."
-               "parameters"
-               (json-object
-                "type" "object"
-                "properties" (json-object
-                              "uri" (json-object "type" "string")))))))))
-    (unwind-protect
-         (let* ((configuration
-                  (configuration-copy base-configuration
-                                        :model             "gpt-5.6-terra"
-                                        :working-directory root))
-                (provider  (provider-create configuration))
-                (conversation
-                  (conversation-create configuration
-                                       :identifier "deferred-tools"))
-                (request   (provider-request-object provider conversation schemas))
-                (tools     (json-get request "tools"))
-                (namespace (aref tools 0))
-                (child     (aref (json-get namespace "tools") 0))
-                (call      (json-object "type" "function_call"
-                                        "call_id" "call-1"
-                                        "namespace" "resource"
-                                        "name" "read"
-                                        "arguments" "{}")))
-           (test-assert
-            (and (provider-deferred-tool-loading-p provider)
-                 (= (length tools) 2)
-                 (json-string= (json-get namespace "type") "namespace")
-                 (json-string= (json-get namespace "name") "resource")
-                 (json-string= (json-get child "name") "read")
-                 (eq (json-get child "defer_loading") t)
-                 (json-string= (json-get (aref tools 1) "type") "tool_search"))
-            "capable Codex requests defer tools inside native namespaces")
-           (let* ((*provider-tool-choice* '("annealing" "submit"))
-                  (submission             (rlm--submission-namespaces *provider-tool-choice* *annealing-review-contract*))
-                  (mixed                  (json-get (provider-request-object
-                                                     provider conversation
-                                                     (concatenate 'vector schemas submission))
-                                                    "tools"))
-                  (call
-                    (provider-normalize-output-item
-                     provider (json-object "type" "function_call" "call_id" "submission-1"
-                                           "name" (json-get (aref mixed 2) "name")
-                                           "arguments" "{\"decisions\":[]}"))))
-             (test-assert
-              (and (equal (map 'list (lambda (tool) (json-get tool "type")) mixed)
-                          '("namespace" "tool_search" "function"))
-                   (eq (json-get (aref (json-get (aref mixed 0) "tools") 0) "defer_loading") t))
-              "an explicitly forced namespace is eager while other namespaces are deferred")
-             (test-assert (and (equal (json-get call "namespace") "annealing")
-                               (equal (json-get call "name") "submit"))
-                          "a flat response normalizes to the current dispatch name")
-             (conversation-append-provider-item conversation call)
-             (conversation-append-tool-result conversation "submission-1" :output "Correct the submission.")
-             (let* ((request   (provider-request-object provider conversation submission))
-                    (tools     (json-get request "tools"))
-                    (choice    (json-get request "tool_choice"))
-                    (input     (json-get request "input"))
-                    (replayed  (find-if #'function-call-item-p input))
-                    (output    (find-if #'function-call-output-item-p input))
-                    (wire-name (provider-wire-tool-name provider "annealing" "submit")))
-               (test-assert
-                (and (= (length tools) 1)
-                     (equal (json-get (aref tools 0) "type") "function")
-                     (equal (json-get (aref tools 0) "name") wire-name)
-                     (eq (json-get (aref tools 0) "strict") t)
-                     (equalp (json-get (json-get (aref tools 0) "parameters") "required") #("decisions"))
-                     (equal (json-get choice "type") "function")
-                     (equal (json-get choice "name") wire-name))
-                "the forced choice names the only function and the function declares strict arguments")
-               (test-assert
-                (and replayed output
-                     (equal (json-get replayed "name") wire-name)
-                     (null (json-get replayed "namespace"))
-                     (equal (json-get replayed "call_id") "submission-1")
-                     (equal (json-get output "call_id") "submission-1"))
-                "a rejected eager call and its output replay with the same call identifier")))
-           (let* ((future-configuration
-                    (configuration-copy configuration
-                                        :model                 "gpt-5.7-codex"
-                                        :provider-validation-p nil))
-                  (future-provider (provider-create future-configuration)))
-             (test-assert
-              (provider-deferred-tool-loading-p future-provider)
-              "future GPT models retain documented deferred-tool support"))
-           (let* ((fallback-configuration
-                    (configuration-copy configuration :model   "gpt-5.3-codex"
-                                        :provider-validation-p nil))
-                  (fallback-provider (provider-create fallback-configuration))
-                  (fallback-tools    (provider-wire-tools fallback-provider schemas))
-                  (fallback-call
-                    (provider-wire-input-item fallback-provider call)))
-             (test-assert
-              (and (not (provider-deferred-tool-loading-p fallback-provider))
-                   (= (length fallback-tools) 1)
-                   (json-string= (json-get (aref fallback-tools 0) "type")
-                                 "function")
-                   (null (find "tool_search" fallback-tools
-                               :key  (lambda (tool) (json-get tool "type"))
-                               :test #'string=))
-                   (null (json-get fallback-call "namespace"))
-                   (not (string= (json-get fallback-call "name") "read")))
-              "unsupported Codex models retain the exact eager wire fallback"))
-           (let* ((eager-characters
-                    (length (json-encode
-                             (provider-wire-tools
-                              (provider-create
-                               (configuration-copy configuration :model "gpt-5.3-codex"
-                                        :provider-validation-p          nil))
-                              schemas))))
-                  (visible-characters
-                    (length
-                     (json-encode
-                      (json-array
-                       (json-object "type" "namespace"
-                                    "name" (json-get namespace "name")
-                                    "description"
-                                    (json-get namespace "description"))
-                       (json-object "type" "tool_search"))))))
-             (test-assert
-              (< visible-characters eager-characters)
-              "deferred discovery reduces model-visible schema characters"))
-           (let ((search-tool (aref tools 1)))
-             (test-assert
-              (and (json-string= (json-get search-tool "execution") "client")
-                   (json-object-p (json-get (json-get search-tool "parameters")
-                                            "properties"))
-                   (json-object-p
-                    (json-get (json-get (json-get search-tool "parameters")
-                                        "properties")
-                              "query")))
-              "tool search is declared client-executed with a query parameter"))
-           (let* ((search-output
-                    (json-object
-                     "type" "tool_search_output"
-                     "status" "completed"
-                     "call_id" "search-1"
-                     "execution" "client"
-                     "tools" (json-array
-                              (json-object
-                                "type" "namespace"
-                                "name" "resource"
-                                "description" "Resources."
-                               "tools" (json-array
-                                        (json-object
-                                         "type" "function"
-                                           "name" "read"
-                                           "description" "Read a resource."
-                                         "defer_loading" t
-                                         "parameters"
-                                         (json-object "type" "object"
-                                                      "properties" (json-object))
-                                         "output_schema" nil)
-                                        (json-object
-                                         "type" "function"
-                                         "name" "broken"
-                                         "defer_loading" t
-                                         "parameters" nil
-                                         "output_schema" nil))))))
-                  (search-call (json-object "type" "tool_search_call" "call_id" "search-1"
-                                            "execution" "client" "status" "completed"
-                                            "arguments" (json-object "query" "resource read")))
-                  (namespaces  (concatenate 'vector schemas (continuation-tool-namespaces))))
-              (conversation-append-provider-item conversation search-call)
-              (conversation-append-provider-item conversation search-output)
-              (conversation-append-provider-item conversation (provider-normalize-output-item provider call))
-              (conversation-append-tool-result conversation "call-1" :output "Read result.")
-              (labels ((build (conversation offered &key choice compaction-p)
-                         "Build an encoded request with the current declarations."
-                         (let ((*provider-tool-choice* choice))
-                           (provider-request-object provider conversation offered :compaction-p compaction-p)))
-
-                       (exchange (request)
-                         "Encode the historical search and the native and flat calls from REQUEST."
-                         (json-encode (remove-if-not
-                                       (lambda (item)
-                                         (member (json-get item "call_id")
-                                                 '("search-1" "call-1" "submission-1") :test #'equal))
-                                       (json-get request "input")))))
-                (let* ((ordinary           (build conversation namespaces))
-                       (baseline           (exchange ordinary))
-                       (replayed           (find "tool_search_output" (json-get ordinary "input")
-                                                 :test #'equal :key (lambda (item) (json-get item "type"))))
-                       (replayed-namespace (aref (json-get replayed "tools") 0))
-                       (replayed-child     (aref (json-get replayed-namespace "tools") 0)))
-                  (test-assert
-                   (and (= (length (json-get replayed "tools")) 1)
-                        (= (length (json-get replayed-namespace "tools")) 1)
-                        (json-string= (json-get replayed-child "name") "read")
-                        (eq (json-get replayed-child "defer_loading") t)
-                        (not (nth-value 1 (json-get-present replayed-child "output_schema")))
-                        (nth-value 1 (json-get-present replayed-child "strict"))
-                        (json-object-p (json-get replayed-child "parameters")))
-                   "stored search expansions replay in the deferred wire shape")
-                  (let ((native (find "call-1" (json-get ordinary "input") :test #'equal
-                                      :key                                       (lambda (item) (json-get item "call_id")))))
-                    (test-assert (and (search "tool_search_call" baseline)
-                                      (equal (json-get native "namespace") "resource")
-                                      (equal (json-get native "name") "read")
-                                      (search (provider-wire-tool-name provider "annealing" "submit") baseline)
-                                      (not (search "responses_wire_name" baseline)))
-                                 "the wire contains the native search and both call forms"))
-                  (conversation-append-user-message conversation "Continue the task.")
-                  (let* ((loaded (conversation-load (conversation-pathname conversation)))
-                         (edited (json-normalize namespaces)))
-                    (setf (gethash "description" (aref edited 0)) "Updated resource declaration.")
-                    (let ((changed    (build loaded edited))
-                          (forced     (build loaded edited :choice '("resource" "read")))
-                          (compaction (build loaded namespaces :choice       *continuation-submit-tool*
-                                                               :compaction-p t)))
-                      (test-assert (and (string= baseline (exchange changed))
-                                        (string= baseline (exchange forced))
-                                        (string= baseline (exchange compaction)))
-                                   "append, reopen, schema edits and both forced choices preserve all old exchanges")
-                      (test-assert (and (not (equalp (json-get ordinary "tools") (json-get changed "tools")))
-                                        (equal (json-get (json-get forced "tool_choice") "name")
-                                               (provider-wire-tool-name provider "resource" "read"))
-                                        (equalp (json-get ordinary "tools") (json-get compaction "tools")))
-                                   "the edited and forced declarations affect only the current tool offering"))
-                    (let* ((other-configuration
-                             (configuration-copy configuration :model "claude-haiku-5-5"))
-                           (other-provider (anthropic-provider-create other-configuration))
-                           (other-request  (provider-request-object other-provider loaded #()))
-                           (other-wire     (json-encode other-request)))
-                      (test-assert (and (search "submission-1" other-wire)
-                                        (not (search "responses_wire_name" other-wire))
-                                        (not (search "search-1" other-wire)))
-                                   "cross-family wire carries the portable call but no Responses private fields")))))))
-      (platform-delete-directory-tree *platform* root :validate t :if-does-not-exist ':ignore)))
+(-> test-provider-history-projection () null)
+(defun test-provider-history-projection ()
+  "Replay canonical history with direct tools or use and omit retired native searches."
+  (with-test-configuration (configuration)
+    (let* ((provider     (provider-create configuration))
+           (schemas      (vector (aref (provider-tests--search-filter-schemas) 0)))
+           (ordinary     (learn-tool-schemas (make-learn-tool configuration (make-instance 'tool-registry) provider)))
+           (conversation (conversation-create configuration :identifier "history-projection")))
+      (conversation-append-provider-item
+       conversation (json-object "type" "tool_search_call" "call_id" "old-search" "status" "completed"
+                                 "execution" "client" "arguments" (json-object "query" "resource")))
+      (conversation-append-provider-item
+       conversation (json-object "type" "tool_search_output" "call_id" "old-search" "status" "completed"
+                                 "execution" "client" "tools" #()))
+      (conversation-append-provider-item
+       conversation (json-object "type" "function_call" "call_id" "read-1"
+                                 "namespace" "resource" "name" "read" "arguments" "{\"uri\":\"agenda:current\"}"))
+      (conversation-append-tool-result conversation "read-1" :output "Read result.")
+      (let ((loaded (conversation-load (conversation-pathname conversation))))
+        (dolist (scenario (list (list ordinary ':auto "use")
+                                (list schemas ':none "read")
+                                (list #() ':none "use")
+                                (list schemas '("resource" "read") "read")))
+          (destructuring-bind (offered choice expected-name) scenario
+            (let* ((*provider-tool-choice* choice)
+                   (request (provider-request-object provider loaded offered))
+                   (input   (json-get request "input"))
+                   (call    (find-if #'function-call-item-p input))
+                   (output  (find-if #'function-call-output-item-p input)))
+              (test-assert
+               (and (equal (json-get call "name") expected-name)
+                    (null (json-get call "namespace"))
+                    (equal (json-get call "call_id") "read-1")
+                    (equal (json-get output "call_id") "read-1")
+                    (not (find "old-search" input :key (lambda (item) (json-get item "call_id")) :test #'equal)))
+               "Reopened ordinary, restricted, disabled and forced requests replay the matching call and result.")
+              (test-assert
+               (equalp (json-decode (json-get call "arguments"))
+                       (if (equal expected-name "use")
+                           (json-object "name" "resource.read" "arguments" (json-object "uri" "agenda:current"))
+                           (json-object "uri" "agenda:current")))
+               "Direct history retains its arguments and use history carries the canonical call.")))))))
   nil)
 
 (-> test-provider-request () null)
@@ -1156,22 +888,10 @@ a Responses function-call output has."
            (test-assert
             (string= (json-get (json-get request "text") "verbosity") "low")
             "the provider request asks for restrained text verbosity")
-           (let* ((fallback-configuration
-                    (configuration-copy configuration :model   "gpt-5.3-codex"
-                                        :provider-validation-p nil))
-                  (fallback-provider (provider-create fallback-configuration))
-                  (tools             (provider-wire-tools fallback-provider schemas))
-                  (wire-name
-                    (provider-wire-tool-name fallback-provider "test" "inspect")))
-             (test-assert
-              (and (= (length tools) 1)
-                   (string= (json-get (aref tools 0) "name") wire-name)
-                   (provider-wire-function-name--valid-p wire-name))
-              "eager Responses fallback uses the shared grammar-safe tool codec"))
            (let* ((compaction-request (test-compaction-request provider conversation))
                   (input              (json-get compaction-request "input"))
                   (submit
-                    (find (apply #'provider-wire-tool-name provider *continuation-submit-tool*)
+                     (find (second *continuation-submit-tool*)
                           (json-get compaction-request "tools")
                           :key (lambda (tool) (json-get tool "name")) :test #'equal)))
              (test-assert
@@ -1179,29 +899,7 @@ a Responses function-call output has."
                    (eq t (json-get submit "strict"))
                    (test-object-contains-string-p (aref input (1- (length input)))
                                                   "Call compaction.submit once"))
-              "a compaction request declares the strict submit tool eagerly and ends with its instructions"))
-           (let* ((fallback-configuration
-                    (configuration-copy configuration :model  "gpt-5.3-codex"
-                                       :provider-validation-p nil))
-                  (fallback-provider (provider-create fallback-configuration))
-                  (local-call
-                    (json-object
-                     "type" "function_call"
-                     "namespace" "test"
-                     "name" "inspect"
-                     "call_id" "call-standard"))
-                  (wire-call
-                    (provider-wire-input-item fallback-provider local-call))
-                  (normalized
-                    (provider-normalize-output-item
-                     fallback-provider (json-object-copy wire-call))))
-             (test-assert
-              (and (null (json-get wire-call "namespace"))
-                   (provider-wire-function-name--valid-p
-                    (json-get wire-call "name"))
-                   (string= (json-get normalized "namespace") "test")
-                   (string= (json-get normalized "name") "inspect"))
-              "eager Codex wire hooks round-trip the local tool namespace")))
+              "a compaction request declares the strict submit tool eagerly and ends with its instructions")))
       (platform-delete-directory-tree *platform* root :validate t :if-does-not-exist ':ignore)))
   nil)
 
@@ -2853,7 +2551,7 @@ a Responses function-call output has."
                                              "index" 0 "id" "partial-call" "type" "function"
                                              "function"
                                              (json-object
-                                              "name" (provider-wire-function-name--encode "test" "unwanted")
+                                              "name" "unwanted"
                                               "arguments" "{\"incomplete\":"))))
                                           (json-object "content" "finished"))
                                       "finish_reason" (if truncated-p "length" "stop"))))))))
@@ -3061,8 +2759,8 @@ a Responses function-call output has."
          (append
           (when row
             (list (knowledge-catalog--contribution
-                   :identifier "procedure-catalog" :introduction "Procedures"
-                   :rows (list (knowledge-catalog--row row nil)) :resource "fact:procedures"
+                   :identifier "rule-catalog" :introduction "Rules"
+                   :rows (list (knowledge-catalog--row row nil)) :resource "fact:rules"
                    :description-limit 0)))
           (when request-instruction
             (list (make-context-contribution :identifier  "request-context"
@@ -3129,7 +2827,8 @@ a Responses function-call output has."
                      (string= (json-encode first-input)
                               (json-encode (subseq changed-input 0 (length first-input))))
                      (equal "opaque-astra-envelope" (json-get (aref changed-input 2) "encrypted_content"))
-                     (equal "old_flat_read" (json-get (aref changed-input 4) "name"))
+                     (equal "use" (json-get (aref changed-input 4) "name"))
+                     (equal "resource.read" (json-get (json-decode (json-get (aref changed-input 4) "arguments")) "name"))
                      (equal "Lookup result" (json-get (aref changed-input 5) "output")))
                 "the next request reuses the input prefix and appends the saved exchange")
                (test-assert

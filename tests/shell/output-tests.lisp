@@ -122,6 +122,7 @@
                    "A prelaunch failure reports unsuccessful execution")
       (test-assert (search "sandbox-launch-probe" (tool-result-content result))
                    "The launch diagnostic is preserved without a capture result")
+      (procedure-define configuration "capture" "(lambda nil \"Capture output.\" nil)")
       (let* ((details '(:execution-status :launch-failed :output-streams nil
                         :capture-diagnostic "capture-unavailable"))
              (failure (shell-command-result "" details nil))
@@ -133,14 +134,13 @@
                               (funcall *procedure-shell-result-function* failure)
                               (error 'shell-command-error :message "Failed capture." :result failure))))
                 (lambda ()
-                  (tool-execute (tool-registry-find registry "procedure" "run") context
-                                (json-object "id" "capture")))))
+                  (tool-execute (first (procedure-tools configuration "capture")) context (json-object)))))
              (call    (first (getf (tool-result-details procedure) :shell-calls))))
         (test-assert (and (not (tool-result-success-p procedure))
                           (not (getf call :success-p))
                           (equal details (getf call :details)))
                      "A failed procedure includes the shell capture status without samples.")
-        (loop for name in '("shell.run" "procedure.run")
+        (loop for name in '("shell.run" "procedure.capture")
               for outcome in (list failure procedure)
               for item = (conversation-append-tool-result
                           (tool-context-conversation context) name :tool-name name

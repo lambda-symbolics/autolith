@@ -70,10 +70,10 @@ Match the mechanism to the work:
 | Prose fact | Preferences, conventions, and qualitative lessons that do not need derivation or conflict checks. |
 | Direct tools | Truly one-off commands, calculations, and ad-hoc debugging. |
 
-Check the request-local catalogs for existing predicates, rules, procedures
-and diagnoses. Read =fact:predicates=, =fact:rules=, =fact:procedures= or
-=fact:diagnoses= when you need more detail. Define new vocabulary with
-=predicate-define= on =fact:relevant=.
+Check the request-local catalogs for existing predicates, rules, contracts
+and diagnoses. Read =fact:predicates=, =fact:rules=, =fact:contracts= or
+=fact:diagnoses= for details. Define new vocabulary with =predicate-define=
+on =fact:relevant=.
 
 The basis of a typed support follows the evidence: a file Autolith read is an
 observation, the user's words are a user assertion, and a page counts as an
@@ -86,7 +86,9 @@ is unknown, not false. Plan steps can require and verify facts. See =fact:change
 and request-local notices for changes to facts delivered to this conversation.
 
 Procedures are workspace Lisp functions. Call tools as functions with keyword
-arguments in the body, and call saved procedures with =procedure.run=.
+arguments in the body. Inspect the =procedure= namespace with =learn= or
+read =fact:procedures= for full definitions. Call =procedure.<id>= with
+=use= and pass the keyword arguments directly.
 
 Read =fact:contracts= and use =contract-define= on =fact:relevant= to define
 a contract. If the requirements of a contract are not met, the tool is called

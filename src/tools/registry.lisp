@@ -214,7 +214,7 @@
 (defun tool-namespace-description (registry namespace)
   "Return REGISTRY's model-visible description of NAMESPACE."
   (or (gethash namespace (tool-registry-namespace-descriptions registry))
-      (if (uiop:string-prefix-p "mcp__" namespace)
+      (if (uiop:string-prefix-p "mcp." namespace)
           "Tools supplied by one configured external MCP server."
           "Autolith operations.")))
 
@@ -994,6 +994,12 @@ so direct adapter calls never accumulate notes in the global value.")
     :type     ordered-map
     :documentation
     "Canonical dotted tool names mapped to tools in presentation order.")
+   (procedures-p
+    :initarg       :procedures-p
+    :initform      nil
+    :reader        tool-registry-procedures-p
+    :type          boolean
+    :documentation "Whether this registry permits calls to stored workspace procedures.")
    (sources
     :initform (make-ordered-map :test #'equal)
     :reader   tool-registry-source-map
@@ -1413,20 +1419,11 @@ Call ABANDON-FUNCTION on failure or cancellation, including cancellation before 
            "Asynchronous execution requires the active session job runtime."))
   (funcall operation-function))
 
-(-> tool-registry-provider-schemas
-    (tool-registry &key (:canonical-names (option list)) (:tools list))
-    vector)
-(defun tool-registry-provider-schemas
-    (registry &key (canonical-names nil canonical-names-supplied-p)
-                   (tools (tool-registry-tools registry)))
-  "Group TOOLS from REGISTRY into provider schemas, optionally filtered by name."
+(-> tool-registry-provider-schemas (tool-registry &key (:tools list)) vector)
+(defun tool-registry-provider-schemas (registry &key (tools (tool-registry-tools registry)))
+  "Group TOOLS from REGISTRY into namespace declarations for direct calls."
   (cl-llm-provider-api:provider-group-tool-schemas
-   (if canonical-names-supplied-p
-       (remove-if-not
-        (lambda (tool)
-          (member (tool-canonical-name tool) canonical-names :test #'string=))
-        tools)
-       tools)
+   tools
    :namespace-function   #'tool-namespace
    :schema-function      #'tool-provider-schema
    :description-function (lambda (namespace)
@@ -1628,27 +1625,6 @@ Custom textual decoders receive encoded input unless they specialize this protoc
         (json-normalize arguments)
         (tool-decode-arguments tool (json-encode arguments)))))
 
-(-> tool-registry--only-named (tool-registry string) (option tool))
-(defun tool-registry--only-named (registry name)
-  "Return the single tool called NAME across namespaces, when unique.
-
-Some Chat Completions models echo only the bare half of an advertised
-tool name; a unique bare name still dispatches, while an ambiguous one
-signals with the candidate canonical names."
-  (let ((matches (remove-if-not (lambda (tool)
-                                  (string= (tool-name tool) name))
-                                (tool-registry-tools registry))))
-    (cond
-      ((null matches)
-       nil)
-      ((rest matches)
-       (error 'tool-error
-              :message
-              (format nil "Ambiguous tool name ~A: use one of ~{~A~^, ~}."
-                      name (mapcar #'tool-canonical-name matches))))
-      (t
-       (first matches)))))
-
 (-> tool-registry--execute-call
     (tool-registry json-object tool-context &key (:native-p boolean) (:resolved-tool (option tool)))
     tool-result)
@@ -1667,9 +1643,8 @@ signals with the candidate canonical names."
                    :message "The provider returned a function call without a tool name."))
           (let ((tool (if resolved-p
                           resolved-tool
-                          (if (non-empty-string-p namespace)
-                              (tool-registry-find registry namespace name)
-                              (tool-registry--only-named registry name)))))
+                          (and (non-empty-string-p namespace)
+                               (tool-registry-find registry namespace name)))))
             (unless tool
               (error 'tool-error
                      :message (format nil "Unknown tool ~A." canonical-name)))

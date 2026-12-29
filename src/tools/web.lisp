@@ -279,11 +279,9 @@ commit ba42e6866cef4baed7ad92c73e6be8cd42e49d8b."
   (web-run-parameters))
 
 (defmethod tool-provider-schema ((tool web-run-tool))
-  "Return the discovery entry for TOOL without loading the reserved declaration."
-  (json-object "type" "function"
-               "name" (tool-name tool)
-               "description" (tool-description tool)
-               "autolith_lazy_web_run" t))
+  "Return the complete web.run declaration for direct calls and discovery."
+  (declare (ignore tool))
+  (web-run-provider-schema))
 
 (-> web-run-provider-schema () json-object)
 (defun web-run-provider-schema ()

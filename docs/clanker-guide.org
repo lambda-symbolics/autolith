@@ -694,7 +694,7 @@ after a day. Observe it again to renew it.
 With active knowledge, read =fact:predicates=, =fact:rules=, =fact:contracts=,
 =fact:procedures=, =fact:diagnoses= and =fact:changes=. Define vocabulary with
 =predicate-define= on =fact:relevant=. During ordinary requests, the agent receives
-alphabetical catalogs of procedures, active rules, predicates, tool contracts and saved diagnoses.
+alphabetical catalogs of active rules, predicates, tool contracts and saved diagnoses.
 
 To retire one definition, use =predicate-retire= (with =predicate=),
 =contract-retire= (with =id=), or =diagnosis-retire= (with =id=) on
@@ -748,12 +748,10 @@ prompt:
   (resource.read :uri (format nil "workspace:reports/~A.org" quarter)))
 #+END_SRC
 
-The agent receives active procedure signatures and documentation in ordinary
-request context and runs procedures with =procedure.run=. The catalog contains
-the alphabetically first 32 entries of up to 512 characters each. Selection is
-independent of the latest request, active goal and plan step. The same ordering
-applies to the other symbolic catalogs. The catalogs follow the conversation
-history in ordinary requests.
+The agent can look up procedure names and parameters with =learn= in the
+=procedure= namespace. To run the example above, the agent calls =use= with
+=name= set to =procedure.sales-report= and =arguments= set to
+={"quarter":"q3"}=.
 
 Read =fact:procedures= for complete definitions. Tool calls use the approvals
 of the conversation in which the agent runs the procedure.
@@ -1889,18 +1887,9 @@ calls concurrently, then records their results in provider wire order. Calls
 requiring a provider round trip, exclusive tools, and calls sharing one mutable
 runtime execute in separate ordered waves.
 
-GPT-5.4 and later Codex models use native Responses tool search. Autolith sends
-stable namespace names and descriptions up front, marks each function
-=defer_loading=true=, and declares a client-executed =tool_search=.
-
-When the model searches, Autolith searches its own registry within the
-namespaces advertised in that request. It scores namespace names, tool names,
-and description words, then appends the =tool_search_output= as a durable
-provider item.
-
-The expansion replays intact in every later request. This keeps those tools
-loaded and the prompt prefix cacheable. Other models and providers receive the
-complete eager tool array.
+In ordinary requests the agent can look up tool schemas with =learn= or call
+an operation directly with =use=. The full name, such as =resource.read=, is
+an argument of =use=. Restricted requests list the permitted tools directly.
 
 Use =vertex-gemini= or =vertex-anthropic= for paid Google Vertex AI access.
 Create local application default credentials with gcloud:

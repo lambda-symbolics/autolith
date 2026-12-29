@@ -162,7 +162,7 @@ cache. A service renders the parallel call setting into the tool section."
          (ordinary   (provider-request-object provider conversation tools))
          (compaction (let ((*provider-tool-choice* *continuation-submit-tool*))
                        (provider-request-object provider conversation tools :compaction-p t)))
-         (name       (apply #'provider-wire-tool-name provider *continuation-submit-tool*))
+         (name       (json-encode (second *continuation-submit-tool*)))
          (encoded    (json-encode compaction)))
     (test-assert (= (if forced-p 2 1)
                     (loop for start = (search name encoded)

@@ -2005,8 +2005,8 @@ output for one identifier, so it fails instead of poisoning replay."
           (cond
             ((and (equal tool-name "shell.run") (shell-output-captured-p details))
              (list :success-p success-p :details (shell-output-metadata details)))
-            ((and (equal tool-name "procedure.run") (proper-list-p details) (evenp (length details))
-                  (getf details :shell-calls))
+             ((and (stringp tool-name) (uiop:string-prefix-p "procedure." tool-name)
+                   (proper-list-p details) (evenp (length details)) (getf details :shell-calls))
              (list :shell-calls         (getf details :shell-calls)
                    :shell-calls-omitted (getf details :shell-calls-omitted))))))
     (if (and metadata (stringp output))

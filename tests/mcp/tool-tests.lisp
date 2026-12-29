@@ -367,7 +367,7 @@
             'mcp-server-runtime
             :configuration       server-configuration
             :registration-source ':runtime
-            :provider-namespace  "mcp__test_server"
+           :provider-namespace  "mcp.Test Server"
             :client              client))
          (manager
            (test-mcp--create-manager configuration runtime)))
@@ -378,34 +378,15 @@
     (tool-registry string)
     (option mcp-provider-tool))
 (defun test-mcp--tool-with-raw-name (registry raw-name)
-  "Return REGISTRY's MCP tool with exact RAW-NAME, activating it when needed."
-  (let ((tool
-          (or (find raw-name
-                    (tool-registry-tools registry)
-                    :test #'string=
-                    :key
-                    (lambda (candidate)
-                      (and (typep candidate 'mcp-provider-tool)
-                           (mcp-tool-name
-                            (mcp-provider-tool-raw-tool candidate)))))
-              (find raw-name
-                    (mcp-tool-registry-discovered-tools registry)
-                    :test #'string=
-                    :key
-                    (lambda (candidate)
-                      (mcp-tool-name
-                       (mcp-provider-tool-raw-tool candidate)))))))
-    (when tool
-      (mcp-tool-registry-activate-tools registry (list tool)))
-    tool))
+  "Return REGISTRY's discovered MCP tool with exact RAW-NAME."
+  (find raw-name (mcp-tool-registry-discovered-tools registry)
+        :test #'string=
+        :key (lambda (tool) (mcp-tool-name (mcp-provider-tool-raw-tool tool)))))
 
-(-> test-mcp--activate-first-provider-tool (tool-registry) (option mcp-provider-tool))
-(defun test-mcp--activate-first-provider-tool (registry)
-  "Activate and return REGISTRY's first discovered MCP provider tool."
-  (let ((tool (first (mcp-tool-registry-discovered-tools registry))))
-    (when tool
-      (mcp-tool-registry-activate-tools registry (list tool)))
-    tool))
+(-> test-mcp--first-provider-tool (tool-registry) (option mcp-provider-tool))
+(defun test-mcp--first-provider-tool (registry)
+  "Return REGISTRY's first discovered MCP provider tool."
+  (first (mcp-tool-registry-discovered-tools registry)))
 
 (-> test-mcp--context
     (configuration conversation tool-registry)
@@ -501,7 +482,7 @@
             'mcp-server-runtime
             :configuration       server
             :registration-source ':runtime
-            :provider-namespace  "mcp__generation_test"
+           :provider-namespace  "mcp.generation-test"
             :client              client))
          (manager
            (test-mcp--create-manager configuration runtime))
@@ -1885,7 +1866,7 @@
              'mcp-server-runtime
              :configuration       server
              :registration-source ':runtime
-             :provider-namespace  "mcp__metadata_boundary"
+            :provider-namespace  "mcp.metadata-boundary"
              :client
              (make-mcp-client
               transport
@@ -2132,7 +2113,7 @@
              'mcp-server-runtime
              :configuration       server
              :registration-source ':runtime
-             :provider-namespace  "mcp__credential_echo"
+            :provider-namespace  "mcp.credential-echo"
              :client
              (make-mcp-client
               transport
@@ -2151,7 +2132,7 @@
                     (test-mcp--context
                      configuration conversation registry))
                   (provider-tool
-                    (test-mcp--activate-first-provider-tool registry))
+                    (test-mcp--first-provider-tool registry))
                   (resources
                     (tool-registry-find registry "mcp" "resources"))
                   (templates
@@ -2165,8 +2146,9 @@
                   (get-prompt
                     (tool-registry-find registry "mcp" "get-prompt"))
                   (schemas
-                    (json-encode
-                     (tool-registry-provider-schemas registry)))
+                    (tool-result-content
+                     (tool-execute (make-learn-tool configuration registry nil) context
+                                   (json-object "namespace" (tool-namespace provider-tool)))))
                   (identity
                     (format
                      nil "~S~%~A"
@@ -2273,7 +2255,7 @@
                        'mcp-server-runtime
                        :configuration       server
                        :registration-source ':runtime
-                       :provider-namespace  "mcp__credential_stderr"
+                      :provider-namespace  "mcp.credential-stderr"
                        :client              stdio-client))
                     (stdio-manager
                       (test-mcp--create-manager configuration stdio-runtime))
@@ -2677,7 +2659,7 @@
             'mcp-server-runtime
             :configuration       server
             :registration-source ':runtime
-            :provider-namespace  "mcp__credential_rotation"
+           :provider-namespace  "mcp.credential-rotation"
             :client              client))
          (manager
            (test-mcp--create-manager configuration runtime))
@@ -2703,7 +2685,7 @@
               (mcp-server-runtime-launch-environment-fingerprint runtime)))
             "the first credential snapshot launches one tracked MCP process")
            (let* ((provider-tool
-                    (test-mcp--activate-first-provider-tool registry))
+                    (test-mcp--first-provider-tool registry))
                   (context
                     (test-mcp--context
                      configuration conversation registry))
@@ -2712,7 +2694,6 @@
                      'mcp-tools--resolve-environment-snapshot))
                   (arguments (json-object))
                   (result    nil))
-            (mcp-tool-registry-note-selection registry provider-tool ':fallback)
             (platform-setenv environment-name credential-b)
             (test-call-with-function-replacements
              (list
@@ -2730,24 +2711,21 @@
             (setf process-b (slot-value transport process-slot))
             (test-assert
              (and (eq (tool-result-error-code result) ':mcp-stale-tool-discovery)
-                  (null (mcp-tool-registry-selections registry))
+                  (mcp-provider-tool-stale-p provider-tool)
                   (not (eq process-a process-b))
                   (test-mcp--process-alive-p process-b))
-             "managed preflight rotates the process and revokes the old tool selection")
+             "managed preflight rotates the process and revokes the old tool projection")
             ;; Reuse the credential that launched PROCESS-B, not the value
             ;; written to the environment after the previous snapshot.
             (platform-setenv environment-name credential-b)
-            (let* ((*mcp-fallback-search-p* t)
-                   (search-result           (tool-execute (tool-registry-find registry "mcp" "search") context
-                                                          (json-object "query" "echo")))
-                   (fresh                   (first (first (mcp-tool-registry-selections registry)))))
-              (test-assert (and (tool-result-success-p search-result) fresh (not (eq provider-tool fresh)))
-                           "a fresh search selects the tool discovered from the replacement process")
+            (let ((fresh (test-mcp--first-provider-tool registry)))
+              (test-assert (and fresh (not (eq provider-tool fresh)))
+                           "rediscovery projects the tool from the replacement process")
               (setf provider-tool fresh result (tool-execute fresh context arguments))
               (test-assert (and (typep result 'mcp-content-result)
                                 (equal (mcp-content-result-structured-content result)
                                        '(:mcp-object ("calls" 1))))
-                           "the fresh selection makes the first tools/call on the replacement process"))
+                           "the fresh projection makes the first tools/call on the replacement process"))
             (conversation-append-tool-result
              conversation
              "credential-rotation"
@@ -2875,7 +2853,7 @@
      :configuration       server
      :registration-source ':runtime
      :provider-namespace
-     (gethash name (mcp-tools--identifier-map (list name) :prefix "mcp__"))
+     (concatenate 'string "mcp." name)
      :client
      (make-mcp-client
       transport
@@ -2884,45 +2862,48 @@
 
 (-> test-mcp-server-scoped-tool-identifiers () null)
 (defun test-mcp-server-scoped-tool-identifiers ()
-  "Test equal raw tool names remain distinct across MCP servers."
+  "Test raw dotted tool names and exact server/tool collision boundaries."
   (let* ((configuration (test-configuration))
          (root          (test-configuration-root configuration))
-         (definition    (test-mcp--tool-definition "search"))
+         (definition    (test-mcp--tool-definition "search.raw"))
          (first-runtime
            (test-mcp--bounded-runtime
-            configuration
-            :name           "first-server"
-            :required-p     t
-            :tools-function (lambda () (list definition))))
+            configuration :name "first" :required-p t
+            :tools-function (lambda () (list definition (test-mcp--tool-definition "x.y")))))
          (second-runtime
            (test-mcp--bounded-runtime
-            configuration
-            :name           "second-server"
-            :required-p     t
-            :tools-function (lambda () (list definition))))
-         (manager
-           (test-mcp--create-manager configuration first-runtime second-runtime)))
+            configuration :name "first.x" :required-p t
+            :tools-function (lambda () (list definition (test-mcp--tool-definition "y")))))
+         (manager (test-mcp--create-manager configuration first-runtime second-runtime)))
     (unwind-protect
          (progn
            (test-mcp--connect manager)
-           (let* ((binding      (mcp-tool-registry-bind-manager (make-instance 'tool-registry) manager))
-                  (first-tools  (test-mcp--tool-objects manager binding))
-                  (second-tools (test-mcp--tool-objects manager binding))
-                  (first-names  (mapcar #'tool-name first-tools))
-                  (second-names (mapcar #'tool-name second-tools)))
+           (let* ((registry (make-instance 'tool-registry))
+                  (binding (mcp-tool-registry-bind-manager registry manager))
+                  (tools (test-mcp--tool-objects manager binding)))
              (test-assert
-              (and (= (length first-names) 2)
-                   (not (string= (first first-names) (second first-names)))
-                   (every
-                    (lambda (name)
-                      (uiop:string-prefix-p "search_" name))
-                    first-names)
-                   (equal first-names second-names))
-              "equal MCP raw tool names have readable stable server-scoped identifiers")))
+              (equal (mapcar (lambda (tool) (list (tool-namespace tool) (tool-name tool))) tools)
+                     '(("mcp.first" "search.raw") ("mcp.first" "x.y")
+                       ("mcp.first.x" "search.raw") ("mcp.first.x" "y")))
+              "server and raw tool dots are preserved in exact namespace/name identities")
+             (test-assert (string= (tool-canonical-name (second tools))
+                                   (tool-canonical-name (fourth tools)))
+                          "distinct exact identities can share an ambiguous flat spelling")
+             (mcp-tool-registry--replace-dynamic-tools registry manager tools)
+             (test-assert
+              (handler-case
+                  (progn (tool-resolve-target "mcp.first.x.y" (mcp-tool-registry-discovered-tools registry)) nil)
+                (tool-error () t))
+              "a flat name that matches two distinct MCP identities cannot select a target")
+             (test-assert
+              (handler-case
+                  (progn
+                    (mcp-tool-registry--replace-dynamic-tools registry manager (cons (first tools) tools))
+                    nil)
+                (tool-error () t))
+              "duplicate exact namespace/name pairs fail before replacing discovery")))
       (ignore-errors (mcp-manager-close manager))
-      (platform-delete-directory-tree
-       *platform*
-       root :validate t :if-does-not-exist ':ignore)))
+      (platform-delete-directory-tree *platform* root :validate t :if-does-not-exist ':ignore)))
   nil)
 
 (-> test-mcp-initialization-metadata-bounds () null)
@@ -3317,23 +3298,21 @@
                            "the peer lease keeps the one connection alive")
               (let* ((context (test-mcp--context configuration (conversation-create configuration) second))
                      (tool    (test-mcp--tool-with-raw-name second "read file")))
-                (mcp-tool-registry-note-selection second tool ':fallback)
                 (setf expire-p t)
                 (let ((result (tool-execute tool context (json-object))))
                   (test-assert (and (eq (tool-result-error-code result) ':unknown-outcome)
                                     (= tool-sends 1)
-                                    (null (mcp-tool-registry-selections second)))
-                               "expiry after one guarded send reports an unknown outcome and revokes the selection"))
+                                    (mcp-provider-tool-stale-p tool))
+                               "expiry after one guarded send reports an unknown outcome and revokes the projection"))
                 (mcp-tool-registry-refresh second)
                 (let ((fresh (test-mcp--tool-with-raw-name second "read file")))
                   (test-assert (not (eq tool fresh)) "rediscovery publishes a new pooled projection")
-                  (mcp-tool-registry-note-selection second fresh ':fallback)
                   (setf replace-p t)
                   (let ((result (tool-execute fresh context (json-object))))
                     (test-assert (and (eq (tool-result-error-code result) ':mcp-stale-tool-discovery)
                                       (= tool-sends 1)
-                                      (null (mcp-tool-registry-selections second)))
-                                 "a replacement at guarded admission sends nothing and revokes the selection"))))
+                                      (mcp-provider-tool-stale-p fresh))
+                                 "a replacement at guarded admission sends nothing and revokes the projection"))))
               (tool-registry-close-runtime-state second)
               (mcp-manager-pool-drain pool)
               (test-assert (not (test-mcp-transport-open-p transport))
@@ -3358,86 +3337,12 @@
   (test-mcp-credential-echo-containment)
   (test-mcp-server-scoped-tool-identifiers)
   (test-mcp-initialization-metadata-bounds)
-  (test-mcp-search-activation)
+  (test-mcp-direct-discovery)
   (let* ((configuration (test-configuration))
          (root          (test-configuration-root configuration)))
     (unwind-protect
          (multiple-value-bind (manager transport)
              (test-mcp--manager configuration)
-           (let ((forward
-                   (mcp-tools--identifier-map
-                    '("Alpha Server" "Alpha/Server")
-                    :prefix "mcp__"))
-                 (reverse
-                   (mcp-tools--identifier-map
-                    '("Alpha/Server" "Alpha Server")
-                    :prefix "mcp__")))
-             (test-assert
-              (and
-               (not
-                (string=
-                 (gethash "Alpha Server" forward)
-                 (gethash "Alpha/Server" forward)))
-               (string=
-                (gethash "Alpha Server" forward)
-                (gethash "Alpha Server" reverse))
-               (string=
-                (gethash "Alpha/Server" forward)
-                (gethash "Alpha/Server" reverse)))
-              "colliding MCP server namespaces are stable and order-independent"))
-           (let ((before
-                   (mcp-tools--identifier-map '("read/file")))
-                 (after
-                   (mcp-tools--identifier-map
-                    '("read/file" "read file"))))
-             (test-assert
-              (string=
-               (gethash "read/file" before)
-               (gethash "read/file" after))
-              "adding a colliding MCP name never renames an existing tool"))
-           (let ((minimum
-                   (gethash
-                    "boundary"
-                    (mcp-tools--identifier-map
-                     '("boundary")
-                     :limit 12))))
-             (test-assert
-              (= (length minimum) 12)
-              "the minimum MCP provider identifier limit preserves one base character"))
-           (test-assert
-            (handler-case
-                (progn
-                  (mcp-tools--identifier-map '("boundary") :limit 11)
-                  nil)
-              (configuration-error ()
-                t))
-            "an MCP provider identifier limit below the compact suffix fails closed")
-           (let* ((namespace
-                    (gethash
-                     "braiins-docs"
-                     (mcp-tools--identifier-map
-                      '("braiins-docs")
-                      :prefix "mcp__")))
-                  (name
-                    (gethash
-                     "list_docs"
-                     (mcp-tools--identifier-map '("list_docs"))))
-                  (wire-name
-                    (openai-compatible--wire-tool-name namespace name)))
-             (multiple-value-bind (decoded-namespace decoded-name)
-                 (openai-compatible--decode-wire-tool-name wire-name)
-               (test-assert
-                (and (<= (length namespace)
-                         cl-llm-provider-api:*provider-chat-completions-tool-identifier-limit*)
-                     (<= (length name)
-                         cl-llm-provider-api:*provider-chat-completions-tool-identifier-limit*)
-                     (uiop:string-prefix-p "mcp__braiins_" namespace)
-                     (uiop:string-prefix-p "list_docs_" name)
-                     (<= (length wire-name)
-                         *openai-compatible-wire-tool-name-maximum-length*)
-                     (string= decoded-namespace namespace)
-                     (string= decoded-name name))
-                "MCP identifiers retain readable names and reversible stable identities")))
            (let* ((registry (make-instance 'tool-registry))
                   (conversation
                     (conversation-create
@@ -3942,41 +3847,7 @@
                        (mcp-tool-name (mcp-provider-tool-raw-tool tool)))
                      (mcp-tool-registry-discovered-tools all-tools-registry))
                     '("read file" "read/file" "mutate" "error" "image"))
-                   "a valid MCP retry restores the discovery set in order")
-                  (mcp-tool-registry-activate-tools
-                   all-tools-registry (mcp-tool-registry-discovered-tools all-tools-registry))
-                  (test-assert
-                   (equal
-                    (mapcar
-                     (lambda (tool)
-                       (mcp-tool-name (mcp-provider-tool-raw-tool tool)))
-                     (remove-if-not
-                      (lambda (tool)
-                        (and (typep tool 'mcp-provider-tool)
-                             (eq (mcp-managed-tool-manager tool) manager)))
-                      (tool-registry-tools all-tools-registry)))
-                    '("read file" "read/file" "mutate" "error" "image"))
-                   "activation registers the discovery set in discovery order")
-                  (let ((local (make-instance
-                                'tool
-                                :namespace   "static"
-                                :name        "after"
-                                :description "A local tool registered after MCP discovery."
-                                :parameters  (tool-object-schema (json-object) nil))))
-                    (tool-registry-register all-tools-registry local)
-                    (let ((before (json-encode
-                                   (tool-registry-provider-schemas all-tools-registry))))
-                      (mcp-tool-registry--replace-dynamic-tools
-                       all-tools-registry
-                       manager
-                       (reverse (test-mcp--tool-objects manager binding)))
-                      (test-assert
-                       (string= before (json-encode
-                                        (tool-registry-provider-schemas all-tools-registry)))
-                       "a refresh listing the same tools in another order keeps every declaration in place"))
-                    (tool-registry-delete-if all-tools-registry
-                                             (lambda (tool)
-                                               (eq tool local)))))
+                   "a valid MCP retry restores the discovery set in order"))
                (with-lock-held ((mcp-server-runtime-lock runtime))
                  (setf
                   (mcp-server-runtime-tools runtime)
@@ -4057,7 +3928,7 @@
             'mcp-server-runtime
             :configuration       server
             :registration-source ':runtime
-            :provider-namespace  "mcp__resources_only"
+           :provider-namespace  "mcp.resources-only"
             :client
             (make-mcp-client transport :name "autolith-test"))))
     (unwind-protect
@@ -4176,22 +4047,7 @@
                  (test-assert (search "Test Server.read/file" text)
                              "MCP calls and failures show the exact readable identity")
                  (test-assert (not (search (tool-canonical-name tool) text))
-                              "MCP wire identifiers do not enter the displayed entry")))
-             (let ((text
-                     (terminal--spans-text
-                      (application-tests--client-entry
-                       application
-                       (list :provider-item :seq 1
-                             :wire-json     (json-encode
-                                             (json-object
-                                              "type" "tool_search_output"
-                                              "tools" (vector (json-object "type" "namespace"
-                                                                           "name" (tool-namespace tool))))))
-                       :tool-registry registry))))
-               (test-assert (search "Test Server" text)
-                            "schema discovery displays the configured MCP server")
-               (test-assert (not (search (tool-namespace tool) text))
-                            "schema discovery omits the encoded MCP namespace"))
+                              "MCP dispatch namespaces do not replace the displayed server label")))
              (test-assert (string= wire-json (json-encode call))
                           "display conversion does not mutate the provider call"))
         (mcp-manager-close manager))))
@@ -4328,279 +4184,94 @@
         (mcp-manager-close manager))))
   nil)
 
-(-> test-mcp--stable-tool-declarations
-    (configuration conversation tool-registry &key (:transport test-mcp-transport)) null)
-(defun test-mcp--stable-tool-declarations (configuration conversation registry &key transport)
-  "Test that MCP discovery does not change encoded declarations or grant undeclared calls."
-  (let* ((manager
-           (mcp-tool-registry-manager registry))
-         (catalog
-           (mcp-tool-registry-discovered-tools registry))
-         (read-tool
-           (find "read file" catalog
-                 :test #'string=
-                 :key  (lambda (tool) (mcp-tool-name (mcp-provider-tool-raw-tool tool)))))
-         (mutate
-           (find "mutate" catalog
-                 :test #'string=
-                 :key  (lambda (tool) (mcp-tool-name (mcp-provider-tool-raw-tool tool)))))
-         (native-config
-           (configuration-copy configuration :model "gpt-5.6-terra"))
-         (fallback-config
-           (let ((copy (configuration-copy configuration)))
-             (setf (config :model-provider copy) "anthropic"
-                   (config :model copy)          "claude-haiku-4-5-20251001")
-             copy))
-         (native
-           (agent-create :configuration native-config :provider (provider-create native-config)
-                         :conversation conversation :tool-registry registry :worker ':unused))
-         (fallback
-           (agent-create :configuration fallback-config :provider (anthropic-provider-create fallback-config)
-                         :conversation conversation :tool-registry registry :worker ':unused))
-         (approval)
-         (observer
-           (callback-agent-observer-create
-            :tool-authorization-callback
-            (lambda (tool arguments)
-              (setf approval (list tool (json-get arguments "value")
-                                   (tool-context-call-id *tool-authorization-context*)))
-              (values ':deny '(:denial-source :classifier :denial-reason "unrequested edit")))))
-         (*provider-tool-choice* ':auto))
-    (labels ((request (agent)
-               (provider-request-object (agent-provider agent) conversation
-                                        (agent--mcp-provider-schemas agent)))
-
-             (headers ()
-               (mapcar (lambda (agent) (json-encode (json-get (request agent) "tools")))
-                       (list native fallback)))
-
-             (call (namespace name arguments)
-               (json-object "type" "function_call" "call_id" "mcp-facade-1"
-                            "namespace" namespace "name" name "arguments" (json-encode arguments)))
-
-             (answer-native (id query)
-               (let ((search (json-object "type" "tool_search_call" "call_id" id "execution" "client"
-                                          "status" "completed" "arguments" (json-object "query" query))))
-                 (agent--append-provider-item native search :request-number 1)
-                 (agent--answer-tool-searches native (agent-test-result "mcp-search" (list search))
-                                              (agent--mcp-provider-schemas native)
-                                              :mcp-candidates catalog :request-number 1)))
-
-             (invoke (agent mode call &key targets)
-               (let* ((plans   (agent--tool-call-plans agent (list call) :mcp-mode mode :mcp-targets targets))
-                      (outcome (agent--execute-tool-plan agent (first plans) :observer observer)))
-                 (when-let ((condition (getf outcome :condition))) (error condition))
-                 (getf outcome :result)))
-
-             (tool-call-count ()
-               (count "tools/call" (test-mcp-transport-requests transport)
-                      :test #'equal :key (lambda (request) (json-get request "method"))))
-
-             (facade (arguments &optional (name (tool-canonical-name read-tool)))
-               (call "mcp" "call" (json-object "name" name "arguments" arguments))))
-      (mcp-tool-registry--replace-dynamic-tools registry manager nil)
-      (let ((initial (headers)))
-        (let ((tools (json-get (request fallback) "tools")))
-          (test-assert (every (lambda (name)
-                                (find (provider-wire-tool-name (agent-provider fallback) "mcp" name)
-                                      tools :test #'equal :key (lambda (tool) (json-get tool "name"))))
-                              '("search" "call"))
-                       "the fallback declares both helpers before discovery"))
-        (mcp-tool-registry--replace-dynamic-tools registry manager catalog)
-        (let* ((discovery (make-learn-tool configuration registry (agent-provider native)))
-               (envelope  (json-object "name" (tool-canonical-name mutate) "arguments" (json-object "value" "direct")))
-               (call      (json-object "type" "function_call" "call_id" "mcp-direct" "name" "use"
-                                       "arguments" (json-encode envelope)))
-               (plan      (first (agent--tool-call-plans native (list call) :catalog discovery
-                                                                           :mcp-mode ':direct
-                                                                           :mcp-targets catalog)))
-               (outcome   (agent--execute-tool-plan native plan :observer observer)))
-          (test-assert (and (equal approval (list mutate "direct" "mcp-direct"))
-                            (eq (tool-result-error-code (getf outcome :result)) ':permission-denied))
-                       "the direct call asks for permission on the MCP target and its arguments"))
-        (test-assert (equal initial (headers)) "first discovery does not redeclare provider tools")
-        (let ((plans (agent--tool-call-plans
-                      native (mapcar (lambda (tool) (call (tool-namespace tool) (tool-name tool) (json-object)))
-                                     catalog)
-                      :mcp-mode ':native)))
-          (answer-native "mcp-search-1" (tool-namespace read-tool))
-          (let* ((output  (find-if (lambda (item)
-                                    (and (equal "tool_search_output" (json-get item "type"))
-                                         (equal "mcp-search-1" (json-get item "call_id"))))
-                                  (json-get (request native) "input")))
-                 (pairs   (when output
-                            (loop for namespace across (json-get output "tools")
-                                  for name = (json-get namespace "name")
-                                  when (uiop:string-prefix-p "mcp__" name)
-                                    append (loop for tool across (json-get namespace "tools")
-                                                 collect (list name (json-get tool "name"))))))
-                 (targets (agent--mcp-request-targets native ':native))
-                 (plan    (when-let ((target (first targets)))
-                            (find (tool-name target) plans
-                                  :test #'equal
-                                  :key  (lambda (plan) (json-get (getf plan :call) "name"))))))
-            (test-assert (and output targets
-                              (null (set-exclusive-or
-                                     pairs
-                                     (mapcar (lambda (tool) (list (tool-namespace tool) (tool-name tool)))
-                                             targets)
-                                     :test #'equal)))
-                         "the correlated native output replays exactly the admitted external tools")
-            (test-assert (and plan (tool-result-denied-p (getf (agent--execute-tool-plan native plan :observer observer) :result)))
-                         "a guessed call does not inherit authority from a search in its response")))
-        (answer-native "mcp-search-2" "deterministic")
-        (let* ((targets (agent--mcp-request-targets native ':native))
-               (direct  (call (tool-namespace read-tool) (tool-name read-tool) (json-object "value" "native")))
-               (result  (invoke native ':native direct :targets targets)))
-          (test-assert (and (tool-result-success-p result)
-                            (typep result 'mcp-content-result)
-                            (equal '(:mcp-object ("answer" 42)) (mcp-content-result-structured-content result)))
-                       "the next native request can execute the tool selected in the replayed expansion"))
-        (let* ((search-result (invoke fallback ':fallback (call "mcp" "search" (json-object "query" "deterministic"))))
-               (targets       (agent--mcp-request-targets fallback ':fallback)))
-          (test-assert (and (tool-result-success-p search-result) (member read-tool targets)
-                            (search (json-encode (tool-parameters read-tool)) (tool-result-content search-result)))
-                       "the fallback reports the selected tool's complete parameter schema")
-          (let* ((before (tool-call-count))
-                 (result (invoke fallback ':fallback (facade "{\"unexpected\":42}") :targets targets)))
-            (test-assert (and (not (tool-result-success-p result))
-                              (eq (tool-result-error-code result) ':unknown-arguments)
-                              (= before (tool-call-count)))
-                         "the fallback rejects unknown arguments without sending a tools/call"))
-          (let* ((before (tool-call-count))
-                 (result (invoke fallback ':fallback (facade "{\"value\":\"ok\"}") :targets targets)))
-            (test-assert (and (tool-result-success-p result) (typep result 'mcp-content-result)
-                              (equal '(:mcp-object ("answer" 42)) (mcp-content-result-structured-content result))
-                              (= (1+ before) (tool-call-count)))
-                         "a valid fallback call sends once and returns the structured reply"))
-          (test-assert (and (tool-result-denied-p (invoke fallback ':fallback (facade "{}" "read file") :targets targets))
-                            (tool-result-denied-p (invoke fallback ':restricted (facade "{}") :targets targets)))
-                       "an alias or restricted facade call cannot delegate")
-          (let* ((parameters (tool-parameters read-tool))
-                 (original   (json-get parameters "description")))
-            (unwind-protect
-                 (progn
-                   (setf (gethash "description" parameters) (make-string 8500 :initial-element #\x))
-                   (let* ((result   (invoke fallback ':fallback (call "mcp" "search" (json-object "query" "deterministic"))))
-                          (output   (tool-result-content result))
-                          (position (search "context:" output)))
-                     (test-assert (and (tool-result-success-p result) position)
-                                  "an oversized schema is returned via a context URI")
-                     (when position
-                       (multiple-value-bind (object content)
-                           (rlm-context-object-find fallback-config (subseq output (+ position (length "context:"))))
-                         (test-assert (and object (search (json-encode parameters) content))
-                                      "the stored result contains the complete parameter schema")))))
-              (if original
-                  (setf (gethash "description" parameters) original)
-                  (remhash "description" parameters))))
-          (let* ((allowlist (list (tool-canonical-name read-tool) "mcp.call"))
-                 (permitted (agent--mcp-request-targets fallback ':restricted :tool-allowlist allowlist))
-                 (direct    (call (tool-namespace read-tool) (tool-name read-tool) (json-object))))
-            (test-assert (tool-result-success-p (invoke fallback ':restricted direct :targets permitted))
-                         "an explicit MCP allowlist entry can call the exact active tool"))
-          (invoke fallback ':fallback (call "mcp" "search" (json-object "query" "mutate")))
-          (let* ((permitted (agent--mcp-request-targets fallback ':fallback))
-                 (result    (invoke fallback ':fallback
-                                    (facade "{\"value\":\"approval\"}" (tool-canonical-name mutate))
-                                    :targets permitted)))
-            (test-assert (and (equal approval (list mutate "approval" "mcp-facade-1"))
-                              (eq (tool-result-category result) ':failure)
-                              (eq (tool-result-error-code result) ':permission-denied)
-                              (eq (getf (tool-result-details result) :denial-source) ':classifier)
-                              (search "unrequested edit" (tool-result-content result)))
-                         "The facade forwards the call identity and returns the classifier denial and reason."))
-          (invoke fallback ':fallback (call "mcp" "search" (json-object "query" "deterministic")))
-          (mcp-tool-registry-refresh registry)
-          (test-assert (tool-result-denied-p (invoke fallback ':fallback (facade "{}") :targets targets))
-                       "refresh invalidates a prior selection even if its name survives")
-          (test-assert (equal initial (headers)) "activation and refresh do not redeclare provider tools")))))
-  nil)
-
-(-> test-mcp--retained-request-targets (configuration tool-registry) null)
-(defun test-mcp--retained-request-targets (configuration registry)
-  "Test that retained native selections preserve exact tool identities and order."
-  (let* ((tools       (subseq (mcp-tool-registry-discovered-tools registry) 0 2))
-         (first-tool  (first tools))
-         (second-tool (second tools))
-         (config      (configuration-copy configuration :model "gpt-5.6-terra")))
-    (mcp-tool-registry-activate-tools registry tools)
-    (dolist (tool tools)
-      (mcp-tool-registry-note-selection registry tool "retained-search"))
-    (dolist (scenario '(:both :namespace :name :empty :other-call))
-      (let* ((conversation      (conversation-create configuration))
-             (agent             (agent-create :configuration config
-                                              :provider      (provider-create config)
-                                              :conversation  conversation
-                                              :tool-registry registry :worker ':unused))
-             (identifier        (if (eq scenario ':other-call) "other-search" "retained-search"))
-             (namespaces        (map 'vector #'json-object-copy
-                                     (tool-registry-provider-schemas registry :tools tools)))
-             (changed-namespace (json-get (aref namespaces 0) "name")))
-        (when (member scenario '(:namespace :name))
-          (let ((namespace (aref namespaces 0)))
-            (if (eq scenario ':namespace)
-                (setf (gethash "name" namespace) "mcp__other_server")
-                (setf (gethash "tools" namespace)
-                      (map 'vector (lambda (schema)
-                                     (let ((copy (json-object-copy schema)))
-                                       (setf (gethash "name" copy) "other_tool")
-                                       copy))
-                           (json-get namespace "tools"))))))
-        (conversation-append-provider-item
-         conversation (json-object "type" "tool_search_call" "call_id" identifier "execution" "client"
-                                   "status" "completed" "arguments" (json-object "query" "retained")))
-        (conversation-append-provider-item
-         conversation (json-object "type" "tool_search_output" "call_id" identifier "status" "completed"
-                                   "tools" (if (eq scenario ':empty) #() namespaces)))
-        (let ((expected (if (eq scenario ':both)
-                            (list second-tool first-tool)
-                            (when (member scenario '(:namespace :name))
-                              (remove-if (lambda (tool) (string= (tool-namespace tool) changed-namespace))
-                                         (list second-tool first-tool))))))
-          (test-assert (equal expected (agent--mcp-request-targets agent ':native))
-                       "Native authority requires the retained call ID, namespace and tool name.")))))
-  nil)
-
-(-> test-mcp-search-activation () null)
-(defun test-mcp-search-activation ()
-  "Test that a search activates the matching MCP tools and reports a query without matches."
+(-> test-mcp-direct-discovery () null)
+(defun test-mcp-direct-discovery ()
+  "Test direct MCP discovery, target authorization, restricted calls and stale snapshots."
   (with-test-configuration (configuration)
     (multiple-value-bind (manager transport) (test-mcp--manager configuration)
       (unwind-protect
-           (let* ((registry     (make-instance 'tool-registry))
+           (let* ((registry (make-instance 'tool-registry))
                   (conversation (conversation-create configuration))
-                  (context      (test-mcp--context configuration conversation registry)))
-             (labels ((active-provider-names ()
-                        (loop for tool in (tool-registry-tools registry)
-                              when (typep tool 'mcp-provider-tool)
-                                collect (mcp-tool-name
-                                         (mcp-provider-tool-raw-tool tool))))
+                  (provider (provider-create configuration))
+                  (agent (agent-create :configuration configuration :provider provider
+                                       :conversation conversation :tool-registry registry
+                                       :worker ':unused))
+                  (approval nil)
+                  (observer
+                    (callback-agent-observer-create
+                     :tool-authorization-callback
+                     (lambda (tool arguments)
+                       (setf approval (list tool (json-get arguments "value")
+                                            (tool-context-call-id *tool-authorization-context*)))
+                       (values ':deny '(:denial-source :classifier :denial-reason "unrequested edit"))))))
+             (test-mcp--lease registry manager)
+             (let* ((read-tool (test-mcp--tool-with-raw-name registry "read file"))
+                    (mutate (test-mcp--tool-with-raw-name registry "mutate"))
+                    (catalog (make-learn-tool configuration registry provider)))
+               (labels ((call (tool arguments &key restricted-p)
+                          (if restricted-p
+                              (json-object "type" "function_call" "call_id" "mcp-direct"
+                                           "namespace" (tool-namespace tool) "name" (tool-name tool)
+                                           "arguments" (json-encode arguments))
+                              (json-object "type" "function_call" "call_id" "mcp-direct" "name" "use"
+                                           "arguments"
+                                           (json-encode (json-object "name" (tool-canonical-name tool)
+                                                                     "arguments" arguments)))))
 
-                      (run-search (query)
-                       (tool-execute
-                        (find "mcp.search" (tool-registry-tools registry)
-                              :test #'string= :key #'tool-canonical-name)
-                        context (json-object "query" query))))
-               (test-mcp--lease registry manager)
-               (let ((discovered (mcp-tool-registry-discovered-tools registry)))
-                 (test-assert (plusp (length discovered))
-                              "the binding holds discovered provider tools")
-                 (test-assert (null (active-provider-names))
-                              "discovery activates no provider tool before a search")
-                 (let ((result (run-search "read")))
+                        (invoke (call &key (snapshot catalog) restricted-tools)
+                          (let* ((plans   (agent--tool-call-plans agent (list call)
+                                                                  :catalog (unless restricted-tools snapshot)
+                                                                  :restricted-tools restricted-tools))
+                                 (outcome (agent--execute-tool-plan agent (first plans) :observer observer
+                                                                    :tool-restriction-p (not (null restricted-tools)))))
+                            (when-let ((condition (getf outcome :condition))) (error condition))
+                            (getf outcome :result)))
+
+                        (send-count ()
+                          (count "tools/call" (test-mcp-transport-requests transport)
+                                 :test #'equal :key (lambda (request) (json-get request "method")))))
+                 (test-assert (and read-tool mutate
+                                   (notany (lambda (tool) (typep tool 'mcp-provider-tool))
+                                           (tool-registry-tools registry)))
+                              "discovered MCP projections are held outside the builtin registry")
+                 (let ((result (invoke (call read-tool (json-object "value" "direct")))))
+                   (test-assert (and (tool-result-success-p result)
+                                     (typep result 'mcp-content-result)
+                                     (equal '(:mcp-object ("answer" 42))
+                                            (mcp-content-result-structured-content result)))
+                                "use dispatches the exact MCP target and retains its structured response"))
+                 (let* ((before (send-count))
+                        (result (invoke (call read-tool (json-object "unexpected" 42)))))
+                   (test-assert (and (eq (tool-result-error-code result) ':unknown-arguments)
+                                     (= before (send-count)))
+                                "invalid target arguments are rejected before an MCP send"))
+                 (let ((result (invoke (call mutate (json-object "value" "approval")))))
+                   (test-assert (and (equal approval (list mutate "approval" "mcp-direct"))
+                                     (eq (tool-result-error-code result) ':permission-denied)
+                                     (eq (getf (tool-result-details result) :denial-source) ':classifier))
+                                "use authorizes the target, original arguments and call identity"))
+                 (let ((allowed (agent--restricted-tools agent (list (tool-canonical-name read-tool)))))
                    (test-assert
-                    (and (tool-result-success-p result)
-                         (= (length (active-provider-names))
-                            (length (mcp-tools--search-matches discovered '("read"))))
-                         (< (length (active-provider-names)) (length discovered)))
-                    "search activates only the matching tools")))
-               (let ((result (run-search "absent-tool-query")))
-                 (test-assert
-                  (and (not (tool-result-success-p result))
-                       (search "No discovered MCP tool matches" (tool-result-content result)))
-                  "search reports a query with no matches"))
-               (test-mcp--stable-tool-declarations configuration conversation registry :transport transport)
-               (test-mcp--retained-request-targets configuration registry)))
+                    (tool-result-success-p
+                     (invoke (call read-tool (json-object) :restricted-p t) :restricted-tools allowed))
+                    "an explicit restricted allowlist admits its exact MCP projection")
+                   (let ((before (send-count)))
+                     (test-assert
+                      (and (tool-result-denied-p
+                            (invoke (call mutate (json-object) :restricted-p t) :restricted-tools allowed))
+                           (= before (send-count)))
+                      "a restricted snapshot does not admit a different MCP target")))
+                 (mcp-tool-registry-refresh registry)
+                 (let ((before (send-count)))
+                   (test-assert
+                    (and (tool-result-denied-p (invoke (call read-tool (json-object))))
+                         (= before (send-count)))
+                    "refresh revokes the request's old projection without sending"))
+                 (let* ((fresh (test-mcp--tool-with-raw-name registry "read file"))
+                        (snapshot (make-learn-tool configuration registry provider)))
+                   (test-assert (and (not (eq read-tool fresh))
+                                     (tool-result-success-p
+                                      (invoke (call fresh (json-object)) :snapshot snapshot)))
+                                "a fresh catalog can dispatch the replacement projection")))))
         (mcp-manager-close manager))))
   nil)

@@ -957,7 +957,7 @@ For each interaction, call SELECT with the offered choices and answer by label."
                                         :world-server (test-world-server configuration)))
            (presenter    (application-tests--presenter :columns 100)))
       (dolist (tool '("lisp.source" "self.diff" "resource.read" "search.content"
-                      "job.get" "task.run" "child.spawn" "mcp__test.operation"))
+                      "job.get" "task.run" "child.spawn" "mcp.test.operation"))
         (dolist (sample (application-tests--projected-tool-results
                          server presenter :tool tool :category ':success :output "private result"
                          :details '(:job-get :job (:id "private job" :summary "private metadata"))))
@@ -965,7 +965,7 @@ For each interaction, call SELECT with the offered choices and answer by label."
                        (format nil "Successful ~A results have no standalone entry." tool))
           (test-assert (null (getf (getf (first sample) :data) :details))
                        "Native job and MCP metadata is not part of the public display contract.")))
-      (dolist (tool '("unregistered.run" "procedure.run" "resource.read" "shell.run"))
+      (dolist (tool '("unregistered.run" "procedure.example" "resource.read" "shell.run"))
         (dolist (sample (application-tests--projected-tool-results
                          server presenter :tool tool :category ':neutral :output "neutral output"))
           (let* ((wire    (first sample))
@@ -1025,6 +1025,18 @@ For each interaction, call SELECT with the offered choices and answer by label."
             (test-assert (and (search "captured output" (test-terminal-row-text entry))
                               (find ':syntax-number entry :key #'terminal-span-style))
                          "Visible evaluation results retain their sections and Lisp value styles."))))
+      (let* ((sections '(:condition "invalid input" :output "procedure output" :backtrace "procedure frame"))
+             (samples  (application-tests--projected-tool-results
+                        server presenter :tool "procedure.example" :category ':failure
+                        :output (evaluation-failure-text sections) :details (list :evaluation sections))))
+        (dolist (sample samples)
+          (let* ((wire  (first sample))
+                 (entry (second sample))
+                 (text  (test-terminal-row-text entry)))
+            (test-assert (and (equal (getf (getf wire :data) :details) (list :evaluation sections))
+                              (search "invalid input" text) (search "procedure output" text)
+                              (search "procedure frame" text))
+                         "Direct procedure failures retain their evaluation sections in live and replayed results."))))
       (dolist (sample (application-tests--projected-tool-results
                        server presenter :tool "shell.run" :category ':mechanics
                        :output  "shell.run failed: could not start"

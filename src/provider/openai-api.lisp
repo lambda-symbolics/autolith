@@ -66,32 +66,14 @@ CONVERSATION's prompt cache key routes its requests to the same cache."
         "parallel_tool_calls" t
         "prompt_cache_key" (conversation-prompt-cache-key conversation)))
 
-(defmethod provider-wire-tool-name
-    ((provider openai-api-provider) (namespace string) (name string))
-  "Use the shared reversible codec for OpenAI's restricted function names."
-  (declare (ignore provider))
-  (openai-compatible--wire-tool-name namespace name))
-
 (defmethod provider-wire-tool
-    ((provider openai-api-provider) (namespace string) (tool hash-table))
+    ((provider openai-api-provider) (tool hash-table))
   "Project only function parameter roots, retaining the Responses envelope."
   (let ((wire (call-next-method)))
     (setf (gethash "parameters" wire)
           (cl-llm-provider-api:openai-compatible--wire-parameters
            (json-get tool "parameters")))
     wire))
-
-(defmethod provider-normalize-output-item
-    ((provider openai-api-provider) (item hash-table))
-  "Decode completed function names for local dispatch and portable history."
-  (call-next-method)
-  (when (clinker-transcript:function-call-item-p item)
-    (multiple-value-bind (namespace name)
-        (openai-compatible--decode-wire-tool-name (json-get item "name"))
-      (when (and namespace name)
-        (setf (gethash "namespace" item) namespace
-              (gethash "name" item) name))))
-  item)
 
 (defmethod provider-open-response-stream
     ((provider openai-api-provider) (request hash-table)
@@ -239,7 +221,6 @@ implicit policy every possible lookup ending is at or before the selected end."
   (let* ((options (cl-llm-provider-api:wire-request-options projection))
          (durable (getf options :stall-durable-history)))
     (if (and durable
-             (not (getf options :deferred-tool-loading-p))
              (loop for (name) on (getf options :fields) by (lambda (tail) (nthcdr 2 tail))
                    always (member name '("store" "parallel_tool_calls" "prompt_cache_key") :test #'equal)))
         (let* ((*provider-cache-prefix-function* nil)

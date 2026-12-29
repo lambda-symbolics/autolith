@@ -295,16 +295,16 @@
               (agent-test-concurrency-state-events state))
         (decf (agent-test-concurrency-state-active-count state))))))
 
-(-> agent-test-registry () tool-registry)
-(defun agent-test-registry ()
-  "Return a registry containing the deterministic echo tool."
+(-> agent-test-registry (&key (:namespace string) (:name string)) tool-registry)
+(defun agent-test-registry (&key (namespace "test") (name "echo"))
+  "Return a registry with a deterministic echo tool under NAMESPACE and NAME."
   (let ((registry (make-instance 'tool-registry)))
     (tool-registry-register
      registry
      (make-instance
       'agent-test-echo-tool
-      :namespace   "test"
-      :name        "echo"
+      :namespace   namespace
+      :name        name
       :description "Echo a test string."
       :parameters
       (tool-object-schema
@@ -468,7 +468,7 @@ REASONING-CONTEXT is the retention mode its response metadata reports."
             "type" "function_call"
             "call_id" "call-1"
             "name" "use"
-            "arguments" "{\"name\":\"test.echo\",\"arguments\":{\"value\":\"hello\"}}"))
+            "arguments" "{\"name\":\"test.local.echo.value\",\"arguments\":{\"value\":\"hello\"}}"))
          (blank-message       (agent-test-message "   "))
          (message
            (json-object
@@ -496,7 +496,7 @@ REASONING-CONTEXT is the retention mode its response metadata reports."
                                   "input_tokens_details"
                                   (json-object "cached_tokens" 8
                                                "cache_write_tokens" 1))))))
-         (registry            (agent-test-registry))
+         (registry            (agent-test-registry :namespace "test.local" :name "echo.value"))
          (deltas              nil)
          (statuses            nil)
          (completed-usages    nil)
@@ -540,7 +540,8 @@ REASONING-CONTEXT is the retention mode its response metadata reports."
                    agent "run the echo" :observer observer)))
            (let ((stored (second (conversation-input-items conversation))))
              (test-assert (and (equal (scripted-provider-tool-schema-counts provider) '(2 2))
-                               (equal (function-call-canonical-name stored) "test.echo")
+                               (equal (json-get stored "namespace") "test.local")
+                               (equal (json-get stored "name") "echo.value")
                                (equal (json-get (json-decode (json-get stored "arguments")) "value") "hello"))
                           "ordinary requests expose two tools and persist the inner call"))
            (dolist (encoder (list (make-instance 'codex-subscription-provider :configuration configuration)
@@ -561,7 +562,7 @@ REASONING-CONTEXT is the retention mode its response metadata reports."
                                            collect (json-get function "name")))
                             "each provider declares the two bare functions with argument schemas")
                (let ((text (json-encode history)))
-                 (test-assert (and (search "\"use\"" text) (search "test.echo" text) (search "hello" text))
+                 (test-assert (and (search "\"use\"" text) (search "test.local.echo.value" text) (search "hello" text))
                               "each provider replays the canonical call through use"))))
            (test-assert
             (string= (provider-result-response-id result) "response-2")
@@ -2511,22 +2512,13 @@ REASONING-CONTEXT is the retention mode its response metadata reports."
             (list
              (agent-test-result
               "exclusive-calls"
-              (list
-               (agent-test-call
-                :call-id   "before"
-                :namespace "concurrency"
-                :name      "before"
-                :arguments "{\"label\":\"before\",\"delay\":0.02}")
-               (agent-test-call
-                :call-id   "exclusive"
-                :namespace ""
-                :name      "exclusive"
-                :arguments "{\"label\":\"exclusive\",\"delay\":0.02}")
-               (agent-test-call
-                :call-id   "after"
-                :namespace "concurrency"
-                :name      "after"
-                :arguments "{\"label\":\"after\",\"delay\":0.02}")))
+              (loop for label in '("before" "exclusive" "after")
+                    collect (json-object
+                             "type" "function_call" "call_id" label "name" "use"
+                             "arguments"
+                             (json-encode
+                              (json-object "name" (format nil "concurrency.~A" label)
+                                           "arguments" (json-object "label" label "delay" 0.02))))))
              (agent-test-result
               "exclusive-done"
               (list (agent-test-message "done")))))))
@@ -2754,87 +2746,4 @@ REASONING-CONTEXT is the retention mode its response metadata reports."
    (equal (agent--portable-value (vector "label" 7))
           '("label" 7))
    "portable provider metadata preserves strings inside vectors")
-  nil)
-
-(-> test-agent-tool-search-round () null)
-(defun test-agent-tool-search-round ()
-  "Test that a client tool search is answered locally and replayed on the follow-up."
-  (let* ((configuration (test-configuration))
-         (root          (test-configuration-root configuration))
-         (conversation
-           (conversation-create configuration :identifier "agent-tool-search"))
-         (search
-           (json-object
-            "type" "tool_search_call"
-            "call_id" "search-1"
-            "status" "completed"
-            "execution" "client"
-            "arguments" (json-object "query" "echo")))
-         (provider
-           (make-instance
-            'scripted-provider
-            :results
-            (list
-             (agent-test-result "response-1" (list search))
-             (agent-test-result "response-2" (list (agent-test-message "done"))))))
-         (statuses      nil))
-    (unwind-protect
-         (let* ((agent
-                  (agent-create
-                   :configuration configuration
-                   :provider      provider
-                   :conversation  conversation
-                   :tool-registry (agent-test-registry)
-                   :worker        ':unused))
-                (result
-                  (agent-run-user-turn
-                   agent "find the echo tool"
-                   :observer (callback-agent-observer-create
-                              :status-callback
-                              (lambda (status details)
-                                (declare (ignore details))
-                                (push status statuses)))))
-                (snapshots (reverse (scripted-provider-input-snapshots provider)))
-                (follow-up (second snapshots))
-                (output    (find-if (lambda (item)
-                                      (and (json-object-p item)
-                                           (json-string= (json-get item "type")
-                                                         "tool_search_output")))
-                                    follow-up))
-                (namespace (and output
-                                (plusp (length (json-get output "tools")))
-                                (aref (json-get output "tools") 0)))
-                (child     (and namespace (aref (json-get namespace "tools") 0))))
-           (test-assert
-            (string= (provider-result-response-id result) "response-2")
-            "the search round is followed by one more provider request")
-           (test-assert
-            (and output
-                 (json-string= (json-get output "call_id") "search-1")
-                 (json-string= (json-get output "execution") "client")
-                 (json-string= (json-get namespace "name") "test")
-                 (json-string= (json-get child "name") "echo")
-                 (eq (json-get child "defer_loading") t)
-                 (json-object-p (json-get child "parameters")))
-            "the follow-up request replays the locally answered expansion")
-           (test-assert
-            (let ((position (position output follow-up)))
-              (and position
-                   (eq (nth (1- position) follow-up) search)))
-            "the expansion directly follows its search call in history")
-           (test-assert
-            (and (member :provider-follow-up statuses)
-                 (not (member :tool-call-completed statuses)))
-            "a tool search is neither a tool call nor a completed turn")
-           (test-assert
-            (let ((records (test-conversation-records
-                            (conversation-pathname conversation))))
-              (= (count-if (lambda (record)
-                             (and (eq (first record) :provider-item)
-                                  (search "tool_search_output"
-                                          (getf (rest record) :wire-json))))
-                           records)
-                 1))
-            "the expansion is journaled once as a durable provider item"))
-      (platform-delete-directory-tree *platform* root :validate t :if-does-not-exist ':ignore)))
   nil)
