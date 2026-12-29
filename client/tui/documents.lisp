@@ -101,7 +101,11 @@ are padded to METER-WIDTH cells. Unknown blocks return NIL."
        (destructuring-bind (style marker)
            (rest (or (assoc level *terminal-document-markers*)
                      (assoc ':info *terminal-document-markers*)))
-         (let ((title-style (when (eq subject ':annealing) ':annealing-notice)))
+         (let ((title-style (case subject
+                              (:annealing
+                               ':annealing-notice)
+                              (:related-facts
+                               ':notice))))
            (append (list (terminal-span (or title-style style)
                                         (ecase prefix
                                           (:marker
