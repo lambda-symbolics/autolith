@@ -49,29 +49,12 @@
 ;;; that stopped holding. Plan tool results count as delivery, so a change the
 ;;; model already saw in its own plan.update or plan.list is not repeated.
 
-(defclass plan-change-contribution (context-contribution)
-  ((count :initarg       :count
-          :reader        plan-change-contribution-count
-          :type          (integer 1)
-          :documentation "How many plan steps changed."))
-  (:documentation "Advice explaining plan steps changed by their facts."))
-
 (defclass plan-change-event (provider-event)
   ((count :initarg       :count
           :reader        plan-change-event-count
           :type          (integer 1)
           :documentation "How many changed plan steps were explained to the model."))
   (:documentation "A presentation event for delivered plan change advice."))
-
-(defmethod context--copy-contribution :around
-    ((contribution plan-change-contribution) contributor source)
-  "Preserve the change count when attaching contribution provenance."
-  (change-class (call-next-method) 'plan-change-contribution
-                :count (plan-change-contribution-count contribution)))
-
-(defmethod context-contribution-provider-event ((contribution plan-change-contribution))
-  "Project the number of changed steps without their contents."
-  (make-instance 'plan-change-event :count (plan-change-contribution-count contribution)))
 
 (defvar *plan-context-turn-changes* (make-hash-table :test #'equal :synchronized t)
   "Each conversation's plan change advice for its current turn, computed once.")
@@ -124,17 +107,15 @@
                                                            (plan-snapshot-changes previous current))))
                                         (values current
                                                 (and changes
-                                                     (change-class
-                                                      (make-context-contribution
-                                                       :identifier        "plan-changes"
-                                                       :instruction
-                                                       "Plan steps that depend on facts changed since you last saw the plan. Adjust the plan or the work in progress accordingly."
-                                                       :evidence          (format nil "~{~A~^~%~}" changes)
-                                                       :priority          30
-                                                       :lifetime          ':next-request
-                                                       :deduplication-key "plan-changes")
-                                                      'plan-change-contribution
-                                                      :count (length changes)))))))))))
+                                                     (make-presented-context-contribution
+                                                      (make-instance 'plan-change-event :count (length changes))
+                                                      :identifier        "plan-changes"
+                                                      :instruction
+                                                      "Plan steps that depend on facts changed since you last saw the plan. Adjust the plan or the work in progress accordingly."
+                                                      :evidence          (format nil "~{~A~^~%~}" changes)
+                                                      :priority          30
+                                                      :lifetime          ':next-request
+                                                      :deduplication-key "plan-changes"))))))))))
               (setf (gethash identifier *plan-context-turn-changes*) (cons turn advice))
               advice))))))
 

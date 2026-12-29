@@ -95,6 +95,12 @@ The caller may already hold the extension registry transaction lock."
     :documentation "Whether the request is a side-channel compaction."))
   (:documentation "A read-only snapshot supplied to context contributors."))
 
+(defclass presented-context-contribution (context-contribution)
+  ((event :initarg :event :reader presented-context-contribution-event
+          :type          provider-event
+          :documentation "The immutable content-free notice associated with this advice."))
+  (:documentation "Request-local advice associated with one presentation event."))
+
 (defclass context-delivery ()
   ((conversation-identifier
     :initarg       :conversation-identifier
@@ -243,6 +249,12 @@ The caller may already hold the extension registry transaction lock."
     (cl-llm-provider-api:context-contribution-error (condition)
       (error 'configuration-error
              :message (cl-llm-provider-api:provider-api-error-message condition)))))
+
+(-> make-presented-context-contribution (provider-event &rest t) context-contribution)
+(defun make-presented-context-contribution (event &rest arguments)
+  "Construct validated advice associated with the content-free EVENT."
+  (apply #'make-instance 'presented-context-contribution :event event
+         (context--contribution-initargs (apply #'make-context-contribution arguments))))
 
 (-> context--function-designator-p (t) boolean)
 (defun context--function-designator-p (value)
@@ -469,22 +481,35 @@ stays cached across midnight; this separate block carries the change instead."
 (defgeneric context-contribution-provider-event (contribution)
   (:documentation "Return CONTRIBUTION's presentation event, or NIL for silent advice."))
 
+(-> context--contribution-initargs
+    (context-contribution &key (:contributor string) (:source keyword)) list)
+(defun context--contribution-initargs
+    (contribution &key (contributor (context-contribution-contributor contribution))
+                       (source (context-contribution-source contribution)))
+  "Return the common initargs of CONTRIBUTION with registration provenance."
+  (list :identifier        (context-contribution-identifier contribution)
+        :instruction       (context-contribution-instruction contribution)
+        :evidence          (context-contribution-evidence contribution)
+        :priority          (context-contribution-priority contribution)
+        :lifetime          (context-contribution-lifetime contribution)
+        :class             (context-contribution-class contribution)
+        :deduplication-key (context-contribution-deduplication-key contribution)
+        :supersedes        (copy-list (context-contribution-supersedes contribution))
+        :conflict-group    (context-contribution-conflict-group contribution)
+        :contributor contributor :source source))
+
 (defmethod context--copy-contribution
     ((contribution context-contribution) contributor source)
-  "Return a fresh plain contribution copying CONTRIBUTION with CONTRIBUTOR and SOURCE."
-  (make-instance
-   'context-contribution
-   :identifier        (context-contribution-identifier contribution)
-   :instruction       (context-contribution-instruction contribution)
-   :evidence          (context-contribution-evidence contribution)
-   :priority          (context-contribution-priority contribution)
-   :lifetime          (context-contribution-lifetime contribution)
-   :class             (context-contribution-class contribution)
-   :deduplication-key (context-contribution-deduplication-key contribution)
-   :supersedes        (copy-list (context-contribution-supersedes contribution))
-   :conflict-group    (context-contribution-conflict-group contribution)
-   :contributor       contributor
-   :source            source))
+  "Copy advice with registration provenance and the same immutable presentation event."
+  (let ((event     (context-contribution-provider-event contribution))
+        (arguments (context--contribution-initargs contribution :contributor contributor :source source)))
+    (if event
+        (apply #'make-instance 'presented-context-contribution :event event arguments)
+        (apply #'make-instance 'context-contribution arguments))))
+
+(defmethod context-contribution-provider-event ((contribution presented-context-contribution))
+  "Return the immutable event associated with CONTRIBUTION."
+  (presented-context-contribution-event contribution))
 
 (defmethod context-contribution-provider-event ((contribution context-contribution))
   "Plain contributions are silent advice and present no event."

@@ -480,8 +480,9 @@
                           (application--related-facts-notice (getf details :count) :ids (getf details :ids)))))
             (test-assert (equal ids (getf details :ids))
                          "the observer forwards delivered fact references")
-            (test-assert (equal ids (fact-context-contribution-identifiers advice))
-                         "delivery preserves the recalled fact identities")
+            (test-assert (eq event (context-contribution-provider-event
+                                    (context--copy-contribution advice "fixture" ':runtime)))
+                         "Provenance copying preserves the immutable recall event.")
             (test-assert (= (length ids) (fact-context-event-count event))
                          "each delivered fact has a visible reference")
             (dolist (id ids)

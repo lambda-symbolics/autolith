@@ -2,28 +2,6 @@
 
 ;;;; -- Request-Local Fact Recall --
 
-(defclass fact-context-contribution (context-contribution)
-  ((count :initarg       :count
-          :reader        fact-context-contribution-count
-          :type          (integer 0)
-          :documentation "The number of facts offered in this contribution.")
-   (stale-count :initarg       :stale-count
-                :initform      0
-                :reader        fact-context-contribution-stale-count
-                :type          (integer 0)
-                :documentation "How many offered facts cite evidence that changed.")
-   (unverified-count :initarg       :unverified-count
-                     :initform      0
-                     :reader        fact-context-contribution-unverified-count
-                     :type          (integer 0)
-                     :documentation "How many offered facts cite evidence that could not be checked.")
-   (identifiers :initarg       :identifiers
-                :initform      nil
-                :reader        fact-context-contribution-identifiers
-                :type          list
-                :documentation "Short identifiers of delivered facts."))
-  (:documentation "Related-fact advice with its presentation counts."))
-
 (defclass fact-context-event (provider-event)
   ((count :initarg       :count
           :reader        fact-context-event-count
@@ -46,18 +24,6 @@
                 :documentation "Short identifiers of delivered facts."))
   (:documentation "A presentation event for a delivered related-fact notice."))
 
-(defclass knowledge-change-contribution (context-contribution)
-  ((count :initarg       :count
-          :reader        knowledge-change-contribution-count
-          :type          (integer 1)
-          :documentation "How many changed facts the advice explains.")
-   (identifiers :initarg       :identifiers
-                :initform      nil
-                :reader        knowledge-change-contribution-identifiers
-                :type          list
-                :documentation "The claim identifiers of the changed facts."))
-  (:documentation "Advice explaining changes to facts a conversation was given."))
-
 (defclass knowledge-change-event (provider-event)
   ((count :initarg       :count
           :reader        knowledge-change-event-count
@@ -69,40 +35,6 @@
                 :type          list
                 :documentation "The claim identifiers of the changed facts."))
   (:documentation "A presentation event for delivered knowledge-change advice."))
-
-(defmethod context--copy-contribution :around
-    ((contribution fact-context-contribution) contributor source)
-  "Preserve the fact counts when attaching contribution provenance."
-  (change-class (call-next-method) 'fact-context-contribution
-                :count            (fact-context-contribution-count contribution)
-                :stale-count      (fact-context-contribution-stale-count contribution)
-                :unverified-count (fact-context-contribution-unverified-count
-                                   contribution)
-    :identifiers                  (copy-list (fact-context-contribution-identifiers contribution))))
-
-(defmethod context--copy-contribution :around
-    ((contribution knowledge-change-contribution) contributor source)
-  "Preserve the changed facts when attaching contribution provenance."
-  (change-class (call-next-method) 'knowledge-change-contribution
-                :count       (knowledge-change-contribution-count contribution)
-                :identifiers (copy-list (knowledge-change-contribution-identifiers contribution))))
-
-(defmethod context-contribution-provider-event
-    ((contribution knowledge-change-contribution))
-  "Project the explained changes as their count and claim identifiers, without their contents."
-  (make-instance 'knowledge-change-event
-                 :count       (knowledge-change-contribution-count contribution)
-                 :identifiers (copy-list (knowledge-change-contribution-identifiers contribution))))
-
-(defmethod context-contribution-provider-event
-    ((contribution fact-context-contribution))
-  "Project the delivered fact counts without exposing fact contents."
-  (make-instance 'fact-context-event
-                 :count            (fact-context-contribution-count contribution)
-                 :stale-count      (fact-context-contribution-stale-count contribution)
-                 :unverified-count (fact-context-contribution-unverified-count
-                                      contribution)
-    :identifiers                   (copy-list (fact-context-contribution-identifiers contribution))))
 
 (defparameter *fact-context-result-limit* 6
   "The maximum related facts offered in one provider request.")
@@ -263,21 +195,18 @@ each is explained once, retries included."
                                                                     :test #'string=))
                                                           (knowledge-view-snapshot view))
                                            (and changes
-                                                (change-class
-                                                 (make-context-contribution
-                                                  :identifier        "knowledge-changes"
-                                                  :instruction
-                                                  "Facts you were given earlier in this conversation changed. Revise any answer or plan that relied on the old values."
-                                                  :evidence          (format nil "~{~A~^~%~}"
-                                                                             (knowledge-change-lines changes))
-                                                  :priority          30
-                                                  :lifetime          ':next-request
-                                                  :deduplication-key "knowledge-changes")
-                                                 'knowledge-change-contribution
-                                                 :count       (length changes)
-                                                 :identifiers (mapcar (lambda (change)
-                                                                        (getf change :claim))
-                                                                      changes))))))))))
+                                                (make-presented-context-contribution
+                                                 (make-instance 'knowledge-change-event
+                                                                :count       (length changes)
+                                                                :identifiers (mapcar (lambda (change) (getf change :claim)) changes))
+                                                 :identifier        "knowledge-changes"
+                                                 :instruction
+                                                 "Facts you were given earlier in this conversation changed. Revise any answer or plan that relied on the old values."
+                                                 :evidence          (format nil "~{~A~^~%~}"
+                                                                            (knowledge-change-lines changes))
+                                                 :priority          30
+                                                 :lifetime          ':next-request
+                                                 :deduplication-key "knowledge-changes")))))))))
           (setf (gethash identifier *fact-context-turn-changes*) (cons turn advice))
           advice))))
 
@@ -337,14 +266,13 @@ each is explained once, retries included."
                                                  (mapcar #'node-identifier facts) :view view))
             (remove nil
                     (list (when (plusp count)
-                            (change-class
-                             (make-context-contribution
-                              :identifier  "related-facts"
-                              :instruction (fact-context--instruction :count count :status-p (plusp (+ stale unverified))
-                                                                      :fact-hints (mapcar #'fact-short-identifier facts))
-                              :evidence evidence :priority 25 :lifetime ':turn :deduplication-key "related-facts")
-                             'fact-context-contribution :count count :stale-count stale :unverified-count unverified
-                             :identifiers (mapcar #'node-identifier facts)))
+                            (make-presented-context-contribution
+                             (make-instance 'fact-context-event :count count :stale-count stale
+                                            :unverified-count unverified :identifiers (mapcar #'node-identifier facts))
+                             :identifier  "related-facts"
+                             :instruction (fact-context--instruction :count count :status-p (plusp (+ stale unverified))
+                                                                     :fact-hints (mapcar #'fact-short-identifier facts))
+                             :evidence evidence :priority 25 :lifetime ':turn :deduplication-key "related-facts"))
                           changes))))))))
 
 (register-context-contributor "related-facts" 'fact-related-context :source ':built-in)

@@ -1008,8 +1008,8 @@
             (test-assert (and event
                               (= (knowledge-change-event-count event)
                                  (length (knowledge-change-event-identifiers event)))
-                              (equal (knowledge-change-event-identifiers event)
-                                     (knowledge-change-contribution-identifiers changes))
+                              (eq event (context-contribution-provider-event
+                                         (context--copy-contribution changes "fixture" ':runtime)))
                               (every #'non-empty-string-p
                                      (knowledge-change-event-identifiers event)))
                          "the presentation event names the changed fact for the person to look up"))
