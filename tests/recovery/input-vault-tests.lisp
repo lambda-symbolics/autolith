@@ -39,7 +39,6 @@
       (dolist (mutate (list (lambda (form) (setf (first form) ':foreign-vault))
                             (lambda (form) (setf (getf (rest form) :version) 2))
                             (lambda (form) (nconc form (list :version 1)))
-                            (lambda (form) (nconc form (list :unexpected t)))
                             (lambda (form) (remf (rest form) :captures))
                             (lambda (form)
                               (let ((capture (first (getf (rest form) :captures))))

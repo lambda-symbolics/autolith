@@ -64,8 +64,7 @@
   "Return true when FORM has the supported recovery input vault schema."
   (values
     (record-check
-     form :tag ':recovery-input-vault :versions '(1) :allow-other-keys nil
-     :keyword-keys-p t :maximum-length 6
+     form :tag ':recovery-input-vault :versions '(1) :keyword-keys-p t
      :fields (list (list :indicator ':conversation-id :required t :validate #'stringp)
                    (list :indicator ':captures :required t :validate #'proper-list-p)))))
 

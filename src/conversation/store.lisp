@@ -456,8 +456,7 @@ compaction checkpoint cites records by these."
                                                    :validate  (lambda (tool)
                                                                 (typep tool '(option string))))
                                              (list :indicator ':status
-                                                   :validate  #'symbolp))
-                     :allow-other-keys nil)
+                                                   :validate  #'symbolp)))
        t))
 
 (defclass conversation-picker-metadata ()
@@ -2878,13 +2877,13 @@ malformed current evidence returns NIL."
          (sequence         (getf properties :seq))
          (wire-json        (getf properties :wire-json))
          (content-blocks-p (plist-key-present-p properties :content-blocks))
-         (images-p         (plist-key-present-p properties :images))
+         (images-p         (and (eq kind :message) (plist-key-present-p properties :images)))
          (wire-json-p      (plist-key-present-p properties :wire-json))
          (preview          (conversation--record-preview record)))
     (when (eq kind :tool-result)
       (unless (member (getf properties :category) '(:success :failure :neutral :mechanics))
         (conversation--record-error conversation properties "Invalid tool result category."))
-      (when (or images-p (and content-blocks-p wire-json-p))
+      (when (and content-blocks-p wire-json-p)
         (conversation--record-error conversation properties "Invalid tool result projection."))
       (when (and content-blocks-p (not (eq (getf properties :category) ':success)))
         (conversation--record-error

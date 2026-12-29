@@ -138,12 +138,10 @@
 (-> input-work--form-shape-p (t) boolean)
 (defun input-work--form-shape-p (form)
   "Return true for a work form with optional validated submission provenance."
-  (and (proper-list-p form)
-       (member (length form) '(2 4))
-       (not (null (member (first form) '(:message :lisp :native-lisp))))
-       (or (= (length form) 2)
-           (and (eq (third form) ':submission)
-                (user-message-submission-p (fourth form))))))
+  (and (consp form) (consp (rest form))
+       (member (first form) '(:message :lisp :native-lisp))
+       (record-check (nthcdr 2 form) :properties-p t :keyword-keys-p t
+                     :fields (list (list :indicator ':submission :validate #'user-message-submission-p)))))
 
 (-> input-work->form
     (list)
@@ -183,7 +181,7 @@
 (-> input-steering--form-shape-p (t) boolean)
 (defun input-steering--form-shape-p (form)
   "Return true for a durable steering envelope with an identifier."
-  (and (record-check form :properties-p t :allow-other-keys nil
+  (and (record-check form :properties-p t
                      :fields '((:indicator :identifier :required t)
                                (:indicator :input :required t)
                                (:indicator :operation-request)))

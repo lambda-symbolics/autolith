@@ -67,11 +67,10 @@
 (-> user-message-submission-p (t) boolean)
 (defun user-message-submission-p (submission)
   "Return true for complete portable user submission provenance."
-  (and (record-check submission :properties-p t :allow-other-keys nil
-                     :maximum-length 6
-                     :fields         '((:indicator :id :required t)
-                                       (:indicator :client :required t)
-                                       (:indicator :source :required t)))
+  (and (record-check submission :properties-p t
+                     :fields '((:indicator :id :required t)
+                               (:indicator :client :required t)
+                               (:indicator :source :required t)))
        (non-empty-string-p (getf submission :id))
        (non-empty-string-p (getf submission :client))
        (not (null (user-message-submission-source submission)))))

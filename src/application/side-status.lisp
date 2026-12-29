@@ -6,7 +6,7 @@
 (defun application-side-status--validate-record (conversation properties)
   "Validate the stored notice document in PROPERTIES before replay."
   (unless (and (record-check
-                properties :properties-p t :keyword-keys-p t :maximum-length 8
+                properties :properties-p t :keyword-keys-p t
                 :fields '((:indicator :seq :required t)
                           (:indicator :time :required t)
                           (:indicator :source :required t)
