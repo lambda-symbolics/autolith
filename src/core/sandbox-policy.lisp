@@ -44,7 +44,7 @@
            (setf network ':proxy-only)))))
     (when (and (eq network ':proxy-only) (not (sandbox-supported-p ':network-proxy-only)))
       (error 'platform-capability-unavailable :capability ':command-sandbox
-                                              :message "Proxy-only networking requires Linux with Bubblewrap and the cl-exec-sandbox helper."))
+                                              :message "Proxy-only networking requires macOS Seatbelt or Linux with Bubblewrap and the cl-exec-sandbox helper."))
     network))
 
 (-> platform-session-grants (list) list)
