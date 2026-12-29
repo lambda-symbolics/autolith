@@ -34,7 +34,7 @@ which may no longer exist."
 
 (-> search-worker-request
     (worker configuration &key (:operation keyword) (:arguments list))
-    string)
+    (or string list))
 (defun search-worker-request (worker configuration &key operation arguments)
   "Execute one isolated clifff request for CONFIGURATION."
   (tool-path-blacklist-check (config :working-directory configuration))

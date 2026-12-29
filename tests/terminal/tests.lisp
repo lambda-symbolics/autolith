@@ -1064,12 +1064,6 @@
              (test-assert (equal names '("docs/documentation.org"))
                           "accepting @ inserts the path without @"))
            (test-assert
-            (equal '("src/model-selection.lisp" "docs/guide.org")
-                   (application-path--file-result-paths
-                    (format nil
-                            "2 results shown, 2 matched, 80 indexed; page 0.~%src/model-selection.lisp [git:clean] [12 bytes]~%docs/guide.org [40 bytes]~%next-page: 1~%")))
-            "fff result text yields relative paths")
-           (test-assert
             (equal '("docs/guide.org")
                    (mapcar (lambda (entry) (getf entry :name))
                            (terminal-path-completion-entries
@@ -1159,9 +1153,13 @@
                                                (application-path-search-files application query)))))
     (test-call-with-function-replacements
      (list (list 'search-worker-request
-                 (lambda (&rest arguments)
-                   (declare (ignore arguments))
-                   (format nil "3 results shown, 3 matched, 3 indexed; page 0.~%docs/guide.org [40 bytes]~%src/guided-engine.lisp [80 bytes]~%other.txt [12 bytes]~%"))))
+                 (lambda (worker configuration &key operation arguments)
+                   (declare (ignore worker configuration arguments))
+                   (test-assert (eq operation ':structured-files)
+                                "Path completion requests structured file results.")
+                   '(:kind :files :items ((:path "docs/guide.org")
+                                          (:path "src/guided-engine.lisp")
+                                          (:path "other.txt")) :next-page 1))))
      (lambda ()
        (with-terminal-ui (active ui)
          (terminal-ui-set-input active "read @gde and stop")
@@ -1173,6 +1171,17 @@
          (test-assert (equal '("docs/guide.org")
                              (application-path-search-files application "gde" :limit 1))
                       "The indexed path cap follows fuzzy acceptance.")
+         (test-assert (nth-value 1 (application-path-search-files application "gde" :limit 1))
+                      "The structured next-page cursor reports more matches.")
+         (test-call-with-function-replacements
+          (list (list 'search-worker-request
+                      (lambda (&rest arguments)
+                        (declare (ignore arguments))
+                        '(:kind :files :items ((:path "dir [one]/λ.lisp")) :next-page nil))))
+          (lambda ()
+            (test-assert (equal (multiple-value-list (application-path-search-files application "λ"))
+                                '(("dir [one]/λ.lisp") nil))
+                         "Path punctuation and Unicode survive completion.")))
          (terminal-ui-process-event active :complete)
          (test-assert (string= "read docs/guide.org and stop"
                                (line-editor-text (terminal-ui-editor active)))

@@ -487,16 +487,6 @@ local-user override."
           (application-operation--command-option-completion-entries)
           (application-help-completion-entries application)))
 
-(-> application-path--file-result-paths (string) list)
-(defun application-path--file-result-paths (text)
-  "Return relative paths from one rendered fff file-search TEXT."
-  (loop for line in (uiop:split-string text :separator '(#\Newline))
-        for marker = (search " [" line)
-        when (and marker
-                  (not (search "indexed; page" line))
-                  (not (uiop:string-prefix-p "next-page:" line)))
-          collect (subseq line 0 marker)))
-
 (-> application-path--query-match-p (string string) boolean)
 (defun application-path--query-match-p (path query)
   "Return true when QUERY's characters match PATH in order, ignoring case."
@@ -512,17 +502,16 @@ local-user override."
     (unless (typep tool 'search-tool)
       (return-from application-path--search-window (values nil nil)))
     (handler-case
-        (let ((text (search-worker-request
-                     (search-tool-engine tool)
-                     (application-configuration application)
-                     :operation ':files
-                     :arguments (list query
-                                      :glob-p    nil
-                                      :page      0
-                                      :page-size (max *search-maximum-result-limit* limit)))))
-          (values (application-path--file-result-paths text)
-                  (not (null (some (lambda (line) (uiop:string-prefix-p "next-page:" line))
-                                   (uiop:split-string text :separator '(#\Newline)))))))
+        (let ((result (search-worker-request
+                       (search-tool-engine tool)
+                       (application-configuration application)
+                       :operation ':structured-files
+                       :arguments (list query
+                                        :glob-p    nil
+                                        :page      0
+                                        :page-size (max *search-maximum-result-limit* limit)))))
+          (values (mapcar (lambda (item) (getf item :path)) (getf result :items))
+                  (not (null (getf result :next-page)))))
       (error ()
         (values nil nil)))))
 
