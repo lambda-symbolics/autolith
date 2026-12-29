@@ -154,7 +154,7 @@
       (return-from learn-tool-resolve (and (json-string= name "learn") catalog)))
     (when (and envelope
                (not (and (non-empty-string-p target) (position #\. target)
-                         (json-object-p (json-get envelope "arguments")) (= 2 (hash-table-count envelope)))))
+                         (json-object-p (json-get envelope "arguments")))))
       (error 'tool-error :message "Pass name as namespace.name and arguments as a JSON object to use."))
     (let ((tool (or (tool-resolve-target target (learn-tool-targets catalog))
                     (when (and (learn-tool-procedures-p catalog) (uiop:string-prefix-p "procedure." target))

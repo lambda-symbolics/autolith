@@ -125,12 +125,12 @@
           registry (json-object "namespace" "native" "name" "ordinary") context))
         "absent native arguments default to an empty object")
        (test-assert
-        (eq (tool-result-error-code
-             (tool-registry-execute-native-call
-              registry (json-object "namespace" "native" "name" "ordinary"
-                                    "arguments" (json-object "unknown" t)) context))
-            ':unknown-arguments)
-        "native calls pass through shared schema mechanics")
+        (and (tool-result-success-p
+              (tool-registry-execute-native-call
+               registry (json-object "namespace" "native" "name" "ordinary"
+                                     "arguments" (json-object "unknown" t)) context))
+             (zerop (hash-table-count received)))
+        "Native dispatch drops unknown fields before execution.")
        (dolist (tool (list textual opted-in))
          (test-assert
           (tool-result-success-p
@@ -643,14 +643,9 @@
                                  probe-registry
                                  (json-object "namespace" "probe" "name" "contract"
                                               "arguments" "{\"path\":\"workspace:probe\",\"corrects_previous\":false}") context)))
-                    (test-assert (eq executed-p correction-p)
-                                 "correction metadata is permitted only for opted-in tools")
-                    (if correction-p
-                        (test-assert (and (tool-result-success-p result)
-                                          (not (nth-value 1 (gethash "corrects_previous" received))))
-                                     "opted-in correction metadata is consumed before dispatch")
-                        (test-assert (eq (tool-result-error-code result) ':unknown-arguments)
-                                     "ordinary closed schemas reject correction metadata")))))))
+                    (test-assert (and executed-p (tool-result-success-p result)
+                                      (not (nth-value 1 (gethash "corrects_previous" received))))
+                                 "Dispatch consumes opted-in correction metadata and ignores it otherwise."))))))
            (test-assert (eq (tool-result-error-code (tool-failure "private report")) ':tool-failure)
                         "Every directly returned failure receives a content-independent fallback code.")
            (let* ((commands
@@ -944,8 +939,10 @@
                       (json-object "namespace" "probe" "name" "contract"
                                    "arguments" "{\"path\":\"workspace:probe\",\"pah_pah\":\"x\"}")
                       context)))
-         (test-assert (eq (tool-result-error-code result) ':unknown-arguments)
-                      "an undeclared underscore name is still rejected"))
+         (test-assert (and (tool-result-success-p result)
+                           (equal (json-get received "path") "workspace:probe")
+                           (= 1 (hash-table-count received)))
+                      "The handler receives only the declared argument."))
        (tool-registry-register
         registry
         (make-instance 'tool :namespace "probe" :name "boolean-branch"

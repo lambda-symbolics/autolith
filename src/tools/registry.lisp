@@ -1579,13 +1579,21 @@ one wins and the duplicate is dropped."
 
 (-> tool--argument-problem (tool json-object) (option tool-result))
 (defun tool--argument-problem (tool arguments)
-  "Project a provider argument diagnostic into a tool mechanics result."
-  (let* ((schema (tool-parameters tool))
-         (diagnostic
-           (cl-llm-provider-api:provider-schema-argument-diagnostic
-            schema arguments
-            :allowed-extra-names (when (tool-correction-metadata-p tool)
-                                   '("corrects_previous")))))
+  "Drop unknown fields from detached ARGUMENTS if the call otherwise passes validation.
+Keep the original diagnostic for invalid calls so the model can correct misspellings."
+  (let* ((schema  (tool-parameters tool))
+         (allowed (when (tool-correction-metadata-p tool) '("corrects_previous")))
+         (diagnostic (cl-llm-provider-api:provider-schema-argument-diagnostic
+                      schema arguments :allowed-extra-names allowed)))
+    (when (and diagnostic (eq (cl-llm-provider-api:provider-argument-diagnostic-code diagnostic)
+                              ':unknown-arguments))
+      (let ((unknown (cl-llm-provider-api:provider-argument-diagnostic-names diagnostic)))
+        ;; Unknown names take precedence over missing required arguments in the SDK.
+        (unless (cl-llm-provider-api:provider-schema-argument-diagnostic
+                 schema arguments :allowed-extra-names (append unknown allowed))
+          (dolist (name unknown)
+            (remhash name arguments))
+          (return-from tool--argument-problem nil))))
     (when diagnostic
       (let* ((code        (cl-llm-provider-api:provider-argument-diagnostic-code diagnostic))
              (names       (cl-llm-provider-api:provider-argument-diagnostic-names diagnostic))
