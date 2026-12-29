@@ -749,13 +749,13 @@
       (configuration-ensure-directories configuration)
       (image-commit-publish
        configuration :title "Exercise private CLI startup"
-       :additional-entries
+       :mutation-records
        (loop for form in (user-init-tests--startup-definitions)
-             collect (list :kind ':definition :id (make-identifier)
+             collect (list :mutation :kind ':definition :id (make-identifier)
                            :target (definition-key form) :package "AUTOLITH"
-                           :source (with-standard-io-syntax
-                                     (let ((*package* (find-package :autolith)))
-                                       (prin1-to-string form))))))
+                           :proposed (with-standard-io-syntax
+                                       (let ((*package* (find-package :autolith)))
+                                         (prin1-to-string form))))))
       (with-open-file (stream (configuration-user-init-path configuration)
                               :direction ':output :if-exists ':supersede)
         (write-line "(write-line \"PRIVATE-STARTUP-INIT\")" stream)
@@ -800,10 +800,10 @@
                   nil)))
           (image-commit-publish
            configuration :title "Exercise startup replay diagnostics"
-           :additional-entries
-           (list (list :kind ':set :id (make-identifier)
-                       :target "AUTOLITH::*STARTUP-FAILURE*"
-                       :source "(error \"startup-replay-sentinel\")"))))
+           :mutation-records
+           (list (list :mutation :kind ':definition :id (make-identifier)
+                       :target   "AUTOLITH::*STARTUP-FAILURE*"
+                       :proposed "(defparameter *startup-failure* (error \"startup-replay-sentinel\"))"))))
         (run '("models") :failure-p t)
         (run '("auth" "startup-private") :failure-p t))))
   nil)

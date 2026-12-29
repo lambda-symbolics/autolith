@@ -182,13 +182,15 @@ symbol itself."
           (*telemetry-tool-name* (tool-canonical-name tool)))
       (call-next-method))))
 
-(-> self-repair--record-context (configuration list) list)
-(defun self-repair--record-context (configuration record)
-  "Annotate a journal event with durable random attempt and incident metadata."
+(-> self-repair--record-context (configuration list (option hash-table)) list)
+(defun self-repair--record-context (configuration record contexts)
+  "Annotate RECORD with attempt and incident metadata from CONTEXTS or the journal of CONFIGURATION."
   (let* ((properties (rest record))
          (kind       (getf properties :kind))
          (identifier (or (getf properties :mutation) (getf properties :id)))
-         (inherited  (self-repair--journal-context configuration identifier))
+         (inherited  (if contexts
+                         (copy-list (gethash identifier contexts))
+                         (self-repair--journal-context configuration identifier)))
          (metadata   (or inherited (copy-list *self-repair-context*))))
     (when (and inherited (getf *self-repair-context* :incident-id)
                (not (equal (getf inherited :incident-id)
@@ -223,23 +225,27 @@ symbol itself."
         (setf *self-repair-context* (copy-list metadata)))
       (let ((contexts
               (loop for mutation in (getf properties :mutations)
-                    for context = (self-repair--journal-context configuration mutation)
+                    for context = (if contexts
+                                      (gethash mutation contexts)
+                                      (self-repair--journal-context configuration mutation))
                     when context
                       collect (list* :diagnostic         (getf *self-repair-context* :diagnostic)
                                      :operation          *telemetry-tool-name*
                                      :verification-scope scope context))))
         (list* (first record) :repair-context metadata :repair-contexts contexts (rest record))))))
 
-(-> mutation-journal-append (configuration list) list)
-(defun mutation-journal-append (configuration record)
-  "Append a portable journal event and its durable structured repair context."
+(-> mutation-journal-append (configuration list &key (:contexts (option hash-table))) list)
+(defun mutation-journal-append (configuration record &key contexts)
+  "Append RECORD to the journal of CONFIGURATION. Use and update the optional index of repair CONTEXTS."
   (let* ((pathname  (configuration-journal-path configuration))
          (annotated (if (eq (first record) ':mutation)
-                        (self-repair--record-context configuration record)
+                        (self-repair--record-context configuration record contexts)
                         record))
          (entry     (list* (first annotated) :time (get-universal-time) (rest annotated))))
     (ensure-directories-exist pathname)
     (mutation-journal--append pathname entry)
+    (when (and contexts (getf (rest entry) :repair-context))
+      (setf (gethash (getf (rest entry) :id) contexts) (getf (rest entry) :repair-context)))
     (telemetry-note-mutation-journal entry)
     entry))
 

@@ -1211,6 +1211,185 @@
      "the structural gate never evaluates reader forms"))
   nil)
 
+(-> test-convert-private-image () null)
+(defun test-convert-private-image ()
+  "Migrate synthetic legacy selections without evaluating them in the converter."
+  (load (asdf:system-relative-pathname :autolith "script/convert-image.lisp"))
+  (let ((convert (symbol-function 'convert-image)))
+    (dolist (version '(1 2))
+      (with-test-configuration (configuration root)
+        (let* ((old-id       (make-identifier))
+               (directory    (if (= version 1)
+                                 (image-commit--directory configuration old-id)
+                                 (merge-pathnames "original/" root)))
+               (manifest     (merge-pathnames "manifest.sexp" directory))
+               (script       (merge-pathnames "reconstruct.lisp" directory))
+               (pointer-path (configuration-current-image-commit-path configuration))
+               (entries      (list (list :kind    ':definition
+                                         :id      "define-setting"
+                                         :target  (definition-key '(defparameter *test-self-setting* 6))
+                                         :package "AUTOLITH"
+                                         :source  "(defparameter *test-self-setting* 6)")
+                                   (list :kind   ':set
+                                         :id     "adjust-setting"
+                                         :target "AUTOLITH::*TEST-SELF-SETTING*"
+                                         :source "(1+ *test-self-setting*)"))))
+          (image-commit--write-string-atomically script "(error \"Do not load the old script.\")")
+          (image-commit--write-form-atomically
+           manifest
+           (image-commit--manifest-form :identifier                    old-id
+                                        :title                         "Legacy setting"
+                                        :script-pathname               script
+                                        :entries                       entries
+                                        :consumed-mutation-identifiers '("define-setting" "adjust-setting")
+                                        :journal-position              19
+                                        :created-at                    1))
+          (let* ((history (when (= version 2)
+                            (image-history-commit configuration
+                                                  :identifier        old-id
+                                                  :title             "Retain legacy fixture"
+                                                  :manifest-pathname manifest
+                                                  :script-pathname   script)))
+                 (pointer (append (list :current-image-commit :version version :id old-id)
+                                  (when history (list :history-commit history))))
+                 (fail-p  t)
+                 (*image-commit-replay-probe-function*
+                   (lambda (probe-configuration replay identifier)
+                     (test-assert (equal (read-portable-form pointer-path) pointer)
+                                  "conversion probes before replacing the old selection")
+                     (when fail-p
+                       (error 'image-commit-error :message  "Injected conversion probe failure."
+                                                  :pathname replay
+                                                  :stage    ':replay-probe))
+                     (let ((*test-self-setting*  0)
+                           (*image-replay-skips* nil))
+                       (image-commit-replay
+                        probe-configuration
+                        (image-commit--load-directory (uiop:pathname-directory-pathname replay) identifier))
+                       (test-assert (= *test-self-setting* 7)
+                                    "converted assignment evaluates after its preceding definition")
+                       (test-assert (null *image-replay-skips*) "converted definitions replay"))
+                     nil)))
+            (image-commit--write-form-atomically pointer-path pointer)
+            (test-assert
+             (handler-case (progn (funcall convert configuration) nil)
+               (image-commit-error (condition)
+                 (eq (image-commit-error-stage condition) ':replay-probe)))
+             "the conversion propagates a replay probe failure")
+            (test-assert (equal (read-portable-form pointer-path) pointer)
+                         "a failed replay probe leaves the old pointer selected")
+            (setf fail-p nil)
+            (let* ((converted (funcall convert configuration))
+                   (selected  (read-portable-form pointer-path))
+                   (restored  (image-commit-load configuration (getf (rest selected) :id)
+                                                 :history-commit (getf (rest selected) :history-commit))))
+              (test-assert (and (eql (getf (rest selected) :version) 2)
+                                (string= (image-commit-parent-identifier restored) old-id)
+                                (equal (image-commit-entries restored) (image-commit-entries converted))
+                                (every #'image-commit--entry-p (image-commit-entries restored))
+                                (= (image-commit-journal-position restored) 19)
+                                (equal (image-commit-consumed-mutation-identifiers restored)
+                                       '("define-setting" "adjust-setting")))
+                           "strict selection loads the converted definitions and journal metadata")
+              (test-assert (null (funcall convert configuration)) "a converted selection needs no second conversion")
+              (with-test-configuration (moved)
+                (let* ((history-root  (configuration-mutation-history-root moved))
+                       (moved-pointer (configuration-current-image-commit-path moved))
+                       (identifier    (image-commit-identifier converted))
+                       (directory     (image-commit--directory moved identifier)))
+                  (ensure-directories-exist history-root)
+                  (uiop:run-program
+                   (list "git" "clone" "--quiet" "--no-local"
+                         (namestring (configuration-mutation-history-root configuration))
+                         (namestring history-root))
+                   :output ':string :error-output ':output)
+                  (image-commit--write-form-atomically moved-pointer selected)
+                  (test-assert (not (probe-file directory)) "the moved cache starts empty")
+                  (multiple-value-bind (selected-id history-id)
+                      (image-commit--pointer-state moved)
+                    (let ((commit               (image-commit-load moved selected-id :history-commit history-id))
+                          (*test-self-setting*  0)
+                          (*image-replay-skips* nil))
+                      (test-assert (uiop:pathname-equal (image-commit-script-pathname commit)
+                                                        (merge-pathnames "reconstruct.lisp" directory))
+                                   "restoration resolves the script in the moved directory")
+                      (image-commit-replay moved commit)
+                      (test-assert (= *test-self-setting* 7)
+                                   "the relocated snapshot replays from Git without the old cache")))))))))))
+  nil)
+
+(-> test-image-commit-pending-fold () null)
+(defun test-image-commit-pending-fold ()
+  "Exercise pending order, discard baselines, and consumption through diff and commit."
+  (with-test-configuration (configuration)
+    (let* ((*image-state-initialized-p*          t)
+           (*active-image-lineage-identifier*    "fold-fixture")
+           (*active-image-commit-identifier*     nil)
+           (*active-image-history-commit*        nil)
+           (*image-replay-skips*                 nil)
+           (*exploratory-undo-actions*           (make-hash-table :test #'equal))
+           (*image-commit-replay-probe-function* (constantly nil))
+           (context                              (make-instance 'tool-context :configuration configuration))
+           (registry                             (make-default-tool-registry))
+           (diff                                 (tool-registry-find registry "self" "diff"))
+           (commit                               (tool-registry-find registry "self" "commit"))
+           (query                                (symbol-function 'mutation-journal-query))
+           (queries                              0))
+      (labels ((record (identifier target &key previous proposed)
+                 "Append an installed synthetic definition to this lineage."
+                 (mutation-journal-append
+                  configuration
+                  (list :mutation :kind ':definition :result ':installed
+                        :id identifier :lineage *active-image-lineage-identifier*
+                        :target target :previous previous :proposed proposed :package "AUTOLITH"))))
+        (let ((parent (image-commit--publish-snapshot
+                       configuration
+                       :identifier           (make-identifier)
+                       :title                "Seed fold fixture"
+                       :entries              '((:kind :definition :id "base" :target "A"
+                                                :package "AUTOLITH" :source "(defparameter *fold-a* 1)"))
+                       :mutation-identifiers '("consumed")
+                       :journal-position     0)))
+          (setf *active-image-commit-identifier* (image-commit-identifier parent)
+                *active-image-history-commit* (image-commit-history-commit parent)))
+        (record "consumed" "ignored" :proposed "(defparameter *fold-ignored* 0)")
+        (record "discarded" "B" :previous "(defparameter *fold-b* 3)" :proposed "(defparameter *fold-b* 9)")
+        (mutation-journal-append
+         configuration
+         (list :mutation :kind ':discard :result ':discarded
+               :id "discarded" :lineage *active-image-lineage-identifier*))
+        (record "b-first" "B" :previous "(defparameter *fold-b* 0)" :proposed "(defparameter *fold-b* 2)")
+        (record "a-revert" "A" :previous "(defparameter *fold-a* 2)" :proposed "(defparameter *fold-a* 1)")
+        (record "c-only" "C" :proposed "(defparameter *fold-c* 1)")
+        (record "b-last" "B" :previous "(defparameter *fold-b* 2)" :proposed "(defparameter *fold-b* 3)")
+        (test-call-with-function-replacements
+         (list (list 'mutation-journal-query
+                     (lambda (configuration reducer)
+                       (incf queries)
+                       (funcall query configuration reducer))))
+         (lambda ()
+           (let* ((result (tool-execute diff context (json-object)))
+                  (text   (tool-result-content result))
+                  (c      (search "c-only" text))
+                  (b      (search "b-last" text)))
+             (test-assert (= queries 1) "self.diff reads the pending journal once")
+             (test-assert (and c b (< c b) (search "Installed mutations: 4" text)
+                               (search "Effective changes: 2" text))
+                          "self.diff uses the committed and surviving baselines in last occurrence order"))
+           (setf queries 0)
+           (let ((result (tool-execute commit context (json-object "title" "Commit fold fixture"))))
+             (test-assert (tool-result-success-p result) "the pending snapshot commits")
+             (test-assert (= queries 2) "self.commit folds pending records once and reserves its verification ID separately"))))
+        (let ((published (image-commit-current configuration)))
+          (test-assert (equal (mapcar (lambda (entry) (getf entry :id)) (image-commit-entries published))
+                              '("a-revert" "c-only" "b-last"))
+                       "replay entries retain the last occurrence order")
+          (test-assert (equal (image-commit-consumed-mutation-identifiers published)
+                              '("consumed" "b-first" "a-revert" "c-only" "b-last"))
+                       "the commit consumes all surviving IDs, including superseded and reverted changes")
+          (test-assert (null (image-commit-pending-records configuration)) "published records no longer appear as pending")))))
+  nil)
+
 (-> test-durable-self-mutation () null)
 (defun test-durable-self-mutation ()
   "Test private live-mutation commits, replay, and recovery."
@@ -1473,14 +1652,11 @@
               "self.commit refuses an empty private commit")
              (image-commit-publish
               configuration
-              :title            "Retain a failing replay entry"
-              :mutation-records nil
-              :additional-entries
-              (list (list :kind   ':set
-                          :id     "broken-replay"
-                          :target "AUTOLITH::*TEST-SELF-BROKEN-REPLAY*"
-                          :source
-                          "(error \"Injected private replay failure.\")")))
+              :title "Retain a failing replay entry"
+              :mutation-records
+              '((:mutation :kind :definition :id "broken-replay"
+                 :target   "AUTOLITH::*TEST-SELF-BROKEN-REPLAY*"
+                 :proposed "(defparameter *test-self-broken-replay* (error \"Injected private replay failure.\"))")))
              (setf *image-state-initialized-p* nil
                    *active-image-commit-identifier* nil
                    *active-image-history-commit* nil

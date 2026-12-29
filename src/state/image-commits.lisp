@@ -276,11 +276,9 @@
 
 (-> image-commit--entry-p (t) boolean)
 (defun image-commit--entry-p (entry)
-  "Return true when ENTRY is one complete portable replay entry.
-
-Entries of the kind :SET are only contained in older commits."
+  "Return true if ENTRY is a portable definition for replay."
   (and (listp entry)
-       (member (getf entry :kind) '(:definition :set) :test #'eq)
+       (eq (getf entry :kind) ':definition)
        (non-empty-string-p (getf entry :id))
        (non-empty-string-p (getf entry :target))
        (stringp (getf entry :source))
@@ -343,11 +341,9 @@ Entries of the kind :SET are only contained in older commits."
     (let* ((form            (read-portable-form manifest-pathname))
            (properties      (and (listp form) (rest form)))
            (script-value    (and properties (getf properties :script)))
-           (script-pathname (and (non-empty-string-p script-value)
-                                 (pathname script-value)))
+           (script-pathname (merge-pathnames "reconstruct.lisp" directory))
            (entries         (and properties (getf properties :entries)))
-           (consumed        (and properties
-                                 (getf properties :consumed-mutations))))
+           (consumed        (and properties (getf properties :consumed-mutations))))
       (unless (and (listp form)
                    (eq (first form) :image-commit)
                    (= (or (getf properties :version) 0) 1)
@@ -358,8 +354,13 @@ Entries of the kind :SET are only contained in older commits."
                    (non-empty-string-p (getf properties :title))
                    (or (null (getf properties :source-commit))
                        (non-empty-string-p (getf properties :source-commit)))
-                   script-pathname
-                   (uiop:subpathp script-pathname directory)
+                   (non-empty-string-p script-value)
+                   (string= script-value "reconstruct.lisp"
+                            :start1 (let ((separator (position-if
+                                                      (lambda (character)
+                                                        (find character '(#\/ #\\)))
+                                                      script-value :from-end t)))
+                                      (if separator (1+ separator) 0)))
                    (probe-file script-pathname)
                    (listp entries)
                    (every #'image-commit--entry-p entries)
@@ -401,16 +402,14 @@ Entries of the kind :SET are only contained in older commits."
                                     (getf properties :history-commit))))
           (unless (and (listp form)
                        (eq (first form) :current-image-commit)
-                       (member version '(1 2))
+                       (eql version 2)
                        (image-commit--identifier-p (getf properties :id))
-                       (or (= version 1)
-                           (image-history--commit-p history-commit)))
+                       (image-history--commit-p history-commit))
             (error 'image-commit-error
                    :message  "The current private image-commit pointer is invalid."
                    :pathname pathname
                    :stage    ':selection))
-          (values (getf properties :id)
-                  (and (= version 2) history-commit))))
+          (values (getf properties :id) history-commit)))
       (values nil nil))))
 
 (-> image-commit-current (configuration) (option image-commit))
@@ -430,14 +429,19 @@ Entries of the kind :SET are only contained in older commits."
 
 (-> image-commit-base-entries (configuration) list)
 (defun image-commit-base-entries (configuration)
-  "Return a copy of the current private commit entries the image holds, or NIL.
+  "Return a copy of the entries that the running image replayed."
+  (values (image-commit--base-entries (image-commit-current configuration))))
 
-Entries whose stale definitions were skipped during replay are left out: the
-running image holds their tracked definitions, so the next commit drops them."
-  (let ((current (image-commit-current configuration)))
-    (and current
-         (remove-if #'image-commit--entry-skipped-p
-                    (copy-tree (image-commit-entries current))))))
+(-> image-commit--base-entries ((option image-commit)) (values list (integer 0)))
+(defun image-commit--base-entries (current)
+  "Return a copy of the replayed entries and the number skipped in CURRENT."
+  (let ((entries nil)
+        (skipped 0))
+    (dolist (entry (and current (image-commit-entries current)))
+      (if (image-commit--entry-skipped-p entry)
+          (incf skipped)
+          (push (copy-tree entry) entries)))
+    (values (nreverse entries) skipped)))
 
 (-> image-commit--entry-skipped-p (list) boolean)
 (defun image-commit--entry-skipped-p (entry)
@@ -470,15 +474,6 @@ whose source does not read keeps its recorded target; replay never skips it."
                    target))
            (error ()
              target)))))
-
-(-> image-commit--skipped-entry-count (configuration) (integer 0))
-(defun image-commit--skipped-entry-count (configuration)
-  "Return how many current private commit entries this image skipped at replay.
-
-The next commit leaves them out, so dropping them is a change worth committing."
-  (if-let ((current (image-commit-current configuration)))
-      (count-if #'image-commit--entry-skipped-p (image-commit-entries current))
-      0))
 
 (-> image-commit--entry-definition-target (list) (option string))
 (defun image-commit--entry-definition-target (entry)
@@ -539,88 +534,70 @@ The next commit leaves them out, so dropping them is a change worth committing."
 (-> image-commit-pending-records (configuration) list)
 (defun image-commit-pending-records (configuration)
   "Return successful uncommitted mutations from the running image lineage."
+  (values (image-commit--pending-records configuration)))
+
+(-> image-commit--pending-records (configuration &optional (option hash-table)) (values list (option image-commit)))
+(defun image-commit--pending-records (configuration &optional contexts)
+  "Return uncommitted mutations and the current commit. Index their latest repair metadata in CONTEXTS if supplied."
   (unless (and *image-state-initialized-p*
                (non-empty-string-p *active-image-lineage-identifier*))
     (error 'image-commit-error
            :message  "The running image has not initialized its mutation lineage."
            :pathname (configuration-current-image-commit-path configuration)
            :stage    ':selection))
-  (let* ((current               (image-commit-current configuration))
-         (consumed              (and current
-                                     (image-commit-consumed-mutation-identifiers current)))
-         (records-by-identifier (make-hash-table :test #'equal))
-         (order                 nil))
+  (let ((current               (image-commit-current configuration))
+        (consumed              (make-hash-table :test #'equal))
+        (records-by-identifier (make-hash-table :test #'equal))
+        (order                 nil))
+    (dolist (identifier (and current (image-commit-consumed-mutation-identifiers current)))
+      (setf (gethash identifier consumed) t))
     (mutation-journal-query
      configuration
      (lambda (record)
        (cond
          ((image-commit--record-p record *active-image-lineage-identifier*)
           (let ((identifier (getf (rest record) :id)))
-            (unless (or (member identifier consumed :test #'string=)
+            (unless (or (gethash identifier consumed)
                         (gethash identifier records-by-identifier))
               (setf (gethash identifier records-by-identifier) record)
               (push identifier order))))
          ((image-commit--discard-record-p
            record
            *active-image-lineage-identifier*)
-          (remhash (getf (rest record) :id) records-by-identifier)))))
-    (loop for identifier in (nreverse order)
-          for record = (gethash identifier records-by-identifier)
-          when record
-            collect record)))
+          (remhash (getf (rest record) :id) records-by-identifier)))
+       (when contexts
+         (let* ((fields (rest record))
+                (id     (or (getf fields :mutation) (getf fields :id))))
+           (when (and (gethash id records-by-identifier) (getf fields :repair-context))
+             (setf (gethash id contexts) (getf fields :repair-context)))))))
+    (values (loop for identifier in (nreverse order)
+                  for record = (gethash identifier records-by-identifier)
+                  when record
+                    collect record)
+            current)))
 
 (-> image-commit-effective-pending-records (configuration) list)
 (defun image-commit-effective-pending-records (configuration)
-  "Return the newest pending mutation for each semantic kind and target."
-  (let ((effective nil))
-    (dolist (record (image-commit-pending-records configuration))
-      (let ((properties (rest record)))
-        (setf effective
-              (remove-if
-               (lambda (candidate)
-                 (let ((candidate-properties (rest candidate)))
-                   (and (eq (getf candidate-properties :kind)
-                            (getf properties :kind))
-                        (string= (getf candidate-properties :target)
-                                 (getf properties :target)))))
-               effective))
-        (setf effective (nconc effective (list record)))))
-    effective))
+  "Return the newest pending definition for each target, in last occurrence order."
+  (values (image-commit--effective-pending (image-commit-pending-records configuration))))
 
-(-> image-commit--matching-entry (configuration list) (option list))
-(defun image-commit--matching-entry (configuration record)
-  "Return the committed replay entry matching pending RECORD, when present."
-  (let ((properties (rest record)))
-    (find-if
-     (lambda (entry)
-       (image-commit--entry-matches-p entry
-                                      (getf properties :kind)
-                                      (getf properties :target)))
-     (image-commit-base-entries configuration)
-     :from-end t)))
-
-(-> image-commit--same-target-p (list list) boolean)
-(defun image-commit--same-target-p (left right)
-  "Return true when LEFT and RIGHT mutate the same semantic target."
-  (let ((left-properties  (rest left))
-        (right-properties (rest right)))
-    (and (eq (getf left-properties :kind)
-             (getf right-properties :kind))
-         (string= (getf left-properties :target)
-                  (getf right-properties :target))
-         t)))
-
-(-> image-commit--pending-baseline (configuration list list) (option string))
-(defun image-commit--pending-baseline (configuration record pending)
-  "Return RECORD's committed or first-journaled baseline source."
-  (let ((entry (image-commit--matching-entry configuration record)))
-    (or (and entry (getf entry :source))
-        (let ((first-record
-                (find-if
-                 (lambda (candidate)
-                   (image-commit--same-target-p candidate record))
-                 pending)))
-          (and first-record (getf (rest first-record) :previous))))))
+(-> image-commit--effective-pending (list) (values list hash-table))
+(defun image-commit--effective-pending (pending)
+  "Return the last record for each target and an index of the first records."
+  (let ((first-by-target (make-hash-table :test #'equal))
+        (last-by-target  (make-hash-table :test #'equal)))
+    (loop for tail on pending
+          for record = (first tail)
+          for target = (getf (rest record) :target)
+          do (unless (gethash target first-by-target)
+               (setf (gethash target first-by-target) record))
+             (setf (gethash target last-by-target) tail))
+    (values (loop for tail on pending
+                  for record = (first tail)
+                  for target = (getf (rest record) :target)
+                  when (eq (gethash target last-by-target) tail)
+                    collect record)
+            first-by-target)))
 
 (-> image-commit--proposal-equal-p (list string string) boolean)
 (defun image-commit--proposal-equal-p (record baseline proposed)
@@ -638,20 +615,39 @@ The next commit leaves them out, so dropping them is a change worth committing."
     (error ()
       (and (string= baseline proposed) t))))
 
+(-> image-commit--pending-diff (list list) list)
+(defun image-commit--pending-diff (pending base)
+  "Return one pending record per target whose proposal differs from its base."
+  (let ((base-by-target (make-hash-table :test #'equal)))
+    (dolist (entry base)
+      (setf (gethash (getf entry :target) base-by-target) (getf entry :source)))
+    (multiple-value-bind (effective first-by-target)
+        (image-commit--effective-pending pending)
+      (remove-if
+       (lambda (record)
+         (let* ((properties (rest record))
+                (target     (getf properties :target))
+                (baseline   (or (gethash target base-by-target)
+                                (getf (rest (gethash target first-by-target)) :previous))))
+           (and baseline
+                (image-commit--proposal-equal-p record baseline (getf properties :proposed)))))
+       effective))))
+
+(-> image-commit--pending-snapshot (configuration &optional (option hash-table))
+    (values list list (option image-commit) list (integer 0)))
+(defun image-commit--pending-snapshot (configuration &optional contexts)
+  "Return pending records, effective changes, the parent, base entries, and the number skipped.
+Fill CONTEXTS with repair metadata for commit verification if supplied."
+  (multiple-value-bind (pending current)
+      (image-commit--pending-records configuration contexts)
+    (multiple-value-bind (base skipped)
+        (image-commit--base-entries current)
+      (values pending (image-commit--pending-diff pending base) current base skipped))))
+
 (-> image-commit-effective-diff-records (configuration) list)
 (defun image-commit-effective-diff-records (configuration)
-  "Return one pending record per target whose proposal differs from its base."
-  (let ((pending (image-commit-pending-records configuration)))
-    (remove-if
-     (lambda (record)
-       (let ((baseline
-               (image-commit--pending-baseline configuration record pending)))
-         (and baseline
-              (image-commit--proposal-equal-p
-               record
-               baseline
-               (getf (rest record) :proposed)))))
-     (image-commit-effective-pending-records configuration))))
+  "Return the pending mutations whose proposals differ from their base."
+  (nth-value 1 (image-commit--pending-snapshot configuration)))
 
 (-> image-commit--record->entry (list) list)
 (defun image-commit--record->entry (record)
@@ -688,8 +684,7 @@ Return NIL and true if no tracked definition was found."
 (-> image-commit--complete-entry (configuration list) list)
 (defun image-commit--complete-entry (configuration entry)
   "Record the tracked source of ENTRY if known and not already recorded."
-  (if (and (eq (getf entry :kind) ':definition)
-           (not (get-properties entry '(:tracked))))
+  (if (not (get-properties entry '(:tracked)))
       (multiple-value-bind (source known-p) (image-commit--tracked-source configuration entry)
         (if known-p
             (append entry (list :tracked source))
@@ -699,18 +694,16 @@ Return NIL and true if no tracked definition was found."
 (-> image-commit--merge-entries (list list) list)
 (defun image-commit--merge-entries (base additions)
   "Apply ADDITIONS in order to effective replay entries BASE."
-  (let ((result (copy-tree base)))
-    (dolist (addition additions)
-      (setf result
-            (remove-if
-             (lambda (entry)
-               (image-commit--entry-matches-p
-                entry
-                (getf addition :kind)
-                (getf addition :target)))
-             result))
-      (setf result (nconc result (list addition))))
-    result))
+  (let ((last-by-target (make-hash-table :test #'equal)))
+    (loop for tail on additions
+          do (setf (gethash (getf (first tail) :target) last-by-target) tail))
+    (append (loop for entry in base
+                  unless (gethash (getf entry :target) last-by-target)
+                    collect (copy-tree entry))
+            (loop for tail on additions
+                  for entry = (first tail)
+                  when (eq (gethash (getf entry :target) last-by-target) tail)
+                    collect entry))))
 
 (-> image-commit--write-comment (stream string) null)
 (defun image-commit--write-comment (stream text)
@@ -728,25 +721,18 @@ Return NIL and true if no tracked definition was found."
   (image-commit--write-comment
    stream
    (format nil "Mutation ~A: ~A" (getf entry :id) (getf entry :target)))
-  (case (getf entry :kind)
-    (:definition
-     (let ((package-name (or (getf entry :package) "AUTOLITH")))
-       (format stream "(~(~A~) ~S ~S"
-               'self-replay-definition package-name (getf entry :source))
-       (multiple-value-bind (present home-package)
-           (get-properties entry '(:home-package))
-         (when (and present (not (equal home-package package-name)))
-           (format stream " :home-package ~S" home-package)))
-       (multiple-value-bind (present tracked)
-           (get-properties entry '(:tracked))
-         (when present
-           (format stream "~% :tracked ~S" tracked)))
-       (write-line ")" stream)))
-    (:set
-     (format stream
-             "(setf (symbol-value (quote ~A))~%~6T~A)~%"
-             (getf entry :target)
-             (getf entry :source))))
+  (let ((package-name (or (getf entry :package) "AUTOLITH")))
+    (format stream "(~(~A~) ~S ~S"
+            'self-replay-definition package-name (getf entry :source))
+    (multiple-value-bind (present home-package)
+        (get-properties entry '(:home-package))
+      (when (and present (not (equal home-package package-name)))
+        (format stream " :home-package ~S" home-package)))
+    (multiple-value-bind (present tracked)
+        (get-properties entry '(:tracked))
+      (when present
+        (format stream "~% :tracked ~S" tracked)))
+    (write-line ")" stream))
   (terpri stream)
   nil)
 
@@ -933,41 +919,22 @@ excerpt in the error report."
   (or (and parent (image-commit-source-commit parent))
       (getf (rest (image-running-build-record)) :source-commit)))
 
-(-> image-commit-publish
-    (configuration
-     &key (:title string)
-          (:mutation-records list)
-          (:additional-entries list)
-          (:identifier (option string)))
+(-> image-commit--publish-snapshot
+    (configuration &key (:identifier string)
+                        (:parent-identifier (option string))
+                        (:title string)
+                        (:source-commit (option string))
+                        (:entries list)
+                        (:mutation-identifiers list)
+                        (:journal-position integer))
     image-commit)
-(defun image-commit-publish
-    (configuration &key title mutation-records additional-entries identifier)
-  "Publish one immutable private commit from mutations and explicit entries."
-  (let* ((identifier        (or identifier (make-identifier)))
-         (parent            (image-commit-current configuration))
-         (directory         (image-commit--directory configuration identifier))
+(defun image-commit--publish-snapshot
+    (configuration &key identifier parent-identifier title source-commit entries
+                         mutation-identifiers journal-position)
+  "Probe and retain a complete private snapshot, then atomically select it."
+  (let* ((directory         (image-commit--directory configuration identifier))
          (script-pathname   (merge-pathnames "reconstruct.lisp" directory))
-         (manifest-pathname (merge-pathnames "manifest.sexp" directory))
-         (record-entries    (mapcar #'image-commit--record->entry
-                                    mutation-records))
-         (entries           (with-tracked-definition-snapshot (configuration)
-                              (mapcar (lambda (entry)
-                                        (image-commit--complete-entry configuration entry))
-                                      (image-commit--merge-entries
-                                       (image-commit-base-entries configuration)
-                                       (append record-entries additional-entries)))))
-         (mutation-identifiers
-           (append (and parent
-                        (copy-list
-                         (image-commit-consumed-mutation-identifiers parent)))
-                   (mapcar (lambda (record)
-                             (getf (rest record) :id))
-                           mutation-records)
-                   (mapcar (lambda (entry) (getf entry :id))
-                           additional-entries)))
-         (journal-position  (image-commit--journal-position configuration))
-         (created-at        (get-universal-time))
-         (source-commit     (image-commit--base-source-commit parent)))
+         (manifest-pathname (merge-pathnames "manifest.sexp" directory)))
     (when (probe-file directory)
       (error 'image-commit-error
              :message  (format nil "Private image commit ~A already exists."
@@ -983,17 +950,16 @@ excerpt in the error report."
           (image-commit--write-form-atomically
            manifest-pathname
            (image-commit--manifest-form
-            :identifier       identifier
-            :parent-identifier
-            (and parent (image-commit-identifier parent))
-            :title            title
-            :source-commit    source-commit
-            :script-pathname  script-pathname
-            :entries          entries
+            :identifier         identifier
+             :parent-identifier parent-identifier
+            :title              title
+            :source-commit      source-commit
+            :script-pathname    script-pathname
+            :entries            entries
             :consumed-mutation-identifiers
             (remove-duplicates mutation-identifiers :test #'string=)
-            :journal-position journal-position
-            :created-at       created-at))
+            :journal-position   journal-position
+            :created-at         (get-universal-time)))
           (funcall *image-commit-replay-probe-function*
                    configuration
                    script-pathname
@@ -1015,12 +981,6 @@ excerpt in the error report."
                    :id             identifier
                    :manifest       (namestring manifest-pathname)
                    :history-commit history-commit))
-            (setf *active-image-commit-identifier* identifier
-                  *active-image-history-commit* history-commit
-                  *image-replay-skips* nil)
-            (dolist (mutation-record mutation-records)
-              (remhash (getf (rest mutation-record) :id)
-                       *exploratory-undo-actions*))
             commit))
       (image-commit-error (condition)
         (unless (eq (image-commit-error-stage condition) ':replay-probe)
@@ -1039,6 +999,41 @@ excerpt in the error report."
                                  condition)
                :pathname directory
                :stage    ':publish)))))
+
+(-> image-commit-publish
+    (configuration &key (:title string)
+                        (:mutation-records list)
+                        (:identifier (option string))
+                        (:parent (option image-commit))
+                        (:base-entries list))
+    image-commit)
+(defun image-commit-publish
+    (configuration &key title mutation-records identifier
+                     (parent (image-commit-current configuration))
+                     (base-entries (image-commit--base-entries parent)))
+  "Publish an immutable private commit from installed definitions."
+  (let* ((record-entries       (mapcar #'image-commit--record->entry mutation-records))
+         (entries              (with-tracked-definition-snapshot (configuration)
+                                 (mapcar (lambda (entry)
+                                           (image-commit--complete-entry configuration entry))
+                                         (image-commit--merge-entries base-entries record-entries))))
+         (mutation-identifiers (append (and parent (image-commit-consumed-mutation-identifiers parent))
+                                       (mapcar (lambda (record) (getf (rest record) :id)) mutation-records)))
+         (commit               (image-commit--publish-snapshot
+                                configuration
+                                :identifier           (or identifier (make-identifier))
+                                :parent-identifier    (and parent (image-commit-identifier parent))
+                                :title                title
+                                :source-commit        (image-commit--base-source-commit parent)
+                                :entries              entries
+                                :mutation-identifiers mutation-identifiers
+                                :journal-position     (image-commit--journal-position configuration))))
+    (setf *active-image-commit-identifier* (image-commit-identifier commit)
+          *active-image-history-commit* (image-commit-history-commit commit)
+          *image-replay-skips* nil)
+    (dolist (mutation-record mutation-records)
+      (remhash (getf (rest mutation-record) :id) *exploratory-undo-actions*))
+    commit))
 
 (-> image-commit-replay (configuration image-commit) null)
 (defun image-commit-replay (configuration commit)
@@ -1125,8 +1120,8 @@ the actual proposed sources instead. PATHNAME only labels failures."
 (-> image-commit-render-pending (configuration) string)
 (defun image-commit-render-pending (configuration)
   "Render the running image's effective uncommitted mutation state."
-  (let* ((records   (image-commit-pending-records configuration))
-         (effective (image-commit-effective-diff-records configuration)))
+  (multiple-value-bind (records effective)
+      (image-commit--pending-snapshot configuration)
     (cond
       (effective
         (with-output-to-string (stream)
@@ -1162,74 +1157,80 @@ Definitions the startup replay skipped are left out of the new commit, so a
 commit with nothing pending still drops them."
   (declare (ignore tool))
   (with-live-mutation
-    (let* ((configuration (tool-context-configuration context))
-           (title         (self-validate-commit-title
-                           (tool-argument arguments "title" :required t)))
-           (records       (image-commit-pending-records configuration))
-           (effective     (image-commit-effective-diff-records configuration))
-           (dropped       (image-commit--skipped-entry-count configuration))
-           (identifier    (make-identifier))
-           (mutation-identifiers
-             (mapcar (lambda (record) (getf (rest record) :id)) records)))
-      (unless (or records (plusp dropped))
-        (error 'image-commit-error
-               :message  "The active image has no reconstructible mutations to commit."
-               :pathname (configuration-image-commit-root configuration)
-               :stage    ':validation))
-      (unless (or effective (plusp dropped))
-        (error 'image-commit-error
-               :message
-               "The pending mutations produce no effective change; discard them instead of creating an empty private commit."
-               :pathname (configuration-image-commit-root configuration)
-               :stage    ':validation))
-      (mutation-journal-append
-       configuration
-       (list :mutation
-             :kind :image-commit
-             :id identifier
-             :parent    *active-image-commit-identifier*
-             :title     title
-             :mutations mutation-identifiers
-             :result    ':pending))
-      (handler-case
-          (progn
-            (self-repair-check-mutations configuration :mutations mutation-identifiers)
-            (let ((commit (image-commit-publish
-                           configuration
-                           :title              title
-                           :mutation-records   records
-                           :additional-entries nil
-                           :identifier         identifier)))
-              (mutation-journal-append
-               configuration
-               (list :mutation
-                     :kind :image-commit
-                     :id identifier
-                     :parent    (image-commit-parent-identifier commit)
-                     :title     title
-                     :mutations mutation-identifiers
-                     :script    (namestring
-                                 (image-commit-script-pathname commit))
-                     :history-commit
-                     (image-commit-history-commit commit)
-                     :result    ':committed))
-              (tool-success
-               (format nil
-                       "Committed ~D live mutation~:P~[~:; and dropped ~:*~D skipped definition~:P~] as private image commit ~A.~%Private Git commit: ~A~%Replay script: ~A"
-                       (length records)
-                       dropped
-                       identifier
-                       (image-commit-history-commit commit)
-                       (namestring (image-commit-script-pathname commit))))))
-        (error (condition)
+    (let ((configuration (tool-context-configuration context))
+          (contexts      (make-hash-table :test #'equal))
+          (title         (self-validate-commit-title
+                          (tool-argument arguments "title" :required t))))
+      (multiple-value-bind (records effective parent base dropped)
+          (image-commit--pending-snapshot configuration contexts)
+        (let ((identifier (make-identifier))
+              (mutation-identifiers
+                (mapcar (lambda (record) (getf (rest record) :id)) records)))
+          (unless (or records (plusp dropped))
+            (error 'image-commit-error
+                   :message  "The active image has no reconstructible mutations to commit."
+                   :pathname (configuration-image-commit-root configuration)
+                   :stage    ':validation))
+          (unless (or effective (plusp dropped))
+            (error 'image-commit-error
+                   :message
+                   "The pending mutations produce no effective change; discard them instead of creating an empty private commit."
+                   :pathname (configuration-image-commit-root configuration)
+                   :stage    ':validation))
           (mutation-journal-append
            configuration
            (list :mutation
-                 :kind :image-commit
-                 :id identifier
+                 :kind      ':image-commit
+                 :id        identifier
                  :parent    *active-image-commit-identifier*
                  :title     title
                  :mutations mutation-identifiers
-                 :result    ':failed
-                 :condition (bounded-string condition :limit 2000)))
-          (error condition))))))
+                 :result    ':pending)
+           :contexts contexts)
+          (handler-case
+              (progn
+                (self-repair-check-mutations configuration
+                                             :mutations mutation-identifiers
+                                             :records   effective
+                                             :contexts  contexts)
+                (let ((commit (image-commit-publish
+                               configuration
+                               :title            title
+                               :mutation-records records
+                               :identifier       identifier
+                               :parent           parent
+                               :base-entries     base)))
+                  (mutation-journal-append
+                   configuration
+                   (list :mutation
+                         :kind      ':image-commit
+                         :id        identifier
+                         :parent    (image-commit-parent-identifier commit)
+                         :title     title
+                         :mutations mutation-identifiers
+                         :script    (namestring (image-commit-script-pathname commit))
+                         :history-commit
+                         (image-commit-history-commit commit)
+                         :result    ':committed)
+                   :contexts contexts)
+                  (tool-success
+                   (format nil
+                           "Committed ~D live mutation~:P~[~:; and dropped ~:*~D skipped definition~:P~] as private image commit ~A.~%Private Git commit: ~A~%Replay script: ~A"
+                           (length records)
+                           dropped
+                           identifier
+                           (image-commit-history-commit commit)
+                           (namestring (image-commit-script-pathname commit))))))
+            (error (condition)
+              (mutation-journal-append
+               configuration
+               (list :mutation
+                     :kind      ':image-commit
+                     :id        identifier
+                     :parent    *active-image-commit-identifier*
+                     :title     title
+                     :mutations mutation-identifiers
+                     :result    ':failed
+                     :condition (bounded-string condition :limit 2000))
+               :contexts contexts)
+              (error condition))))))))

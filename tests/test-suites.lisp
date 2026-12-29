@@ -1242,6 +1242,8 @@
   test-request-context-agenda-selection)
 
 (define-test-suite self-tool
+  test-image-commit-pending-fold
+  test-convert-private-image
   test-pristine-image-state
   test-self-definition-reader-boundary
   test-self-replay-foreign-home

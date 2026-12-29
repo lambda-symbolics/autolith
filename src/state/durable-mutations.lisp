@@ -2,22 +2,20 @@
 
 ;;;; -- Durable Mutation Checks --
 
-(-> self-repair-check-mutations (configuration &key (:mutations list)) string)
-(defun self-repair-check-mutations (configuration &key mutations)
-  "Check that all pending definitions in CONFIGURATION are complete forms.
-
-MUTATIONS is a list of mutation identifiers. The result of the check is added to
-the mutation journal for these identifiers. Returns a description of the result."
+(-> self-repair-check-mutations (configuration &key (:mutations list) (:records list) (:contexts hash-table)) string)
+(defun self-repair-check-mutations (configuration &key mutations records contexts)
+  "Check the proposed forms in RECORDS and journal the result for MUTATIONS with their repair CONTEXTS."
   (let ((identifier (mutation-identifier-allocate configuration)))
     (flet ((record (result)
              (mutation-journal-append
               configuration
               (list :mutation :kind ':verification :id identifier
-                    :mutations mutations :verification-scope ':focused :result result))))
+                    :mutations mutations :verification-scope ':focused :result result)
+              :contexts contexts)))
       (handler-case
           (multiple-value-prog1
               (image-commit-proposed-forms-check
-               (image-commit-effective-diff-records configuration)
+                records
                (configuration-image-commit-root configuration))
             (record ':passed))
         (error (condition)
