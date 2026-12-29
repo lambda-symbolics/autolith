@@ -720,24 +720,21 @@ MENTIONS are the Markdown bindings of the mentions in the text."
              (termdown:make-widget ':legend-accent (format nil "@~A" name)
                                    (list ':open-mention (getf message :sender)))
              (terminal-span ':dim (format nil " finished working~%"))))
-      ((member kind '(:mention :subscription))
+      ((eq kind ':mention)
        (append
         (list (terminal-span ':brand "● "))
-        (when (eq kind ':mention)
-          (loop for mentioned in (getf message :mentioned)
-                for first-p = t then nil
-                for identifier = (getf mentioned :participant-id)
-                unless first-p collect (terminal-span ':dim ", ")
-                collect (termdown:make-widget
-                         (if (eq (getf mentioned :kind) ':human) ':user ':legend-accent)
-                         (sanitize-text (or (getf mentioned :label)
-                                            (format nil "@~A" (conversation-identifier-display identifier)))
-                                        :single-line-p t)
-                         (list ':open-mention identifier))))
-        (list (terminal-span ':dim
-                             (format nil "~A from #~A by ~A~@[ ~A~]~%"
-                                     (if (eq kind ':mention) " mentioned" "subscribed message")
-                                     channel name timestamp-text)))))
+        (loop for mentioned in (getf message :mentioned)
+              for first-p = t then nil
+              for identifier = (getf mentioned :participant-id)
+              unless first-p collect (terminal-span ':dim ", ")
+              collect (termdown:make-widget
+                       (if (eq (getf mentioned :kind) ':human) ':user ':legend-accent)
+                       (sanitize-text (or (getf mentioned :label)
+                                          (format nil "@~A" (conversation-identifier-display identifier)))
+                                      :single-line-p t)
+                       (list ':open-mention identifier)))
+        (list (terminal-span ':dim (format nil " mentioned from #~A by ~A~@[ ~A~]~%"
+                                           channel name timestamp-text)))))
       (t
        (application--render-message
         application (or (getf request :summary) "")

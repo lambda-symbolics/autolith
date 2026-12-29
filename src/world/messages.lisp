@@ -23,8 +23,8 @@
   "The readable outbox format version.")
 
 (deftype world-delivery-kind ()
-  "The reason for delivery. The reader accepts :SUBSCRIPTION from older inboxes."
-  '(member :post :subscription :mention :notice))
+  "The reason for delivery."
+  '(member :post :mention :notice))
 
 (defclass world-delivery ()
   ((identifier
@@ -491,8 +491,6 @@ With NOTIFY-P, notify their hosts except LOCAL-CHANNEL, which the caller serves.
                 (ecase (world-delivery-kind delivery)
                   (:post
                    (format nil "to channel ~A, where you reside" target))
-                  (:subscription
-                   (format nil "to channel ~A, which you subscribe to" target))
                   (:mention
                    (format nil "to channel ~A, mentioning you" target))
                   (:notice

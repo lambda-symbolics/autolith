@@ -3,11 +3,11 @@
 ;;;; -- World of Channels and Participants --
 
 ;;; The world stores human and agent participants and their channels. Each
-;;; participant may reside in one channel and subscribe to or own others;
-;;; archived legacy agents have no residence. A channel's history is the conversation
-;;; log with the same identifier. Residence and subscriptions are stored on
-;;; the participant; channel residents and subscribers are derived. Records
-;;; contain identifiers and portable data, not runtime objects.
+;;; participant resides in one channel and may subscribe to or own others.
+;;; Channel histories are conversation logs with matching identifiers.
+;;; Residence and subscriptions are stored on the participant. Residents and
+;;; subscribers of channels are derived. Records contain identifiers and
+;;; portable data.
 
 (defparameter *world-format-version* 1
   "The readable world record format version.")
@@ -78,7 +78,7 @@ A world the follower returns again unchanged needs no second check.")
     :initform      nil
     :reader        participant-residence
     :type          (option non-empty-string)
-    :documentation "The channel this participant resides in, or NIL for an archived participant.")
+    :documentation "The channel where this participant resides.")
    (subscriptions
     :initarg       :subscriptions
     :initform      nil
@@ -101,7 +101,7 @@ A world the follower returns again unchanged needs no second check.")
     :reader        participant-updated-at
     :type          timestamp
     :documentation "The last change time as universal time."))
-  (:documentation "One human or agent identity with private state and an optional channel residence."))
+  (:documentation "A human or agent identity with private state and a channel residence."))
 
 (defclass channel ()
   ((identifier
@@ -316,13 +316,11 @@ records stays plain, portable text."
     (unless (and (eql (getf properties :version) *world-format-version*)
                  (non-empty-string-p (getf properties :id))
                  (typep (getf properties :kind) 'participant-kind)
-                 (world--name-p (getf properties :name))
-                 (member (getf properties :name-source ':explicit) '(:initial :generated :explicit))
+                 (world-handle-p (getf properties :name))
+                 (member (getf properties :name-source) '(:initial :generated :explicit))
                  (or (null (getf properties :parent))
                      (non-empty-string-p (getf properties :parent)))
-                 (or (non-empty-string-p (getf properties :residence))
-                     (and (null (getf properties :residence))
-                          (eq (getf properties :kind) ':agent)))
+                 (non-empty-string-p (getf properties :residence))
                  (world--identifier-list-p (getf properties :subscriptions))
                  (world-settings-p (getf properties :settings))
                  (typep (getf properties :created-at) 'timestamp)
@@ -338,7 +336,7 @@ records stays plain, portable text."
                    :identifier    (getf properties :id)
                    :kind          (getf properties :kind)
                    :name          (getf properties :name)
-                   :name-source   (getf properties :name-source ':explicit)
+                   :name-source   (getf properties :name-source)
                    :parent        (getf properties :parent)
                    :residence     (getf properties :residence)
                    :subscriptions (copy-list (getf properties :subscriptions))
@@ -495,11 +493,9 @@ records stays plain, portable text."
                   :identifier identifier)))
     (maphash (lambda (identifier participant)
                (let ((residence (participant-residence participant)))
-                 (unless (or (and (null residence) (eq (participant-kind participant) ':agent))
-                             (and residence (gethash residence (world--channel-table world))))
+                 (unless (gethash residence (world--channel-table world))
                    (fail "A participant resides in a channel that does not exist." identifier))
-                 (when (and residence
-                            (eq (participant-kind participant) ':agent)
+                 (when (and (eq (participant-kind participant) ':agent)
                             (channel-inbox-p (gethash residence (world--channel-table world))))
                    (fail "An agent cannot reside in the person's inbox." identifier)))
                (let ((parent (participant-parent participant)))

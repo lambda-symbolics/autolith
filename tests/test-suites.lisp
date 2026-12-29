@@ -654,6 +654,7 @@
   test-world-channel-resolve
   test-world-message-send
   test-world-idle-wakeup-recipients
+  test-convert-world
   test-world-delivery-codec
   test-world-message-outbox
   test-world-channel-tools

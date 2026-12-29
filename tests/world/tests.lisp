@@ -30,6 +30,132 @@
       (world-terminal-screen-close screen)))
   nil)
 
+(-> test-convert-world () null)
+(defun test-convert-world ()
+  "Test that offline conversion settles participants and preserves pending delivery receipts."
+  (load (asdf:system-relative-pathname :autolith "script/convert-world.lisp"))
+  (with-test-configuration (configuration root)
+    (let ((path      (configuration-world-path configuration))
+          (inbox     (world-inbox-pathname configuration "archived"))
+          (outbox    (world-outbox-pathname configuration "receipt"))
+          (converter (symbol-function 'convert-world)))
+      (flet ((participant (id name &key (residence id) (parent "active"))
+               "Return an older participant record with the supplied identity and residence."
+               (list :participant :version 1 :id id :kind ':agent :name name :parent parent
+                     :residence residence :subscriptions '("active-home") :settings '(:model "fixture")
+                     :created-at 1000 :updated-at 1001))
+
+             (channel (id owner &key inbox-p)
+               "Return channel metadata in the temporary workspace."
+               (list :channel :version 1 :id id :parent (unless inbox-p "inbox") :owner owner
+                     :workspace (namestring root) :title id :inbox-p inbox-p :created-at 1000 :updated-at 1001))
+
+             (write-log (records)
+               "Write synthetic RECORDS to the copied world log."
+               (log-write-streaming path (lambda (emit) (mapc emit records)))))
+        (let* ((active       (participant "active" "same-name" :residence "active-home" :parent "human"))
+               (last-home    (channel "old-home" "historic"))
+               (subscription '(:delivery :id "receipt" :time 1001 :sender "active" :sender-name "Historical sender"
+                               :sender-kind :agent :source "active-home" :target "archived" :text "Retained message"
+                               :images nil :mentions ("historic") :kind :subscription))
+               (notice       (copy-tree subscription))
+               (idle         (append (copy-tree subscription) '(:event :idle-subscription)))
+               (post         (copy-tree subscription)))
+          (setf (getf (rest active) :name-source) ':generated
+                (getf (rest last-home) :title) "Last recorded home"
+                (getf (rest notice) :kind) ':notice
+                (getf (rest idle) :id) "idle"
+                (getf (rest idle) :kind) ':notice
+                (getf (rest post) :id) "post"
+                (getf (rest post) :kind) ':post
+                (getf (rest post) :sender) "human"
+                (getf (rest post) :sender-kind) ':human
+                (getf (rest post) :intent) ':queue
+                (getf (rest post) :submission) '(:id "submitted" :client "tui" :source "queue"))
+          (let* ((records
+                   (list '(:world :version 1)
+                         '(:participant :version 1 :id "human" :kind :human :name "person" :name-source :explicit
+                           :parent nil :residence "inbox" :subscriptions nil :settings nil :created-at 1000 :updated-at 1001)
+                         (channel "inbox" "human" :inbox-p t)
+                         active (channel "active-home" "active")
+                         (participant "archived" "same name" :residence nil) (channel "archived" "archived")
+                         (participant "historic" "same/name" :residence "old-home")
+                         (channel "old-home" "historic") last-home
+                         '(:channel-deleted :version 1 :id "old-home" :time 1002 :storage-cleanup-p t)
+                         (participant "historic" "same/name" :residence nil)
+                         (participant "by-id" "parent" :residence nil) (channel "by-id" "by-id")
+                         '(:channel-deleted :version 1 :id "by-id" :time 1002 :storage-cleanup-p t)
+                         (participant "gone" "Old Agent" :residence nil)
+                         '(:participant-deleted :version 1 :id "gone" :time 1002)
+                         '(:channel-deleted :version 1 :id "retired" :time 1002 :storage-cleanup-p t)))
+                 (inbox-form  (list :inbox :version 1 :deliveries (list subscription idle post)))
+                 (outbox-form (list :outbox :version 1 :id "receipt" :pending (list (cons "historic" subscription)))))
+            (write-log records)
+            (snapshot-write inbox inbox-form)
+            (snapshot-write outbox outbox-form)
+            (funcall converter configuration)
+            (let* ((*world-followers* (make-hash-table :test #'equal))
+                   (*world-checked*   (make-hash-table :test #'equal))
+                   (world             (world-load configuration))
+                   (archived          (world-participant-find world "archived"))
+                   (historic          (world-participant-find world "historic"))
+                   (by-id             (world-participant-find world "by-id"))
+                   (names             (mapcar #'participant-name (list archived historic by-id)))
+                   (deliveries        (world-inbox-deliveries configuration "archived"))
+                   (pending           (world-outbox-pending configuration "receipt")))
+              (test-assert (and (equal (mapcar #'participant-residence (list archived historic by-id))
+                                       '("archived" "old-home" "by-id"))
+                                (every (lambda (participant)
+                                         (and (eq (participant-name-source participant) ':explicit)
+                                              (equal (participant-parent participant) "active")
+                                              (equal (participant-settings participant) '(:model "fixture"))
+                                              (= (participant-created-at participant) 1000)
+                                              (= (participant-updated-at participant) 1001)))
+                                       (list archived historic by-id)))
+                           "Archived identities acquire recorded residences without losing their metadata.")
+              (test-assert (and (every #'world-handle-p names)
+                                (alexandria:setp names :test #'string-equal)
+                                (notany #'world-handle-reserved-p names)
+                                (not (member "same-name" names :test #'string-equal))
+                                (equal (participant-name (world-participant-find world "active")) "same-name")
+                                (eq (participant-name-source (world-participant-find world "active")) ':generated))
+                           "Converted handles avoid existing names and reserved mentions.")
+              (test-assert (and (equal (channel-title (world-channel-find world "old-home")) "Last recorded home")
+                                (equal (channel-workspace (world-channel-find world "old-home")) (namestring root))
+                                (equal (channel-parent (world-channel-find world "old-home")) "inbox")
+                                (= (gethash "retired" (world--deleted-channel-table world)) 1002))
+                           "The last recorded channel metadata and unrelated storage tombstones survive conversion.")
+              (test-assert (and (equal (world-delivery--record (first deliveries)) notice)
+                                (equal (world-delivery--record (second deliveries)) idle)
+                                (equal (first (first pending)) "historic")
+                                (equal (world-delivery--record (rest (first pending))) notice)
+                                (equal (world-delivery-submission (third deliveries))
+                                       '(:id "submitted" :client "tui" :source :queue)))
+                           "Pending receipts, historical sender labels, routing and idle events replay under the strict readers.")
+              (let ((before (world--records world)))
+                (funcall converter configuration)
+                (test-assert (null (set-exclusive-or before (world--records (sexp-store:store-read (world--store configuration))) :test #'equal))
+                             "A second conversion preserves the settled identities.")))
+            (dolist (failure '(:delivery :residence))
+              (write-log (if (eq failure ':residence)
+                             (append records (list (participant "unsettled" "Unsettled Agent" :residence nil)))
+                             records))
+              (let ((bad (copy-tree inbox-form)))
+                (when (eq failure ':delivery)
+                  (setf (getf (rest (first (getf (rest bad) :deliveries))) :kind) ':unknown))
+                (snapshot-write inbox bad))
+              (let ((before-world  (uiop:read-file-string path))
+                    (before-inbox  (snapshot-read inbox))
+                    (before-outbox (snapshot-read outbox)))
+                (test-assert (handler-case (progn (funcall converter configuration) nil)
+                               (world-error () t))
+                             "Conversion requires valid pending deliveries and enough recorded residence metadata.")
+                (test-assert (and (equal before-world (uiop:read-file-string path))
+                                  (equal before-inbox (snapshot-read inbox))
+                                  (equal before-outbox (snapshot-read outbox)))
+                             "Preflight failures leave every copied file unchanged."))))))))
+  nil)
+
 (-> test-world-persistence () null)
 (defun test-world-persistence ()
   "Test that participants and channels persist with derived residents and subscribers."
@@ -1197,13 +1323,7 @@
              (test-assert (equal (channel-view-exit view)
                                  (list ':switch :session-id (participant-residence first-agent)))
                           "A click opens the participant by ID even if the label matches another name.")))))
-      (world--update-participant
-       configuration (participant-identifier first-agent)
-       :operation ':test :now (get-universal-time)
-       :change (lambda (world participant)
-                 (declare (ignore world participant))
-                 (list :residence nil)))
-      (dolist (designator (list "@nobody" (participant-identifier first-agent)))
+      (dolist (designator '("@nobody" "bmissing1"))
         (world-tests--call-with-mention-view
          configuration "bfirst1"
          (lambda (view ui)
@@ -1469,8 +1589,8 @@
                                                          (world-load configuration) address)))
                             "a human address resolves to its durable channel"))
 
-             (legacy-name (identifier name)
-               "Append a valid legacy name record, including names no longer accepted by rename."
+             (colliding-name (identifier name)
+               "Give two siblings the same valid handle to exercise disambiguation."
                (world--transact
                 configuration
                 (lambda (world)
@@ -1502,13 +1622,10 @@
                     "the child's @parent address resolves to the parent channel")
         (test-assert (search ":/lead/helper" (channel-resource--list-text world nil :query ":/lead/helper"))
                     "The channel list contains the ancestry path of an unloaded agent."))
-      (legacy-name "bpeer11" "lead/helper")
-      (resolve "lead/helper" "bpeer11")
-      (resolve ":/lead/helper" "bkid11")
       (world-participant-rename configuration "broot11" "captain")
       (reject ":/lead/helper")
       (resolve ":/captain/helper" "bkid11")
-      (legacy-name "bpeer11" "helper")
+      (colliding-name "bpeer11" "helper")
       (let* ((world (world-load configuration))
              (kid   (world-channel-path world (world-channel-find world "bkid11")))
              (peer  (world-channel-path world (world-channel-find world "bpeer11"))))
@@ -1522,15 +1639,11 @@
           (test-assert (string= (participant-identifier (world-participant-designated world address)) "bkid11")
                        "each path spelling addresses the sole resident agent")))
       (world-participant-rename configuration "bpeer11" "peer")
-      (legacy-name "broot11" "ops/team%lead")
-      (resolve ":/ops%2Fteam%25lead/helper" "bkid11")
-      (reject ":/ops/team%lead/helper")
-      (reject ":/ops%2fteam%25lead/helper")
       (world-participant-rename configuration "bkid11" (conversation-identifier-display "bpeer11"))
       (let* ((world (world-load configuration))
              (paths (world-channel-paths world)))
         (test-assert (string= (gethash "bkid11" paths)
-                             (format nil ":/ops%2Fteam%25lead/~A" (conversation-identifier-display "bkid11")))
+                             (format nil ":/captain/~A" (conversation-identifier-display "bkid11")))
                      "an agent name cannot shadow a sibling's unnamed fallback component")
         (dolist (channel (world-channels world))
           (resolve (world-channel-path world channel :paths paths) (channel-identifier channel))))))
