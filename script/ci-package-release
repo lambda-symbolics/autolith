@@ -13,14 +13,14 @@ resolve_path()
     *) path=$PWD/$path ;;
   esac
   while [[ -L "$path" ]]; do
-    directory=$(CDPATH= cd -P "$(dirname "$path")" && pwd) || return 1
+    directory=$(CDPATH='' cd -P "$(dirname "$path")" && pwd) || return 1
     target=$(readlink "$path") || return 1
     case "$target" in
       /*) path=$target ;;
       *) path=$directory/$target ;;
     esac
   done
-  directory=$(CDPATH= cd -P "$(dirname "$path")" && pwd) || return 1
+  directory=$(CDPATH='' cd -P "$(dirname "$path")" && pwd) || return 1
   printf '%s/%s\n' "$directory" "$(basename "$path")"
 }
 
@@ -84,7 +84,7 @@ ensure_gnu_tar()
 }
 
 launcher_path=$(resolve_path "${BASH_SOURCE[0]}")
-source_root=$(CDPATH= cd -P -- "$(dirname -- "$launcher_path")/.." && pwd)
+source_root=$(CDPATH='' cd -P -- "$(dirname -- "$launcher_path")/.." && pwd)
 output_directory=${1:-dist/}
 
 cd "$source_root"
@@ -151,7 +151,7 @@ if [[ ! -f $HOME/quicklisp/setup.lisp ]]; then
 fi
 
 printf 'Bootstrapping Autolith dependencies.\n'
-AUTOLITH_SBCL=$bootstrap_sbcl ./script/bootstrap
+AUTOLITH_BOOTSTRAP_DEPENDENCIES_ONLY=1 AUTOLITH_SBCL=$bootstrap_sbcl ./script/bootstrap
 if [[ $static_musl == true ]]; then
   printf 'Linking the static musl runtime and native helper.\n'
   ./script/build-static-release-runtime "$runtime_root/installation"

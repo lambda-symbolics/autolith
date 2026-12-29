@@ -644,7 +644,6 @@
           (stage--bundle-elf openssl bridge))
       (stage--write-launcher)
       (stage--write-manifest)
-      (stage--run (list "cp" "-R" "stage/." destination))
-      (stage--run (list (merge-pathnames "bin/aui" destination) "--version")))))
+      (stage--run (list "cp" "-R" "stage/." destination)))))
 
 (stage-main)

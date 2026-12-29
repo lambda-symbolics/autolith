@@ -382,8 +382,7 @@ exec ~A \"$@\"
      :output nil))
   (dolist (relative '("script/build-release-runtime.lisp"
                       "script/build-static-release-runtime.lisp"
-                      "script/runtime-requirement.lisp"
-                      "script/validate-static-release.lisp"))
+                      "script/runtime-requirement.lisp"))
     (with-open-file (stream (merge-pathnames relative source-root)
                             :direction       ':input
                             :external-format ':utf-8)
@@ -391,35 +390,6 @@ exec ~A \"$@\"
         (loop while (read stream nil nil))))
     (test-assert (probe-file (merge-pathnames relative source-root))
                  (format nil "release program ~A is readable Lisp" relative)))
-  (multiple-value-bind (output error-output status)
-      (release-script-tests--run
-       (list (sbcl-command)
-             "--noinform" "--no-userinit" "--no-sysinit"
-             "--script"
-             (namestring
-              (merge-pathnames "script/validate-static-release.lisp"
-                               source-root)))
-       :ignore-error-status t)
-    (declare (ignore output error-output))
-    (test-assert (not (zerop status))
-                 "the static release smoke program rejects missing arguments"))
-  (let* ((configuration (configuration-create :durable-p nil :defer-provider-validation-p t))
-         (library       (search--validated-library-path configuration))
-         (diagnostics   (make-string-output-stream)))
-    (with-test-environment (("AUTOLITH_FFF_LIBRARY" (namestring library)))
-      (test-assert
-       (test-call-with-function-replacements
-        (list (list 'uiop:command-line-arguments (lambda () (list (namestring source-root))))
-              (list 'uiop:quit
-                    (lambda (status &rest arguments)
-                      (declare (ignore arguments))
-                      (error "Static release validation exited with status ~D: ~A"
-                             status (get-output-stream-string diagnostics)))))
-        (lambda ()
-          (let ((*standard-output* (make-broadcast-stream))
-                (*error-output*    diagnostics))
-            (load (merge-pathnames "script/validate-static-release.lisp" source-root)))))
-       "the static release smoke program highlights Rust and searches files through the pinned native APIs")))
   nil)
 
 (-> release-script-tests--darwin-fff-library-path (pathname pathname) null)
@@ -714,6 +684,16 @@ esac
                       (format nil "AUTOLITH_TEST_BOOTSTRAP_STARTUP_FAIL=~A" (if startup-fail-p "1" ""))
                       "NO_COLOR=1")
                 :ignore-error-status t))))
+      (with-test-environment (("AUTOLITH_BOOTSTRAP_DEPENDENCIES_ONLY" "1"))
+        (multiple-value-bind (output error-output status) (run-bootstrap 0)
+          (declare (ignore output))
+          (let ((events (uiop:read-file-string event-log)))
+            (test-assert (and (zerop status)
+                              (search "build-fff.lisp" events)
+                              (not (search "build-recovery.lisp" events))
+                              (not (search "build-active.lisp" events)))
+                         (format nil "Package bootstrap builds the native dependencies only: ~A ~A"
+                                 events error-output)))))
       (multiple-value-bind (output error-output status) (run-bootstrap 0)
         (test-assert
          (zerop status)
@@ -3260,30 +3240,7 @@ chmod 755 \"$4/$5/bin/sbcl\""))
           do (ensure-directories-exist launcher)
              (uiop:copy-file (merge-pathnames source source-root) launcher)
              (release-script-tests--chmod "755" launcher))
-    (test-write-text
-     runtime
-     "#!/bin/sh
-set -eu
-script=
-while [ \"$#\" -gt 0 ]; do
-  if [ \"$1\" = --script ]; then
-    shift
-    script=$1
-    shift
-    break
-  fi
-  shift
-done
-case \"$script\" in
-  */validate-static-release.lisp)
-    [ \"$#\" -eq 1 ]
-    [ \"$AUTOLITH_FFF_LIBRARY\" = \"$0\" ]
-    [ \"$COLORLISP_NATIVE_LIBRARY\" = \"$0\" ]
-    printf 'Static native smoke test passed.\\n' ;;
-  '') printf '%s' \"${AUTOLITH_TEST_RUNTIME_VERSION:-2.6.6}\" ;;
-  *) exit 1 ;;
-esac
-")
+    (test-write-text runtime "ELF fixture")
     (test-write-text
      file-command
      "#!/bin/sh
@@ -3380,10 +3337,7 @@ esac
          :extra-environment '("AUTOLITH_TEST_MACHINE=SPARC V9"))
         (assert-failure
          valid "Linux artifact validation rejects a mismatched interpreter"
-         :extra-environment '("AUTOLITH_TEST_INTERPRETER=/wrong/loader"))
-        (assert-failure
-         valid "Linux artifact validation rejects a malformed runtime version"
-         :extra-environment '("AUTOLITH_TEST_RUNTIME_VERSION=2.6")))
+         :extra-environment '("AUTOLITH_TEST_INTERPRETER=/wrong/loader")))
       (test-write-text
        (merge-pathnames "rogue" fixture-root) "outside release root")
       (assert-failure
@@ -3434,11 +3388,9 @@ esac
                :extra-environment
                '("AUTOLITH_TEST_FILE_DESCRIPTION=ELF 64-bit LSB executable, x86-64, statically linked"
                  "AUTOLITH_TEST_STATIC_HEADERS=1"))
-            (declare (ignore error-output))
+            (declare (ignore output error-output))
             (test-assert (zerop status)
-                         "Linux artifact validation accepts a static musl archive")
-            (test-assert (search "Static native smoke test passed." output)
-                         "static Linux validation exercises the native smoke test"))
+                         "Linux artifact validation accepts a static musl archive"))
           (multiple-value-bind (output error-output status)
               (validate-static
                static

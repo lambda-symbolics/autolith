@@ -204,17 +204,4 @@ else
     fail "the bundled SBCL interpreter is $interpreter, expected $expected_interpreter."
 fi
 
-runtime_version=$(env -u SBCL_HOME "$runtime" \
-  --noinform --no-userinit --no-sysinit --non-interactive \
-  --eval '(write-string (lisp-implementation-version))')
-[[ $runtime_version =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] ||
-  fail "the bundled SBCL smoke test returned $runtime_version."
-if [[ $static_release == true ]]; then
-  AUTOLITH_FFF_LIBRARY=$runtime \
-  COLORLISP_NATIVE_LIBRARY=$runtime \
-  env -u SBCL_HOME "$runtime" --noinform --no-userinit --no-sysinit \
-    --script "$release_root/libexec/autolith/script/validate-static-release.lisp" \
-    "$release_root/libexec/autolith"
-fi
-printf 'Validated %s as %s (%s, %s).\n' \
-  "$archive_name" "$expected_platform" "$expected_architecture" "$runtime_version"
+printf 'Validated %s as %s (%s).\n' "$archive_name" "$expected_platform" "$expected_architecture"

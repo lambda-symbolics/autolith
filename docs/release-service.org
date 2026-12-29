@@ -13,16 +13,17 @@ GitHub Actions is the factory for release archives. The tag workflow validates
 the tag, creates the GitHub release, and uploads Linux x86-64 and aarch64
 archives for glibc and musl, macOS x86-64 and arm64 archives, and FreeBSD,
 NetBSD, and OpenBSD x86-64 archives through =script/ci-package-release=.
+Package jobs bootstrap the runtime, locked Lisp dependencies and native libraries.
+They build archives without starting Autolith or AUI. Linux jobs check the archive
+layout, ELF architecture and linkage.
 
 For a NetBSD rebuild, dispatch =Package NetBSD= with =tag= set to an existing
-release tag. The workflow checks out that tag, upgrades preinstalled package
-dependencies, validates the archive checksum and packaged launcher, then uploads
-the archive and checksum to the existing GitHub release.
+release tag. The NetBSD job verifies the checksum before uploading the archive
+and checksum to the existing GitHub release.
 
 For a macOS rebuild, dispatch =Release= with =tag= set to an existing release
 and =platform= set to =macos-arm64= or =macos-x86_64=. The Intel job uses the
-checksum-pinned SBCL runtime from 0.76.0 as its bootstrap compiler. It builds a
-new runtime and Autolith images from the selected tag.
+checksum-pinned SBCL runtime from 0.76.0 as its bootstrap compiler.
 
 The installer and initial bootstrap remain shell because they must run before a
 Lisp image is available or replace the current Unix process.

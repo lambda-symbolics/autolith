@@ -23,15 +23,20 @@
 
 ;;;; -- Bootstrap Progress --
 
+(defparameter *bootstrap-dependencies-only-p*
+  (equal (uiop:getenv "AUTOLITH_BOOTSTRAP_DEPENDENCIES_ONLY") "1")
+  "Whether to build only the dependencies that go into release archives.")
+
 (defparameter *bootstrap-steps*
-  #("Runtime and prerequisites"
-    "Locked Lisp dependencies"
-    "Bootstrap dependencies"
-    "Command sandbox helper"
-    "fff search library"
-    "ColorLisp syntax library"
-    "Pristine recovery image"
-    "Fast startup image")
+  (let ((dependencies #("Runtime and prerequisites"
+                        "Locked Lisp dependencies"
+                        "Bootstrap dependencies"
+                        "Command sandbox helper"
+                        "fff search library"
+                        "ColorLisp syntax library")))
+    (if *bootstrap-dependencies-only-p*
+        dependencies
+        (concatenate 'vector dependencies #("Pristine recovery image" "Fast startup image"))))
   "The ordered bootstrap steps shown to the user.")
 
 (defparameter *bootstrap-interactive-p* (interactive-stream-p *standard-output*)
@@ -128,10 +133,11 @@
       (bootstrap-section 6)
       (asdf:load-system :colorlisp)
       (uiop:symbol-call '#:colorlisp '#:native-library-path)
-      (bootstrap-section 7)
-      (bootstrap-run-script (funcall script-command "build-recovery.lisp"))
-      (bootstrap-section 8)
-      (bootstrap-run-script (funcall script-command "build-active.lisp")))))
+      (unless *bootstrap-dependencies-only-p*
+        (bootstrap-section 7)
+        (bootstrap-run-script (funcall script-command "build-recovery.lisp"))
+        (bootstrap-section 8)
+        (bootstrap-run-script (funcall script-command "build-active.lisp"))))))
 
 (defun bootstrap-supervise (script-path)
   "Capture the build at SCRIPT-PATH and show only progress or the failed step and its output."

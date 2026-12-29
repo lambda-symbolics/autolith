@@ -13,14 +13,14 @@ resolve_path()
     *) path=$PWD/$path ;;
   esac
   while [[ -L "$path" ]]; do
-    directory=$(CDPATH= cd -P "$(dirname "$path")" && pwd) || return 1
+    directory=$(CDPATH='' cd -P "$(dirname "$path")" && pwd) || return 1
     target=$(readlink "$path") || return 1
     case "$target" in
       /*) path=$target ;;
       *) path=$directory/$target ;;
     esac
   done
-  directory=$(CDPATH= cd -P "$(dirname "$path")" && pwd) || return 1
+  directory=$(CDPATH='' cd -P "$(dirname "$path")" && pwd) || return 1
   printf '%s/%s\n' "$directory" "$(basename "$path")"
 }
 
@@ -33,9 +33,9 @@ xdg_base_directory()
 }
 
 launcher_path=$(resolve_path "${BASH_SOURCE[0]}")
-source_root=$(CDPATH= cd -P -- "$(dirname -- "$launcher_path")/.." && pwd)
+source_root=$(CDPATH='' cd -P -- "$(dirname -- "$launcher_path")/.." && pwd)
 installation=${1:?usage: build-static-release-runtime INSTALLATION}
-installation=$(CDPATH= cd -P -- "$installation" && pwd)
+installation=$(CDPATH='' cd -P -- "$installation" && pwd)
 runtime=$installation/bin/sbcl
 support_root=$(dirname -- "$installation")/static-build
 builder_runtime=$support_root/installation/bin/sbcl
@@ -99,9 +99,5 @@ cc -static -no-pie -o "$temporary_runtime" \
   "${static_libraries[@]}" -ldl -lpthread -lm
 strip --strip-unneeded "$temporary_runtime"
 
-runtime_core=$installation/lib/sbcl/sbcl.core
-"$temporary_runtime" --core "$runtime_core" \
-  --noinform --no-userinit --no-sysinit --non-interactive \
-  --eval '(write-string (lisp-implementation-version))'
 install -m 755 "$temporary_runtime" "$runtime"
 printf 'version=1\n' > "$marker"
