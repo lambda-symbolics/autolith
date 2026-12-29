@@ -120,52 +120,44 @@ which may no longer exist."
 (defmethod tool-execute ((tool search-content-tool)
                          (context tool-context)
                          (arguments hash-table))
-  "Search indexed contents for one query or several literal patterns."
-  (let* ((query-value    (tool-argument arguments "query"))
-         (patterns-value (tool-argument arguments "patterns"))
-         (query-p        (not (null query-value)))
-         (patterns-p     (not (null patterns-value))))
-    (unless (not (eq query-p patterns-p))
-      (error 'tool-error
-             :message "search.content requires exactly one of query or patterns."))
-    (if patterns-p
-        (let* ((patterns (and (vectorp patterns-value)
-                              (coerce patterns-value 'list)))
-               (constraints
-                 (tool-string-argument arguments "constraints" :fallback "")))
-          (when (nth-value 1 (gethash "mode" arguments))
-            (error 'tool-error
-                   :message "search.content mode applies only to a single query."))
-          (setf patterns
-                (handler-case (clifff:validate-literal-patterns patterns)
-                  (clifff:clifff-error (condition)
-                    (error 'tool-error :message (princ-to-string condition)))))
-          (tool-success
-           (search-worker-request
-            (search-tool-engine tool)
-            (tool-context-configuration context)
-            :operation ':structured-multi-content
-            :arguments (append (list patterns :constraints constraints)
-                               (search-tool--common-content-options arguments)))))
-        (let* ((query     (tool-string-argument arguments "query" :required t))
-               (constraints
-                 (tool-string-argument arguments "constraints" :fallback ""))
-               (mode-name (tool-string-argument arguments "mode" :fallback "plain"))
-               (mode      (cond
-                            ((string= mode-name "plain")
-                             ':plain)
-                            ((string= mode-name "regex")
-                             ':regex)
-                            ((string= mode-name "fuzzy")
-                             ':fuzzy)
-                            (t
-                             (error 'tool-error
-                                    :message
-                                    "search.content mode must be plain, regex, or fuzzy.")))))
-          (tool-success
-           (search-worker-request
-            (search-tool-engine tool)
-            (tool-context-configuration context)
-            :operation ':structured-content
-            :arguments (append (list query :constraints constraints :mode mode)
-                               (search-tool--common-content-options arguments))))))))
+  "Search the workspace index or the declared sources of one loaded dependency."
+  (let* ((query       (tool-string-argument arguments "query"))
+         (patterns    (tool-argument arguments "patterns"))
+         (root        (tool-string-argument arguments "root" :empty-p nil))
+         (constraints (tool-string-argument arguments "constraints" :fallback ""))
+         (mode-name   (tool-string-argument arguments "mode" :fallback "plain"))
+         (options     (search-tool--common-content-options arguments)))
+    (when (eq (null query) (null patterns))
+      (error 'tool-error :message "search.content requires exactly one of query or patterns."))
+    (when (and patterns (nth-value 1 (gethash "mode" arguments)))
+      (error 'tool-error :message "search.content mode applies only to a single query."))
+    (when (or patterns root)
+      (setf patterns
+            (handler-case (clifff:validate-literal-patterns (if query (list query) patterns))
+              (clifff:clifff-error (condition)
+                (error 'tool-error :message (princ-to-string condition))))))
+    (tool-success
+     (cond
+       (root
+        (unless (and (string= mode-name "plain") (zerop (length constraints)))
+          (error 'tool-error :message "Use literal ASDF searches without path filters."))
+        (apply #'search-tool--asdf-content context root patterns options))
+       (patterns
+        (search-worker-request
+         (search-tool-engine tool) (tool-context-configuration context)
+         :operation ':structured-multi-content
+         :arguments (list* patterns :constraints constraints options)))
+       (t
+        (let ((mode (cond
+                      ((string= mode-name "plain")
+                       ':plain)
+                      ((string= mode-name "regex")
+                       ':regex)
+                      ((string= mode-name "fuzzy")
+                       ':fuzzy)
+                      (t
+                       (error 'tool-error :message "search.content mode must be plain, regex, or fuzzy.")))))
+          (search-worker-request
+           (search-tool-engine tool) (tool-context-configuration context)
+           :operation ':structured-content
+           :arguments (list* query :constraints constraints :mode mode options))))))))

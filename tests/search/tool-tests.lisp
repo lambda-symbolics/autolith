@@ -89,6 +89,43 @@
               (eq (search-tool-engine files-tool)
                   (search-tool-engine content-tool))
               "one registry shares one isolated index across search operations")
+             (let* ((root      "asdf:cl-llm-provider-api")
+                    (uri       (concatenate 'string root "/src/request.lisp"))
+                    (directory (asdf:system-source-directory :cl-llm-provider-api))
+                    (*workspace-tool-readable-roots* (list directory)))
+               (flet ((call (namespace name &rest arguments)
+                        (test-resource-call registry context :namespace namespace :name name :arguments arguments)))
+                 (let* ((search (call "search" "content" "root" root "context" 1
+                                      "patterns" #("(defclass wire-request " "(defclass wire-request")))
+                        (read   (call "resource" "read" "uri" uri "select" #("(defclass wire-request" 1)))
+                        (rows   (getf (getf (tool-result-details read) :resource-read) :lines))
+                        (line   (first (second rows))))
+                   (test-assert (and (tool-result-success-p read) (= 2 (length rows))
+                                     (search "(defclass wire-request" (third (second rows))))
+                                "The primary URI resolves a source file of a loaded secondary system.")
+                   (test-assert (and (tool-result-success-p search)
+                                     (search (format nil "~A:~D:0" uri line) (tool-result-content search))
+                                     (search "wire-request-model" (tool-result-content search)))
+                                "Literal alternatives return the readable URI, matching line and context.")
+                   (test-assert (not (tool-result-success-p
+                                      (call "resource" "edit" "uri" uri "base-revision"
+                                            (test-resource-field (tool-result-content read) "Revision: ")
+                                            "operations" (vector (json-object "op" "delete-lines"
+                                                                              "start-line" 1 "end-line" 1)))))
+                                "Dependency resources are read-only."))
+                 (dolist (invalid '("asdf:cl-llm-provider-api/%2e%2e/src/request.lisp"
+                                    "asdf:cl-llm-provider-api/cl-llm-provider-api.asd"
+                                    "asdf:autolith/src/tools/search.lisp"))
+                   (test-assert (not (tool-result-success-p (call "resource" "read" "uri" invalid)))
+                                "Only declared Lisp sources of dependencies are readable."))
+                 (let ((*resource-readable-schemes* '("workspace")))
+                   (test-assert (not (tool-result-success-p (call "search" "content" "root" root "query" "wire-request")))
+                                "A restricted search cannot read dependency sources."))
+                 (let ((*tool-path-blacklist* (list directory)))
+                   (test-assert (not (tool-result-success-p (call "resource" "read" "uri" uri)))
+                                "The folder policy applies to dependency reads.")
+                   (test-assert (not (tool-result-success-p (call "search" "content" "root" root "query" "wire-request")))
+                                "The folder policy applies to dependency searches."))))
              (let ((result (test-resource-call registry context
                                                :namespace "search"
                                                :name      "files"

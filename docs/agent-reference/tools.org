@@ -24,6 +24,12 @@ Path filters go in constraints, for example '*.lisp src/ !tests/',
 or inline in query, for example '*.lisp symbol'.
 Use patterns for several literal alternatives.
 
+To search a loaded dependency, set =root= to its primary system URI, for
+example =asdf:cl-llm-provider-api=. Use a case-sensitive literal =query= or
+=patterns= without path filters. You can pass =context=, =max-results=,
+=max-matches-per-file= and =file-offset= as for workspace searches.
+Copy the file URI from a match into =resource.read=.
+
 ** Files
 
 - Use =resource.read= to read files and directories.
@@ -175,6 +181,12 @@ knowledge.
   pass absolute or workspace-relative paths, with or without =workspace:=.
   Spaces may be literal or percent-encoded in the URI. Full access is required
   for paths outside the workspace and source roots.
+- Read a dependency source with =asdf:SYSTEM/PATH=, for example
+  =asdf:cl-llm-provider-api/src/request.lisp=. Use the primary name of a
+  direct Autolith dependency. You can read the Lisp files declared by its
+  loaded systems. These URIs are read-only. For sources outside the workspace
+  and source roots, approve access to the file for a read or to the system
+  directory for a search.
 - Use =start-line= and =line-count= for line windows. Fact resources ignore
   these fields. Other resources without line windows reject them.
 - For text files, pass =select= to combine line numbers, inclusive ranges and

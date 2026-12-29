@@ -1013,18 +1013,6 @@ A failed read is remembered and signaled again for every later lookup."
                  :message  (format nil "ASDF cannot locate dependency ~S." name)
                  :pathname nil)))))
 
-(-> self-source--declared-pathnames (asdf:component) list)
-(defun self-source--declared-pathnames (component)
-  "Return the paths of enabled Lisp components, including missing files."
-  (let ((feature (asdf/component:component-if-feature component)))
-    (cond
-      ((and feature (not (uiop:featurep feature)))
-       nil)
-      ((typep component 'asdf:cl-source-file)
-       (list (asdf:component-pathname component)))
-      ((typep component 'asdf:module)
-       (mapcan #'self-source--declared-pathnames (asdf:component-children component))))))
-
 (-> self-source--system-definitions (asdf:system list package &key (:name t)) list)
 (defun self-source--system-definitions (system pathnames package &key name)
   "Return definitions of NAME from PATHNAMES in SYSTEM."
@@ -1054,7 +1042,7 @@ that family so a missing file signals an error rather than hiding a definition."
           when (string= primary (asdf:primary-system-name system-name))
             append (let ((system (asdf:find-system system-name)))
                      (self-source--system-definitions
-                      system (self-source--declared-pathnames system) package :name name)))))
+                      system (asdf-source-declared-pathnames system) package :name name)))))
 
 (-> self-source--component-relative-pathname ((option pathname) (option pathname)) pathname)
 (defun self-source--component-relative-pathname (pathname system-root)

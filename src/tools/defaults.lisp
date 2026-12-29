@@ -94,6 +94,9 @@ KNOWLEDGE-P enables proposition proofs and structured views in fact: resources."
      (make-instance 'workspace-file-resolver :scheme "workspace"))
     (resource-registry-register
      resource-registry
+     (make-instance 'asdf-source-resolver :scheme "asdf"))
+    (resource-registry-register
+     resource-registry
      (make-instance 'scratchpad-resolver :scheme "scratchpad"))
     (resource-registry-register
      resource-registry
@@ -289,10 +292,12 @@ KNOWLEDGE-P enables proposition proofs and structured views in fact: resources."
         (list
          'search-content-tool
          "search" "content"
-           "Search indexed workspace contents. Provide exactly one of query or patterns. Path filters go in constraints, for example '*.lisp src/ docs/ !tests/'."
+         "Search the workspace or a loaded ASDF dependency. Provide exactly one of query or patterns."
          (let ((schema
                  (tool-object-schema
                   (json-object
+                  "root" (tool-string-property
+                          "Use asdf:SYSTEM for literal search in declared dependency sources, without path filters. Omit for workspace search.")
                    "query" (tool-string-property
                               "Search text. One path filter may be written inline, for example '*.lisp symbol'; put several in constraints. A Lisp special variable name such as *limit* is searched as text.")
                    "patterns" (json-object

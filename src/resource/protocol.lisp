@@ -257,6 +257,14 @@ for REGISTRY's resolvers in scheme order."
                 when text
                   collect text)))
 
+(-> resource-check-readable-scheme (string string) null)
+(defun resource-check-readable-scheme (uri scheme)
+  "Reject URI if SCHEME falls outside the current read frame."
+  (when (and *resource-readable-schemes*
+             (not (member scheme *resource-readable-schemes* :test #'string=)))
+    (error 'resource-access-denied :uri uri))
+  nil)
+
 (-> resource-registry-resolve (resource-registry t t) resource)
 (defun resource-registry-resolve (registry uri context)
   "Resolve URI within the current read-frame scheme restriction."
@@ -265,6 +273,4 @@ for REGISTRY's resolvers in scheme order."
    :before-resolve
    (lambda (scheme resolver)
      (declare (ignore resolver))
-     (when (and *resource-readable-schemes*
-                (not (member scheme *resource-readable-schemes* :test #'string=)))
-       (error 'resource-access-denied :uri uri)))))
+     (resource-check-readable-scheme uri scheme))))

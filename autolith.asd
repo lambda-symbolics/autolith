@@ -230,6 +230,7 @@
                                           (:file "tools/lisp-paren-check")
                                           (:file "resource/text")
                                           (:file "resource/workspace-file")
+                                          (:file "resource/asdf-source")
                                           (:file "skills/resource")
                                           (:file "skills/tools")
                                           (:file "resource/workspace-changes")
