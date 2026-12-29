@@ -40,6 +40,45 @@
        (push record records)))
     (nreverse records)))
 
+(-> test-convert-history () null)
+(defun test-convert-history ()
+  "Test that conversion covers sealed records, the active segment and unprocessed input."
+  (with-test-configuration (configuration root)
+    (let* ((conversation (conversation-create configuration :identifier "foo.bar"))
+           (identity     (conversation-pathname conversation))
+           (id           (pathname-name identity))
+           (pending      (configuration-pending-inputs-path configuration identity))
+           (source       (test-conversation--write-tiny-png (merge-pathnames "old.png" root)))
+           (image        (image-attachment-record
+                          (image-input-prepare source (conversation-image-artifact-root conversation))))
+           (submission   '(:id "one" :client "tui" :source "queue")))
+      (conversation-append-record conversation (list :message :role ':user :content "first" :submission submission))
+      (conversation-append-record conversation
+                                  (list :side-status :source "cache"
+                                        :spans       (list (terminal-span ':failure "!") (terminal-span ':notice "cache"))))
+      (conversation-append-summary conversation (make-continuation :intent "summary"))
+      (conversation-append-record conversation '(:tool-result :call-id "two" :tool "run" :status :error :output "error"))
+      (conversation-append-record conversation (list :tool-result :call-id "three" :tool "image" :status ':ok
+                                                     :output "caption" :images (list image)))
+      (snapshot-write pending (list :pending-inputs :version 2 :conversation-id id :snapshot-identifier "batch"
+                                    :active-work nil :steering-in-flight nil :steering nil
+                                    :work (list (list :message "second" :submission submission))))
+      (task-continuity--write (merge-pathnames "tasks/foo-bar/job/continuity.sexp" (config :data-root configuration))
+                              '(:execution-id "job" :completion-owner-conversation "foo.bar"))
+      (load (asdf:system-relative-pathname :autolith "script/convert-history.lisp"))
+      (funcall (symbol-function 'convert-history) configuration)
+      (let* ((records (test-conversation--all-records conversation))
+             (state   (input-state-from-form (snapshot-read pending) id)))
+        (test-assert (and (eq (getf (getf (rest (first records)) :submission) :source) ':queue)
+                          (eq (getf (getf (rest (second records)) :document) :level) ':warning)
+                          (eq (getf (rest (fourth records)) :category) ':failure)
+                          (equal (getf (rest (fifth records)) :content-blocks)
+                                 (list '(:text "caption") (list :image image)))
+                          (= (input-state-count state) 1)
+                          (probe-file (merge-pathnames "job/continuity.sexp" (task--artifact-group-root configuration id))))
+                     "Converted segments and queued input replay with their original meanings."))))
+  nil)
+
 (-> test-conversation-interrupted-append () null)
 (defun test-conversation-interrupted-append ()
   "Test that a deferred interrupt does not lose or duplicate an appended record."

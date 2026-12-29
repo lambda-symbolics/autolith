@@ -972,6 +972,7 @@
   test-conversation-late-duplicate-tool-output
   test-conversation-ephemeral-then-durable-call
   test-conversation-reload-keeps-exchange-order
+  test-convert-history
   test-conversation-persistence
   test-conversation-private-storage
   test-conversation-origin-directory
