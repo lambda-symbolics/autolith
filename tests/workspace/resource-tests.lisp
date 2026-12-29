@@ -697,6 +697,38 @@
                               "an unrenderable file line does not establish edit visibility")
                  (test-assert (= before (hash-table-count states))
                               "a refused oversized file window retains no edit observation")))
+             (let* ((uri       "workspace:selected.txt")
+                    (path      (merge-pathnames "selected.txt" workspace))
+                    (selectors #(8 "match" #(1 2) 1 5)))
+               (test-write-text path (format nil "one~%two~%hidden~%before~%match~%after~%seven~%eight~%"))
+               (let* ((result   (call first-context "resource" "read" "uri" uri
+                                      "select" selectors "context" 1 "line-count" 5))
+                      (details  (getf (tool-result-details result) :resource-read))
+                      (revision (test-resource-field (tool-result-content result) "Revision: ")))
+                 (test-assert (equal '(1 2 4 5 6) (mapcar #'first (getf details :lines)))
+                              "the read merges ranges and overlapping context in source order")
+                 (dolist (line '(3 8))
+                   (test-assert
+                    (not (tool-result-success-p
+                          (edit-resource first-context uri revision
+                                         (list (workspace-resource-tests--operation
+                                                "delete-lines" "start-line" line "end-line" line)))))
+                    "neither skipped lines nor matches beyond the page are editable"))
+                 (let ((page (call first-context "resource" "read" "uri" uri
+                                   "select" selectors "context" 1 "start-line" 7)))
+                   (test-assert (equal '(8) (mapcar #'first (getf (getf (tool-result-details page) :resource-read) :lines)))
+                                "the next page starts at the requested source line"))
+                 (test-assert
+                  (tool-result-success-p
+                   (edit-resource first-context uri revision
+                                  (loop for line in '(1 6 8)
+                                        collect (workspace-resource-tests--operation
+                                                 "delete-lines" "start-line" line "end-line" line))))
+                  "one revision covers all returned ranges across reads"))
+               (dolist (invalid '(#() #(0) #(#(3 1)) #("")))
+                 (test-assert (not (tool-result-success-p
+                                    (call first-context "resource" "read" "uri" uri "select" invalid)))
+                              "invalid line selectors fail before observing the file")))
              (let ((path (merge-pathnames "visible.txt" workspace)))
                (test-write-text
                 path (format nil "one~%two~%three~%four~%five~%"))

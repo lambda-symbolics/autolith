@@ -126,6 +126,16 @@ KNOWLEDGE-P enables proposition proofs and structured views in fact: resources."
        (json-object
         "uri" (tool-string-property
                "Use a resource URI or a relative or absolute file path.")
+        "select" (json-object
+                  "type" "array" "minItems" 1
+                  "description" "Select text lines by number, inclusive [first,last] or literal substring. Combine matches in file order."
+                  "items" (json-object "anyOf"
+                                       (vector (json-object "type" "integer" "minimum" 1)
+                                               (json-object "type" "string" "minLength" 1)
+                                               (json-object "type" "array" "minItems" 2 "maxItems" 2
+                                                            "items" (json-object "type" "integer" "minimum" 1)))))
+        "context" (json-object "type" "integer" "minimum" 0
+                               "description" "Include this many lines on either side of substring matches in select.")
         "start-line" (tool-integer-property
                       "The first line of the window, starting at 1.")
         "line-count" (tool-integer-property

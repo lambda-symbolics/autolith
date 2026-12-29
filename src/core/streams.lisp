@@ -59,51 +59,36 @@ TOOL-NAME and DESCRIPTION."
 (-> text--numbered-line-window
     (vector &key (:start-line (integer 1))
                  (:line-count (integer 1))
+                 (:selection (option bit-vector))
                  (:maximum-characters (integer 1))
                  (:line-anchor-function (option function)))
-    (values string list (integer 0) boolean))
+    (values string list (option (integer 1))))
 (defun text--numbered-line-window
-    (lines &key start-line line-count maximum-characters line-anchor-function)
-  "Render a bounded numbered LINES window and return its visible range and status.
-
-When LINE-ANCHOR-FUNCTION is supplied, render its short annotation beside each
-line number."
-  (let* ((total-lines    (length lines))
-         (last-requested (min total-lines (+ start-line line-count -1)))
-         (body           (make-array maximum-characters
-                                     :element-type 'character
-                                     :fill-pointer 0))
-         (visible-start  nil)
-         (visible-end    nil)
-         (truncated-p    nil))
-    (loop for line from start-line to last-requested
-          for text = (aref lines (1- line))
-          for anchor = (and line-anchor-function
-                            (funcall line-anchor-function text))
-          for rendered = (if anchor
-                             (format nil "~6D:~A  ~A" line anchor text)
-                             (format nil "~6D  ~A" line text))
-          for separator-length = (if visible-start 1 0)
-          do
-             (if (> (+ (fill-pointer body)
-                       separator-length
-                       (length rendered))
-                    (array-total-size body))
-                 (progn
-                   (setf truncated-p t)
+    (lines &key start-line line-count selection maximum-characters line-anchor-function)
+  "Render up to LINE-COUNT selected LINES from START-LINE within MAXIMUM-CHARACTERS.
+Return the numbered text, inclusive visible ranges and the first omitted selected line.
+Each set bit in SELECTION includes the line at that index. NIL includes all lines."
+  (let ((body   (make-array maximum-characters :element-type 'character :fill-pointer 0))
+        (ranges nil)
+        (next   nil))
+    (loop for index from (1- start-line) below (length lines)
+          for line = (1+ index)
+          when (or (null selection) (plusp (bit selection index)))
+            do (let* ((text     (aref lines index))
+                      (anchor   (and line-anchor-function (funcall line-anchor-function text)))
+                      (rendered (format nil "~6D~@[:~A~]  ~A" line anchor text)))
+                 (when (or (zerop line-count)
+                           (> (+ (length body) (if ranges 1 0) (length rendered)) maximum-characters))
+                   (setf next line)
                    (return))
-                 (progn
-                   (when visible-start
-                     (vector-push #\Newline body))
-                   (loop for character across rendered
-                         do (vector-push character body))
-                   (unless visible-start
-                     (setf visible-start line))
-                   (setf visible-end line))))
-    (values (coerce body 'string)
-            (if visible-start (list (list visible-start visible-end)) nil)
-            (or visible-end 0)
-            truncated-p)))
+                 (when ranges
+                   (vector-push #\Newline body))
+                 (loop for character across rendered do (vector-push character body))
+                 (if (and ranges (= line (1+ (second (first ranges)))))
+                     (setf (second (first ranges)) line)
+                     (push (list line line) ranges))
+                 (decf line-count)))
+    (values (coerce body 'string) (nreverse ranges) next)))
 
 
 ;;;; -- Bounded Output Capture --

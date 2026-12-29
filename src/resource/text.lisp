@@ -169,53 +169,62 @@ Otherwise signal RESOURCE-REVISION-STALE for RESOURCE."
 
 (-> text-resource--read-result
     (text-resource-observation-state text-resource-observation
-     &key (:body string) (:total-lines (integer 0)) (:truncated-p boolean)) string)
-(defun text-resource--read-result (state observation &key body total-lines truncated-p)
-  "Render shared identity, visibility and backend-specific snapshot metadata."
+     &key (:body string) (:total-lines (integer 0)) (:next (option (integer 1)))) string)
+(defun text-resource--read-result (state observation &key body total-lines next)
+  "Render the revision, visible ranges and BODY. Give the first omitted line in NEXT."
   (let* ((ranges   (text-resource-observation-state-visible-ranges state))
-         (elisions (text-resource--elisions total-lines ranges truncated-p)))
-    (format nil "URI: ~A~%Revision: ~A~%~AVisible lines: ~A of ~D~%Elided: ~A~%Content:~%~A"
-            (resource-observation-uri observation) (resource-observation-state-alias state)
-            (text-resource-observation-annotations observation)
-            (text-resource--format-ranges ranges) total-lines
-            (if elisions (format nil "~{~A~^; ~}" elisions) "none") body)))
+         (elisions (text-resource--elisions total-lines ranges (not (null next))))
+         (header   (format nil "URI: ~A~%Revision: ~A~%~A~@[Next start-line: ~D~%~]"
+                           (resource-observation-uri observation) (resource-observation-state-alias state)
+                           (text-resource-observation-annotations observation) next))
+         (summary  (format nil "Visible lines: ~A of ~D~%Elided: ~A~%"
+                           (text-resource--format-ranges ranges) total-lines
+                           (if elisions (format nil "~{~A~^; ~}" elisions) "none"))))
+    ;; Sparse ranges can take more space than the lines. Keep complete source rows ahead of a long summary.
+    (when (> (+ (length header) (length summary) (length body) (length "Content:") 1) 8000)
+      (setf summary (format nil "Total lines: ~D~%" total-lines)))
+    (format nil "~A~AContent:~%~A" header summary body)))
+
+(-> text-resource--read-details (text-resource-observation vector &key (:ranges list) (:next (option integer))) list)
+(defun text-resource--read-details (observation lines &key ranges next)
+  "Return the source rows and gaps for this read, independent of earlier reads."
+  (when ranges
+    (let ((visible (structlisp:make-integer-interval-set
+                    :intervals (loop for (start end) in ranges collect (cons start (1+ end))))))
+      (list :resource-read
+            (list :uri      (resource-observation-uri observation)
+                  :lines    (loop for (start end) in ranges
+                                  append (loop for number from start to end
+                                               for text = (aref lines (1- number))
+                                               collect (list number (cl-hashline:line-anchor text) text)))
+                  :elisions (text-resource--elisions (length lines) visible (not (null next))))))))
 
 (-> text-resource--window-result
     (tool-context text-resource-observation vector
-     &key (:start-line (integer 1)) (:line-count (integer 1)) (:carried list) (:reading-p boolean))
+     &key (:start-line (integer 1)) (:line-count (integer 1)) (:carried list) (:reading-p boolean)
+          (:selection (option bit-vector)))
     (values string list &optional))
-(defun text-resource--window-result (context observation lines &key start-line line-count carried reading-p)
-  "Render a window of LINES from OBSERVATION. For reads, return visible source metadata too.
-
-A nonempty read with no complete visible line fails before retaining its snapshot.
-An edit may produce an overlong line; its successful publication is still reported."
-  (let ((total-lines (length lines)))
-    (multiple-value-bind (body visible-ranges last-line truncated-p)
-        (text--numbered-line-window lines :start-line start-line :line-count line-count
-                                   :maximum-characters   *workspace-file-resource-maximum-result-characters*
-                                   :line-anchor-function #'cl-hashline:line-anchor)
-      (when (and reading-p (plusp total-lines) (null visible-ranges))
-        (error 'tool-error
-               :message (format nil "Line ~D exceeds the resource.read result limit and was not observed. Use bounded search to inspect it."
-                                start-line)))
-      (let ((state (resource-observation-state-ensure
-                    (tool-context-conversation context) observation
-                    :visible-ranges (append carried visible-ranges))))
-        (values (text-resource--read-result state observation :body        body
-                                                              :total-lines total-lines
-                                                              :truncated-p truncated-p)
-                (when (and reading-p visible-ranges)
-                  (list :resource-read
-                        (list :uri      (resource-observation-uri observation)
-                              :lines    (loop for number from start-line to last-line
-                                              for text = (aref lines (1- number))
-                                              collect (list number (cl-hashline:line-anchor text) text))
-                              :elisions (remove nil
-                                                (list (when (> start-line 1)
-                                                        (format nil "1-~D before" (1- start-line)))
-                                                      (when (< last-line total-lines)
-                                                        (format nil "~D-~D after" (1+ last-line) total-lines))
-                                                      (when truncated-p "current result truncated")))))))))))
+(defun text-resource--window-result (context observation lines &key start-line line-count carried reading-p selection)
+  "Render the selected window and return its source metadata for reads.
+A read that starts with an overlong line fails before retaining its snapshot."
+  (multiple-value-bind (body ranges next)
+      (text--numbered-line-window
+       lines :start-line start-line :line-count line-count :selection selection
+       :maximum-characters
+       (min *workspace-file-resource-maximum-result-characters*
+            (max 1 (- 7600
+                      (length (resource-observation-uri observation))
+                      (length (text-resource-observation-annotations observation)))))
+       :line-anchor-function #'cl-hashline:line-anchor)
+    (when (and reading-p next (null ranges))
+      (error 'tool-error
+             :message (format nil "Line ~D exceeds the resource.read result limit and was not observed. Use bounded search to inspect it."
+                              next)))
+    (let ((state (resource-observation-state-ensure
+                  (tool-context-conversation context) observation :visible-ranges (append carried ranges))))
+      (values (text-resource--read-result state observation :body body :total-lines (length lines) :next next)
+              (when reading-p
+                (text-resource--read-details observation lines :ranges ranges :next next))))))
 
 (defmethod resource-apply-operations
     ((resource text-resource) (context tool-context) &key base-revision operations)
@@ -234,6 +243,42 @@ An edit may produce an overlong line; its successful publication is still report
                    (text-resource-observation-state-visible-ranges state)
                    (resource-observation-content base) content)))))))
 
+(-> text-resource--selection (vector json-object) (option bit-vector))
+(defun text-resource--selection (lines arguments)
+  "Return the union of the selected lines and literal matches with context, or NIL for a window."
+  (let ((selectors (tool-argument arguments "select"))
+        (radius    (tool-argument arguments "context")))
+    (when (or selectors radius)
+      (unless (and (vectorp selectors) (not (stringp selectors)) (plusp (length selectors))
+                   (typep radius '(option (integer 0))))
+        (error 'tool-error :message "Pass a nonempty select array and an optional nonnegative context."))
+      (let* ((count    (length lines))
+             (selected (make-array count :element-type 'bit :initial-element 0))
+             (patterns nil)
+             (context  (or radius 0)))
+        (loop for item across selectors
+              do (cond
+                   ((non-empty-string-p item)
+                    (push item patterns))
+                   ((typep item '(integer 1))
+                    (when (<= item count)
+                      (setf (bit selected (1- item)) 1)))
+                   ((and (vectorp item) (= (length item) 2)
+                         (every (lambda (n) (typep n '(integer 1))) item)
+                         (<= (aref item 0) (aref item 1)))
+                    (fill selected 1 :start (min count (1- (aref item 0))) :end (min count (aref item 1))))
+                   (t
+                    (error 'tool-error :message "Select positive line numbers, inclusive [first,last] ranges or nonempty strings."))))
+        (when patterns
+          (loop with covered = 0
+                for line across lines
+                for index from 0
+                when (some (lambda (pattern) (search pattern line)) patterns)
+                  do (let ((end (min count (+ index context 1))))
+                       (fill selected 1 :start (max covered (- index context)) :end end)
+                       (setf covered end))))
+        selected))))
+
 (defmethod resource-tool-read
     ((resource text-resource) (tool resource-read-tool) (context tool-context) (arguments hash-table))
   "Read one bounded text window and establish its fully visible edit ranges."
@@ -246,11 +291,15 @@ An edit may produce an overlong line; its successful publication is still report
                        :maximum  *workspace-file-resource-maximum-line-count*))
          (observation (resource-observe resource context))
          (lines       (text-resource-observation-lines observation))
-         (start       (text-resource-read-start resource :start-line  start-line
-                                                         :line-count  line-count
-                                                         :total-lines (length lines))))
+         (selection   (text-resource--selection lines arguments))
+         (start       (if selection
+                          start-line
+                          (text-resource-read-start resource :start-line  start-line
+                                                             :line-count  line-count
+                                                             :total-lines (length lines)))))
     (multiple-value-bind (content details)
-        (text-resource--window-result context observation lines :start-line start :line-count line-count :reading-p t)
+        (text-resource--window-result context observation lines :start-line start :line-count line-count
+                                                               :selection selection :reading-p t)
       (text-resource-read-tool-result observation content :details details))))
 
 (defmethod resource-tool-edit

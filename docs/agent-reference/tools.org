@@ -177,6 +177,12 @@ knowledge.
   for paths outside the workspace and source roots.
 - Use =start-line= and =line-count= for line windows. Fact resources ignore
   these fields. Other resources without line windows reject them.
+- For text files, pass =select= to combine line numbers, inclusive ranges and
+  case-sensitive substrings, for example =[[10,18],"tool-calls-p",52]=.
+  Add =context= for lines before and after each substring match. Read each
+  selected line once in source order. Use =line-count= to limit returned rows
+  and resume with the same selectors and the reported next =start-line=.
+  Only complete rows count toward edit visibility.
 - Use =start-sequence= and =record-count= for channel history, or =query= and
   =max-results= to search. Read another channel at =channel:id/<id>=. Use
   =channel:list= with those search parameters to filter recently changed channels.
