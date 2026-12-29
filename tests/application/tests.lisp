@@ -1548,6 +1548,10 @@ For each interaction, call SELECT with the offered choices and answer by label."
                         (search "Lisp delimiter warning" text)
                         (= (count #\Newline text) 1))
                    "resource.edit shows one compact delimiter notice after the edit outcome"))
+    (test-assert (null (conversation-record-entry
+                        application (list :tool-result :tool "resource.edit" :status ':ok
+                                          :output (format nil "Closed papercut abc.~%URI: papercut:id/abc"))))
+                 "A successful papercut closure ends at the resolution in the call.")
     (let* ((entry (conversation-record-entry
                    (application-tests--presenter :columns 100)
                    (list :tool-result :seq 9 :time 0 :call-id "parens"
@@ -1575,6 +1579,8 @@ For each interaction, call SELECT with the offered choices and answer by label."
     (dolist (case '(("resource.read"
                      "resource.read failed: byte-count is out of range."
                      "byte-count is out of range.")
+                    ("resource.read" "Tool resource.read was not executed because required arguments are missing: uri.
+Call skeleton: {}" "Missing: uri.")
                     ("resource.read" "File not found." "File not found.")
                     ("resource.read" "backend.run failed: unavailable"
                      "backend.run failed: unavailable")
@@ -1587,7 +1593,8 @@ For each interaction, call SELECT with the offered choices and answer by label."
           (test-assert
            (and (equal (first entry)
                        (terminal-span ':failure (format nil "! ~A failed" tool)))
-                (find (terminal-span ':plain reason) entry :test #'equal))
+                (find (terminal-span ':failure reason) entry :test #'equal)
+                (= 1 (count #\Newline (test-terminal-row-text entry))))
            "the failure header identifies the tool and its body shows only the reason"))))
     (dolist (uri '("workspace:gone.lisp" "workspace:gone;part.lisp"))
       (dolist (details-p '(nil t))

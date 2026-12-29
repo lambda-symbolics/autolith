@@ -1327,13 +1327,13 @@ use the line numbers in OPERATION."
     (string &key (:tool-name (option string)))
     list)
 (defun application--failure-result-rows (output &key tool-name)
-  "Render plain failure text, omitting TOOL-NAME's redundant failure prefix."
+  "Show the cause of a failure without the repeated tool name."
   (let ((prefix (and tool-name (format nil "~A failed: " tool-name))))
     (application--preview-rows
      (if (and prefix (uiop:string-prefix-p prefix output))
          (subseq output (length prefix))
          output)
-     ':plain *application-tool-output-lines* :gutter "│ ")))
+     ':failure *application-tool-output-lines* :gutter "│ ")))
 
 (-> application--tool-text-rows (string) list)
 (defun application--tool-text-rows (output)
@@ -1421,12 +1421,32 @@ the call itself."
 
 (defmethod application-tool-result-entry :around
     (layout (application transcript-presenter) record)
-  "Present native background handoffs before any tool-specific output renderer."
+  "Present handoffs and argument errors before tool-specific results."
   (declare (ignore layout))
-  (if-let ((handoff (application--tool-execution-handoff (getf (rest record) :details)
-                                                        (getf (rest record) :status))))
-      (application--tool-execution-handoff-entry application (getf (rest record) :tool) handoff)
-      (call-next-method)))
+  (let* ((fields  (rest record))
+         (tool    (getf fields :tool))
+         (status  (getf fields :status))
+         (handoff (application--tool-execution-handoff (getf fields :details) status))
+         (output  (getf fields :output))
+         (marker  " was not executed because ")
+         (reason  (and (eq status ':error) (stringp output) (uiop:string-prefix-p "Tool " output)
+                       (search marker output))))
+    (cond
+      (handoff
+       (application--tool-execution-handoff-entry application tool handoff))
+      (reason
+       (let* ((start (+ reason (length marker)))
+              (cause (subseq output start (position #\Newline output :start start)))
+              (short (cond
+                       ((uiop:string-prefix-p "required arguments are missing: " cause)
+                        (concatenate 'string "Missing: " (subseq cause (length "required arguments are missing: "))))
+                       ((uiop:string-prefix-p "it received unknown arguments: " cause)
+                        (concatenate 'string "Unknown: " (subseq cause (length "it received unknown arguments: "))))
+                       (t
+                        cause))))
+         (application--tool-result-entry application record :rows (application--failure-result-rows short))))
+      (t
+       (call-next-method)))))
 
 (defmethod application-tool-result-entry
     ((layout t) (application transcript-presenter) record)
@@ -1504,6 +1524,9 @@ Mark reports that repeat an active papercut as already reported."
          (summary  (getf details :summary))
          (revision (getf details :stale-revision)))
     (cond
+      ((and (application--tool-result-success-p record)
+            (uiop:string-prefix-p "Closed papercut " (or (getf (rest record) :output) "")))
+       nil)
       ((and (application--tool-result-success-p record) summary)
        (application--tool-result-entry
         application record :detail summary
