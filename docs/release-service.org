@@ -20,8 +20,8 @@ Package jobs bootstrap the runtime, locked Lisp dependencies and native librarie
 They build archives without starting Autolith or AUI. Linux jobs check the archive
 layout, ELF architecture and linkage.
 
-Each target has separate caches for SBCL and its sources, the installed fff
-libraries, locked Lisp sources with ColorLisp, and native AUI dependencies.
+The targets built on GitHub use separate caches for SBCL and its sources, the
+installed fff libraries, locked Lisp sources with ColorLisp, and native AUI dependencies.
 The cache keys include the build environment and the inputs for each group.
 Each build stages AUI and creates a new archive. Both musl jobs relink the
 static runtime with the selected native libraries.
@@ -30,9 +30,18 @@ For a NetBSD rebuild, dispatch =Package NetBSD= with =tag= set to an existing
 release tag. The NetBSD job verifies the checksum before uploading the archive
 and checksum to the existing GitHub release.
 
-For a macOS rebuild, dispatch =Release= with =tag= set to an existing release
-and =platform= set to =macos-arm64= or =macos-x86_64=. The Intel job uses the
-checksum-pinned SBCL runtime from 0.76.0 as its bootstrap compiler.
+Circus builds the portable Apple Silicon archive in the =checks= jobset as
+=aarch64-darwin.release-archive=. Wait for that check on the release commit
+before tagging. The archive includes a standalone SBCL runtime, locked Lisp
+sources, AUI and the native libraries. The flake source has no Git history.
+On Ubuntu, the release job verifies the Circus signature, the checksum and
+the Git tree against the checkout. It writes the tag commit to =RELEASE= and
+=share/aui/BUILD= before compression and upload.
+
+To retry publication, dispatch =Release= with =tag= set to the existing release
+and =platform= set to =macos-arm64=. If the output is missing, rebuild the check
+on Circus for that commit first. For Intel, select =macos-x86_64=. The Intel
+job uses the checksum-pinned SBCL runtime from 0.76.0 as its bootstrap compiler.
 
 The installer and initial bootstrap remain shell because they must run before a
 Lisp image is available or replace the current Unix process.
