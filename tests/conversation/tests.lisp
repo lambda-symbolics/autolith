@@ -70,6 +70,9 @@
       (snapshot-write pending (list :pending-inputs :version 2 :conversation-id id :snapshot-identifier "batch"
                                     :active-work nil :steering-in-flight nil :steering nil
                                     :work (list (list :message "second" :submission submission))))
+      (snapshot-write (merge-pathnames "abandoned.sexp" pending)
+                      '(:pending-inputs :version 1 :conversation-id "abandoned" :steering nil
+                        :work ((:command "/resume"))))
       (task-continuity--write (merge-pathnames "tasks/foo-bar/job/continuity.sexp" (config :data-root configuration))
                               '(:execution-id "job" :completion-owner-conversation "foo.bar"))
       (test-assert (and (startup-migrate-state configuration)

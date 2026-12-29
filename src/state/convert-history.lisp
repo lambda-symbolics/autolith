@@ -37,22 +37,23 @@
 
 (-> convert-history--snapshot (pathname) null)
 (defun convert-history--snapshot (path)
-  "Convert a pending input snapshot or recovery vault at PATH and verify the saved form."
-  (let* ((original (snapshot-read path))
-         (form     (copy-tree original))
-         (fields   (rest form)))
-    (unless (and (equal (pathname-name path) (getf fields :conversation-id))
-                 (case (first form)
-                   (:pending-inputs
-                    (convert-history--inputs fields)
-                    (input-state-from-form form (pathname-name path)))
-                   (:recovery-input-vault
-                    (and (application-recovery-input-vault--form-shape-p form)
-                         (loop for capture in (getf fields :captures)
-                               do (convert-history--inputs capture)
-                               always (application-recovery-input-vault--capture-from-form capture path))))))
-      (error 'configuration-error :message (format nil "Invalid input in ~A." path)))
-    (unless (equal form original)
+  "Convert a pending input snapshot or recovery vault at PATH and verify the saved form.
+Files in an unsupported format are left unchanged."
+  (let* ((original    (snapshot-read path))
+         (form        (copy-tree original))
+         (fields      (rest form))
+         (supported-p (and (equal (pathname-name path) (getf fields :conversation-id))
+                           (case (first form)
+                             (:pending-inputs
+                              (convert-history--inputs fields)
+                              (input-state-from-form form (pathname-name path)))
+                             (:recovery-input-vault
+                              (and (application-recovery-input-vault--form-shape-p form)
+                                   (loop for capture in (getf fields :captures)
+                                         do (convert-history--inputs capture)
+                                         always (application-recovery-input-vault--capture-from-form
+                                                 capture path))))))))
+    (when (and supported-p (not (equal form original)))
       (snapshot-write path form)
       (unless (equal form (snapshot-read path))
         (error 'configuration-error :message "The saved inputs differ from the converted inputs."))))
