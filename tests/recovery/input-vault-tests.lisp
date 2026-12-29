@@ -86,7 +86,7 @@
             (user-message-input-create
              :text            ""
              :image-pathnames (list image-pathname)
-             :submission      '(:id "input" :client "editor" :source "queue")))
+             :submission      '(:id "input" :client "editor" :source :queue)))
          (vault-pathname
            (configuration-recovery-input-vault-path
             configuration (conversation-pathname conversation)))

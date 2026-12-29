@@ -60,15 +60,9 @@
 
 (-> user-message-submission-source (list) (option user-message-submission-source))
 (defun user-message-submission-source (submission)
-  "Return how SUBMISSION was handed in, or NIL when it does not say.
-
-Clients and records from before 0.67.58 spell the source as a string; that
-spelling is read until 0.69.0."
+  "Return the source of SUBMISSION if it is valid."
   (let ((source (getf submission :source)))
-    (if (stringp source)
-        (find source '(:prompt :queue :steering)
-              :test (lambda (name keyword) (string= name (string-downcase keyword))))
-        (and (typep source 'user-message-submission-source) source))))
+    (and (typep source 'user-message-submission-source) source)))
 
 (-> user-message-submission-p (t) boolean)
 (defun user-message-submission-p (submission)

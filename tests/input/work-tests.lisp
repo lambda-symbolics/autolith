@@ -49,9 +49,4 @@
   (dolist (form '((:lisp "(values)" :submission (:id "id"))
                   (:message "hello" :unexpected (:id "id" :client "client" :source :prompt))))
     (test-assert (null (input-work-from-form form)) "invalid work provenance is rejected"))
-  (test-assert (equal (user-message-input-submission
-                       (user-message-input-create
-                        :text "hello" :submission '(:id "id" :client "client" :source "steering")))
-                      '(:id "id" :client "client" :source :steering))
-               "a source an older client or record spelled as a string is read as its keyword")
   nil)

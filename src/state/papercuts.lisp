@@ -150,10 +150,7 @@ so its repeats share fewer words than reports from different sessions do.")
 
 (-> papercut--issue-kind (t) papercut-issue-kind)
 (defun papercut--issue-kind (value)
-  "Return the issue category VALUE names, without inferring one from private prose.
-
-VALUE is the category or its public spelling, as a tool call and a store
-written before 0.67.58 give it; the spelling is read from stores until 0.69.0."
+  "Parse VALUE as a public issue category without inferring it from private prose."
   (or (telemetry--enum value *telemetry-issue-kinds*)
       (error 'papercut-error :message "Unknown papercut issue category."
                             :pathname #P"papercuts.sexp" :identifier nil)))
@@ -283,6 +280,7 @@ written before 0.67.58 give it; the spelling is read from stores until 0.69.0."
                  (non-empty-string-p identifier)
                  (typep reported-at 'timestamp)
                  (non-empty-string-p workspace)
+                 (typep (getf (rest record) :issue-kind) 'papercut-issue-kind)
                  (or (null (getf (rest record) :telemetry-id))
                      (telemetry--report-id-p (getf (rest record) :telemetry-id)))
                  (or (null source-conversation)
@@ -301,7 +299,7 @@ written before 0.67.58 give it; the spelling is read from stores until 0.69.0."
                        :content             (papercut--validate-text
                                              content "content" *papercut-content-limit*)
                        :diagnostic          (telemetry-diagnostic-text (getf (rest record) :diagnostic))
-                       :issue-kind          (papercut--issue-kind (getf (rest record) :issue-kind ':other))
+                       :issue-kind          (getf (rest record) :issue-kind)
                        :tool                (telemetry--tool (getf (rest record) :tool))
                        :telemetry-id        (getf (rest record) :telemetry-id)
                        :source-conversation source-conversation)

@@ -2723,6 +2723,9 @@ malformed current evidence returns NIL."
 (defmethod conversation--project-record
     ((kind (eql :message)) conversation properties)
   "Derive the initial title from the first user message and project its image attachments."
+  (when-let ((submission (getf properties :submission)))
+    (unless (user-message-submission-p submission)
+      (conversation--record-error conversation properties "Invalid submission provenance.")))
   (let ((content (getf properties :content))
         (images  (getf properties :images)))
     (when (and (null (conversation-title conversation))
