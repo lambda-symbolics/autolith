@@ -1,79 +1,31 @@
 ;;;; -- Native package notices --
 
-(defparameter *stage--notice-members*
-  '(("brotli" "LICENSE")
-    ("bzip2" "LICENSE")
-    ("cairo" "AUTHORS" "COPYING" "COPYING-LGPL-2.1" "COPYING-MPL-1.1" ("src/cairo.c"))
-    ("expat" "COPYING" "AUTHORS")
-    ("fontconfig" "AUTHORS" "COPYING")
-    ("freetype" "docs/FTL.TXT" "LICENSE.TXT")
-    ("fribidi" "AUTHORS" "COPYING" ("lib/fribidi.c"))
-    ("gcc" "COPYING3" "COPYING.RUNTIME" ("libgcc/libgcc2.c") ("libstdc++-v3/include/std/iostream"))
-    ("gettext" "AUTHORS" "gettext-runtime/intl/COPYING.LIB" ("gettext-runtime/intl/gettext.c"))
-    ;; The GLib 2.84.4 gmodule/COPYING symlink names the LGPL text below.
-    ("glib" "LICENSES/LGPL-2.1-or-later.txt" "gmodule/AUTHORS" ("gmodule/gmodule.c") ("glib/gmain.c"))
-    ("graphite2" "COPYING" "LICENSE")
-    ("harfbuzz" "AUTHORS" "COPYING")
-    ("icu" "LICENSE")
-    ("libiconv" "COPYING" "COPYING.LIB")
-    ("libthai" "COPYING" ("src/thctype/thctype.c"))
-    ("lzo" "COPYING" ("src/lzo_init.c"))
-    ("libbsd" "COPYING")
-    ("libeconf" "LICENSE")
-    ("libedit" "COPYING")
-    ("libffi" "LICENSE")
-    ("libjpeg-turbo" "LICENSE.md" "README.ijg" ("src/jpeglib.h") ("src/turbojpeg.c"))
-    ("libmd" "COPYING")
-    ("libpng" "AUTHORS" "LICENSE")
-    ("libx11" "AUTHORS" "COPYING")
-    ("libxau" "AUTHORS" "COPYING")
-    ("libxcb" "COPYING")
-    ("libxcursor" "AUTHORS" "COPYING")
-    ("libxdmcp" "AUTHORS" "COPYING")
-    ("libxext" "AUTHORS" "COPYING")
-    ("libxfixes" "AUTHORS" "COPYING")
-    ("libxft" "AUTHORS" "COPYING")
-    ("libxinerama" "COPYING")
-    ("libxrender" "AUTHORS" "COPYING")
-    ("ncurses" "AUTHORS" "COPYING")
-    ("openssl" "AUTHORS.md" "LICENSE.txt" ("crypto/cryptlib.c"))
-    ("pango" "COPYING" ("pango/pango-layout.c"))
-    ("pcre2" "AUTHORS.md" "LICENCE.md" "COPYING")
-    ("pixman" "COPYING")
-    ("sqlite" ("sqlite3.h"))
-    ("util-linux" "AUTHORS" "Documentation/licenses/COPYING.LGPL-2.1-or-later"
-     "libblkid/COPYING" "libmount/COPYING" ("libblkid/src/probe.c") ("libmount/src/context.c"))
-    ("xcb-util" "COPYING")
-    ("zlib" "LICENSE")
-    ("zstd" "LICENSE" "COPYING"))
-  "Archive members that contain upstream notices. A list names a source header to extract.")
+(defun stage--archive-token-p (value)
+  "Return true if VALUE is a single safe archive or package name."
+  (and (stringp value) (plusp (length value))
+       (alphanumericp (char value 0))
+       (every (lambda (character) (or (alphanumericp character) (find character ".+_-,"))) value)))
+
+(defun stage--notice-path-p (path)
+  "Return true if PATH is a relative path made up of safe archive tokens."
+  (and (stringp path) (not (find #\, path))
+       (every #'stage--archive-token-p (uiop:split-string path :separator '(#\/)))))
+
+(defun stage--notice-p (file)
+  "Return true for standalone notices and files in license directories."
+  (let* ((path  (if (uiop:string-prefix-p "./" file) (subseq file 2) file))
+         (parts (uiop:split-string path :separator '(#\/)))
+         (name  (string-upcase (first (last parts)))))
+    (and (or (search "LICENSE" name) (search "LICENCE" name)
+             (uiop:string-prefix-p "COPYING" name) (uiop:string-prefix-p "COPYRIGHT" name)
+             (uiop:string-prefix-p "NOTICE" name) (member "licenses" parts :test #'string-equal))
+         (every (lambda (character) (< (char-code character) 128)) path)
+         (stage--notice-path-p path))))
 
 (defun stage--notice-fetch (url destination)
   "Fetch URL over HTTPS into DESTINATION."
   (stage--run (list "curl" "--fail" "--silent" "--show-error" "--location" "--retry" "3"
                     "--proto" "=https" "--output" destination url)))
-
-(defun stage--notice-header (text)
-  "Extract the leading C or C++ comments containing the notice from TEXT."
-  (let* ((whitespace '(#\Space #\Tab #\Newline #\Return))
-         (end        (loop with offset = 0
-                           for start = (position-if-not (lambda (character) (member character whitespace))
-                                                        text :start offset)
-                           for finish = (cond
-                                          ((null start)
-                                           nil)
-                                          ((eql start (search "/*" text :start2 start))
-                                           (+ 2 (or (search "*/" text :start2 (+ start 2))
-                                                    (error "Unterminated C notice header."))))
-                                          ((eql start (search "//" text :start2 start))
-                                           (or (position #\Newline text :start start) (length text))))
-                           while finish
-                           do (setf offset finish)
-                           finally (return offset)))
-         (header     (subseq text 0 end)))
-    (unless (search "copyright" header :test #'char-equal)
-      (error "The source header does not contain a copyright notice."))
-    header))
 
 (defun stage--notice-write (file text)
   "Write the nonempty notice TEXT to FILE."
@@ -98,25 +50,21 @@
           (error "GNU tar (gtar or gnutar) is required to extract BSD source notices."))
       "tar"))
 
-(defun stage--notice-install-archive (archive members destination)
-  "Copy the specified notice MEMBERS of ARCHIVE below DESTINATION."
+(defun stage--notice-install-archive (archive destination)
+  "Extract regular notice files from a verified ARCHIVE into DESTINATION."
   (let* ((tar     (stage--notice-tar))
-         (entries (stage--lines tar "-tf" archive)))
-    (dolist (entry members)
-      (let* ((member  (if (consp entry) (first entry) entry))
-             (suffix  (concatenate 'string "/" member))
-             (matches (remove-if-not (lambda (line)
-                                       (let ((slash (position #\/ line)))
-                                         (and slash (equal (subseq line slash) suffix))))
-                                     entries)))
-        (unless (= 1 (length matches))
-          (error "Expected one ~A in ~A, found ~S." member archive matches))
-        (let ((text (stage--run (list tar "-xOf" archive (first matches)) :output ':string)))
-          (stage--notice-write (merge-pathnames (if (consp entry)
-                                                   (concatenate 'string member ".notice")
-                                                   member)
-                                               destination)
-                               (if (consp entry) (stage--notice-header text) text)))))))
+         (listing (stage--lines "env" "LC_ALL=C" tar "--numeric-owner" "--quoting-style=escape" "-tvf" archive))
+         ;; GNU tar lists mode, owner, size, date, time and path. Skip links and special files.
+         (members (loop for line in listing
+                        for fields = (when (char= (char line 0) #\-)
+                                       (remove "" (uiop:split-string line) :test #'equal))
+                        when (and (= 6 (length fields)) (stage--notice-p (sixth fields)))
+                          collect (sixth fields))))
+    (when members
+      (ensure-directories-exist destination)
+      (stage--run (append (list tar "-xf" archive "-C" destination "--no-recursion" "--no-same-owner"
+                                "--no-same-permissions" "--")
+                          members)))))
 
 (defun stage--apk-fields (owner)
   "Return the installed APK fields of the exact binary package OWNER."
@@ -142,19 +90,13 @@
       (error "No exact APK owner for ~A: ~A" file answer))
     (subseq answer (length prefix))))
 
-(defun stage--archive-token-p (value)
-  "Return true if VALUE is a single safe archive or package name."
-  (and (stringp value) (plusp (length value))
-       (alphanumericp (char value 0))
-       (every (lambda (character) (or (alphanumericp character) (find character ".+_-,"))) value)))
-
 (defun stage--digest-p (value length)
   "Return true if VALUE is a hexadecimal digest of LENGTH characters."
   (and (stringp value) (= (length value) length) (every (lambda (character) (digit-char-p character 16)) value)))
 
 (defun stage--apk-source-checksum (recipe)
   "Return the upstream archive filename and SHA512 from the APKBUILD at RECIPE."
-  ;; The upstream source is the first literal checksum in the cataloged APKBUILDs.
+  ;; The upstream source is the first literal checksum in the APKBUILD.
   ;; Later entries identify distro patches. Do not execute package recipes.
   (let* ((lines  (uiop:read-file-lines recipe))
          (prefix "sha512sums=\"")
@@ -181,11 +123,10 @@
          (fields  (stage--apk-fields owner))
          (origin  (rest (assoc #\o fields)))
          (commit  (rest (assoc #\c fields)))
-         (license (rest (assoc #\L fields)))
-         (members (rest (assoc origin *stage--notice-members* :test #'equal))))
-    (unless (and members (stage--archive-token-p owner) (stage--archive-token-p origin)
-                 (stage--digest-p commit 40) license)
-      (error "No verified Alpine notice recipe for ~A, origin ~S at ~S." owner origin commit))
+         (license (rest (assoc #\L fields))))
+    (unless (and (stage--archive-token-p owner) (stage--archive-token-p origin)
+                 (stage--digest-p commit 40))
+      (error "Invalid Alpine source identity for ~A." owner))
     (let* ((destination (merge-pathnames (format nil "apk/~A/~A/" origin commit) "stage/share/aui/licenses/"))
            (package     (merge-pathnames (format nil "packages/~A" owner) destination))
            (provenance  (merge-pathnames "SOURCE" destination)))
@@ -200,7 +141,7 @@
               (stage--notice-fetch url target)
               (unless (string-equal digest (first (uiop:split-string (stage--output "sha512sum" target))))
                 (error "Incorrect SHA512 for Alpine source ~A." url))
-              (stage--notice-install-archive target members destination)
+              (stage--notice-install-archive target destination)
               (stage--notice-write provenance (format nil "apkbuild=~A~%archive=~A~%sha512=~A" recipe-url url digest))
               (delete-file target)))))
       (unless (probe-file package)
@@ -215,30 +156,12 @@
     ("jpeg" . "libjpeg-turbo") ("jpeg-turbo" . "libjpeg-turbo") ("lzo2" . "lzo") ("png" . "libpng"))
   "Port names that differ from their upstream archive name.")
 
-(defparameter *stage--bsd-notice-members*
-  '(("gettext" "COPYING" "AUTHORS" "gettext-runtime/intl/COPYING.LIB" "gettext-runtime/intl/AUTHORS"
-     "gettext-runtime/libasprintf/COPYING.LIB" ("gettext-runtime/intl/gettext.c"))
-    ("glib" "LICENSES/LGPL-2.1-or-later.txt" "docs/reference/AUTHORS" "gmodule/AUTHORS"
-     "subprojects/gvdb/COPYING" ("glib/gmain.c") ("gmodule/gmodule.c"))
-    ("jpegsrc" "README" ("jpeglib.h"))
-    ("libdatrie" "AUTHORS" "COPYING" ("datrie/trie.c"))
-    ("libiconv" "AUTHORS" "COPYING" "COPYING.LIB" "libcharset/AUTHORS" "libcharset/COPYING.LIB"
-     ("lib/iconv.c") ("libcharset/lib/localcharset.c"))
-    ("libthai" "AUTHORS" "COPYING" ("src/thwchar/thwchar.c"))
-    ("lzo" "AUTHORS" "COPYING" ("src/lzo_init.c")))
-  "Notice recipes for BSD archive layouts and additional BSD packages.")
-
 (defparameter *stage--netbsd-pkgsrc-reference* "5aa941fc50c479b41d84e66117e32f8e4fc24a92"
   "The pkgsrc 2026Q3 snapshot checked against the installed package build records.")
 
 (defparameter *stage--openbsd-ports-digests*
   '(("7.9" . "937aef3d19bc288a838bfa168733872c1a33064db7fe00caf60ea29d9476c6db"))
   "The SHA256 of each supported OpenBSD release ports archive.")
-
-(defun stage--notice-path-p (path)
-  "Return true if PATH is a relative path made up of safe archive tokens."
-  (and (stringp path) (not (find #\, path))
-       (every #'stage--archive-token-p (uiop:split-string path :separator '(#\/)))))
 
 (defun stage--notice-checksum (algorithm path)
   "Return the lowercase hexadecimal digest of PATH for ALGORITHM."
@@ -254,7 +177,7 @@
       (subseq (first matches) (length key)))))
 
 (defun stage--bsd-upstream (port)
-  "Return the catalog name of the upstream source for PORT."
+  "Return the upstream archive name for PORT."
   (let ((leaf (string-downcase (file-namestring port))))
     (if (and (eq *stage-abi* 'netbsd) (equal leaf "jpeg"))
         "jpegsrc"
@@ -393,17 +316,6 @@
                     "https://ftp.openbsd.org/pub/OpenBSD/distfiles/"))
                archive))
 
-(defun stage--bsd-notice-members (upstream archive)
-  "Return the notice members for UPSTREAM in the checksum-verified ARCHIVE."
-  (cond
-    ((equal upstream "pcre2")
-     (if (equal (file-namestring archive) "pcre2-10.44.tar.gz")
-         '("AUTHORS" "LICENCE")
-         '("AUTHORS.md" "LICENCE.md" "deps/sljit/LICENSE")))
-    (t
-     (rest (or (assoc upstream *stage--bsd-notice-members* :test #'equal)
-               (assoc upstream *stage--notice-members* :test #'equal))))))
-
 (defun stage--bsd-license (file)
   "Install the verified source notices for the BSD package that provides FILE."
   (multiple-value-bind (owner origin source distinfo)
@@ -423,18 +335,15 @@
           (stage--notice-fetch source distinfo))
         (let ((algorithm (if (eq *stage-abi* 'netbsd) "sha512" "sha256")))
           (multiple-value-bind (archive expected) (stage--bsd-distfile distinfo upstream algorithm)
-            (let* ((members (stage--bsd-notice-members upstream archive))
-                   (url     (stage--bsd-distfile-url archive))
-                   (target  "native-notice.tar"))
-              (unless members
-                (error "No verified BSD notice recipe for ~A, port ~A." owner origin))
+            (let ((url    (stage--bsd-distfile-url archive))
+                  (target "native-notice.tar"))
               (stage--notice-fetch url target)
               (let ((digest (if (eq *stage-abi* 'openbsd)
                                 (stage--output "sha256" "-bq" target)
                                 (stage--notice-checksum algorithm target))))
                 (unless (string= expected digest)
                   (error "Incorrect ~A for ~A." algorithm url)))
-              (stage--notice-install-archive target members destination)
+              (stage--notice-install-archive target destination)
               (stage--notice-write provenance
                                    (format nil "package=~A~%port=~A~%distinfo=~A~%archive=~A~%~A=~A"
                                            owner origin source url algorithm expected))

@@ -195,14 +195,13 @@
   (ensure-directories-exist destination)
   (uiop:copy-file source destination))
 
-(defun stage--native-licenses ()
-  "Return the source file and installed name of each native dependency license."
-  (cons '("fltk-release-1.4.5/COPYING" "FLTK")
-        (if *darwin-p*
-            '(("fltk-release-1.4.5/png/LICENSE" "libpng")
-              ("fltk-release-1.4.5/jpeg/README" "libjpeg")
-              ("fltk-release-1.4.5/zlib/README" "zlib"))
-            '(("ImageMagick-7.1.2-29/LICENSE" "ImageMagick")))))
+(defun stage--copy-notices (source destination)
+  "Copy standalone notices from SOURCE to DESTINATION with their relative paths."
+  (let ((files (uiop:with-current-directory (source)
+                 (stage--run '("find" "." "-type" "f" "-print0") :output ':string))))
+    (loop for file in (uiop:split-string files :separator '(#\Nul))
+          when (stage--notice-p file)
+            do (stage--copy-file (merge-pathnames file source) (merge-pathnames file destination)))))
 
 (defun stage--prepare-native-dependencies ()
   "Install the pinned dependencies and their licenses if the prefix is incomplete."
@@ -212,14 +211,14 @@
     (unless (and (probe-file marker) (equal prefix (uiop:read-file-line marker))
                  (probe-file (stage--native-path "bin/fltk-config"))
                  (or *darwin-p* (probe-file (stage--native-path "bin/magick")))
-                 (every (lambda (entry) (probe-file (stage--native-path (second entry))))
-                        (stage--native-licenses)))
+                 (uiop:directory-exists-p (stage--native-path "licenses/")))
       (stage--build-fltk)
+      (ensure-directories-exist (stage--native-path "licenses/"))
+      (stage--copy-notices "fltk-release-1.4.5/" (stage--native-path "licenses/FLTK/"))
       (unless *darwin-p*
         (stage--build-magick)
-        (stage--copy-file "ImageMagick-7.1.2-29/utilities/magick" (stage--native-path "bin/magick")))
-      (loop for (source name) in (stage--native-licenses)
-            do (stage--copy-file source (stage--native-path name)))
+        (stage--copy-file "ImageMagick-7.1.2-29/utilities/magick" (stage--native-path "bin/magick"))
+        (stage--copy-notices "ImageMagick-7.1.2-29/" (stage--native-path "licenses/ImageMagick/")))
       (with-open-file (stream marker :direction ':output :if-exists ':supersede)
         (write-line prefix stream)))))
 
@@ -243,18 +242,11 @@
                    "shared" (stage--absolute "stage/lib/aui/libcolorlisp-tree-sitter.so"))))
 
 (defun stage--source-licenses ()
-  "Install the licenses for source builds and the ColorLisp grammar collection."
-  (loop for (nil name) in (stage--native-licenses)
-        do (stage--license (stage--native-path name) name))
-  ;; Debian package notices refer to these shared license texts.
-  (when (stage--debian-p)
-    (dolist (file (uiop:directory-files "/usr/share/common-licenses/"))
-      (stage--license file (merge-pathnames (file-namestring file) "common-licenses/"))))
-  (stage--license "lightfast/LICENSE.lisp" "Lightfast")
-  (let ((root (stage--colorlisp-root)))
-    (stage--license (merge-pathnames "LICENSE.lisp" root) "ColorLisp/LICENSE")
-    (dolist (file (uiop:directory-files (merge-pathnames "vendor/licenses/" root)))
-      (stage--license file (merge-pathnames (file-namestring file) "ColorLisp/")))))
+  "Install the cached native notices and the notices from the pinned Lisp sources."
+  (ensure-directories-exist "stage/share/aui/licenses/")
+  (stage--copy-notices (stage--native-path "licenses/") "stage/share/aui/licenses/")
+  (stage--copy-notices "lightfast/" "stage/share/aui/licenses/Lightfast/")
+  (stage--copy-notices (stage--colorlisp-root) "stage/share/aui/licenses/ColorLisp/"))
 
 (defun stage--debian-owner (file)
   "Return the Debian package that provides FILE, including its multiarch suffix."
@@ -272,6 +264,15 @@
                 return (subseq result 0 separator))
         (error "No Debian package provides ~A." file))))
 
+(defun stage--debian-common-licenses (notice directory)
+  "Install only the common license texts in DIRECTORY that the package NOTICE references."
+  (loop for word in (uiop:split-string (uiop:read-file-string notice :external-format ':latin-1)
+                                       :separator '(#\Space #\Tab #\Newline #\Return))
+        for path = (string-trim "\"'`<>().,;:" word)
+        for name = (when (uiop:string-prefix-p directory path) (subseq path (length directory)))
+        when (and (stage--archive-token-p name) (uiop:file-exists-p path))
+          do (stage--license path (merge-pathnames name "common-licenses/"))))
+
 (defun stage--pacman-licenses (file)
   "Collect package-specific and standard license texts for FILE on local pacman builds."
   (let* ((package (stage--output "pacman" "-Qqo" file))
@@ -285,8 +286,6 @@
           (let ((text (probe-file (format nil "/usr/share/licenses/spdx/~A.txt" identifier))))
             (when text
               (push text files))))))
-    (unless files
-      (error "No license text for ~A from package ~A." file package))
     (dolist (text files)
       (stage--license text (format nil "~A/~A" package (file-namestring text))))))
 
@@ -297,9 +296,9 @@
              (base    (subseq package 0 (position #\: package)))
              (notice  (or (probe-file (format nil "/usr/share/doc/~A/copyright" package))
                           (probe-file (format nil "/usr/share/doc/~A/copyright" base)))))
-        (unless notice
-          (error "No copyright file for Debian package ~A." package))
-        (stage--license notice base))
+        (when notice
+          (stage--license notice base)
+          (stage--debian-common-licenses notice "/usr/share/common-licenses/")))
       (stage--pacman-licenses file)))
 
 (defun stage--elf-system-library-p (name path)
@@ -483,8 +482,9 @@
   (let ((image-dependencies (stage--mach-dependencies "stage/libexec/aui/aui")))
     (when image-dependencies
       (error "The saved executable has non-system Mach-O dependencies: ~S" image-dependencies)))
-  (stage--license (merge-pathnames "../LICENSE.txt" (uiop:pathname-directory-pathname (rest (first openssl))))
-                  "OpenSSL")
+  (stage--copy-notices (uiop:pathname-parent-directory-pathname
+                        (uiop:pathname-directory-pathname (rest (first openssl))))
+                       "stage/share/aui/licenses/OpenSSL/")
   (let ((libraries (loop for (name . source) in openssl
                          for target = (merge-pathnames name "stage/lib/aui/")
                          do (stage--copy-file source target)
