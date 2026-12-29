@@ -369,6 +369,11 @@ The maximum is NIL for &REST or &KEY."
     :reader        application-command-lambda-list
     :type          list
     :documentation "The handler's parameter list after the application parameter.")
+   (maximum-arguments
+    :initform      nil
+    :reader        application-command--maximum-arguments
+    :type          (option (integer 0))
+    :documentation "The maximum positional arity computed at construction.")
    (static-options
     :initarg       :static-options
     :initform      nil
@@ -389,39 +394,12 @@ The maximum is NIL for &REST or &KEY."
     :reader        application-command-invocation-input
     :type          string
     :documentation "The complete submitted command input.")
-   (syntax
-    :initarg       :syntax
-    :initform      ':lisp
-    :reader        application-command-invocation-syntax
-    :type          (member :lisp)
-    :documentation "Native Lisp argument provenance for durable command invocations.")
-   (name
-    :initarg       :name
-    :reader        application-command-invocation-name
-    :type          string
-    :documentation "The submitted command token normalized to lowercase.")
-   (remainder
-    :initarg       :remainder
-    :reader        application-command-invocation-remainder
-    :type          string
-    :documentation "The trimmed text following the submitted command token.")
-   (argument
-    :initarg       :argument
-    :reader        application-command-invocation-argument
-    :type          (option string)
-    :documentation "The first supplied argument in textual form, when available.")
    (arguments
     :initarg       :arguments
     :initform      nil
     :reader        application-command-invocation-arguments
     :type          list
     :documentation "The raw semantic argument values supplied by this invocation.")
-   (supplied-argument-count
-    :initarg       :supplied-argument-count
-    :initform      0
-    :reader        application-command-invocation-supplied-argument-count
-    :type          (integer 0)
-    :documentation "The number of semantic arguments explicitly supplied.")
    (command
     :initarg       :command
     :reader        application-command-invocation-command
@@ -459,6 +437,10 @@ The maximum is NIL for &REST or &KEY."
 
 ;;;; -- Command Construction --
 
+(defmethod initialize-instance :after ((command application-command) &key)
+  "Validate immutable command metadata once at construction."
+  (application-command--validate command))
+
 (-> application-command--validate (application-command) application-command)
 (defun application-command--validate (command)
   "Validate COMMAND's complete immutable state and return it."
@@ -471,6 +453,20 @@ The maximum is NIL for &REST or &KEY."
     (error 'configuration-error
            :message
            "An application command definition name must be an interned non-keyword symbol."))
+  (handler-case
+      (multiple-value-bind (minimum maximum)
+          (application-command--lambda-list-arity (application-command-lambda-list command))
+        (setf (slot-value command 'maximum-arguments) maximum)
+        (when (application-command-static-options command)
+          (unless (and (<= minimum 1) maximum (= maximum 1))
+            (application-command--definition-error
+             (application-command-name command)
+             "Static command options require exactly one positional parameter."))
+          (setf (slot-value command 'argument)
+                (application-command--static-option-hint
+                 (application-command-static-options command) (zerop minimum)))))
+    (error (condition)
+      (error 'configuration-error :message (princ-to-string condition))))
   (handler-case
       (application-command--validate-metadata
        (application-command-name command)
@@ -490,18 +486,6 @@ The maximum is NIL for &REST or &KEY."
     (error 'configuration-error
            :message (format nil "Application command ~A has no callable handler."
                             (application-command-name command))))
-  (handler-case
-      (multiple-value-bind (minimum maximum)
-          (application-command--lambda-list-arity (application-command-lambda-list command))
-        (when (application-command-static-options command)
-          (unless (and (<= minimum 1)
-                       maximum
-                       (= maximum 1))
-            (application-command--definition-error
-             (application-command-name command)
-             "Static command options require exactly one positional parameter."))))
-    (error (condition)
-      (error 'configuration-error :message (princ-to-string condition))))
   command)
 
 (-> application-command-create
@@ -517,57 +501,23 @@ The maximum is NIL for &REST or &KEY."
             terminal-behavior lambda-list static-options handler
             help-topic help-order)
   "Create and validate one immutable interactive command."
-  (unless (and (symbolp definition-name)
-               definition-name
-               (not (keywordp definition-name))
-               (symbol-package definition-name))
-    (error 'configuration-error
-           :message
-           "An application command definition name must be an interned non-keyword symbol."))
-  (handler-case
-      (progn
-        (when static-options
-          (multiple-value-bind (minimum maximum)
-              (application-command--lambda-list-arity lambda-list)
-            (declare (ignore maximum))
-            (setf argument
-                  (application-command--static-option-hint
-                   static-options
-                   (zerop minimum)))))
-        (application-command--validate-metadata name
-                                                :aliases           aliases
-                                                :argument          argument
-                                                :description       description
-                                                :tip               tip
-                                                :busy-behavior     busy-behavior
-                                                :terminal-behavior terminal-behavior
-                                                :static-options    static-options
-                                                :help-topic        help-topic
-                                                :help-order        help-order))
-    (error (condition)
-      (error 'configuration-error :message (princ-to-string condition))))
-  (unless (functionp handler)
-    (error 'configuration-error
-           :message (format nil "Application command ~A has no callable handler."
-                            name)))
-  (application-command--validate
-   (make-instance
-    'application-command
-    :definition-name   definition-name
-    :name              (copy-seq name)
-    :aliases           (mapcar #'copy-seq aliases)
-    :argument          (and argument (copy-seq argument))
-    :description       (copy-seq description)
-    :tip               (copy-seq tip)
-    :busy-behavior     busy-behavior
-    :terminal-behavior terminal-behavior
-    :help-topic        help-topic
-    :help-order        help-order
-    :lambda-list       (copy-tree lambda-list)
-    :static-options    (mapcar (lambda (option)
-                                 (if (stringp option) (copy-seq option) option))
-                               static-options)
-    :handler           handler)))
+  (make-instance
+   'application-command
+   :definition-name   definition-name
+   :name              (copy-seq name)
+   :aliases           (mapcar #'copy-seq aliases)
+   :argument          (and argument (copy-seq argument))
+   :description       (copy-seq description)
+   :tip               (copy-seq tip)
+   :busy-behavior     busy-behavior
+   :terminal-behavior terminal-behavior
+   :help-topic        help-topic
+   :help-order        help-order
+   :lambda-list       (copy-tree lambda-list)
+   :static-options    (mapcar (lambda (option)
+                               (if (stringp option) (copy-seq option) option))
+                             static-options)
+   :handler           handler))
 
 (defgeneric application-command-validate-registration (command)
   (:documentation
@@ -593,9 +543,7 @@ The maximum is NIL for &REST or &KEY."
   (dolist (registration registrations)
     (unless (typep registration 'application-command-registration)
       (error 'configuration-error
-             :message "The application command registry contains an invalid layer."))
-    (application-command--validate
-     (application-command-registration-command registration)))
+             :message "The application command registry contains an invalid layer.")))
   (let ((effective
           (layered-registry-effective
            registrations
@@ -646,7 +594,6 @@ The same source and definition name replace their prior layer in place. A
 different definition may shadow the same canonical command without destroying
 the earlier layer. Identifier collisions among effective commands are rejected
 without changing the registry."
-  (application-command--validate command)
   (application-command-validate-registration command)
   (setf source (registration-source-coerce source))
   (with-extension-registry-transaction
@@ -831,10 +778,7 @@ without changing the registry."
     list)
 (defun application-command--validate-invocation-arity (command arguments)
   "Validate and return semantic ARGUMENTS before invoking COMMAND."
-  (multiple-value-bind (minimum maximum)
-      (application-command--lambda-list-arity
-       (application-command-lambda-list command))
-    (declare (ignore minimum))
+  (let ((maximum (application-command--maximum-arguments command)))
     (when (and maximum (> (length arguments) maximum))
       (error 'configuration-error
              :message
@@ -901,7 +845,7 @@ without changing the registry."
 (defun application-command-invocation-argument-free-p (command invocation)
   "Return whether INVOCATION supplied no native command arguments."
   (declare (ignore command))
-  (zerop (application-command-invocation-supplied-argument-count invocation)))
+  (null (application-command-invocation-arguments invocation)))
 
 (defgeneric application-command-busy-action (command invocation)
   (:documentation

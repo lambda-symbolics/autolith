@@ -683,16 +683,10 @@ argument objects to construct a label; only the outer argument list is copied."
               :message "The parsed invocation belongs to a different command registration."))
      arguments)
     (list
-     (let ((name (application-command-name command)))
-       (make-instance 'application-command-invocation
-                      :input                   (format nil "(~A)" (application-operation--command-name command))
-                      :syntax                  ':lisp
-                      :name                    name
-                      :remainder               ""
-                      :argument                nil
-                      :arguments               (copy-list arguments)
-                      :supplied-argument-count (length arguments)
-                      :command                 command)))))
+     (make-instance 'application-command-invocation
+                    :input     (format nil "(~A)" (application-operation--command-name command))
+                    :arguments (copy-list arguments)
+                    :command   command))))
 
 
 ;;;; -- Active-Turn Admission --

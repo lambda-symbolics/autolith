@@ -1226,13 +1226,9 @@
    #:application-command-find
    #:application-command-handler
    #:application-command-invocation
-   #:application-command-invocation-argument
    #:application-command-invocation-arguments
    #:application-command-invocation-command
    #:application-command-invocation-input
-   #:application-command-invocation-name
-   #:application-command-invocation-supplied-argument-count
-   #:application-command-invocation-remainder
    #:application-command-lambda-list
    #:application-command-list
    #:application-command-name

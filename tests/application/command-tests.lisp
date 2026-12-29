@@ -195,9 +195,7 @@
              (let ((invocation
                      (application-operation--command-invocation command nil)))
                (test-assert
-                (and (zerop
-                      (application-command-invocation-supplied-argument-count
-                       invocation))
+                (and (null (application-command-invocation-arguments invocation))
                      (eq (application-command-busy-action command invocation)
                          ':apply-interactive)
                      (application-command-terminal-owner-p command invocation))
@@ -207,10 +205,7 @@
                        (application-operation--command-invocation
                         command (list argument))))
                  (test-assert
-                  (and (= 1
-                          (application-command-invocation-supplied-argument-count
-                           invocation))
-                       (equal (application-command-invocation-arguments invocation)
+                  (and (equal (application-command-invocation-arguments invocation)
                               (list argument))
                        (eq (application-command-busy-action command invocation)
                            ':apply)
@@ -245,16 +240,7 @@
                  (tool-registry-close-runtime-state (application-tool-registry application))
                  (platform-delete-directory-tree
                   *platform* root :validate t :if-does-not-exist ':ignore)))
-            (let ((invocation
-                    (make-instance
-                     'application-command-invocation
-                     :input                   "(semantic nil nil)"
-                     :name                    "semantic"
-                     :remainder               "nil nil"
-                     :argument                "nil"
-                     :arguments               '(nil nil)
-                     :supplied-argument-count 2
-                     :command                 command)))
+            (let ((invocation (application-operation--command-invocation command '(nil nil))))
               (application-command-execute command nil invocation)
               (test-assert
                (equal *application-command-tests-semantic-call* '(nil nil))
@@ -400,7 +386,7 @@
                   (picker                   (application-command-tests--invocation '(picker)))
                   (conditional              (application-command-tests--invocation '(conditional "value"))))
              (test-assert
-              (and (string= (application-command-invocation-name inspection) "peek")
+              (and (string= (application-command-name (application-command-invocation-command inspection)) "peek")
                    (eq (application-command-invocation-command inspection)
                        (application-command-find "I"))
                    (equal (application-command-invocation-arguments
