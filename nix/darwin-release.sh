@@ -58,7 +58,6 @@ relocate() {
   rm "$target.links"
   install_name_tool "${changes[@]}" "$target"
   rcodesign sign "$target"
-  rcodesign verify "$target"
 }
 export AUI_SSL=libssl.3.dylib AUI_CRYPTO=libcrypto.3.dylib
 for name in "$AUI_CRYPTO" "$AUI_SSL"; do
@@ -70,6 +69,12 @@ export AUTOLITH_RELEASE_COLORLISP_LIBRARY="$TMPDIR/libcolorlisp-tree-sitter.dyli
 relocate "$fffLibrary/lib/libfff_c.dylib" "$AUTOLITH_RELEASE_FFF_LIBRARY" '@loader_path/aui'
 relocate "$colorlispNativeLibrary/lib/libcolorlisp-tree-sitter.dylib" \
   "$AUTOLITH_RELEASE_COLORLISP_LIBRARY" '@loader_path/aui'
+# Verify ad hoc signatures and relative linkage with the native loader.
+# rcodesign verify expects a CMS signature even for ad hoc signed libraries.
+ln -s "$libs" "$TMPDIR/aui"
+"$runtime/bin/sbcl" --noinform --no-userinit --no-sysinit --non-interactive \
+  --eval '(mapc (function sb-alien:load-shared-object) (rest sb-ext:*posix-argv*))' \
+  --end-toplevel-options "$TMPDIR"/*.dylib "$libs"/*.dylib
 (
   cd "$stage"
   echo format=1
