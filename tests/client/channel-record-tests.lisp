@@ -150,7 +150,7 @@
 (defun channel-record-test--completion (renderer ui call)
   "Test that a job result replaces its handoff, even across a history page boundary."
   (let* ((handoff (application-transcript--durable
-                   "scope" '(:tool-result :seq 2 :tool "shell.run" :call-id "a" :status :ok :output ""
+                   "scope" '(:tool-result :seq 2 :tool "shell.run" :call-id "a" :category :success :output ""
                              :details (:tool-execution :handed-off-p t :job (:id "exec:7" :state :running)))))
          (notice  (application-transcript--durable
                    "scope" '(:message :seq 3 :role :user :automatic-p t :content "private envelope"
@@ -278,9 +278,9 @@
                                                             "namespace" "shell" "name" "run"
                                                             "arguments" "{\"command\":\"pwd\"}")))))
          (success  (application-transcript--durable
-                    "scope" '(:tool-result :seq 2 :tool "shell.run" :call-id "a" :status :ok :output "")))
+                    "scope" '(:tool-result :seq 2 :tool "shell.run" :call-id "a" :category :success :output "")))
          (failure  (application-transcript--durable
-                    "scope" '(:tool-result :seq 3 :tool "shell.run" :call-id "a" :status :error :output "refused"))))
+                    "scope" '(:tool-result :seq 3 :tool "shell.run" :call-id "a" :category :failure :output "refused"))))
     (with-terminal-ui (ui (terminal-ui-create :terminal terminal))
       (terminal-ui-connect-transcript-actions ui)
       (let ((renderer (terminal-channel-records-create ui)))
@@ -316,7 +316,7 @@
                          :data (list :name "lisp.eval" :call-id (application-transcript--call-id "scope" "error")
                                      :arguments (json-object "code" "(error)"))))
                (failure (application-transcript--durable
-                         "scope" (list :tool-result :seq 6 :tool "lisp.eval" :call-id "error" :status ':error
+                          "scope" (list :tool-result :seq 6 :tool "lisp.eval" :call-id "error" :category ':failure
                                        :output  (format nil "Condition details~%~%Backtrace:~%evaluation frame")
                                        :details '(:evaluation (:backtrace "evaluation frame"))))))
           (terminal-channel-records-reset renderer (list call failure) nil)
@@ -348,10 +348,11 @@
                             :data (list :name name :call-id (application-transcript--call-id "scope" "evaluation")
                                         :arguments (json-object "forms" (vector "(values)")))))
                    (result (application-transcript--durable
-                            "scope" (list :tool-result :seq 8 :tool name :call-id "evaluation" :status status
-                                          :output  output
-                                          :details (list :evaluation (append sections '(:capture "private capture"))
-                                                         :shell-calls '("private nested call") :execution-status ':exited)))))
+                             "scope" (list :tool-result :seq 8 :tool name :call-id "evaluation"
+                                           :category (if (eq status ':ok) ':success ':failure)
+                                          :output    output
+                                          :details   (list :evaluation (append sections '(:capture "private capture"))
+                                                           :shell-calls '("private nested call") :execution-status ':exited)))))
               (setf result (getf (rest (world-frame-decode (world-frame-encode (list :reply :result result)))) :result))
               (test-assert (equal (getf (getf result :data) :details) (list :evaluation sections))
                            "The decoded result only contains the public evaluation sections.")
@@ -367,7 +368,7 @@
                              "Prepended evaluation calls match the live styled rows.")))))
         (let ((result (application-transcript--durable
                        "scope" '(:tool-result :seq 9 :tool "lisp.eval" :call-id "malformed"
-                                 :status :error :output "canonical failure"))))
+                                  :category :failure :output "canonical failure"))))
           (terminal-channel-records-reset renderer (list result) nil)
           (let ((rows (channel-record-test--rows ui)))
             (dolist (details '((:evaluation (:values 42))
@@ -521,7 +522,7 @@
            (results                                 (loop for sequence in '(5 6) for id in '("a" "b")
                                                           collect (application-transcript--durable
                                                                    "paired" (list :tool-result :seq sequence :tool "shell.run"
-                                                                                  :call-id id :status ':ok :output ""))))
+                                                                                   :call-id id :category ':success :output ""))))
            (stream                                  (channel-record-test--record 7 "stream" :active-p t))
            (final                                   (channel-record-test--record 8 "stream")))
       (dolist (result results)

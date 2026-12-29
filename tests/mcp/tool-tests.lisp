@@ -4199,7 +4199,7 @@
 
 (-> test-mcp-answer-presentation () null)
 (defun test-mcp-answer-presentation ()
-  "Test compact answers and structured multi-section results across durable replay."
+  "Test live and replayed MCP answers through projection and client presentation."
   (with-test-configuration (configuration)
     (multiple-value-bind (manager transport) (test-mcp--manager configuration)
       (declare (ignore transport))
@@ -4207,52 +4207,38 @@
            (let* ((registry     (make-instance 'tool-registry))
                   (conversation (conversation-create configuration))
                   (context      (test-mcp--context configuration conversation registry))
-                  (application  (application-tests--presenter :columns 120)))
+                  (server       (make-instance 'application :configuration configuration :conversation conversation
+                                               :world-server (test-world-server configuration)))
+                  (presenter    (application-tests--presenter :columns 120)))
              (test-mcp--lease registry manager)
-             (dolist (raw-name '("read file" "read/file" "mutate"))
-               (let* ((tool   (test-mcp--tool-with-raw-name registry raw-name))
-                      (record (list :tool-result :tool (tool-canonical-name tool)
-                                    :status ':ok :output "answer")))
-                 (test-assert (null (conversation-record-entry application record))
-                             "successful MCP answers collapse")
-                 (setf (getf (rest record) :status) ':error)
-                 (test-assert (conversation-record-entry application record)
-                             "MCP failures remain visible")))
-             (let* ((tool (test-mcp--tool-with-raw-name registry "read/file"))
-                    (result
-                      (mcp-tools--call-result
-                       tool context
-                       (make-instance
-                        'mcp-call-result
-                        :content            (list (json-object "type" "text" "text"
-                                                               "{\"btc_price_usd\":82225.0}")
-                                                  (json-object "type" "text" "text"
-                                                               "{\"exchange\":\"test-market\"}"))
-                        :structured-content (json-object "updated_at" "2026-10-16")
-                        :error-p nil :raw (json-object)))))
-               (conversation-append-tool-result
-                conversation "mcp-answer" :tool-name (tool-canonical-name tool)
-                :output                              (tool-result-content result)
-                :details (tool-result-details result) :success-p nil)
-               (let* ((record (first (conversation-records-newest conversation 1)))
-                      (entry  (conversation-record-entry application record))
-                      (text   (terminal--spans-text entry)))
-                 (test-assert (and (search "{\"btc_price_usd\":82225.0}" text)
-                                   (search "{\"exchange\":\"test-market\"}" text))
-                              "MCP text sections that look like JSON are literal")
-                 (test-assert (and (search "updated_at" text) (search "2026-10-16" text)
-                                   (not (search "{\"updated_at\"" text)))
-                              "only the native structured section uses field layout")
-                 (let ((*application-tool-output-lines* 1))
-                   (test-assert
-                    (= (length (application--mcp-content-rows application record)) 2)
-                    "MCP content sections share one bounded preview plus an omission row")))))
+             (let ((tool (test-mcp--tool-with-raw-name registry "read/file")))
+               (dolist (error-p '(nil t))
+                 (let ((result (mcp-tools--call-result
+                                tool context
+                                (make-instance 'mcp-call-result
+                                               :content            (list (json-object "type" "text" "text" "{\"answer\":42}")
+                                                                         (json-object "type" "text" "text" "another section"))
+                                               :structured-content (json-object "updated_at" "2026-10-16")
+                                               :error-p error-p :raw (json-object)))))
+                   (dolist (sample (application-tests--projected-tool-results
+                                    server presenter :tool (tool-canonical-name tool)
+                                    :category              (if error-p ':failure ':success)
+                                    :output (tool-result-content result) :details (tool-result-details result)))
+                     (let ((wire  (first sample))
+                           (entry (second sample)))
+                       (test-assert (null (getf (getf wire :data) :details))
+                                    "The client receives no native MCP section metadata.")
+                       (if error-p
+                           (let ((text (terminal--spans-text entry)))
+                             (test-assert (and (search "{\"answer\":42}" text) (search "another section" text))
+                                          "MCP failures show their literal output."))
+                           (test-assert (null entry) "Successful MCP answers have no standalone entry."))))))))
         (mcp-manager-close manager))))
   nil)
 
 (-> test-mcp-malformed-presentation-metadata () null)
 (defun test-mcp-malformed-presentation-metadata ()
-  "Fall back to readable output when replayed MCP section metadata is invalid."
+  "Test that malformed MCP metadata does not affect projected failure output."
   (let ((application (application-tests--presenter :columns 80)))
     (dolist (details
               '((:mcp-content :sections ((:text -1 1)))
@@ -4263,10 +4249,9 @@
                 (:mcp-content :sections ((:unknown 0 3)))
                 (:mcp-content :sections (:text 0 3))
                 (:mcp-content :sections . 1)))
-      (let* ((record (list :tool-result :tool "unavailable.operation"
-                            :status ':error :output "{\"answer\":42}"
-                           :details     details))
-             (entry  (conversation-record-entry application record)))
+      (let* ((record (list :tool-result :seq 1 :call-id "mcp" :tool "unavailable.operation"
+                           :category ':failure :output "{\"answer\":42}" :details details))
+             (entry  (application-tests--client-entry application record)))
         (test-assert (and entry
                           (search "answer" (terminal--spans-text entry))
                           (search "42" (terminal--spans-text entry)))
@@ -4325,7 +4310,7 @@
                    (test-assert (search label text) "unregistered tool calls use the saved label")
                    (test-assert (not (search (tool-canonical-name tool) text))
                                 "encoded identity is absent from replay presentation"))
-                 (test-assert (null (conversation-record-entry application result-record))
+                 (test-assert (null (application-tests--client-entry application result-record))
                               "unregistered successful MCP results are hidden")
                  (test-assert (string= wire-json (getf (rest call-record) :wire-json))
                               "the persisted provider call retains its exact identity")
@@ -4339,7 +4324,7 @@
                    (setf (getf (rest handoff) :details)
                          (list :tool-execution :job job :handed-off-p t :handoff-reason ':grace-expired))
                    (test-assert (search label (terminal--spans-text
-                                               (conversation-record-entry application handoff)))
+                                               (application-tests--client-entry application handoff)))
                                 "handoff headers use the saved tool label")))))
         (mcp-manager-close manager))))
   nil)

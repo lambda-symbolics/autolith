@@ -49,7 +49,7 @@ result that contains the page, or NIL if the conversation contains no such resul
                       (push (list* :result nil fields) receipts))
                      (:tool-result
                       (when-let ((receipt (and (equal (getf fields :tool) "web_extra.gist")
-                                               (eq (getf fields :status) ':ok)
+                                               (eq (getf fields :category) ':success)
                                                (find (getf fields :call-id) receipts
                                                      :key  (lambda (receipt) (getf receipt :call-id))
                                                      :test #'equal))))

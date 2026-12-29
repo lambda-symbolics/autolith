@@ -150,15 +150,12 @@ MENTIONS are the bindings of the mentions in TEXT."
     ("child.spawn"         :layout :child-spawn)
     ("resource.read"       :layout :resource-read)
     ("resource.edit"       :layout :resource-edit :compact-visible-p t)
-    ("search.content"      :layout :search-content)
     ("lisp.paren-check"    :layout :lisp-paren-check :compact-visible-p t)
-    ("lisp.source"         :layout :lisp-source)
     ("lisp.scratchpad-run" :compact-visible-p t)
     ("lisp.eval"           :layout :lisp-input :source-argument "forms" :compact-visible-p t)
     ("self.eval"           :layout :lisp-input :source-argument "forms" :compact-visible-p t)
     ("self.define"         :layout :lisp-input :source-argument "definition")
-    ("self.exercise"       :layout :lisp-input :source-argument "form")
-    ("self.diff"           :layout :self-diff))
+    ("self.exercise"       :layout :lisp-input :source-argument "form"))
   "The transcript layouts of tools by canonical name.
 
 :LAYOUT selects the methods for calls and results. :SOURCE-ARGUMENT is the name
@@ -551,7 +548,8 @@ The optional :REASON string of COMPLETION is shown below the notice."
 (defun application--tool-result-visible-p (record)
   "Return true when tool RECORD has a visible standalone result."
   (or (not (eq (getf (rest record) :status) ':ok))
-      (not (null (application--tool-execution-handoff record)))
+      (not (null (application--tool-execution-handoff (getf (rest record) :details)
+                                                      (getf (rest record) :status))))
       (tool-layout (getf (rest record) :tool) ':compact-visible-p)))
 
 (-> application--record-entry-semantics (list list) list)
@@ -570,12 +568,12 @@ The optional :REASON string of COMPLETION is shown below the notice."
        (setf group (if single-row-p (getf properties :name) ':call)))
       (:tool-result
        (cond
-         ((application--tool-execution-handoff record)
-          (setf kind ':handoff
-                group (when single-row-p
-                        (format nil "handoff ~A" (getf properties :tool)))))
-         ((and single-row-p (eq (getf properties :status) ':ok))
-          (setf group ':success)))))
+        ((application--tool-execution-handoff (getf properties :details) (getf properties :status))
+         (setf kind ':handoff
+               group (when single-row-p
+                       (format nil "handoff ~A" (getf properties :tool)))))
+        ((and single-row-p (eq (getf properties :status) ':ok))
+         (setf group ':success)))))
     (list :entry-kind kind :group group)))
 
 (-> application--record-layout (transcript-presenter list &key (:expanded-input-p boolean)) function)

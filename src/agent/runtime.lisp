@@ -1173,6 +1173,7 @@ If CREATE-P is true, add a missing slot initialized to NIL."
              :call-id    call-id
              :tool       tool-name
              :success-p  nil
+             :category   ':failure
              :output     message))))
   nil)
 

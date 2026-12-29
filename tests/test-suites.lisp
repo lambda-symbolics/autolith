@@ -1505,17 +1505,12 @@
   test-failed-turn-publishes-durable-wreckage
   test-transcript-entries
   test-tool-call-inline-arguments
-  test-native-tool-result-presentation
-  test-native-continuity-presentation
-  test-native-tool-result-presentation-bounds
+  test-projected-tool-result-presentation
   test-lisp-rainbow-parentheses
   test-lisp-rainbow-display-scope
-  test-lisp-source-result-highlighting
   test-evaluation-value-highlighting
   test-tool-output-literal-presentation
   test-raw-diff-output-presentation
-  test-resource-source-highlighting
-  test-search-source-highlighting
   test-tool-execution-handoff-presentation
   test-fatal-boundaries-keep-backtraces
   test-crash-capsule-correlation

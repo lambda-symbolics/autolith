@@ -523,15 +523,15 @@
                             "{\"type\":\"function_call\",\"call_id\":\"ok-call\",\"name\":\"resource.read\",\"arguments\":\"{}\"}")
                       (list :provider-item
                             :wire-json
-                            "{\"type\":\"function_call\",\"call_id\":\"legacy-call\",\"name\":\"resource.read\",\"arguments\":\"{}\"}")
+                            "{\"type\":\"function_call\",\"call_id\":\"neutral-call\",\"name\":\"resource.read\",\"arguments\":\"{}\"}")
                       (list :provider-item
                             :wire-json
                             "{\"type\":\"function_call\",\"call_id\":\"bad-call\",\"name\":\"shell.run\",\"arguments\":\"{}\"}")
-                      (list :tool-result :call-id "ok-call" :tool "resource.read" :status ':ok
+                      (list :tool-result :call-id "ok-call" :tool "resource.read" :category ':success
                             :output "completed output")
-                      (list :tool-result :call-id "legacy-call" :tool "resource.read" :status ':success
-                            :output "legacy output")
-                      (list :tool-result :call-id "bad-call" :tool "shell.run" :status ':failure
+                      (list :tool-result :call-id "neutral-call" :tool "resource.read" :category ':neutral
+                            :output "neutral output")
+                      (list :tool-result :call-id "bad-call" :tool "shell.run" :category ':failure
                             :output "failed output")))
              (conversation-append-record
               conversation
@@ -572,13 +572,13 @@
                                                tool-updates))
                         "Each result references its declared call.")
            (test-assert (equal '(("completed" "completed output")
-                                 ("completed" "legacy output")
+                                 ("completed" "neutral output")
                                  ("failed" "failed output"))
                                (mapcar (lambda (update)
                                          (list (agentcomms:json-get update "status")
                                                (agentcomms:json-get update "rawOutput")))
                                        tool-updates))
-                        "Current and historical tool statuses and outputs survive replay.")))
+                        "Neutral and successful calls are complete. Failed calls have a failure status.")))
        :results nil))))
 
 (-> test-acp-session-submission-sources () null)

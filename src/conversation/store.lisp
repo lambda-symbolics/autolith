@@ -1345,12 +1345,23 @@ Run before post-publication adapters; callbacks must perform only local bookkeep
                                (conversation-projection conversation) ':reasoning-model)) model)))
       (clinker-transcript:projection-append (conversation-projection conversation) item))))
 
+(-> conversation-tool-result-status (keyword) keyword)
+(defun conversation-tool-result-status (category)
+  "Return the public status of a result in CATEGORY. Neutral results have no verdict."
+  (ecase category
+    (:success
+     ':ok)
+    ((:failure :mechanics)
+     ':error)
+    (:neutral
+     ':none)))
+
 (-> conversation--append-record-item (conversation json-object list) json-object)
 (defun conversation--append-record-item (conversation item record)
   "Append ITEM, the provider item of RECORD, and remember which record it shows.
 
 Only a sequenced user message or tool result is remembered."
-  (destructuring-bind (kind &key seq role tool status &allow-other-keys) record
+  (destructuring-bind (kind &key seq role tool category &allow-other-keys) record
     (with-recursive-lock-held ((conversation-append-lock conversation))
       (conversation--append-input-item conversation item)
       (when (and (typep seq '(integer 1))
@@ -1359,7 +1370,7 @@ Only a sequenced user message or tool result is remembered."
               (list* :conversation (conversation-identifier conversation)
                      :sequence     seq
                      (and (eq kind ':tool-result)
-                          (list :tool tool :status status)))))
+                          (list :tool tool :status (conversation-tool-result-status category))))))
       item)))
 
 (-> conversation-item-failed-p (conversation json-object) boolean)
@@ -1372,7 +1383,7 @@ lasts one response from its entry."
     (let ((status (getf (gethash item (conversation-item-records conversation)) :status))
           (entry  (find item (conversation-ephemeral-input-entries conversation)
                         :key (lambda (entry) (getf entry :item)))))
-      (not (null (or (member status '(:error :mechanics))
+      (not (null (or (eq status ':error)
                      (getf entry :failed-p)))))))
 
 (-> conversation--append-ephemeral-input-item
@@ -2062,7 +2073,7 @@ output for one identifier, so it fails instead of poisoning replay."
                     :message  "Tool output contains an invalid content block."
                     :pathname (conversation-pathname conversation)
                     :sequence (conversation-next-sequence conversation)))
-           (when (and attachments (not success-p))
+           (when (and attachments (not (eq category ':success)))
              (error 'conversation-invariant-error
                     :message  "A failed tool result cannot contain image output."
                     :pathname (conversation-pathname conversation)
@@ -2082,15 +2093,6 @@ output for one identifier, so it fails instead of poisoning replay."
                                  :call-id call-id
                                  :tool       tool-name
                                  :tool-label tool-label
-                                 :status     (ecase category
-                                               (:success
-                                                ':ok)
-                                               (:failure
-                                                ':error)
-                                               (:neutral
-                                                ':neutral)
-                                               (:mechanics
-                                                ':mechanics))
                                  :category   category
                                  :details    (conversation--bounded-tool-details details)
                                  :output     output)
@@ -2104,7 +2106,7 @@ output for one identifier, so it fails instead of poisoning replay."
                           (unless attachments
                             (list :wire-json (json-encode item)))))))
                   (setf retained-p t)
-                  (when (eq category ':failure)
+                  (when (eq (conversation-tool-result-status category) ':error)
                     (conversation-note-failed-call conversation call-id))
                   (conversation--append-record-item conversation item record)))
                (:next-response
@@ -2112,7 +2114,7 @@ output for one identifier, so it fails instead of poisoning replay."
                  conversation
                  item
                  :attachments attachments
-                 :failed-p    (not (null (member category '(:failure :mechanics)))))
+                 :failed-p    (eq (conversation-tool-result-status category) ':error))
                 (setf retained-p t)))
              item))
       (unless retained-p
@@ -2764,50 +2766,25 @@ malformed current evidence returns NIL."
 
 (defmethod conversation--project-record
     ((kind (eql :tool-result)) conversation properties)
-  "Project a multimodal or image tool result into a provider function-call output item."
-  (cond
-    ((plist-key-present-p properties :content-blocks)
-     (let ((call-id     (getf properties :call-id))
-           (descriptors (getf properties :content-blocks)))
-       (unless (consp descriptors)
-         (conversation--record-error
-          conversation properties
-          "A persisted multimodal tool result has no content blocks."))
-       (unless (non-empty-string-p call-id)
-         (conversation--record-error
-          conversation properties
-          "A persisted multimodal tool result has no call identifier."))
-       (conversation--append-record-item
-        conversation
-        (function-call-output-item
-         call-id
-         (conversation--tool-content-output
-          (mapcar
-           (lambda (descriptor)
-             (conversation--tool-content-block-from-record
-              conversation descriptor properties))
-           descriptors)))
-        (cons kind properties))))
-    ((plist-key-present-p properties :images)
-     (let ((call-id     (getf properties :call-id))
-           (descriptors (getf properties :images)))
-       (unless (consp descriptors)
-         (conversation--record-error
-          conversation properties "A persisted image tool result has no images."))
-       (unless (non-empty-string-p call-id)
-         (conversation--record-error
-          conversation properties
-          "A persisted image tool result has no call identifier."))
-       (conversation--append-record-item
-        conversation
-        (function-call-output-item
-         call-id
-         (conversation--tool-content-output
-          (append
-           (when (non-empty-string-p (or (getf properties :output) ""))
-             (list (getf properties :output)))
-           (conversation--record-images conversation descriptors))))
-        (cons kind properties))))))
+  "Project the ordered content blocks of a tool result into provider input."
+  (when (plist-key-present-p properties :content-blocks)
+    (let ((call-id     (getf properties :call-id))
+          (descriptors (getf properties :content-blocks)))
+      (unless (consp descriptors)
+        (conversation--record-error
+         conversation properties "A persisted multimodal tool result has no content blocks."))
+      (unless (non-empty-string-p call-id)
+        (conversation--record-error
+         conversation properties "A persisted multimodal tool result has no call identifier."))
+      (conversation--append-record-item
+       conversation
+       (function-call-output-item
+        call-id
+        (conversation--tool-content-output
+         (mapcar (lambda (descriptor)
+                   (conversation--tool-content-block-from-record conversation descriptor properties))
+                 descriptors)))
+       (cons kind properties)))))
 
 (defmethod conversation--project-record
     ((kind (eql :inherited-reference)) conversation properties)
@@ -2905,12 +2882,11 @@ malformed current evidence returns NIL."
          (wire-json-p      (plist-key-present-p properties :wire-json))
          (preview          (conversation--record-preview record)))
     (when (eq kind :tool-result)
-      (when (> (count t (list content-blocks-p images-p wire-json-p)) 1)
-        (conversation--record-error
-         conversation properties
-         "A persisted tool result contains multiple wire projections."))
-      (when (and (or content-blocks-p images-p)
-                 (not (eq (getf properties :status) :ok)))
+      (unless (member (getf properties :category) '(:success :failure :neutral :mechanics))
+        (conversation--record-error conversation properties "Invalid tool result category."))
+      (when (or images-p (and content-blocks-p wire-json-p))
+        (conversation--record-error conversation properties "Invalid tool result projection."))
+      (when (and content-blocks-p (not (eq (getf properties :category) ':success)))
         (conversation--record-error
          conversation properties
          "A failed persisted tool result cannot contain image output.")))
@@ -2920,7 +2896,8 @@ malformed current evidence returns NIL."
       (setf (conversation-picker-preview conversation) preview))
     (when (eq kind :goal)
       (setf (conversation-latest-goal-record conversation) record))
-    (when (and (eq kind :tool-result) (eq (getf properties :status) ':error))
+    (when (and (eq kind :tool-result)
+               (eq (conversation-tool-result-status (getf properties :category)) ':error))
       (conversation-note-failed-call conversation (getf properties :call-id)))
     (when (integerp sequence)
       (setf (conversation-next-sequence conversation)

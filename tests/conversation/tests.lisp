@@ -1054,7 +1054,7 @@
              (let ((repair (first (last records))))
                (test-assert
                 (and (eq (first repair) :tool-result)
-                     (eq (getf (rest repair) :status) :error)
+                     (eq (getf (rest repair) :category) :failure)
                      (string= (getf (rest repair) :call-id)
                               "call-interrupted")
                      (string= (getf (rest repair) :tool)
@@ -1132,7 +1132,7 @@
               :time ,(get-universal-time)
               :call-id "call-duplicate"
               :tool "shell.run"
-              :status :error
+              :category :failure
               :output "The user denied this command."
               :wire-json
               ,(json-encode
@@ -1332,7 +1332,7 @@
                    '(:tool-result
                      :seq 1
                      :call-id "failed-image"
-                     :status :error
+                     :category :failure
                      :content-blocks ((:text "impossible"))))
                   nil)
               (conversation-invariant-error ()
@@ -1346,7 +1346,7 @@
                    '(:tool-result
                      :seq 2
                      :call-id "ambiguous"
-                     :status :ok
+                     :category :success
                      :content-blocks ((:text "one"))
                      :wire-json "{}"))
                   nil)

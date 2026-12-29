@@ -71,12 +71,12 @@
      (conversation-replay--project-provider-item record))
     (:tool-result
      (list ':tool-result
-           :seq      (getf (rest record) :seq)
-           :time     (getf (rest record) :time)
-           :tool     (getf (rest record) :tool)
-           :status   (getf (rest record) :status)
-            :details (getf (rest record) :details)
-           :output   (getf (rest record) :output)))
+           :seq     (getf (rest record) :seq)
+           :time    (getf (rest record) :time)
+           :tool    (getf (rest record) :tool)
+           :status  (conversation-tool-result-status (getf (rest record) :category))
+           :details (getf (rest record) :details)
+           :output  (getf (rest record) :output)))
     (:turn-aborted
      (list ':turn-aborted
            :seq               (getf (rest record) :seq)

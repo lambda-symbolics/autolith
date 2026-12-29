@@ -1257,8 +1257,18 @@ use the line numbers in OPERATION."
               timing))))
     (application--tool-entry
      application
-     :style  (if success-p ':success ':failure)
-     :header (format nil "~:[! ~A failed~;✓ ~A~]" success-p tool-name)
+     :style  (cond ((eq (getf (rest record) :status) ':none)
+                    ':notice)
+                   (success-p
+                    ':success)
+                   (t
+                    ':failure))
+     :header (cond ((eq (getf (rest record) :status) ':none)
+                    (format nil "· ~A" tool-name))
+                   (success-p
+                    (format nil "✓ ~A" tool-name))
+                   (t
+                    (format nil "! ~A failed" tool-name)))
      :detail complete-detail
      :rows   rows)))
 
@@ -1350,250 +1360,6 @@ use the line numbers in OPERATION."
   "Render bounded OUTPUT as literal text, without inferring a data format."
   (application--preview-rows output ':dim *application-tool-output-lines* :gutter "│ "))
 
-(-> application--mcp-content-sections (t string) list)
-(defun application--mcp-content-sections (details output)
-  "Return valid MCP section metadata, or NIL for a malformed or clipped record."
-  (when (and (proper-list-p details)
-             (eq (first details) ':mcp-content)
-             (evenp (length (rest details))))
-    (let ((sections (getf (rest details) :sections)))
-      (when (and (proper-list-p sections)
-                 (every (lambda (section)
-                          (and (proper-list-p section)
-                               (= (length section) 3)
-                               (member (first section) '(:text :structured))
-                               (typep (second section) '(integer 0))
-                               (typep (third section) '(integer 0))
-                               (<= (second section) (third section) (length output))))
-                        sections))
-        sections))))
-
-(-> application--mcp-content-rows (transcript-presenter list) list)
-(defun application--mcp-content-rows (application record)
-  "Format validated MCP content sections independently within one row budget."
-  (let* ((output    (or (getf (rest record) :output) ""))
-         (details   (getf (rest record) :details))
-         (sections  (application--mcp-content-sections details output))
-         (rows      nil)
-         (processed 0))
-    (dolist (section sections)
-      (when (>= (length rows) *application-tool-output-lines*)
-        (return))
-      (incf processed)
-      (destructuring-bind (kind start end) section
-        (setf rows
-              (append rows
-                      (ecase kind
-                        (:text
-                         (application--tool-text-rows (subseq output start end)))
-                        (:structured
-                         (application--mcp-structured-rows application details)))))))
-    (if (or (> (length rows) *application-tool-output-lines*)
-            (< processed (length sections)))
-        (append (subseq rows 0 (min (length rows) *application-tool-output-lines*))
-                (list (list (terminal-span ':dim "… more content"))))
-        rows)))
-
-(-> application--native-details-value (t) (values t boolean))
-(defun application--native-details-value (details)
-  "Project retained native task or mission DETAILS into bounded display data.
-
-Never read serialized Lisp. Limit traversal, including malformed or circular
-lists, independently of the producer's transport limits."
-  (block invalid
-    (let ((remaining 256))
-      (labels ((project (value depth)
-                 (when (or (minusp (decf remaining)) (zerop depth))
-                   (return-from project "… more details"))
-                 (cond
-                   ((stringp value)
-                    (bounded-string value :limit 500))
-                   ((eq value ':mcp-false)
-                    (json-false))
-                   ((keywordp value)
-                    (string-downcase (symbol-name value)))
-                   ((or (null value) (numberp value) (eq value t) (json-false-p value))
-                    value)
-                   ((json-object-p value)
-                    (let ((object (make-hash-table :test #'equal)) (count 0))
-                      (block fields
-                        (maphash (lambda (key item)
-                                   (unless (stringp key)
-                                     (return-from invalid (values nil nil)))
-                                   (when (>= count 64)
-                                     (setf (gethash "…" object) "more fields")
-                                     (return-from fields nil))
-                                   (incf count)
-                                   (setf (gethash (bounded-string key :limit 80) object)
-                                         (project item (1- depth))))
-                                 value))
-                      object))
-                   ((and (consp value) (eq (first value) ':mcp-object))
-                    (let ((object (make-hash-table :test #'equal)))
-                      (loop for tail on (rest value) for field = (first tail) repeat 13
-                            do (unless (and (consp field) (stringp (first field))
-                                            (consp (rest field)) (null (rest (rest field))))
-                                 (return-from invalid (values nil nil)))
-                               (setf (gethash (first field) object) (project (second field) (1- depth))))
-                      object))
-                   ((and (consp value) (eq (first value) ':mcp-array))
-                    (coerce (loop for tail on (rest value) repeat 13
-                                  collect (project (first tail) (1- depth)))
-                            'vector))
-                   ((consp value)
-                    (if (keywordp (first value))
-                        (let ((object (make-hash-table :test #'equal))
-                              (tail   value))
-                          (loop repeat 64
-                                while tail
-                                do (unless (and (consp tail) (keywordp (first tail))
-                                                (consp (rest tail)))
-                                     (return-from invalid (values nil nil)))
-                                   (setf (gethash (string-downcase (symbol-name (first tail))) object)
-                                         (project (second tail) (1- depth))
-                                         tail (nthcdr 2 tail)))
-                          (when tail (setf (gethash "…" object) "more fields"))
-                          object)
-                        (let ((items nil) (tail value))
-                          (loop repeat *application-tool-structure-items*
-                                while (consp tail)
-                                do (push (project (first tail) (1- depth)) items)
-                                   (setf tail (rest tail)))
-                          (unless (or (null tail) (consp tail))
-                            (return-from invalid (values nil nil)))
-                          (when tail (push "… more items" items))
-                          (coerce (nreverse items) 'vector))))
-                   ((and (vectorp value) (not (stringp value)))
-                    (let* ((count (min (length value) *application-tool-structure-items*))
-                           (items (loop for index below count
-                                        collect (project (aref value index) (1- depth)))))
-                      (when (< count (length value))
-                        (setf items (append items (list "… more items"))))
-                      (coerce items 'vector)))
-                   (t
-                    (return-from invalid (values nil nil))))))
-        (when (consp details)
-          (let ((tagged-p (member (first details)
-                                  '(:child-spawn :task-run :job-list :job-get
-                                    :job-cancel :mission :mcp-content))))
-            (when (or tagged-p
-                      (member (first details)
-                              '(:job :continuity-list :classification :job-id :execution-id)))
-              (let ((value (project (if tagged-p (rest details) details) 8)))
-                (if (json-object-p value)
-                    (values value t)
-                    (values nil nil))))))))))
-
-(-> application--mcp-structured-rows (transcript-presenter list) list)
-(defun application--mcp-structured-rows (application details)
-  "Render an MCP structured section from the native portable value only."
-  (multiple-value-bind (value valid-p)
-      (application--native-details-value
-       (list :mcp-content :structured-content (getf (rest details) :structured-content)))
-    (let ((content                             (and valid-p (json-get value "structured-content")))
-          (*application-tool-structure-budget* 64))
-      (cond
-        ((json-object-p content)
-         (or (application--structured-object-rows application content :depth 8)
-             (list (list (terminal-span ':dim "empty structured content")))))
-        (content
-         (application--structured-value-rows application "result" content :depth 8))
-        (t
-         (list (list (terminal-span ':dim "structured content unavailable"))))))))
-
-(-> application--native-job-rows (transcript-presenter json-object) list)
-(defun application--native-job-rows (application object)
-  "Show one bounded native task, agent, or job identity and its progress."
-  (let* ((result       (json-get object "result"))
-         (progress     (json-get object "progress"))
-         (diagnostic-p (equal (json-get object "kind") "diagnostic"))
-         (state        (or (json-get object "state") (json-get object "classification")
-                           (json-get object "status") (and diagnostic-p "failed")))
-         (status       (and (json-object-p result) (json-get result "status")))
-         (identity     (or (json-get object "id") (json-get object "name")
-                           (json-get object "job-id") (json-get object "execution-id") "task"))
-         (tool-name    (json-get object "tool"))
-         (shell-p      (equal tool-name "shell.run"))
-         (summary      (unless shell-p
-                         (or (and (json-object-p result)
-                                  (or (json-get result "summary") (json-get result "label")
-                                      (json-get result "output") (json-get result "content")))
-                             (json-get object "summary") (json-get object "description"))))
-         (failure      (or (and (not shell-p) (json-object-p result) (json-get result "error"))
-                           (json-get object "cause") (json-get object "condition-report")
-                           (json-get object "cancellation-reason")))
-         (duration     (or (and (json-object-p progress) (json-get progress "duration-ms"))
-                           (and (json-object-p result) (json-get result "duration-ms"))
-                           (json-get object "duration-ms")))
-         (requests     (and (json-object-p progress) (json-get progress "request-count")))
-         (current-tool (and (json-object-p progress) (json-get progress "current-tool")))
-         (path         (or (json-get object "path") (json-get object "pathname")
-                           (and (json-object-p result) (json-get result "output-path")))))
-    (append
-     (list (append
-            (list (terminal-span (if (or (equal status "failure") (equal state "failed"))
-                                     ':failure ':strong)
-                                 (sanitize-text (application--presentation-value identity) :single-line-p t)))
-            (loop for value in (list state (unless (equal state status) status))
-                  when value
-                    append (list (terminal-span ':dim " · ")
-                                 (terminal-span (application--structured-value-style "state" value)
-                                                (sanitize-text (application--presentation-value value)
-                                                               :single-line-p t))))))
-     (application--tool-field-rows
-      application
-      (loop for (label value style) in
-            (list (list "tool" tool-name ':code)
-                  (list "duration" (and duration (format nil "~A ms" duration)) ':plain)
-                  (list "requests" (and requests (princ-to-string requests)) ':plain)
-                  (list "current tool" current-tool ':code)
-                  (list "summary" summary ':plain)
-                  (list "condition" failure (if (equal state "cancelled") ':notice ':failure))
-                  (list "path" path ':code))
-            when value
-            collect (list :label label
-                          :value (bounded-string (application--presentation-value value) :limit 200)
-                          :style style)))
-     (when shell-p
-         (application--native-shell-result-rows result)))))
-
-(-> application--native-details-rows (transcript-presenter list) list)
-(defun application--native-details-rows (application record)
-  "Render retained portable native details with bounded semantic fields."
-  (multiple-value-bind (value valid-p)
-      (let ((details (getf (rest record) :details)))
-        (unless (and (consp details) (eq (first details) ':mcp-content))
-          (application--native-details-value details)))
-    (when valid-p
-      (let* ((job      (json-get value "job"))
-             (items    (or (json-get value "results") (json-get value "jobs")
-                           (json-get value "entries")))
-             (rows     (cond
-                         ((json-object-p job)
-                          (application--native-job-rows application job))
-                         ((or (json-get value "classification") (json-get value "job-id"))
-                          (application--native-job-rows application value))
-                         ((and (vectorp items) (not (stringp items)))
-                          (if (zerop (length items))
-                              (list (list (terminal-span ':dim "no entries")))
-                              (loop for item across items
-                                    if (json-object-p item)
-                                      append (application--native-job-rows application item)
-                                    else
-                                      collect (list (terminal-span ':dim "… more entries")))))
-                         (t
-                          (application--structured-object-rows application value :depth 8))))
-             (paging   (when (json-get value "next-offset")
-                         (application--tool-field-rows
-                          application
-                          (list (list :label "next offset"
-                                      :value (princ-to-string (json-get value "next-offset")))))))
-             (all-rows (append rows paging)))
-        (if (> (length all-rows) *application-tool-output-lines*)
-            (append (subseq all-rows 0 *application-tool-output-lines*)
-                    (list (list (terminal-span ':dim "… more details"))))
-            all-rows)))))
-
 (-> application--structured-result-output-p (list) boolean)
 (defun application--structured-result-output-p (record)
   "Identify producer-owned envelopes without inspecting model-facing output."
@@ -1614,24 +1380,22 @@ lists, independently of the producer's transport limits."
     (application--tool-result-entry
      application record
      :rows (or (application--evaluation-result-rows record)
-               (if (application--tool-result-success-p record)
-                   (application--tool-text-rows output)
-                   (application--failure-result-rows output))))))
+               (if (member (getf (rest record) :status) '(:ok :none))
+                  (application--tool-text-rows output)
+                  (application--failure-result-rows output))))))
 
 (-> application--generic-tool-result-entry (transcript-presenter list) list)
 (defun application--generic-tool-result-entry (application record)
-  "Return a readable fallback entry using native details or bounded literal text."
+  "Return a readable fallback entry using evaluation sections or bounded literal text."
   (let ((output (or (getf (rest record) :output) "")))
     (application--tool-result-entry
      application
      record
-     :rows (or (application--mcp-content-rows application record)
-               (application--native-details-rows application record)
-               (application--evaluation-result-rows record)
+     :rows (or (application--evaluation-result-rows record)
                (cond
                  ((application--structured-result-output-p record)
                   (list (list (terminal-span ':dim "result details unavailable"))))
-                 ((application--tool-result-success-p record)
+                 ((member (getf (rest record) :status) '(:ok :none))
                   (application--tool-text-rows output))
                  (t
                   (application--failure-result-rows
@@ -1691,7 +1455,8 @@ the call itself."
     (layout (application transcript-presenter) record)
   "Present native background handoffs before any tool-specific output renderer."
   (declare (ignore layout))
-  (if-let ((handoff (application--tool-execution-handoff record)))
+  (if-let ((handoff (application--tool-execution-handoff (getf (rest record) :details)
+                                                        (getf (rest record) :status))))
       (application--tool-execution-handoff-entry application (getf (rest record) :tool) handoff)
       (call-next-method)))
 
@@ -1736,22 +1501,6 @@ Mark reports that repeat an active papercut as already reported."
                            (application--preview-rows text (if stderr-p ':failure ':dim)
                                                       *application-tool-output-lines* :gutter "│ ")))))
 
-(-> application--native-shell-result-rows (t) list)
-(defun application--native-shell-result-rows (result)
-  "Render the retained streams of RESULT."
-  (when (json-object-p result)
-    (let* ((details (json-get result "details"))
-           (streams (and (json-object-p details) (json-get details "output-streams"))))
-      (when (and (vectorp streams) (not (stringp streams)))
-        (application--shell-result-rows
-         (list :output-streams
-               (loop for section across streams
-                     when (json-object-p section)
-                       collect (list :stream (if (equal (json-get section "stream") "stderr")
-                                                 ':stderr ':stdout)
-                                     :head   (json-get section "head")
-                                     :tail   (json-get section "tail")))))))))
-
 (defmethod application-tool-result-entry
     ((layout (eql ':shell-run)) (application transcript-presenter) record)
   "Show shell output, or a refusal or invocation diagnostic."
@@ -1768,8 +1517,7 @@ Mark reports that repeat an active papercut as already reported."
         :rows      (application--shell-result-rows details)))
       ((or (and (consp details) (eq (first details) ':shell-command-denial))
            (and (proper-list-p details) (evenp (length details))
-                (getf details :shell-invocation-diagnostic-p))
-           (eq (getf properties :category) ':mechanics))
+                (getf details :shell-invocation-diagnostic-p)))
        (application--tool-result-entry
         application record :rows (application--failure-result-rows (or (getf properties :output) "")
                                                                   :tool-name "shell.run")))
@@ -1818,82 +1566,6 @@ Mark reports that repeat an active papercut as already reported."
                      "balanced")))
       (call-next-method)))
 
-(defmethod application-tool-result-entry
-    ((layout (eql ':lisp-source)) (application transcript-presenter) record)
-  "Present matching source as a bounded Lisp code area."
-  (if (application--tool-result-success-p record)
-      (application--tool-result-entry
-       application
-       record
-       :rows (application--source-preview-rows
-              (or (getf (rest record) :output) "")
-              :language              *application-common-lisp-language*
-              :rainbow-parentheses-p t
-              :limit                 *application-tool-output-lines*))
-      (call-next-method)))
-
-(defmethod application-tool-result-entry
-    ((layout (eql ':self-diff)) (application transcript-presenter) record)
-  "Present pending active-image mutations as bounded Lisp source."
-  (if (application--tool-result-success-p record)
-      (application--tool-result-entry
-       application
-       record
-       :rows (application--source-preview-rows
-              (or (getf (rest record) :output) "")
-              :language *application-common-lisp-language*
-              :limit    *application-tool-output-lines*))
-      (call-next-method)))
-
-
-;;;; -- Numbered Resource Source --
-
-(-> application--numbered-source-line (string) (option cons))
-(defun application--numbered-source-line (line)
-  "Split a numbered resource LINE into its exact annotation and source text."
-  (let* ((start (position-if-not (lambda (character) (char= character #\Space)) line))
-         (end   (and start (position-if-not #'digit-char-p line :start start))))
-    (when (and start end (< start end))
-      (when-let ((separator
-                   (cond
-                     ((and (char= (char line end) #\:)
-                           (<= (+ end 7) (length line))
-                           (every (lambda (character) (digit-char-p character 16))
-                                  (subseq line (1+ end) (+ end 5)))
-                           (string= "  " line :start2 (+ end 5) :end2 (+ end 7)))
-                      (+ end 7))
-                     ((and (<= (+ end 2) (length line))
-                           (string= "  " line :start2 end :end2 (+ end 2)))
-                      (+ end 2)))))
-        (cons (subseq line 0 separator) (subseq line separator))))))
-
-(-> application--resource-source-rows (list) (option list))
-(defun application--resource-source-rows (details)
-  "Highlight retained source lines without resolving or rereading their file."
-  (let* ((uri   (getf details :uri))
-         (path  (and uri (application--file-resource-path uri)))
-         (lines (getf details :lines)))
-    (when (and path lines)
-      (let* ((visible-count (min *application-tool-output-lines* (length lines)))
-             (elisions      (getf details :elisions))
-             (source        (format nil "~{~A~^~%~}" (mapcar #'third lines)))
-             (highlighted   (highlight-lines source :pathname path :span-function #'syntax--terminal-span)))
-        (append
-         (list (list (terminal-span ':dim (format nil "URI: ~A" uri))))
-         (loop for (number anchor text) in lines
-               for index below visible-count
-               collect (append
-                        (list (terminal-span ':dim "│ ")
-                              (terminal-span ':dim (format nil "~6D:~A  " number anchor)))
-                        (if (and highlighted (< index (length highlighted)))
-                            (aref highlighted index)
-                            (list (terminal-span ':plain text)))))
-         (when (> (length lines) visible-count)
-           (list (list (terminal-span ':dim
-                                      (format nil "… +~D more source lines" (- (length lines) visible-count))))))
-         (when elisions
-           (list (list (terminal-span ':dim (format nil "Elided: ~{~A~^; ~}" elisions))))))))))
-
 (-> application--resource-read-failure-cause (list) (option string))
 (defun application--resource-read-failure-cause (record)
   "Return the retained read failure cause, or extract a missing-file diagnostic."
@@ -1910,74 +1582,9 @@ Mark reports that repeat an active papercut as already reported."
 
 (defmethod application-tool-result-entry
     ((layout (eql ':resource-read)) (application transcript-presenter) record)
-  "Present the retained source window or a structured failure cause."
-  (let* ((details (getf (getf (rest record) :details) :resource-read))
-         (rows    (and (application--tool-result-success-p record)
-                       (application--resource-source-rows details)))
-         (cause   (application--resource-read-failure-cause record)))
-    (cond
-      (rows
-       (application--tool-result-entry application record :rows rows))
-      ((and (not (application--tool-result-success-p record)) cause)
-       (application--tool-result-entry application record :rows (application--failure-result-rows cause)))
-      (t
-       (call-next-method)))))
-
-
-;;;; -- Search Source Matches --
-
-(-> application--search-result-path (string) (option string))
-(defun application--search-result-path (line)
-  "Extract the path from a retained PATH:LINE:COLUMN search heading."
-  (let* ((end    (or (search " [git:" line :from-end t) (length line)))
-         (column (position #\: line :end end :from-end t))
-         (number (and column (position #\: line :end column :from-end t))))
-    (when (and number column (plusp number)
-               (< (1+ number) column) (< (1+ column) end)
-               (every #'digit-char-p (subseq line (1+ number) column))
-               (every #'digit-char-p (subseq line (1+ column) end)))
-      (subseq line 0 number))))
-
-(-> application--search-source-rows (string) (option list))
-(defun application--search-source-rows (output)
-  "Highlight bounded search snippets using retained headings, not current files."
-  (let* ((lines         (application--display-lines output))
-         (visible-count (min *application-tool-output-lines* (length lines)))
-         (path          nil)
-         (highlighted-p nil)
-         (rows
-           (loop for line in (subseq lines 0 visible-count)
-                 for heading = (application--search-result-path line)
-                 for marker = (position-if-not (lambda (character) (char= character #\Space)) line)
-                 for source = (and path marker (char= (char line marker) #\>)
-                                   (application--numbered-source-line (subseq line (1+ marker))))
-                 collect
-                 (cond
-                   (heading
-                    (setf path heading)
-                    (list (terminal-span ':dim "│ ") (terminal-span ':strong line)))
-                   (source
-                    (let ((spans (syntax--highlight-spans (rest source) :pathname path)))
-                      (when spans (setf highlighted-p t))
-                      (append (list (terminal-span ':dim "│ ")
-                                    (terminal-span ':dim
-                                                   (concatenate 'string
-                                                                (subseq line 0 (1+ marker))
-                                                                (first source))))
-                              (or spans (list (terminal-span ':plain (rest source)))))))
-                   (t
-                    (setf path nil)
-                    (list (terminal-span ':dim "│ ") (terminal-span ':dim line)))))))
-    (when highlighted-p
-      (append rows
-              (when (> (length lines) visible-count)
-                (list (list (terminal-span ':dim "… more search results"))))))))
-
-(defmethod application-tool-result-entry
-    ((layout (eql ':search-content)) (application transcript-presenter) record)
-  "Present source matches with path-derived token styles and original annotations."
-  (if-let ((rows (and (application--tool-result-success-p record)
-                      (application--search-source-rows
-                       (or (getf (rest record) :output) "")))))
-      (application--tool-result-entry application record :rows rows)
-      (call-next-method)))
+  "Present a resource read failure cause, or use the generic result layout."
+  (let ((cause (and (eq (getf (rest record) :status) ':error)
+                    (application--resource-read-failure-cause record))))
+    (if cause
+        (application--tool-result-entry application record :rows (application--failure-result-rows cause))
+        (call-next-method))))

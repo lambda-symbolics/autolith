@@ -20,10 +20,23 @@ TOOL-REGISTRY contains the tools of the server."
                                                (terminal-channel-records--notice application wire)
                                                (terminal-channel-records--tool wire)))))
 
-(-> application-tests--render-tool-result (transcript-presenter list) list)
-(defun application-tests--render-tool-result (application record)
-  "Exercise formatting independently of whether RECORD receives a transcript row."
-  (application-tool-result-entry (tool-layout (getf (rest record) :tool) ':layout) application record))
+(-> application-tests--projected-tool-results
+    (application transcript-presenter &key (:tool string) (:category keyword) (:output string) (:details t)) list)
+(defun application-tests--projected-tool-results (server presenter &key tool category output details)
+  "Return live and replayed records with the entries presented from each."
+  (let* ((conversation (application-conversation server))
+         (call-id      (make-identifier)))
+    (application--present-transient-tool-result
+     server (list :call-id call-id :tool tool :category category :output output :details details))
+    (let* ((locals (application-transcript-local-records server))
+           (live   (first (deque-ref locals (1- (deque-count locals))))))
+      (conversation-append-tool-result conversation call-id :tool-name tool :output output
+                                       :details details :category category :success-p (eq category ':success))
+      (let* ((raw    (block newest
+                       (conversation--map-record-window conversation (lambda (record) (return-from newest record)))))
+             (replay (application-transcript--durable (application-client-history--scope conversation) raw server)))
+        (loop for wire in (list live replay)
+              collect (list wire (conversation-record-entry presenter (terminal-channel-records--tool wire))))))))
 
 (defclass gated-provider (scripted-provider)
   ((gate-lock
@@ -935,135 +948,110 @@ For each interaction, call SELECT with the offered choices and answer by label."
                      "the repaired result explains that tool state is unknown"))))
   nil)
 
-(-> test-native-tool-result-presentation () null)
-(defun test-native-tool-result-presentation ()
-  "Present native job identities, outcomes and progress from live and durable data."
+(-> test-projected-tool-result-presentation () null)
+(defun test-projected-tool-result-presentation ()
+  "Test live and replayed tool results through projection, reconstruction and visibility."
   (with-test-configuration (configuration)
     (let* ((conversation (conversation-create configuration))
-           (application  (application-tests--presenter :columns 100)))
-      (dolist
-          (case
-           '((:running :notice) (:failed :failure) (:cancelled :notice)
-             (:completed :success)))
-        (let* ((details
-                (list :job-get :durable-p nil :job
-                      (list :id "worker-1" :state (first case) :summary "Review complete"
-                            :progress '(:duration-ms 42))))
-               (record
-                (list :tool-result :tool "job.get" :status ':ok :output
-                      "#.(error \"never read output\")" :details details))
-               (live (application-tests--render-tool-result application record)))
-          (test-assert (null (conversation-record-entry application record))
-                       "a successful job lookup has no standalone transcript row")
-          (test-assert
-           (and (search "worker-1" (test-terminal-row-text live))
-                (search "42 ms" (test-terminal-row-text live))
-                (search "Review complete" (test-terminal-row-text live))
-                (find (second case) (rest live) :key #'terminal-span-style))
-           "native job state, duration and summary have semantic spans")
-          (conversation-append-tool-result conversation (make-identifier) :tool-name
-                                           "job.get" :output (getf (rest record) :output)
-                                           :success-p t :details details)
-          (let* ((loaded (conversation-load (conversation-pathname conversation)))
-                 (replayed
-                  (application-tests--render-tool-result application
-                                                         (first
-                                                          (conversation-records-newest
-                                                           loaded 1)))))
-            (test-assert (equal live replayed)
-                         "durable replay uses retained native details with the same spans"))))
-      (let* ((output   "{\"shape\":[1,2]}")
-             (details
-              (list :exit-code 0 :output-streams
-                    (list (list :stream ':stdout :head output :complete-p t))))
-             (envelope "(:TOOL-EXECUTION :JOB (:RESULT NIL))"))
-        (dolist
-            (case
-             (list (list "test.output" output nil output)
-                   (list "shell.run" envelope details output)
-                   (list "shell.run" envelope nil "shell.run")))
-          (destructuring-bind
-              (tool text metadata expected)
-              case
-            (let* ((success-p (equal tool "shell.run"))
-                   (record
-                    (list :tool-result :tool tool :status
-                          (if success-p
-                              ':ok
-                              ':error)
-                          :output text :details metadata)))
-              (conversation-append-tool-result conversation (make-identifier) :tool-name
-                                               tool :output text :success-p success-p
-                                               :details metadata)
-              (let* ((loaded (conversation-load (conversation-pathname conversation)))
-                     (replay (first (conversation-records-newest loaded 1))))
-                (dolist (source (list record replay))
-                  (let ((shown
-                         (test-terminal-row-text
-                          (conversation-record-entry application source))))
-                    (test-assert
-                     (and (search expected shown) (not (search envelope shown)))
-                     "Live display and replay show literal output or a shell header without the envelope.")))))))
-        (let* ((entry
-                (conversation-record-entry application
-                                           (list :job-completion :job-id "exec:19" :outcome ':success
-                                                 :summary envelope :transcript-shell (list :details details))))
-               (shown (test-terminal-row-text entry)))
-          (test-assert
-            (and (search "completed" shown) (search output shown)
-                 (not (search envelope shown)))
-            "a successful background shell completion shows the command output"))))))
-
-(-> test-native-continuity-presentation nil null)
-(defun test-native-continuity-presentation ()
-                                           "Show completed jobs with failed retained outcomes."
-                                           (let ((application (application-tests--presenter :columns 100)))
-                                             (dolist
-                                                 (case
-                                                  (list
-                                                   (list "job.continuity"
-                                                         '(:classification :completed :job-id "completed-worker" :result
-                                                           (:status :failure :error "gate rejected"))
-                                                         "completed-worker" "gate rejected")))
-                                               (let* ((record
-                                                       (list :tool-result :tool (first case) :status ':error :output
-                                                             "native output" :details (second case)))
-                                                      (entry (conversation-record-entry application record))
-                                                      (text  (test-terminal-row-text entry)))
-                                                 (test-assert
-                                                  (and (search (third case) text) (search (fourth case) text)
-                                                       (find ':failure (rest entry) :key #'terminal-span-style))
-                                                  "native continuity outcomes retain typed failure information")))))
-
-(-> test-native-tool-result-presentation-bounds () null)
-(defun test-native-tool-result-presentation-bounds ()
-  "Bound native details and literal tool text at the transcript boundary."
-  (let ((application (application-tests--presenter :columns 100)))
-    (dolist (details '(nil :corrupt (:job) (:job-get :job) (:job-get :job (:id))))
-      (let ((entry (conversation-record-entry
-                    application (list :tool-result :tool "job.get" :status ':error
-                                      :output "fallback" :details details))))
-        (test-assert (search "fallback" (test-terminal-row-text entry))
-                     "malformed or absent native details use bounded text fallback"))))
-  (let* ((summary (make-string 10000 :initial-element #\x))
-         (items   (loop repeat 1000 collect (list :id "bounded" :state ':failed :summary summary)))
-         (record  (list :tool-result :tool "child.spawn" :status ':error
-                        :output "native output" :details (list :task-run :results items))))
-    (dolist (width '(1 4 12))
-      (let* ((application (application-tests--presenter :columns width))
-             (entry       (conversation-record-entry application record))
-             (lines       (application--display-lines (test-terminal-row-text entry))))
-        (test-assert (< (length lines) 40) "native result rows are bounded independently of input size")
-        (test-assert (every (lambda (line) (<= (text-cell-width line) width)) lines)
-                     "native result rows fit narrow terminals"))))
-  (let* ((application (application-tests--presenter :columns 12))
-         (output      (concatenate 'string (make-string 10000 :initial-element #\[)
-                                   "0" (make-string 10000 :initial-element #\])))
-         (entry       (conversation-record-entry
-                       application (list :tool-result :tool "unknown.run" :status ':error :output output))))
-    (let ((text (test-terminal-row-text entry)))
-      (test-assert (and (search "[[[[" text) (< (length text) 100))
-                   "JSON-shaped tool text remains literal and bounded"))))
+           (server       (make-instance 'application :configuration configuration :conversation conversation
+                                        :world-server (test-world-server configuration)))
+           (presenter    (application-tests--presenter :columns 100)))
+      (dolist (tool '("lisp.source" "self.diff" "resource.read" "search.content"
+                      "job.get" "task.run" "child.spawn" "mcp__test.operation"))
+        (dolist (sample (application-tests--projected-tool-results
+                         server presenter :tool tool :category ':success :output "private result"
+                         :details '(:job-get :job (:id "private job" :summary "private metadata"))))
+          (test-assert (null (second sample))
+                       (format nil "Successful ~A results have no standalone entry." tool))
+          (test-assert (null (getf (getf (first sample) :data) :details))
+                       "Native job and MCP metadata is not part of the public display contract.")))
+      (dolist (tool '("unregistered.run" "procedure.run" "resource.read" "shell.run"))
+        (dolist (sample (application-tests--projected-tool-results
+                         server presenter :tool tool :category ':neutral :output "neutral output"))
+          (let* ((wire    (first sample))
+                 (record  (terminal-channel-records--tool wire))
+                 (entry   (second sample))
+                 (outcome (application--record-tool-outcome-basic presenter record entry)))
+            (test-assert (and (eq (getf (getf wire :data) :status) ':none)
+                              (eq (getf outcome :state) ':neutral)
+                              (find ':notice entry :key #'terminal-span-style)
+                              (not (find ':failure entry :key #'terminal-span-style))
+                              (search "neutral output" (test-terminal-row-text entry)))
+                         (format nil "Live and replayed neutral ~A results have no failure verdict." tool)))))
+      (let* ((samples (application-tests--projected-tool-results
+                       server presenter :tool "unregistered.run" :category ':neutral :output "neutral output"))
+             (live    (first (first samples)))
+             (replay  (first (second samples)))
+             (call    (application-transcript--record
+                       "scope" :order '(0 0) :kind ':tool-call
+                       :data (list :name "unregistered.run" :call-id (getf (getf live :data) :call-id)
+                                   :arguments (json-object)))))
+        (with-terminal-ui (ui (terminal-ui-create :terminal (make-instance 'recording-terminal
+                                                                            :columns 100 :rows 20 :styled-p t)))
+          (let ((renderer (terminal-channel-records-create ui)))
+            (terminal-channel-records-reset renderer (list call) nil)
+            (terminal-channel-records-apply renderer (list :op ':insert :records (list live)))
+            (let* ((chunks (channel-record-test--contents ui))
+                   (text   (first chunks))
+                   (rows   (channel-record-test--rows ui)))
+              (test-assert (and (= 1 (length chunks))
+                                (search "▸" text) (search "neutral output" text)
+                                (not (search "!" text)))
+                           "A live neutral result attaches to the call without a failure marker.")
+              (terminal-channel-records-reset renderer (list call replay) nil)
+              (test-assert (and (equal chunks (channel-record-test--contents ui))
+                                (equal rows (channel-record-test--rows ui)))
+                           "A replayed neutral result matches the live call presentation.")))))
+      (let* ((output  (format nil "resource.read failed: No file exists at workspace:gone.lisp; resource.edit can create it at the revision below.~%URI: workspace:gone.lisp"))
+             (samples (application-tests--projected-tool-results server presenter :tool "resource.read"
+                                                                 :category ':failure :output output)))
+        (dolist (sample samples)
+          (let ((text (test-terminal-row-text (second sample))))
+            (test-assert (and (search "No file exists at workspace:gone.lisp" text)
+                              (not (search "resource.edit can create it" text)))
+                         "A missing resource read shows its cause without the creation notice."))))
+      (dolist (sample (application-tests--projected-tool-results
+                       server presenter :tool "job.get" :category ':failure :output "lookup failed"
+                       :details '(:job-get :job (:id "private job" :summary "private metadata"))))
+        (let ((text (test-terminal-row-text (second sample))))
+          (test-assert (and (search "lookup failed" text) (not (search "private metadata" text)))
+                       "A failure uses its public output instead of private native details.")))
+      (let* ((sections '(:output "captured output" :values "(list 42)"))
+             (samples  (application-tests--projected-tool-results
+                        server presenter :tool "self.eval" :category ':success
+                        :output (evaluation-text sections) :details (list :evaluation sections))))
+        (dolist (sample samples)
+          (let ((entry (second sample)))
+            (test-assert (and (search "captured output" (test-terminal-row-text entry))
+                              (find ':syntax-number entry :key #'terminal-span-style))
+                         "Visible evaluation results retain their sections and Lisp value styles."))))
+      (dolist (sample (application-tests--projected-tool-results
+                       server presenter :tool "shell.run" :category ':mechanics
+                       :output  "shell.run failed: could not start"
+                       :details '(:shell-invocation-diagnostic-p t)))
+        (let* ((wire    (first sample))
+               (record  (terminal-channel-records--tool wire))
+               (entry   (second sample))
+               (outcome (application--record-tool-outcome-basic presenter record entry)))
+          (test-assert (and (eq (getf (getf wire :data) :status) ':error)
+                            (null (getf (getf wire :data) :details))
+                            (eq (getf outcome :state) ':failure)
+                            (find ':failure entry :key #'terminal-span-style)
+                            (search "could not start" (test-terminal-row-text entry)))
+                       "Shell mechanics failures display the projected diagnostic in live and replayed results.")))
+      (let ((streams '((:stream :combined :head "shell output" :tail "" :omitted-bytes 0))))
+        (dolist (sample (application-tests--projected-tool-results
+                         server presenter :tool "shell.run" :category ':success :output "shell output"
+                         :details (list :output-streams streams)))
+          (test-assert (search "shell output" (test-terminal-row-text (second sample)))
+                       "Visible shell results retain their projected output stream.")))
+      (dolist (sample (application-tests--projected-tool-results
+                       server presenter :tool "resource.edit" :category ':success
+                       :output  "Applied replace-lines 3-4."
+                       :details '(:resource-edit (:delimiter-warning-p t))))
+        (test-assert (search "Lisp delimiter warning" (test-terminal-row-text (second sample)))
+                     "Visible edit results retain their delimiter warning."))))
+  nil)
 
 (-> test-lisp-rainbow-parentheses () null)
 (defun test-lisp-rainbow-parentheses ()
@@ -1138,286 +1126,109 @@ For each interaction, call SELECT with the offered choices and answer by label."
        (and (getf outcome :expandable-input-p)
             (equal (getf (getf outcome :source-input) :sources) (list source)))
        "procedure definitions have expandable source input"))
-    (dolist (name '("lisp.eval" "self.eval" "lisp.describe" "lisp.source" "self.diff"))
-      (let* ((source-p (member name '("lisp.source" "self.diff") :test #'equal))
-             (entry    (application-tests--render-tool-result
-                        application (list :tool-result :tool name :status ':ok
-                                          :output  (if source-p "(list (list 1))" "")
-                                          :details (unless source-p
-                                                     '(:evaluation (:output "(captured output)" :values "((1))")))))))
-        (test-assert (eq (not (equal name "self.diff"))
-                         (not (null (find ':syntax-parenthesis-2 entry :key #'terminal-span-style))))
-                     "Dedicated Lisp source and values receive nesting colors, excluding diffs.")
-        (unless source-p
-          (test-assert (find-if (lambda (span)
-                                  (and (eq ':plain (terminal-span-style span))
-                                       (search "(captured output)" (terminal-span-text span)))) entry)
-                       "Captured output has no nesting colors."))))
     (dolist (spans (list (application-lisp-code-spans "((1))")
                         (application-lisp--value-spans "((1))")))
       (test-assert (find ':syntax-parenthesis-2 spans :key #'terminal-span-style)
                    "Local Lisp input and rendered values receive nesting colors."))))
 
-(-> test-lisp-source-result-highlighting () null)
-(defun test-lisp-source-result-highlighting ()
-  "Present returned Lisp source and mutation forms using syntax token roles."
-  (let ((application (application-tests--presenter :columns 100)))
-    (dolist (name '("lisp.source" "self.diff"))
-      (let* ((record (list :tool-result :tool name :status ':ok
-                           :output "(defun greet () \"hello\")"))
-             (entry  (application-tests--render-tool-result application record)))
-        (test-assert (and (find ':syntax-keyword entry :key #'terminal-span-style)
-                          (find ':syntax-function entry :key #'terminal-span-style)
-                          (find ':syntax-string entry :key #'terminal-span-style))
-                     "Lisp result previews retain keyword, function and string token styles")))))
-
 (-> test-evaluation-value-highlighting () null)
 (defun test-evaluation-value-highlighting ()
-  "Highlight Lisp values separately from arbitrary captured output."
-  (let ((application (application-tests--presenter :columns 100)))
-    (dolist (name '("lisp.eval" "lisp.scratchpad-run" "self.eval" "lisp.describe"))
-      (let* ((record
-                (list :tool-result :tool name :status ':ok
-                      :details '(:evaluation (:output "a captured message" :values "(:answer 42 :text \"hello\")"))))
-             (entry (application-tests--render-tool-result application record)))
+  "Test projected Lisp values and captured output with their distinct styles."
+  (let ((presenter (application-tests--presenter :columns 100))
+        (sections  '(:output "a captured message" :values "(:answer 42 :text \"hello\")")))
+    (dolist (name '("lisp.eval" "lisp.scratchpad-run" "self.eval"))
+      (let ((entry (application-tests--client-entry
+                    presenter (list :tool-result :seq 1 :call-id "evaluation" :tool name :category ':success
+                                    :output (evaluation-text sections) :details (list :evaluation sections)))))
         (test-assert (and (find ':syntax-number entry :key #'terminal-span-style)
-                          (find ':syntax-string entry :key #'terminal-span-style))
-                     "Evaluation values retain Lisp token roles.")
-        (test-assert (search "a captured message" (test-terminal-row-text entry))
-                     "Captured output is presented independently of Lisp values.")))))
+                          (find ':syntax-string entry :key #'terminal-span-style)
+                          (search "a captured message" (test-terminal-row-text entry)))
+                     "Projected values receive Lisp token styles and retain captured output.")))))
 
 (-> test-tool-output-literal-presentation () null)
 (defun test-tool-output-literal-presentation ()
-  "Preserve literal output, rails, terminal safety and row bounds."
-  (let* ((application (application-tests--presenter :columns 100))
-         (json        "{\"answer\":42,\"message\":\"hello\"}"))
-    (dolist (output (list (format nil "```json~%~A~%```" json)
+  "Test literal projected output, terminal safety and row bounds."
+  (let ((presenter (application-tests--presenter :columns 100)))
+    (dolist (output (list (format nil "```json~%{\"answer\":42}~%```")
                           "(:state :ready :message \"hello\")"))
-      (let ((entry (application-tests--render-tool-result
-                    application (list :tool-result :tool "unknown.run" :status ':ok :output output))))
+      (let ((entry (application-tests--client-entry
+                    presenter (list :tool-result :seq 1 :call-id "literal" :tool "unknown.run"
+                                    :category ':failure :output output))))
         (test-assert (every (lambda (line) (search line (test-terminal-row-text entry)))
                             (application--display-lines output))
-                     "code-like text and fences are presented literally")
+                     "Code-like failure text and fences are presented literally.")
         (test-assert (find-if (lambda (span) (search "│" (terminal-span-text span))) entry)
-                     "Formatted tool content retains a left rail.")))
-    (let* ((entry (conversation-record-entry
-                   application
-                   (list :tool-result :tool "shell.run" :status ':ok
-                         :details (list :exit-code 0 :output-streams
-                                        (list (list :stream ':combined :head json :complete-p t)))))))
-      (test-assert (and (search json (test-terminal-row-text entry))
-                        (not (find ':syntax-number entry :key #'terminal-span-style)))
-                   "JSON-looking stdout is presented literally"))
+                     "The output has a left rail.")))
     (let* ((output (format nil "```lisp~%#.(error ~S)~%~C[2J~%```" "do not read tool text" #\Esc))
-           (entry  (application-tests--render-tool-result
-                    application (list :tool-result :tool "unknown.run" :status ':ok :output output))))
-      (test-assert (not (find #\Esc (test-terminal-row-text entry)))
-                   "Code output is terminal-safe and is never evaluated.")
-      (test-assert (and (search "do not read tool text" (test-terminal-row-text entry))
+           (entry  (application-tests--client-entry
+                    presenter (list :tool-result :seq 1 :call-id "literal" :tool "unknown.run"
+                                    :category ':failure :output output))))
+      (test-assert (and (not (find #\Esc (test-terminal-row-text entry)))
+                        (search "do not read tool text" (test-terminal-row-text entry))
                         (notany #'termdown:widget-p entry))
-                   "fenced text is not treated as an executable or copyable code block"))
+                   "Literal output is terminal-safe and is not an executable widget."))
     (let* ((*application-tool-output-lines* 4)
            (output                          (format nil "```json~%[~%~{~A~%~}]~%```" (make-list 30 :initial-element "42,")))
-           (entry                           (application-tests--render-tool-result
-                                             application (list :tool-result :tool "unknown.run" :status ':ok :output output))))
+           (entry                           (application-tests--client-entry
+                                             presenter (list :tool-result :seq 1 :call-id "literal" :tool "unknown.run"
+                                                             :category ':failure :output output))))
       (test-assert (<= (count #\Newline (test-terminal-row-text entry)) 6)
-                   "Fenced output obeys the tool row budget."))))
+                   "Projected output obeys the tool row budget."))))
 
 (-> test-raw-diff-output-presentation () null)
 (defun test-raw-diff-output-presentation ()
-  "Preserve captured diff prefixes and indentation beneath one output rail."
-  (let* ((application (application-tests--presenter :columns 100))
-         (lines       '("diff --git a/demo.lisp b/demo.lisp"
-                        "index abcdef0..1234567 100644"
-                        "--- a/demo.lisp"
-                        "+++ b/demo.lisp"
-                        "@@ -1,2 +1,2 @@"
-                        " (in-package #:demo)"
-                        "-(defun greet () \"before\")"
-                        "+(defun greet () \"after\")"
-                        "\\ No newline at end of file"
-                        "diff --git a/notes.txt b/notes.txt"
-                        "--- a/notes.txt"
-                        "+++ b/notes.txt"
-                        "@@ -1,2 +1,2 @@"
-                        " "
-                        "-  old text"
-                        "+  new text"))
-         (diff        (format nil "~{~A~^~%~}" lines)))
-    (dolist (case '(("unknown.run" nil 24)
-                    ("shell.run" "combined output" 24)
-                    ("shell.run" "stderr" 24)
-                    ("shell.run" "stdout" 6)))
-      (destructuring-bind (tool stream limit) case
-        (let* ((*application-tool-output-lines* limit)
-               (entry                           (application-tests--render-tool-result
-                                                 application
-                                                 (list :tool-result :tool tool :status ':ok :output diff
-                                                       :details (when stream
-                                                                  (list :exit-code 0 :output-streams
-                                                                        (list (list :stream (cond
-                                                                                              ((string= stream "stderr")
-                                                                                               ':stderr)
-                                                                                              ((string= stream "stdout")
-                                                                                               ':stdout)
-                                                                                              (t
-                                                                                               ':combined))
-                                                                                    :head diff :complete-p t)))))))
-               (rendered                        (application--display-lines (test-terminal-row-text entry)))
-               (railed                          (remove-if-not (lambda (line) (position #\│ line)) rendered))
-               (columns                         (mapcar (lambda (line) (position #\│ line)) railed))
-               (payload                         (mapcar (lambda (line) (subseq line (+ 2 (position #\│ line))))
-                                                        railed)))
-          (test-assert (and columns (apply #'= columns))
-                       "metadata, context and change lines share one output rail")
-          (test-assert (equal payload (subseq lines 0 (min limit (length lines))))
-                       "bounded output preserves each diff line including its original prefix"))))))
-
-(-> test-resource-source-highlighting () null)
-(defun test-resource-source-highlighting ()
-  "Render retained numbered file contents without depending on live file state."
-  (let ((application (application-tests--presenter :columns 100)))
-    (dolist (case '(("source.lisp" "(defun greet () \"hello\")" :syntax-function)
-                    ("data.json" "{\"answer\":42}" :syntax-number)
-                    ("task.sh" "echo \"hello\"" :syntax-string)
-                    ("notes.txt" "plain text" :plain)))
-      (destructuring-bind (path source role) case
-        (let* ((details (list :uri   (format nil "workspace:~A" path)
-                              :lines (list (list 1 (cl-hashline:line-anchor source) source))))
-               (record  (list :tool-result :tool "resource.read" :status ':ok
-                              :details (list :resource-read details)))
-               (entry   (application-tests--render-tool-result application record))
-               (text    (test-terminal-row-text entry)))
-          (test-assert (and (search source text)
-                            (search (cl-hashline:line-anchor source) text)
-                            (find role entry :key #'terminal-span-style))
-                       "File contents preserve source, anchors and path-specific syntax.")
-          (test-assert (notany (lambda (span)
-                                 (member (terminal-span-style span)
-                                         *terminal-parenthesis-style-names*)) entry)
-                       "Resource source previews do not use Lisp nesting colors.")
-          (test-assert (null (conversation-record-entry application record))
-                       "successful resource reads omit their standalone result"))))))
-
-(-> test-search-source-highlighting () null)
-(defun test-search-source-highlighting ()
-  "Highlight retained source snippets while preserving match locations and text."
-  (let ((application (application-tests--presenter :columns 100)))
-    (dolist (path '("src/demo.lisp" "src/work:demo.lisp"))
-      (let* ((source "(defun greet () \"hello\")")
-             (output (format nil "1 match~%~A:12:3 [git:clean]~%  > 12  ~A" path source))
-             (entry  (application-tests--render-tool-result
-                      application (list :tool-result :tool "search.content" :status ':ok :output output))))
-        (test-assert (and (search source (test-terminal-row-text entry))
-                          (search (format nil "~A:12:3" path) (test-terminal-row-text entry))
-                          (find ':syntax-function entry :key #'terminal-span-style)
-                          (find ':syntax-string entry :key #'terminal-span-style))
-                     "Search source preserves paths and coordinates while exposing syntax roles.")))))
+  "Test projected diff prefixes and indentation beneath one output rail."
+  (let* ((presenter (application-tests--presenter :columns 100))
+         (lines     '("diff --git a/demo.lisp b/demo.lisp" "--- a/demo.lisp" "+++ b/demo.lisp"
+                      "@@ -1,2 +1,2 @@" " (in-package #:demo)" "-(defun greet () 1)" "+(defun greet () 2)"))
+         (diff      (format nil "~{~A~^~%~}" lines)))
+    (dolist (tool '("unknown.run" "shell.run"))
+      (let* ((shell-p  (equal tool "shell.run"))
+             (record   (list :tool-result :seq 1 :call-id "diff" :tool tool
+                             :category (if shell-p ':success ':failure) :output diff
+                             :details (when shell-p
+                                        (list :output-streams
+                                              (list (list :stream ':combined :head diff :tail "" :omitted-bytes 0))))))
+             (entry    (application-tests--client-entry presenter record))
+             (rendered (application--display-lines (test-terminal-row-text entry)))
+             (railed   (remove-if-not (lambda (line) (position #\│ line)) rendered))
+             (columns  (mapcar (lambda (line) (position #\│ line)) railed))
+             (payload  (mapcar (lambda (line) (subseq line (+ 2 (position #\│ line)))) railed)))
+        (test-assert (and columns (apply #'= columns) (equal payload lines))
+                     "Projected diff lines retain their prefixes beneath one rail.")))))
 
 (-> test-tool-execution-handoff-presentation () null)
 (defun test-tool-execution-handoff-presentation ()
-  "Present actual tool handoffs and their durable replay as bounded background state."
-  (job-completion-tests--fixture
-   (lambda (parent runtime configuration)
-     (declare (ignore configuration))
-     (let ((lock       (make-lock "Handoff presentation gate"))
-           (gate       (make-condition-variable))
-           (released-p nil)
-           (compact    (application-tests--presenter :columns 100)))
-       (unwind-protect
-            (loop for async-p in '(t nil)
-                  for reason in '(:requested :grace-expired)
-                  do
-                  (let* ((*tool-execution-blocking-grace-seconds* 0)
-                         (result
-                           (tool-execution-invoke
-                            runtime parent
-                            :tool-name   "shell.run"
-                            :description "Run repository checks"
-                            :summary     "check"
-                            :operation-function
-                            (lambda ()
-                              (with-lock-held (lock)
-                                (loop until released-p
-                                      do (condition-wait gate lock)))
-                              (tool-success "checks passed"))
-                            :async-p     async-p))
-                         (details                                 (tool-result-details result))
-                         (identifier                              (getf (getf (rest details) :job) :id))
-                         (conversation                            (agent-conversation parent)))
-                    (test-assert
-                     (eq reason (getf (rest details) :handoff-reason))
-                     "explicit async and expired blocking waits produce native handoffs")
-                    (conversation-append-tool-result
-                     conversation identifier :tool-name "shell.run"
-                     :output (tool-result-content result) :details details
-                     :success-p t :cpu-microseconds 2000 :real-microseconds 1000)
-                    (let* ((loaded (conversation-load (conversation-pathname conversation)))
-                           (record (first (conversation-records-newest loaded 1)))
-                           (entry  (conversation-record-entry compact record))
-                           (text   (test-terminal-row-text entry)))
-                      (test-assert
-                       (and (eq (terminal-span-style (first entry)) ':notice)
-                            (search identifier text)
-                            (search "background" text)
-                            (< (length text) 200)
-                            (not (find #\Newline text)))
-                       "durable handoffs show background state and job identity in one compact row")
-                      (let* ((widgets (remove-if-not #'termdown:widget-p entry))
-                             (action  (list ':insert
-                                            (format nil "(job.cancel :id ~S)" identifier))))
-                        (test-assert
-                         (and (search (format nil "(job.cancel :id ~S)" identifier) text)
-                              (> (length widgets) 1)
-                              (find ':syntax-function widgets :key #'termdown:widget-role)
-                              (every (lambda (widget)
-                                       (equal (termdown:widget-action widget) action))
-                                     widgets)
-                              (string= (terminal--spans-text widgets)
-                                       (terminal-ui--job-cancel-text identifier))
-                              (equal "handoff shell.run"
-                                      (getf (third (application--record-presentation compact record 1))
-                                            :group)))
-                         "a running handoff highlights every clickable cancellation token"))
-                      (test-assert
-                       (not (or (search "Run repository checks" text)
-                                (search "blocking wait expired" text)))
-                       "handoffs omit the submitted description and wait explanation")
-                      (dolist (tool-name '("shell.run" "lisp.load-system" "unregistered.run"))
-                        (dolist (case '((:queued "queued" :notice)
-                                        (:running "running" :notice)
-                                        (:completed "result ready" :notice)
-                                        (:failed "failed" :failure)
-                                        (:cancelled "cancelled" :notice)))
-                          (let* ((variant (copy-tree record))
-                                 (job     (getf (rest (getf (rest variant) :details)) :job)))
-                            (setf (getf (rest variant) :tool) tool-name
-                                  (getf job :state) (first case)
-                                  (getf job :description) (make-string 4000 :initial-element #\x))
-                            (let* ((entry (conversation-record-entry compact variant))
-                                   (text  (test-terminal-row-text entry)))
-                              (test-assert
-                               (and (eq (terminal-span-style (first entry)) (third case))
-                                    (search (second case) text)
-                                    (search identifier text)
-                                    (< (length text) 200)
-                                    (not (find #\Newline text)))
-                               "background status is visible for specialized, normally hidden and missing tools")))))
-                      (let ((text-only (copy-tree record)))
-                        (remf (rest text-only) :details)
-                        (test-assert
-                         (null (application--tool-execution-handoff text-only))
-                         "ordinary output that resembles an envelope is not decoded as orchestration metadata"))
-                      (dolist (invalid '((:tool-execution :handed-off-p nil :job (:id "exec:1"))
-                                         (:tool-execution :handed-off-p t :job 7)))
-                        (let ((malformed (copy-tree record)))
-                          (setf (getf (rest malformed) :details) invalid)
-                          (test-assert
-                           (null (application--tool-execution-handoff malformed))
-                           "invalid or non-handoff metadata uses the ordinary output renderer"))))))
-         (with-lock-held (lock)
-           (setf released-p t)
-           (sb-thread:condition-broadcast gate))))))
+  "Test live and replayed background handoffs through the client display contract."
+  (with-test-configuration (configuration)
+    (let* ((conversation (conversation-create configuration))
+           (server       (make-instance 'application :configuration configuration :conversation conversation
+                                        :world-server (test-world-server configuration)))
+           (presenter    (application-tests--presenter :columns 100))
+           (details      '(:tool-execution :handed-off-p t
+                           :job (:id "exec:7" :state :running :description "private description"))))
+      (dolist (tool '("shell.run" "lisp.source" "unregistered.run"))
+        (let ((samples (application-tests--projected-tool-results
+                        server presenter :tool tool :category ':success :output "background handoff" :details details)))
+          (test-assert (equal (getf (first (first samples)) :data)
+                              (getf (first (second samples)) :data))
+                       "Live and replayed handoffs expose the same display metadata.")
+          (dolist (sample samples)
+            (let* ((wire  (first sample))
+                   (entry (second sample))
+                   (text  (test-terminal-row-text entry)))
+              (test-assert (and (equal (getf (getf wire :data) :job-id) "exec:7")
+                                (search "exec:7" text) (search "running in background" text)
+                                (not (search "private description" text)))
+                           "A handoff shows the job identity without private job metadata.")
+              (test-assert (find-if #'termdown:widget-p entry)
+                           "A running handoff includes a cancellation action.")))))
+      (dolist (invalid '(nil (:tool-execution :handed-off-p nil :job (:id "exec:1"))
+                         (:tool-execution :handed-off-p t :job 7)))
+        (test-assert (null (application--tool-execution-handoff invalid ':ok))
+                     "Absent or malformed metadata is not a handoff."))
+      (test-assert (null (application--tool-execution-handoff details ':error))
+                   "A failed result is not a handoff.")))
   nil)
 
 (-> test-transcript-entries () null)
@@ -1749,19 +1560,6 @@ For each interaction, call SELECT with the offered choices and answer by label."
                         (search "values" text)
                         (find (terminal-span :syntax-number "42") entry :test #'equal))
                    "self.eval results separate captured output from values"))
-    (let* ((entry (application-tests--render-tool-result
-                   application
-                   (list :tool-result :seq 6 :time 0 :call-id 5
-                         :tool "lisp.describe" :status ':ok
-                          :details (list :evaluation
-                                         (list :output (format nil "Symbol: CAR~%Documentation: list head")
-                                               :values "")))))
-           (text  (test-terminal-row-text entry)))
-      (test-assert (and (search "description" text)
-                        (search "Symbol" text)
-                        (search "CAR" text)
-                        (search "values" text))
-                   "lisp.describe results separate structured description and values"))
     (dolist (case '(("resource.read"
                      "resource.read failed: byte-count is out of range."
                      "byte-count is out of range.")

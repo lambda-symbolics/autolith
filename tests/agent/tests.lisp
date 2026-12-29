@@ -1539,9 +1539,9 @@ REASONING-CONTEXT is the retention mode its response metadata reports."
                        (and (listp record) (eq (first record) :tool-result)))
                      records)))
              (test-assert
-              (equal (mapcar (lambda (record) (getf (rest record) :status))
+              (equal (mapcar (lambda (record) (getf (rest record) :category))
                              tool-results)
-                     '(:ok :error))
+                     '(:success :failure))
               "successful and failed calls remain explicitly distinguished")))
       (platform-delete-directory-tree *platform* root :validate t :if-does-not-exist ':ignore)))
   nil)

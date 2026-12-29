@@ -25,13 +25,15 @@
   "Describe the outcome of tool result RECORD, which has the styled ENTRY."
   (let* ((properties (rest record))
          (call-key   (application--tool-outcome-key ':call (getf properties :call-id)))
-         (handoff    (application--tool-execution-handoff record))
+         (handoff    (application--tool-execution-handoff (getf properties :details) (getf properties :status)))
          (job        (getf (rest handoff) :job))
          (state      (cond
                        (handoff
                         ':pending)
-                       ((member (getf properties :status) '(:error :mechanics))
+                       ((eq (getf properties :status) ':error)
                         ':failure)
+                       ((eq (getf properties :status) ':none)
+                        ':neutral)
                        (t
                         ':success))))
     (when call-key

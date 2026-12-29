@@ -129,7 +129,7 @@
          (agentcomms:acp-update-tool-call-progress
           (agentcomms:acp-tool-call-update
            (acp-tool-identifier (getf data :call-id))
-           :status     (if (member (getf data :status) '(:ok :success :completed)) ':completed ':failed)
+           :status     (if (member (getf data :status) '(:ok :none)) ':completed ':failed)
            :raw-output output
            :content    (list (agentcomms:acp-tool-call-content (agentcomms:acp-text-content output)))))))
       ((:message :thought :input :output :notice :compaction)

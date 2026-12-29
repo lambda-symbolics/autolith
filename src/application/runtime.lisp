@@ -1490,20 +1490,18 @@ to the recent window. Signal WORLD-FRAME-ERROR if one adjacent entry cannot fit.
 
 ;;;; -- Tool Transcript Protocol --
 
-(-> application--tool-execution-handoff (list) (option list))
-(defun application--tool-execution-handoff (record)
-  "Return RECORD's native background handoff metadata, without reading its output."
-  (let ((details (getf (rest record) :details)))
-    (handler-case
-        (when (and (eq (getf (rest record) :status) ':ok)
-                   (consp details)
-                   (eq (first details) ':tool-execution)
-                   (getf (rest details) :handed-off-p)
-                   (non-empty-string-p
-                    (getf (getf (rest details) :job) :id)))
-          details)
-      (type-error ()
-        nil))))
+(-> application--tool-execution-handoff (t keyword) (option list))
+(defun application--tool-execution-handoff (details status)
+  "Return the background job in DETAILS for a successful STATUS."
+  (handler-case
+      (when (and (eq status ':ok)
+                 (consp details)
+                 (eq (first details) ':tool-execution)
+                 (getf (rest details) :handed-off-p)
+                 (non-empty-string-p (getf (getf (rest details) :job) :id)))
+        details)
+    (type-error ()
+      nil)))
 
 (-> application--tool-namespace-display-name (application string) string)
 (defun application--tool-namespace-display-name (application namespace)
@@ -1862,10 +1860,10 @@ input of that command as :COMMAND."
   "Publish one transient tool result from DETAILS as a tool result record of APPLICATION."
   (let* ((record (list :tool-result
                        :call-id (getf details :call-id)
-                       :tool    (getf details :tool)
-                       :status  (if (getf details :success-p) ':ok ':error)
-                       :details (conversation--bounded-tool-details (getf details :details))
-                       :output  (or (getf details :output) "")))
+                       :tool     (getf details :tool)
+                       :category (getf details :category)
+                       :details  (conversation--bounded-tool-details (getf details :details))
+                       :output   (or (getf details :output) "")))
          (data   (application-transcript--tool-result
                   (application-client-history--scope (application-conversation application)) record)))
     (when data

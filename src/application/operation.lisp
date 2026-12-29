@@ -839,7 +839,7 @@ retain the report text. No live result, tool, or native data object escapes in
 the snapshot."
   (let ((content (copy-seq (tool-result-content result)))
         (handoff (application--tool-execution-handoff
-                  (list :tool-result :status ':ok :details (tool-result-details result)))))
+                  (tool-result-details result) (conversation-tool-result-status (tool-result-category result)))))
     (or (when handoff
           (list (application-lisp--handoff tool-name handoff) content ':handoff))
         (handler-case

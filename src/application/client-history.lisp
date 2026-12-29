@@ -312,14 +312,8 @@ Evaluation fields contain strings and restart pairs. Execution metadata is priva
   (let* ((fields (rest record))
          (id     (getf fields :call-id))
          (name   (getf fields :tool))
-         (job    (getf (rest (application--tool-execution-handoff record)) :job))
-         (status (case (getf fields :status)
-                   ((:ok :success)
-                    ':ok)
-                   ((:error :failure :mechanics)
-                    ':error)
-                   (otherwise
-                    ':none))))
+         (status (conversation-tool-result-status (getf fields :category)))
+         (job    (getf (rest (application--tool-execution-handoff (getf fields :details) status)) :job)))
     (when (and (stringp id) (stringp name))
       (let ((data (application-transcript--text
                    ':plain (or (getf fields :output) "")

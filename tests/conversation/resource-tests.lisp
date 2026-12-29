@@ -269,13 +269,13 @@
     (let* ((conversation (conversation-create configuration))
            (map          (symbol-function 'conversation--map-segment-records))
            (reads        nil))
-      (flet ((retrieve (call &key (status ':ok))
-               "Append a receipt and a tool result with STATUS for the tool call CALL."
+      (flet ((retrieve (call &key (category ':success))
+               "Append a receipt and a tool result in CATEGORY for the tool call CALL."
                (conversation-append-record conversation
                                            (list :web-retrieval :tool "web_extra.gist" :call-id call))
                (getf (rest (conversation-append-record
                             conversation
-                            (list :tool-result :tool "web_extra.gist" :call-id call :status status :output call)))
+                            (list :tool-result :tool "web_extra.gist" :call-id call :category category :output call)))
                      :seq))
 
              (compact ()
@@ -298,7 +298,7 @@
           (compact)
           (conversation-append-user-message conversation "This chunk contains no page.")
           (compact)
-          (retrieve "failed" :status ':error)
+          (retrieve "failed" :category ':failure)
           (let ((expected (list (list "failed" nil) (list "first" first))))
             (test-assert (and (equal expected (receipts)) (= 2 (length reads)))
                          "Only the chunks that contain a page are read")
