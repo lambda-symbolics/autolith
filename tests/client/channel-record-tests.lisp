@@ -192,6 +192,12 @@
       (terminal-channel-records-prepend renderer (list call handoff))
       (test-assert (equal rows (channel-record-test--rows ui))
                    "Loading the call moves the output to the invocation exactly once."))
+    (dolist (automatic-p '(nil t))
+      (let* ((message (list :message :seq 6 :role ':user :automatic-p automatic-p
+                            :content *application-goal-continuation-prompt*))
+             (record  (application-transcript--durable "scope" message)))
+        (test-assert (eq (getf record :kind) (if automatic-p ':notice ':message))
+                     "Only automatic input is classified as a continuation notice.")))
     (dolist (counts '((:job-count 1) (:agent-count 1) (:agent-count 2 :job-count 1)))
       (let* ((raw   (list* :assistant-yield :seq 6 :author "Mira" counts))
              (yield (application-transcript--durable "scope" raw))

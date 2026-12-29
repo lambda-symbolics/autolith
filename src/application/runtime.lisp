@@ -1587,16 +1587,6 @@ to the recent window. Signal WORLD-FRAME-ERROR if one adjacent entry cannot fit.
          (plusp (length (string-trim '(#\Space #\Tab #\Newline #\Return) text)))
          text)))
 
-(-> application--job-completion-message-p (list) boolean)
-(defun application--job-completion-message-p (properties)
-  "Recognize automatic completion input by durable metadata or an older receipt."
-  (let ((receipt (getf properties :pending-input-identifier)))
-    (and (getf properties :automatic-p)
-         (or (getf properties :job-completion)
-             (and (stringp receipt)
-                  (uiop:string-prefix-p "completion:" receipt)))
-         t)))
-
 (-> application-present-document (application list &key (:transcript-p boolean)) boolean)
 (defun application-present-document (application document &key (transcript-p t))
   "Publish DOCUMENT as a notice of APPLICATION. Does not publish it if TRANSCRIPT-P is false. Returns true.

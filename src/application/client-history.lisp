@@ -414,9 +414,9 @@ Tool namespaces have the display names of APPLICATION if given."
              (cond
                ((getf fields :operation-request)
                 (application-transcript--operation-request (getf fields :operation-request)))
-               ((or (getf fields :job-completion) (application--job-completion-message-p fields))
+               ((getf fields :job-completion)
                 (values ':notice (application-transcript--completion fields)))
-               ((or (getf fields :automatic-p) (and (stringp text) (application--goal-continuation-message-p text)))
+               ((getf fields :automatic-p)
                 ;; Only the goal and job prompts have public labels. A scheduled
                 ;; wakeup has no marker that distinguishes it from private input.
                 (let ((prompt (cond

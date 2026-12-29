@@ -108,13 +108,7 @@
                 (test-assert
                  (equal (test-conversation-inputs conversation)
                         '("Start asynchronous work."))
-                 "automatic completion input is not editable user history")
-                (let ((older (copy-tree record)))
-                  (remf (rest older) :job-completion)
-                  (test-assert
-                   (eq (terminal-span-style
-                        (first (application-tests--client-entry application older))) ':notice)
-                   "older completion receipts retain automated attribution without body parsing")))
+                 "automatic completion input is not editable user history"))
               (test-assert (null (task-completion-deliver fresh))
                            "repeated wakeups do not append duplicate messages")
               (conversation-append-summary (agent-conversation fresh) (make-continuation :intent "Completed the asynchronous work."))
