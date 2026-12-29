@@ -618,24 +618,48 @@ skips executable initialization and lode startup."
           (push condition failures))))
     (nreverse failures)))
 
-(-> application--restore-retired-tool-registry
-    (application tool-registry list &key (:reconnect-p boolean))
-    list)
-(defun application--restore-retired-tool-registry
-    (application registry quiesced-tools &key reconnect-p)
-  "Resume QUIESCED-TOOLS and reconnect APPLICATION, returning restoration failures."
-  (let ((failures nil))
-    (handler-case
-        (tool-registry-resume-runtime-state
-         registry :tools quiesced-tools)
-      (serious-condition (condition)
-        (push condition failures)))
-    (when reconnect-p
-      (handler-case
-          (application-connect-task-presentation application)
-        (serious-condition (condition)
-          (push condition failures))))
-    (nreverse failures)))
+(-> application--rollback-runtime
+    (application list tool-registry
+     &key (:configuration configuration) (:provider (option model-provider))
+          (:agent (option agent)) (:conversation (option conversation))
+          (:candidate (option tool-registry)) (:swapped-p boolean)
+          (:retirement-started-p boolean) (:quiesced-tools list) (:reconnect-p boolean)
+          (:restore-process (option function)) (:restore-workers (option function)))
+    (values list list))
+(defun application--rollback-runtime
+    (application snapshot registry
+     &key configuration provider agent conversation candidate swapped-p
+       retirement-started-p quiesced-tools reconnect-p restore-process restore-workers)
+  "Restore APPLICATION under the extension lock. Return the failures in order
+and the cleanup actions for CANDIDATE to run after releasing the lock."
+  (let ((failures nil)
+        (actions  nil))
+    (flet ((attempt (function)
+             (handler-case (funcall function)
+               (serious-condition (condition)
+                 (push condition failures)))))
+      (when swapped-p
+        (attempt (lambda () (application-disconnect-task-presentation application))))
+      (attempt (lambda ()
+                 (application--extension-registry-restore
+                  snapshot :application application :tool-registry registry)))
+      (when swapped-p
+        (attempt (lambda () (setf (application-configuration application) configuration)))
+        (when conversation
+          (attempt (lambda () (setf (application-conversation application) conversation))))
+        (attempt (lambda () (setf (application-provider application) provider)))
+        (attempt (lambda () (setf (application-tool-registry application) registry)))
+        (attempt (lambda () (setf (application-agent application) agent)))
+        (attempt (lambda () (application-refresh-context-meter application))))
+      (when restore-process (attempt restore-process))
+      (when restore-workers (attempt restore-workers))
+      (when candidate
+        (attempt (lambda () (setf actions (tool-registry--take-final-actions candidate nil)))))
+      (when retirement-started-p
+        (attempt (lambda () (tool-registry-resume-runtime-state registry :tools quiesced-tools)))
+        (when reconnect-p
+          (attempt (lambda () (application-connect-task-presentation application))))))
+    (values (nreverse failures) actions)))
 
 (-> application--raise-runtime-replacement-error
     (&key (:operation keyword)
@@ -777,30 +801,17 @@ the conversation. A warning follows if the previous runtime was not fully restor
                     (serious-condition (condition)
                       (setf failure condition)))
                (unless committed-p
-                 (when application-swapped-p
-                   (handler-case
-                       (application-disconnect-task-presentation application)
-                     (serious-condition (condition)
-                       (push condition rollback-failures))))
-                 (application--extension-registry-restore
-                  extension-registry-snapshot :application application :tool-registry old-registry)
-                 (when application-swapped-p
-                   (setf (application-configuration application) old-configuration
-                         (application-provider application) old-provider
-                         (application-tool-registry application) old-registry
-                         (application-agent application) old-agent)
-                   (application-refresh-context-meter application))
-                 (when new-registry
-                   (setf rollback-actions (tool-registry--take-final-actions new-registry nil)))
-                 (when retirement-started-p
-                   (setf rollback-failures
-                         (nconc
-                          rollback-failures
-                          (application--restore-retired-tool-registry
-                           application
-                           old-registry
-                           quiesced-tools
-                           :reconnect-p presentation-disconnected-p)))))))
+                 (multiple-value-setq (rollback-failures rollback-actions)
+                   (application--rollback-runtime
+                    application extension-registry-snapshot old-registry
+                    :configuration        old-configuration
+                    :provider             old-provider
+                    :agent                old-agent
+                    :candidate            new-registry
+                    :swapped-p            application-swapped-p
+                    :retirement-started-p retirement-started-p
+                    :quiesced-tools       quiesced-tools
+                    :reconnect-p          presentation-disconnected-p)))))
            (setf transaction-returned-p t))
       (if transaction-returned-p
           (setf rollback-failures (nconc rollback-failures (tool-registry--clean rollback-actions)))
@@ -1367,54 +1378,28 @@ commitment; later failures do not roll back the move."
                          (error condition)
                          (setf failure condition))))
               (unless committed-p
-                (when application-swapped-p
-                  (handler-case
-                      (application-disconnect-task-presentation application)
-                    (serious-condition (condition)
-                      (push condition rollback-failures))))
-                (handler-case
-                    (application--extension-registry-restore
-                     extension-registry-snapshot
-                     :application   application
-                     :tool-registry previous-registry)
-                  (serious-condition (condition)
-                    (push condition rollback-failures)))
-                (when application-swapped-p
-                  (setf (application-configuration application)
-                        previous-configuration
-                        (application-conversation application)
-                        previous-conversation
-                        (application-provider application)
-                        previous-provider
-                        (application-tool-registry application)
-                        previous-registry
-                        (application-agent application)
-                        previous-agent)
-                  (application-refresh-context-meter application))
-                (when process-moved-p
-                  (handler-case
-                      (progn
-                        (uiop:chdir previous-process-directory)
-                        (setf *default-pathname-defaults* previous-defaults))
-                    (serious-condition (condition)
-                      (push condition rollback-failures))))
-                (when workers-moved-p
-                  (handler-case
-                      (lisp-worker-manager-change-working-directory
-                       manager previous-configuration)
-                    (serious-condition (condition)
-                      (push condition rollback-failures))))
-                (when registry
-                  (setf rollback-actions (tool-registry--take-final-actions registry nil)))
-                (when retirement-started-p
-                  (setf rollback-failures
-                        (nconc
-                         rollback-failures
-                         (application--restore-retired-tool-registry
-                          application
-                          previous-registry
-                          quiesced-tools
-                           :reconnect-p presentation-disconnected-p)))))))
+                (multiple-value-setq (rollback-failures rollback-actions)
+                  (application--rollback-runtime
+                   application extension-registry-snapshot previous-registry
+                   :configuration        previous-configuration
+                   :conversation         previous-conversation
+                   :provider             previous-provider
+                   :agent                previous-agent
+                   :candidate            registry
+                   :swapped-p            application-swapped-p
+                   :retirement-started-p retirement-started-p
+                   :quiesced-tools       quiesced-tools
+                   :reconnect-p          presentation-disconnected-p
+                   :restore-process
+                   (when process-moved-p
+                     (lambda ()
+                       (uiop:chdir previous-process-directory)
+                       (setf *default-pathname-defaults* previous-defaults)))
+                   :restore-workers
+                   (when workers-moved-p
+                     (lambda ()
+                       (lisp-worker-manager-change-working-directory
+                        manager previous-configuration))))))))
           (setf transaction-returned-p t))
       (cond
         (committed-p
@@ -1431,7 +1416,7 @@ commitment; later failures do not roll back the move."
        :previous-directory previous-directory
        :stage              failure-stage
        :cause              failure
-       :rollback-cause     (nreverse rollback-failures)))
+       :rollback-cause     rollback-failures))
     (setf (application-lode-startup-failures application)
           lode-startup-failures)
     (dolist (lode-failure lode-startup-failures)

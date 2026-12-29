@@ -1183,6 +1183,9 @@
                     (escape-value               (list stage))
                     (creation-failure           (make-condition 'test-mcp-fatal-condition))
                     (presentation-failure       (make-condition 'test-mcp-fatal-condition))
+                    (restore-failure            (make-condition 'test-mcp-fatal-condition))
+                    (restore-extensions
+                      (symbol-function 'application--extension-registry-restore))
                     (events                     nil)
                     (retirement-failure         (make-condition 'simple-error :format-control "Retirement failed."))
                     (context-reset-p            nil)
@@ -1314,13 +1317,19 @@
                                (throw 'reload-agent-creation escape-value))
                              (apply agent-create-function arguments)))
                           (list
+                           'application--extension-registry-restore
+                           (lambda (&rest arguments)
+                             (prog1 (apply restore-extensions arguments)
+                               (when (eq stage ':restore)
+                                 (error restore-failure)))))
+                          (list
                            'application-connect-task-presentation
                            (lambda (target)
                              (prog1
                                  (funcall presentation-connect target)
                                (when
                                    (and
-                                    (eq stage ':presentation)
+                                    (member stage '(:presentation :restore))
                                     (eq target application)
                                     (eq
                                      (application-tool-registry target)
@@ -1339,7 +1348,7 @@
                                            nil)
                                        (serious-condition (condition) condition)))))))
                         (ecase stage
-                          ((:agent-creation :agent-escape :presentation)
+                          ((:agent-creation :agent-escape :presentation :restore)
                            (when (eq stage ':agent-creation)
                              (test-assert (eq creation-failure failure-p)
                                           "Reload propagates the original creation failure."))
@@ -1348,13 +1357,14 @@
                                           "Reload preserves the original nonlocal exit.")
                              (test-assert (= 1 candidate-cleanup-warnings)
                                           "Reload reports the candidate cleanup failure during the unwind."))
-                           (when (eq stage ':presentation)
+                           (when (member stage '(:presentation :restore))
                              (test-assert
                               (and (typep failure-p 'application-runtime-replacement-error)
                                    (eq ':mcp-reload (application-runtime-replacement-error-operation failure-p))
                                    (eq ':install (application-runtime-replacement-error-stage failure-p))
                                    (eq presentation-failure (application-runtime-replacement-error-cause failure-p))
-                                   (null (application-runtime-replacement-error-rollback-causes failure-p)))
+                                   (equal (when (eq stage ':restore) (list restore-failure))
+                                          (application-runtime-replacement-error-rollback-causes failure-p)))
                               "Presentation failure reports structured installation rollback."))
                            (test-assert
                             (and
@@ -1375,7 +1385,7 @@
                             "pre-commit failure restores the live old application")
                            (test-assert
                             (equal (reverse events)
-                                   (when (eq stage ':presentation)
+                                   (when (member stage '(:presentation :restore))
                                      '((:close "old") (:close "legacy-other") (:close "old-tail")
                                        (:resume "old-tail") (:resume "old") (:resume "legacy-other"))))
                             "Rollback resumes only the quiesced old runtimes and does not retire them.")
@@ -1514,6 +1524,7 @@
     (run-case ':agent-creation)
     (run-case ':agent-escape)
     (run-case ':presentation)
+    (run-case ':restore)
     (run-case ':old-runtime-close))
   (test-mcp--cwd-commit-retirement)
   nil)
