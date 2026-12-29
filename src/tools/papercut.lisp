@@ -35,11 +35,6 @@
 
 ;;;; -- Tool Executions --
 
-(defmethod tool-conversation-persistence ((tool papercut-report-tool))
-  "Keep papercut calls and their acknowledgements across responses and compaction."
-  (declare (ignore tool))
-  ':durable)
-
 (defmethod tool-execute ((tool papercut-report-tool)
                          (context tool-context)
                          (arguments hash-table))

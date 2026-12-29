@@ -27,11 +27,6 @@
   (:documentation
    "Select one discovered Autolith skill for the active logical turn."))
 
-(defmethod tool-conversation-persistence ((tool skill-load-tool))
-  "Retain selection metadata as history, without retaining skill instructions."
-  (declare (ignore tool))
-  ':durable)
-
 (defmethod tool-provider-round-trip-barrier-p ((tool skill-load-tool))
   "Require a provider round trip before any action may follow skill selection."
   (declare (ignore tool))
