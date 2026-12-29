@@ -2,85 +2,6 @@
 
 ;;;; -- Built-in Provider Registrations --
 
-(-> provider--codex-registration-factory
-    (configuration &key (:reasoning-summaries-p boolean))
-    model-provider)
-(defun provider--codex-registration-factory (configuration &key reasoning-summaries-p)
-  "Create the built-in ChatGPT provider."
-  (provider-family-create ':codex
-                           configuration
-                           :reasoning-summaries-p reasoning-summaries-p))
-
-(-> provider--grok-registration-factory
-    (configuration &key (:reasoning-summaries-p boolean))
-    model-provider)
-(defun provider--grok-registration-factory (configuration &key reasoning-summaries-p)
-  "Create the built-in Grok provider."
-  (declare (ignore reasoning-summaries-p))
-  (provider-family-create ':grok configuration))
-
-(-> provider--nous-registration-factory
-    (configuration &key (:reasoning-summaries-p boolean))
-    model-provider)
-(defun provider--nous-registration-factory
-    (configuration &key reasoning-summaries-p)
-  "Create the built-in Nous Research provider."
-  (declare (ignore reasoning-summaries-p))
-  (provider-family-create ':nous configuration))
-
-(-> provider--kimi-code-registration-factory
-    (configuration &key (:reasoning-summaries-p boolean))
-    model-provider)
-(defun provider--kimi-code-registration-factory (configuration &key reasoning-summaries-p)
-  "Create the built-in Kimi Code provider."
-  (declare (ignore reasoning-summaries-p))
-  (provider-family-create ':kimi-code configuration))
-
-(-> provider--opencode-registration-factory
-    (configuration &key (:reasoning-summaries-p boolean))
-    model-provider)
-(defun provider--opencode-registration-factory
-    (configuration &key reasoning-summaries-p)
-  "Create the built-in OpenCode provider."
-  (declare (ignore reasoning-summaries-p))
-  (provider-family-create ':opencode configuration))
-
-(-> provider--opencode-zen-registration-factory
-    (configuration &key (:reasoning-summaries-p boolean)) model-provider)
-(defun provider--opencode-zen-registration-factory
-    (configuration &key reasoning-summaries-p)
-  "Create the built-in OpenCode Zen provider."
-  (provider-family-create ':opencode-zen configuration
-                          :reasoning-summaries-p reasoning-summaries-p))
-
-(-> provider--openrouter-registration-factory
-    (configuration &key (:reasoning-summaries-p boolean))
-    model-provider)
-(defun provider--openrouter-registration-factory
-    (configuration &key reasoning-summaries-p)
-  "Create the built-in OpenRouter provider."
-  (declare (ignore reasoning-summaries-p))
-  (provider-family-create ':openrouter configuration))
-
-(-> provider--mistral-registration-factory
-    (configuration &key (:reasoning-summaries-p boolean))
-    model-provider)
-(defun provider--mistral-registration-factory
-    (configuration &key reasoning-summaries-p)
-  "Create the built-in Mistral provider."
-  (declare (ignore reasoning-summaries-p))
-  (provider-family-create ':mistral configuration))
-
-(-> provider--anthropic-registration-factory
-    (configuration &key (:reasoning-summaries-p boolean))
-    model-provider)
-(defun provider--anthropic-registration-factory
-    (configuration &key reasoning-summaries-p)
-  "Create the built-in Anthropic provider."
-  (declare (ignore reasoning-summaries-p))
-  (provider-family-create ':anthropic configuration))
-
-
 ;; ChatGPT subscription metadata: https://github.com/openai/codex,
 ;; codex-rs/models-manager/models.json at c465563aa9626d99420062135b187d299f904f81.
 ;; GPT-6.2 IDs: https://openai.com/index/introducing-gpt-6-2-astra-sol/
@@ -134,7 +55,7 @@ efforts until upstream publishes its entry.")
  :family      ':codex
  :protocol    ':responses
  :models      *codex-models*
- :factory     #'provider--codex-registration-factory
+ :factory     (partial #'provider-family-create ':codex)
  :source      ':builtin)
 
 (-> provider-codex-context-window-for
@@ -171,7 +92,7 @@ efforts until upstream publishes its entry.")
                  :reasoning-efforts ("low" "medium" "high" "xhigh"))
                 (:name "grok-4.6" :context-window 500000)
                 (:name "grok-4.5" :context-window 500000))
- :factory     #'provider--grok-registration-factory
+ :factory     (partial #'provider-family-create ':grok)
  :source      ':builtin)
 
 (register-provider
@@ -180,7 +101,7 @@ efforts until upstream publishes its entry.")
  :family                            ':nous
  :protocol                          ':chat-completions+messages
  :endpoint                          (nous-chat-completions-endpoint)
- :factory                           #'provider--nous-registration-factory
+ :factory                           (partial #'provider-family-create ':nous)
  :model-discovery                   #'nous--fetch-models
  :model-discovery-endpoint          (nous-models-endpoint)
  :model-discovery-endpoint-resolver #'nous-models-endpoint
@@ -199,7 +120,7 @@ efforts until upstream publishes its entry.")
                                        :reasoning-efforts ("low" "high" "max"))
                                       (:name "kimi-for-coding-highspeed" :context-window 262144
                                        :reasoning-efforts ("on")))
- :factory                           #'provider--kimi-code-registration-factory
+ :factory                           (partial #'provider-family-create ':kimi-code)
  :model-discovery                   #'kimi-code--fetch-models
  :model-discovery-endpoint          (kimi-code-models-endpoint)
  :model-discovery-endpoint-resolver #'kimi-code-models-endpoint
@@ -224,7 +145,7 @@ efforts until upstream publishes its entry.")
                  :reasoning-efforts ("low" "medium" "high"))
                 (:name "claude-haiku-4-5-20251001" :context-window 200000
                  :reasoning-efforts ("low" "medium" "high")))
- :factory     #'provider--anthropic-registration-factory
+ :factory     (partial #'provider-family-create ':anthropic)
  :endpoint    *anthropic-messages-endpoint*
  :source      ':builtin)
 
@@ -234,7 +155,7 @@ efforts until upstream publishes its entry.")
  :family                            ':opencode
  :protocol                          ':chat-completions
  :endpoint                          *opencode-chat-completions-endpoint*
- :factory                           #'provider--opencode-registration-factory
+ :factory                           (partial #'provider-family-create ':opencode)
  :model-discovery                   #'opencode--fetch-models
  :model-discovery-endpoint          *opencode-models-endpoint*
  :model-discovery-endpoint-resolver #'opencode-models-endpoint
@@ -247,7 +168,7 @@ efforts until upstream publishes its entry.")
  :family                            ':opencode-zen
  :protocol                          ':chat-completions
  :endpoint                          *opencode-zen-chat-completions-endpoint*
- :factory                           #'provider--opencode-zen-registration-factory
+ :factory                           (partial #'provider-family-create ':opencode-zen)
  :model-discovery                   #'opencode-zen--fetch-models
  :model-discovery-endpoint          *opencode-zen-models-endpoint*
  :model-discovery-endpoint-resolver #'opencode-zen-models-endpoint
@@ -259,7 +180,7 @@ efforts until upstream publishes its entry.")
  :family                            ':openrouter
  :protocol                          ':chat-completions
  :endpoint                          *openrouter-chat-completions-endpoint*
- :factory                           #'provider--openrouter-registration-factory
+ :factory                           (partial #'provider-family-create ':openrouter)
  :model-discovery                   #'openrouter--fetch-models
  :model-discovery-endpoint          *openrouter-models-endpoint*
  :model-discovery-endpoint-resolver #'openrouter-models-endpoint
@@ -271,7 +192,7 @@ efforts until upstream publishes its entry.")
  :family                            ':mistral
  :protocol                          ':chat-completions
  :endpoint                          *mistral-chat-completions-endpoint*
- :factory                           #'provider--mistral-registration-factory
+ :factory                           (partial #'provider-family-create ':mistral)
  :model-discovery                   #'mistral--fetch-models
  :model-discovery-endpoint          *mistral-models-endpoint*
  :model-discovery-endpoint-resolver #'mistral-models-endpoint
@@ -283,9 +204,7 @@ efforts until upstream publishes its entry.")
  :family                   ':ollama-cloud
  :protocol                 ':ollama-cloud
  :endpoint                 (concatenate 'string *ollama-cloud-api-base-url* "/chat")
- :factory                  (lambda (configuration &key reasoning-summaries-p)
-                             (declare (ignore reasoning-summaries-p))
-                             (provider-family-create ':ollama-cloud configuration))
+ :factory                  (partial #'provider-family-create ':ollama-cloud)
  :model-discovery          #'ollama-cloud--fetch-models
  :model-discovery-endpoint (concatenate 'string *ollama-cloud-api-base-url* "/tags")
  :source                   ':builtin)
