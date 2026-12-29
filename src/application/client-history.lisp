@@ -66,42 +66,6 @@
   "Build complete text data with character offsets."
   (append (list :format format :text (copy-seq text) :start 0 :end (length text)) fields))
 
-(-> application-transcript--notice (list) list)
-(defun application-transcript--notice (spans)
-  "Return plain text with semantic ranges and links at character offsets in SPANS."
-  (let ((offset 0) (ranges nil) (links nil) (level ':info))
-    (let ((text
-            (with-output-to-string (stream)
-              (dolist (span spans)
-                (let* ((style  (terminal-span-style span))
-                       (kind   (or (second (assoc style *application-notice-kinds*))
-                                   (when (member style *application-notice-roles*) style)))
-                       (part   (terminal--spans-text (list span)))
-                       (end    (+ offset (length part)))
-                       (action (when (termdown:widget-p span)
-                                 (application-spans--action style (termdown:widget-action span))))
-                       (target (case (first action)
-                                 (:insert
-                                   ':insert-text)
-                                 (:copy
-                                   ':copy-text)
-                                 (:open-url
-                                   ':url))))
-                  (case kind
-                    (:failure
-                      (setf level ':error))
-                    (:success
-                      (when (eq level ':info) (setf level ':success))))
-                  (when (or kind target)
-                    (push (list :start offset :end end :kind (or kind ':text)) ranges))
-                  (when target
-                    (push (list :start offset :end end target (second action)) links))
-                  (write-string part stream)
-                  (setf offset end))))))
-      (append (list :format ':plain :text text :level level)
-              (when ranges (list :ranges (nreverse ranges)))
-              (when links (list :links (nreverse links)))))))
-
 (-> application-transcript--record (string &key (:order list) (:kind keyword)
                                            (:time (option integer)) (:data list)
                                            (:generation (option string))) list)
@@ -440,16 +404,7 @@ Tool namespaces have the display names of APPLICATION if given."
            (when-let ((data (application-transcript--tool-result scope record)))
              (values ':tool-result data)))
           (:side-status
-           (if (getf fields :document)
-               (values ':notice (copy-tree (getf fields :document)))
-               (let* ((spans (getf fields :spans))
-                      (data  (application-transcript--notice spans)))
-                 ;; Cache notices have a failure marker followed by the notice itself.
-                 (when (and (second spans)
-                            (eq (terminal-span-style (first spans)) ':failure)
-                            (eq (terminal-span-style (second spans)) ':notice))
-                   (setf (getf data :level) ':warning))
-                 (values ':notice data))))
+           (values ':notice (copy-tree (getf fields :document))))
           (:assistant-yield
            (let ((jobs   (getf fields :job-count))
                  (agents (getf fields :agent-count)))

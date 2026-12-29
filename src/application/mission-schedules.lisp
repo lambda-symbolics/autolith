@@ -482,12 +482,7 @@ neither is awaited."
 (-> mission-schedule--append-notice (mission-schedule-service string list) list)
 (defun mission-schedule--append-notice (service source document)
   "Append the notice DOCUMENT to the captured owner. Return the durable record without presenting it."
-  (let* ((conversation (mission-schedule-notice-conversation service))
-         (properties   (list :source source :document document)))
-    (application-side-status--validate-record
-     conversation (list* :seq  (conversation-next-sequence conversation)
-                         :time (get-universal-time) properties))
-    (conversation-append-record conversation (list* :side-status properties))))
+  (application-side-status-append (mission-schedule-notice-conversation service) source document))
 
 (-> mission-schedule--notice-current-p (mission-schedule-service list) boolean)
 (defun mission-schedule--notice-current-p (service wakeup)

@@ -9,6 +9,31 @@
   "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/iZk9HQAAAABJRU5ErkJggg=="
   "A one-pixel PNG used to exercise durable image input.")
 
+(-> application-transcript--notice (list) list)
+(defun application-transcript--notice (spans)
+  "Build a plain notice fixture with ranges and actions from SPANS."
+  (let ((offset 0) (ranges nil) (links nil))
+    (dolist (span (application-spans-encode spans))
+      (let* ((style  (getf span :style))
+             (kind   (or (second (assoc style *application-notice-kinds*)) style))
+             (end    (+ offset (length (getf span :text))))
+             (action (getf span :action)))
+        (unless (eq style ':plain)
+          (push (list :start offset :end end :kind kind) ranges))
+        (when action
+          (push (list :start offset :end end
+                      (ecase (first action)
+                        (:insert
+                         ':insert-text)
+                        (:copy
+                         ':copy-text)
+                        (:open-url
+                         ':url))
+                      (second action)) links))
+        (setf offset end)))
+    (list :format ':plain :text (terminal--spans-text spans) :level ':info
+          :ranges (nreverse ranges) :links (nreverse links))))
+
 (-> test-fake-sbcl-version (&optional string) string)
 (defun test-fake-sbcl-version (&optional (version (lisp-implementation-version)))
   "Return shell code for a fake SBCL. The code prints VERSION if the argument is --version."

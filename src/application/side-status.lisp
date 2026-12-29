@@ -4,31 +4,21 @@
 
 (-> application-side-status--validate-record (conversation list) list)
 (defun application-side-status--validate-record (conversation properties)
-  "Validate bounded semantic output before replay without projecting model input.
-
-The output is a notice document under :DOCUMENT or a list of terminal spans
-under :SPANS."
+  "Validate the stored notice document in PROPERTIES before replay."
   (unless (and (record-check
                 properties :properties-p t :keyword-keys-p t :maximum-length 8
                 :fields '((:indicator :seq :required t)
                           (:indicator :time :required t)
-                          (:indicator :source :required t)))
+                          (:indicator :source :required t)
+                          (:indicator :document :required t)))
                (typep (getf properties :seq) '(integer 1))
                (typep (getf properties :time) 'timestamp)
                (typep (getf properties :source) 'string)
                (<= (length (getf properties :source)) 4096)
                (let ((document (getf properties :document)))
-                 (if document
-                     (and (proper-list-p document)
-                          (evenp (length document))
-                          (document-p document))
-                     (and (get-properties properties '(:spans))
-                          (proper-list-p (getf properties :spans))
-                          (<= (length (getf properties :spans)) 128)
-                          (every #'terminal-span-p (getf properties :spans))
-                          (<= (loop for span in (getf properties :spans)
-                                    sum (length (terminal-span-text span)))
-                              16384)))))
+                 (and (proper-list-p document)
+                      (evenp (length document))
+                      (document-p document))))
     (conversation--record-error conversation properties
                                 "A persisted side status has invalid display data."))
   properties)
@@ -40,14 +30,18 @@ under :SPANS."
   (application-side-status--validate-record conversation properties)
   nil)
 
-(-> application-side-status-present (application string list) null)
-(defun application-side-status-present (application source document)
-  "Persist the notice DOCUMENT once and present it with the same identity used after resume."
-  (let* ((conversation (application-conversation application))
-         (properties   (list :source   (conversation-user-operation--bounded-text source 4096)
-                             :document document)))
+(-> application-side-status-append (conversation string list) list)
+(defun application-side-status-append (conversation source document)
+  "Append DOCUMENT to CONVERSATION and return the durable notice record."
+  (let ((properties (list :source   (conversation-user-operation--bounded-text source 4096)
+                          :document document)))
     (application-side-status--validate-record
      conversation (list* :seq  (conversation-next-sequence conversation)
                          :time (get-universal-time) properties))
-    (conversation-append-record conversation (list* :side-status properties)))
+    (conversation-append-record conversation (list* :side-status properties))))
+
+(-> application-side-status-present (application string list) null)
+(defun application-side-status-present (application source document)
+  "Persist DOCUMENT for display in the current conversation of APPLICATION."
+  (application-side-status-append (application-conversation application) source document)
   nil)

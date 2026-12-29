@@ -109,9 +109,7 @@
            :seq     (getf (rest record) :seq)
            :time    (getf (rest record) :time)
            :source  (getf (rest record) :source)
-           :content (if (getf (rest record) :document)
-                        (document-text (getf (rest record) :document))
-                        (terminal--spans-text (getf (rest record) :spans)))))
+           :content (document-text (getf (rest record) :document))))
     ((:async-lisp-delivered :provider)
      nil)
     (otherwise
