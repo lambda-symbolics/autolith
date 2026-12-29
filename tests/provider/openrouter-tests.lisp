@@ -450,7 +450,7 @@
             :protocol ':chat-completions
             :models   '("openrouter/openai/gpt-5-mini")
             :endpoint *openrouter-chat-completions-endpoint*
-            :factory  #'provider--openrouter-registration-factory
+            :factory  (partial #'provider-family-create ':openrouter)
             :source   ':runtime)
            (openrouter-provider-test--credentials)
            (openrouter-provider-test--model-decoding)

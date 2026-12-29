@@ -302,52 +302,6 @@ the stored key and the store remains the fallback."
   (:documentation
    "A static API-key manager that prefers the current environment key."))
 
-(defmethod credential-manager-accept-account :around
-    ((manager static-api-key-credential-manager) (credentials oauth-credentials)
-     &key allow-change)
-  "Normalize old synthetic API-key identifiers before pinning the account."
-  (let* ((bootstrap (credential-manager-bootstrap-source manager))
-         (canonical (cl-rfc8628:environment-credential-source-account-id bootstrap))
-         (account   (oauth-credentials-account-id credentials)))
-    (if (and (uiop:string-prefix-p "api-key/" canonical)
-             (string= account (subseq canonical (length "api-key/"))))
-        (call-next-method
-         manager
-         (make-instance 'oauth-credentials
-                        :access-token  (oauth-credentials-access-token credentials)
-                        :refresh-token (oauth-credentials-refresh-token credentials)
-                        :id-token      (oauth-credentials-id-token credentials)
-                        :account-id    canonical
-                        :expires-at    (oauth-credentials-expires-at credentials)
-                        :source-path   (oauth-credentials-source-path credentials))
-         :allow-change allow-change)
-        (call-next-method))))
-
-(-> api-key-credential-manager-persist-key
-    (api-key-credential-manager non-empty-string)
-    oauth-credentials)
-(defun api-key-credential-manager-persist-key (manager key)
-  "Save KEY to MANAGER's primary store using that store's credential shape."
-  (let ((source (credential-manager-primary-source manager)))
-    (if (typep source 'api-key-credential-source)
-        (api-key-credential-manager-save-key manager key)
-        (let ((bootstrap (credential-manager-bootstrap-source manager)))
-          (credential-source-save
-           source
-           (make-instance
-            'oauth-credentials
-            :access-token  key
-            :refresh-token nil
-            :id-token      nil
-            :account-id
-            (if (typep bootstrap 'environment-api-key-credential-source)
-                (cl-rfc8628:environment-credential-source-account-id bootstrap)
-                (format nil "api-key/~A"
-                        (string-downcase
-                         (credential-manager-provider-label manager))))
-            :expires-at    nil
-            :source-path   (credential-source-pathname source)))))))
-
 (-> api-key-validate-probe (string function) null)
 (defun api-key-validate-probe (label thunk)
   "Run THUNK and translate network rejection into an authentication error for LABEL."
@@ -420,5 +374,5 @@ the stored key and the store remains the fallback."
              :message (format nil "No ~A API key was entered." label)))
     (when validate
       (funcall validate key))
-    (api-key-credential-manager-persist-key manager key)
+    (api-key-credential-manager-save-key manager key)
     (format nil "~A authentication was saved by Autolith." label)))

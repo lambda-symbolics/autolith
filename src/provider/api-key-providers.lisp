@@ -20,13 +20,12 @@
 
 (defmacro define-static-api-key-provider
     (name &key display-name environment-variable provider-name
-          source-class source-path login-hint
+          login-hint
           models-endpoint key-headers validate-function)
   "Define the classes, factory, key validation, and login of one static API-key provider.
 
 NAME supplies the provider prefix used by the public class and function names.
-SOURCE-CLASS and SOURCE-PATH customize the persistent credential source; when
-omitted, the shared API-key store is used. MODELS-ENDPOINT, a form evaluated at
+The provider uses the shared API-key store. MODELS-ENDPOINT, a form evaluated at
 validation time, and KEY-HEADERS, a form evaluating to a function from a key to
 request headers, define NAME-VALIDATE-API-KEY as a probe of that model list.
 VALIDATE-FUNCTION instead names an existing probe. NAME-API-KEY-LOGIN prompts
@@ -79,11 +78,9 @@ for the key, validates it when a probe exists, and saves it."
          ,(format nil "Create the ~A credential manager with CONFIGURATION's private paths." display-name)
          (make-instance ',manager-class
                         :primary-source
-                        (make-instance ',(or source-class 'api-key-credential-source)
-                                       :pathname ,(or source-path
-                                                     `(configuration-api-keys-path configuration))
-                                       ,@(unless source-class
-                                           `(:provider-name ,provider-name)))
+                        (make-instance 'api-key-credential-source
+                                       :pathname      (configuration-api-keys-path configuration)
+                                       :provider-name ,provider-name)
                         :bootstrap-source
                         (make-instance ',environment-class)))
 

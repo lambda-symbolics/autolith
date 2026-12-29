@@ -119,16 +119,7 @@
          (saved         (uiop:getenv "OPENCODE_API_KEY")))
     (unwind-protect
          (progn
-           (credential-source-save
-            (credential-manager-primary-source manager)
-            (make-instance 'oauth-credentials
-                           :access-token  "saved-opencode-key"
-                           :refresh-token nil
-                           :id-token      nil
-                           :account-id    "opencode"
-                           :expires-at    nil
-                           :source-path
-                           (configuration-opencode-auth-path configuration)))
+           (api-key-credential-manager-save-key manager "saved-opencode-key")
            (platform-setenv "OPENCODE_API_KEY" "environment-key-a")
            (test-assert
             (string= (oauth-credentials-access-token
@@ -143,11 +134,11 @@
               "the saved interactive key is the environment fallback")
              (test-assert
               (string= (oauth-credentials-account-id credentials) "api-key/opencode")
-              "legacy and environment keys identify the same synthetic account")
+              "Saved and environment keys identify the same account.")
              (test-assert
               (equal (oauth-credentials-source-path credentials)
-                     (configuration-opencode-auth-path configuration))
-              "normalizing a legacy account preserves its credential source")
+                     (configuration-api-keys-path configuration))
+              "OpenCode saves keys in the shared store.")
              (test-assert
               (string= (cl-rfc8628:redact-exact-string-values
                         "opencode saved-opencode-key" secrets "[redacted]")
@@ -486,7 +477,7 @@
             :family                            ':opencode
             :protocol                          ':chat-completions
             :endpoint                          *opencode-chat-completions-endpoint*
-            :factory                           #'provider--opencode-registration-factory
+            :factory                           (partial #'provider-family-create ':opencode)
             :model-discovery                   #'opencode--fetch-models
             :model-discovery-endpoint          *opencode-models-endpoint*
             :model-discovery-endpoint-resolver #'opencode-models-endpoint
@@ -675,4 +666,100 @@
         (loop for name in variables for value in saved
               do (opencode-provider-test--restore-environment name value))
         (provider--registry-restore snapshot))))
+  nil)
+
+
+;;;; -- Offline API-Key Conversion --
+
+(-> test-api-key-offline-conversion () null)
+(defun test-api-key-offline-conversion ()
+  "Convert synthetic legacy keys, then exercise strict loads and atomic rejection."
+  (load (merge-pathnames "script/convert-api-keys.lisp" (asdf:system-source-directory :autolith)))
+  (let* ((configuration (test-configuration))
+         (root          (test-configuration-root configuration))
+         (state         (config :state-root configuration))
+         (store         (configuration-api-keys-path configuration))
+         (go            (opencode-credential-manager-create configuration))
+         (zen           (opencode-zen-credential-manager-create configuration)))
+    (unwind-protect
+         (with-test-environment (("OPENCODE_API_KEY" nil) ("OPENCODE_ZEN_API_KEY" nil))
+           (labels ((convert ()
+                      "Run the manually loaded converter without a compile-time dependency."
+                      (funcall (symbol-function 'convert-api-keys) configuration))
+
+                    (legacy (filename account key)
+                      "Save a synthetic static OAuth record under the offline state root."
+                      (credential-source-save
+                       (make-instance 'autolith-credential-source
+                                      :pathname (merge-pathnames filename state))
+                       (make-instance 'oauth-credentials :access-token key :account-id account
+                                      :refresh-token nil :id-token nil :expires-at nil)))
+
+                    (rejected ()
+                      "Require a sanitized conversion failure."
+                      (handler-case
+                          (progn (convert) nil)
+                        (authentication-error (condition)
+                          (let ((text (princ-to-string condition)))
+                            (not (some (lambda (secret) (search secret text))
+                                       '("conversion-go-key" "conversion-zen-key" "conflicting-key"))))))))
+             (test-assert (and (null (convert)) (not (probe-file store)))
+                          "Absent legacy files need no shared store.")
+             (legacy "opencode-auth.sexp" "opencode" "conversion-go-key")
+             (legacy "opencode-zen-auth.sexp" "api-key/opencode-zen" "conversion-zen-key")
+             (api-key-credential-manager-save-key
+              (api-key-credential-manager-create :provider-name "unrelated" :pathname store)
+              "unrelated-key")
+             (let* ((paths     (mapcar (lambda (name) (merge-pathnames name state))
+                                       '("opencode-auth.sexp" "opencode-zen-auth.sexp")))
+                    (originals (mapcar #'snapshot-read paths))
+                    (output    (make-string-output-stream))
+                    (result    (let ((*standard-output* output) (*error-output* output)) (convert))))
+               (test-assert (and (null result) (equal "" (get-output-stream-string output)))
+                            "Conversion returns no credentials and prints no data.")
+               (test-assert (equal originals (mapcar #'snapshot-read paths))
+                            "Conversion retains both original credential copies."))
+             (loop for manager in (list go zen)
+                   for provider in '("opencode" "opencode-zen")
+                   for key in '("conversion-go-key" "conversion-zen-key")
+                   for credentials = (credential-manager-load manager)
+                   do (test-assert
+                       (and (string= (oauth-credentials-access-token credentials) key)
+                            (string= (oauth-credentials-account-id credentials)
+                                     (format nil "api-key/~A" provider))
+                            (equal (oauth-credentials-source-path credentials) store))
+                       "The strict manager loads its own converted key and canonical account."))
+             (test-assert
+              (equal "unrelated-key"
+                     (api-key--entry-key
+                      (api-key--entry-for "unrelated" (sexp-store:store-read (api-key--store store)))))
+              "Import preserves unrelated shared keys.")
+             (let ((before (snapshot-read store)))
+               (legacy "opencode-auth.sexp" "api-key/opencode" "conversion-go-key")
+               (legacy "opencode-zen-auth.sexp" "opencode-zen" "conversion-zen-key")
+               (test-assert (and (null (convert)) (equal before (snapshot-read store)))
+                            "Both account spellings can be converted repeatedly without replacement.")
+               (with-test-environment (("OPENCODE_API_KEY" "environment-go-key")
+                                       ("OPENCODE_ZEN_API_KEY" "environment-zen-key"))
+                 (convert)
+                 (loop for manager in (list go zen)
+                       for key in '("environment-go-key" "environment-zen-key")
+                       do (test-assert
+                           (string= (oauth-credentials-access-token (credential-manager-load manager)) key)
+                           "Environment keys override converted keys for the same account.")))
+               (test-assert (equal before (snapshot-read store))
+                            "Environment keys are not imported into the shared store."))
+             (api-key-credential-source-forget (credential-manager-primary-source go))
+             (let ((before (snapshot-read store)))
+               (dolist (case '(("opencode-zen" "conflicting-key")
+                               ("unrelated-account" "conversion-zen-key")
+                               ("opencode-zen" "")))
+                 (legacy "opencode-zen-auth.sexp" (first case) (second case))
+                 (test-assert (and (rejected) (equal before (snapshot-read store)))
+                              "A conflict or invalid second source cannot partially import the first."))
+               (snapshot-write (merge-pathnames "opencode-zen-auth.sexp" state)
+                               '(:oauth :version 1 :access-token "conflicting-key" :account-id))
+               (test-assert (and (rejected) (equal before (snapshot-read store)))
+                            "Malformed source records fail without exposing their contents."))))
+      (platform-delete-directory-tree *platform* root :validate t :if-does-not-exist ':ignore)))
   nil)

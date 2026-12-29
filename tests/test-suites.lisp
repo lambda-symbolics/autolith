@@ -1136,6 +1136,7 @@
   copilot-test--request-failure-context)
 
 (define-test-suite opencode-provider
+  test-api-key-offline-conversion
   opencode-provider-test--selection
   opencode-provider-test--credential-source
   opencode-provider-test--login

@@ -23,7 +23,7 @@
                           (equal (provider-registration-endpoint registration) "https://ollama.com/api/chat")
                           (not (non-empty-string-p model)))
                      "a fresh model-free configuration can construct the native hosted provider")
-        (api-key-credential-manager-persist-key other "fixture-other")
+        (api-key-credential-manager-save-key other "fixture-other")
         (test-call-with-function-replacements
          (list (list 'api-key-read-hidden (lambda (&rest arguments)
                                            (declare (ignore arguments))

@@ -330,7 +330,7 @@ NAMES is the identifier of the model or a list of the identifier and the aliases
                         "mistral-default"
                         (:name "mistral-plain" :reasoning-efforts ("none")))
             :endpoint *mistral-chat-completions-endpoint*
-            :factory  #'provider--mistral-registration-factory
+            :factory  (partial #'provider-family-create ':mistral)
             :source   ':runtime)
            (mistral-provider-test--credentials)
            (mistral-provider-test--request-fields)
