@@ -369,12 +369,8 @@ inference frames; listeners stay with the original.
 
 =preferences.lisp= reads and atomically writes version 8 records of durable
 setting choices under the config root, preserving unknown keys across rewrites.
-It moves state-root preferences once, removing the source only after atomic
-publication under both writer locks. Existing config preferences win. If
-publication fails, a warning is issued and the legacy file is used until migration
-succeeds. If source removal fails, cleanup is retried without reimporting old
-values. Remove this compatibility path at 0.68.0. Unsupported or malformed records
-are reported through =preferences-load-warning= during configuration creation.
+During configuration creation, inspect =preferences-load-warning= for unsupported
+or malformed records.
 
 * Provider and tools
 

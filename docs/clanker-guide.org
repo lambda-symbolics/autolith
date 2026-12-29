@@ -148,6 +148,31 @@ the Autolith source. Autolith is not built or tested with it.
 
 See [[#source-development][Source development]] for checks and development commands.
 
+** Convert older state before upgrading from 0.82.2 or earlier
+
+Use the previous version to finish detached jobs and receive their results in
+all owning conversations, including children. Save any work in legacy child
+checkouts directly under =task-worktrees/checkouts/= and remove those children
+with the previous version. Stop all writers before you copy the stores.
+
+1. Keep the originals for rollback. Make private, independent copies of the
+   Autolith configuration, data and state directories under a new directory.
+   Name the copies =config/=, =data/= and =state/=. Include the private image
+   history and attachments. Use a trusted copy without links into live stores.
+2. From a bootstrapped source checkout, run the following command once. Supply
+   the absolute path of the directory that contains the three copies.
+
+   #+begin_src sh
+   ./bin/autolith-runtime --script script/convert-state.lisp /absolute/path/to/copy
+   #+end_src
+
+3. If conversion fails, resolve the reported problem with the previous version
+   and start from fresh copies. After successful replay, put the three converted
+   directories at the original locations before starting the new version.
+   Reinstall older binary packages that lack platform metadata or =autolithd=.
+
+The conversion scripts are temporary. Remove them after the next release.
+
 ** Uninstall
 
 1. Close running Autolith sessions and leave any Autolith installation directory.
