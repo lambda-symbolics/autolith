@@ -78,9 +78,9 @@
 
 (-> shell-output-captured-p (t) boolean)
 (defun shell-output-captured-p (details)
-  "Recognize shell execution details, including older captures without samples."
+  "Return true if DETAILS describe a shell capture, even if no samples are available."
   (and (proper-list-p details) (evenp (length details))
-       (not (null (get-properties details '(:output-streams :execution-status :exit-code))))))
+       (plist-key-present-p details :output-streams)))
 
 (-> shell-output--capture-details
     ((option cl-exec-sandbox:sandbox-capture) keyword (integer 0)) list)

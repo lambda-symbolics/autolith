@@ -102,7 +102,7 @@
 
 (-> test-shell-prelaunch-failure () null)
 (defun test-shell-prelaunch-failure ()
-  "Report the original launch failure when no sandbox capture result exists."
+  "Test that launch failures distinguish absent results from captures without samples."
   (with-test-configuration (configuration root)
     (declare (ignore root))
     (let* ((registry (make-default-tool-registry))
@@ -121,5 +121,31 @@
       (test-assert (not (tool-result-success-p result))
                    "A prelaunch failure reports unsuccessful execution")
       (test-assert (search "sandbox-launch-probe" (tool-result-content result))
-                   "The launch diagnostic is preserved without a capture result")))
+                   "The launch diagnostic is preserved without a capture result")
+      (let* ((details '(:execution-status :launch-failed :output-streams nil
+                        :capture-diagnostic "capture-unavailable"))
+             (failure (shell-command-result "" details nil))
+             (procedure
+               (test-call-with-function-replacements
+                (list (list 'procedure-run
+                            (lambda (context identifier arguments)
+                              (declare (ignore context identifier arguments))
+                              (funcall *procedure-shell-result-function* failure)
+                              (error 'shell-command-error :message "Failed capture." :result failure))))
+                (lambda ()
+                  (tool-execute (tool-registry-find registry "procedure" "run") context
+                                (json-object "id" "capture")))))
+             (call    (first (getf (tool-result-details procedure) :shell-calls))))
+        (test-assert (and (not (tool-result-success-p procedure))
+                          (not (getf call :success-p))
+                          (equal details (getf call :details)))
+                     "A failed procedure includes the shell capture status without samples.")
+        (loop for name in '("shell.run" "procedure.run")
+              for outcome in (list failure procedure)
+              for item = (conversation-append-tool-result
+                          (tool-context-conversation context) name :tool-name name
+                          :output (tool-result-content outcome) :details (tool-result-details outcome)
+                          :success-p                                          nil)
+              do (test-assert (search "capture-unavailable" (gethash "output" item))
+                              "The provider receives the capture diagnostic.")))))
   nil)
