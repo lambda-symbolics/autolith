@@ -344,42 +344,51 @@
 LAUNCH-ID identifies this startup in the locator. CREATED-AT is the startup time.
 Fresh values are generated if these arguments are omitted. Start the management
 REPL and run extension initializers after startup completes."
-    (let* ((failures              (application--prepare-process
-                                   configuration
-                                   :pristine-p *world-pristine-p*))
-           (lode-startup-failures (application--load-extension-configuration
-                                   configuration :pristine-p *world-pristine-p*))
-           (bootstrapped          (with-extension-registry-transaction
-                                   (provider-bootstrap-configuration configuration)))
-           (server                (make-instance 'world-server
-                                                 :configuration            bootstrapped
-                                                 :permission-mode          permission-mode
-                                                 :mutation-replay-failures failures
-                                                 :lode-startup-failures    lode-startup-failures))
-           (completed-p           nil))
-     (unwind-protect
-          (progn
-            (setf (world-server-lease server) (world-server--lease-acquire bootstrapped))
-            (application-client-upload-reap bootstrapped)
-            (world-server--fresh-catalogue server)
-            (setf (world-server-change-registration server)
-                  (world-change-listen bootstrapped
-                                       (lambda (domains) (world-server--publish server domains))))
-            (setf (world-server-annealing-registration server)
-                  (annealing-progress-listen
-                   (lambda (workspace) (world-server--publish-annealing server workspace))))
-            (world-compact-when-grown bootstrapped)
-            (world-server--reconcile bootstrapped)
-            (world-server--register-local server)
-            (world-startup-assert-startup-active)
-            (world-server--runtime-start server :launch-id launch-id :created-at created-at)
-            (world-startup-finish-startup)
-            (management-repl-start server)
-            (world-ready--open server)
-            (setf completed-p t)
-            server)
-       (unless completed-p
-         (world-server--shutdown server)))))
+  (configuration-ensure-directories configuration)
+  (let ((lease       (world-server--lease-acquire configuration))
+        (server      nil)
+        (completed-p nil))
+    (unwind-protect
+         (progn
+           (startup-migrate-state configuration :pristine-p *world-pristine-p*)
+           (setf server (world-server--prepare configuration permission-mode)
+                 (world-server-lease server) lease)
+           (let ((bootstrapped (world-server-configuration server)))
+             (application-client-upload-reap bootstrapped)
+             (world-server--fresh-catalogue server)
+             (setf (world-server-change-registration server)
+                   (world-change-listen bootstrapped
+                                        (lambda (domains) (world-server--publish server domains))))
+             (setf (world-server-annealing-registration server)
+                   (annealing-progress-listen
+                    (lambda (workspace) (world-server--publish-annealing server workspace))))
+             (world-compact-when-grown bootstrapped)
+             (world-server--reconcile bootstrapped))
+           (world-server--register-local server)
+           (world-startup-assert-startup-active)
+           (world-server--runtime-start server :launch-id launch-id :created-at created-at)
+           (world-startup-finish-startup)
+           (management-repl-start server)
+           (world-ready--open server)
+           (setf completed-p t)
+           server)
+      (unless completed-p
+        (if server
+            (world-server--shutdown server)
+            (lease-release lease))))))
+
+(-> world-server--prepare (configuration keyword) world-server)
+(defun world-server--prepare (configuration permission-mode)
+  "Load private state and extensions for a new server under the world lease."
+  (let* ((failures     (application--prepare-process configuration :pristine-p *world-pristine-p*))
+         (extensions   (application--load-extension-configuration configuration :pristine-p *world-pristine-p*))
+         (bootstrapped (with-extension-registry-transaction
+                         (provider-bootstrap-configuration configuration))))
+    (make-instance 'world-server
+                   :configuration            bootstrapped
+                   :permission-mode          permission-mode
+                   :mutation-replay-failures failures
+                   :lode-startup-failures    extensions)))
 
 (-> world-server--reconcile (configuration) null)
 (defun world-server--reconcile (configuration)

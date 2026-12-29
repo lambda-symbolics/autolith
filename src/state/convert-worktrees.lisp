@@ -1,0 +1,63 @@
+(in-package #:autolith)
+
+;;;; -- Remove this conversion at 0.90.0. --
+
+(-> convert-worktrees (configuration) null)
+(defun convert-worktrees (configuration)
+  "Copy task metadata for existing per-child checkouts into child storage."
+  (with-lock-held (*task-worktree-lock*)
+    (let ((pattern (merge-pathnames "tasks/*/*/worktree.sexp" (config :data-root configuration))))
+      (dolist (path (directory pattern :resolve-symlinks nil))
+        (when-let ((metadata (convert-worktrees--read configuration path)))
+          (convert-worktrees--publish configuration path metadata)))))
+  nil)
+
+(-> convert-worktrees--read (configuration pathname) (option list))
+(defun convert-worktrees--read (configuration path)
+  "Return the legacy record if its owner and dedicated checkout match PATH."
+  (let* ((components (pathname-directory path))
+         (parent     (lastcar (butlast components)))
+         (child      (lastcar components))
+         (metadata   (handler-case
+                         (snapshot-read (task--safe-owner-path configuration path)
+                                        :grammar (task--result-grammar))
+                       ;; Obsolete task directories can contain partial records.
+                       (error ()
+                         nil))))
+    (when (and (identifier-p child) (record-check metadata :properties-p t)
+               (eql (getf metadata :version) 1)
+               (equal (getf metadata :owner) (task-worktree--owner parent child))
+               (equal (getf metadata :metadata-path) (namestring path))
+               (every (lambda (key) (non-empty-string-p (getf metadata key)))
+                      '(:id :source :baseline)))
+      ;; A flat checkout has no container that child removal can safely reclaim.
+      (let ((checkout (merge-pathnames (format nil "task-worktrees/checkouts/~A/workspace/" child)
+                                       (config :data-root configuration))))
+        (when (and (non-empty-string-p (getf metadata :path))
+                   (uiop:pathname-equal (uiop:ensure-directory-pathname (getf metadata :path)) checkout)
+                   (uiop:directory-exists-p (task--safe-owner-path configuration checkout)))
+          metadata)))))
+
+(-> convert-worktrees--publish (configuration pathname list) null)
+(defun convert-worktrees--publish (configuration path metadata)
+  "Publish the artifact before the sidecar and retire only an exact duplicate."
+  (let* ((child       (lastcar (pathname-directory path)))
+         (destination (task-worktree--metadata-path configuration "" child))
+         (artifact    (merge-pathnames "worktree-artifact.sexp" path))
+         (target      (merge-pathnames "worktree-artifact.sexp" destination))
+         (converted   (copy-list metadata)))
+    (setf (getf converted :metadata-path) (namestring destination))
+    (task--safe-owner-path configuration destination)
+    (unless (probe-file destination)
+      (when (probe-file (task--safe-owner-path configuration artifact))
+        (let ((saved (task-worktree--read-artifact metadata)))
+          (unless (probe-file (task--safe-owner-path configuration target))
+            (task-worktree--write-artifact target saved :require-absent t))
+          (unless (equal (cl-worktree:artifact->plist saved)
+                         (cl-worktree:artifact->plist (task-worktree--read-artifact converted)))
+            (task-worktree--error "The saved worktree artifacts differ."))))
+      (snapshot-write-text destination (task--write-readable-sexp converted :pretty-p t)
+                           :require-absent t))
+    (when (equal converted (task-worktree--removed-metadata configuration child))
+      (delete-file path)))
+  nil)

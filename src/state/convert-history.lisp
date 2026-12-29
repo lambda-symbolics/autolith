@@ -1,4 +1,3 @@
-;; Convert a trusted offline copy. Remove this script after the next release.
 (in-package #:autolith)
 
 (-> convert-history--delivery (list) null)
@@ -18,7 +17,7 @@
         (setf (getf submission :source)
               (find source '(:prompt :queue :steering) :key #'string-downcase :test #'equal))))
     (unless (user-message-submission-p submission)
-      (error 'configuration-error :message "Invalid submission in the offline copy.")))
+      (error 'configuration-error :message "Invalid submission in saved input.")))
   nil)
 
 (-> convert-history--inputs (list) null)
@@ -39,8 +38,9 @@
 (-> convert-history--snapshot (pathname) null)
 (defun convert-history--snapshot (path)
   "Convert a pending input snapshot or recovery vault at PATH and verify the saved form."
-  (let* ((form   (snapshot-read path))
-         (fields (rest form)))
+  (let* ((original (snapshot-read path))
+         (form     (copy-tree original))
+         (fields   (rest form)))
     (unless (and (equal (pathname-name path) (getf fields :conversation-id))
                  (case (first form)
                    (:pending-inputs
@@ -51,10 +51,11 @@
                          (loop for capture in (getf fields :captures)
                                do (convert-history--inputs capture)
                                always (application-recovery-input-vault--capture-from-form capture path))))))
-      (error 'configuration-error :message "Invalid pending or recovered input in the offline copy."))
-    (snapshot-write path form)
-    (unless (equal form (snapshot-read path))
-      (error 'configuration-error :message "The saved inputs differ from the converted inputs.")))
+      (error 'configuration-error :message (format nil "Invalid input in ~A." path)))
+    (unless (equal form original)
+      (snapshot-write path form)
+      (unless (equal form (snapshot-read path))
+        (error 'configuration-error :message "The saved inputs differ from the converted inputs."))))
   nil)
 
 (-> convert-history--result (list) null)
@@ -72,15 +73,14 @@
                ':mechanics)
               ((:neutral :none)
                ':neutral))))
-    (when-let ((images (getf fields :images)))
-      (when (plist-key-present-p fields :content-blocks)
-        (error 'configuration-error :message "Ambiguous tool output in the offline copy."))
+    (when (and (getf fields :images)
+               (not (plist-key-present-p fields :content-blocks))
+               (not (plist-key-present-p fields :wire-json)))
       (setf (getf (rest record) :content-blocks)
             (append (when (non-empty-string-p (getf fields :output))
                       (list (list :text (getf fields :output))))
-                    (loop for image in images collect (list :image image)))))
-    (remf (rest record) :images)
-    (remf (rest record) :status))
+                    (loop for image in (getf fields :images) collect (list :image image))))
+      (remf (rest record) :images)))
   nil)
 
 (-> convert-history--record (list) list)
@@ -93,7 +93,8 @@
     (:tool-result
      (convert-history--result record))
     (:side-status
-     (when (plist-key-present-p (rest record) :spans)
+     (when (and (not (plist-key-present-p (rest record) :document))
+                (plist-key-present-p (rest record) :spans))
        (let* ((spans  (getf (rest record) :spans))
               (styles (mapcar #'terminal-span-style spans))
               (level  (cond
@@ -115,36 +116,58 @@
            (papercut--issue-kind (getf (rest record) :issue-kind ':other)))))
   record)
 
-(-> convert-history--log (pathname &optional (option conversation)) null)
-(defun convert-history--log (path &optional conversation)
-  "Rewrite the complete records at PATH atomically. Project the converted records into CONVERSATION."
-  (log-write-streaming
-   path
-   (lambda (emit)
-     (let ((header-p t))
-       (log-map (lambda (record)
-                  (convert-history--record record)
-                  (when (and conversation (not header-p))
-                    (conversation--apply-record conversation record))
-                  (funcall emit record)
-                  (setf header-p nil))
-                path))))
-  nil)
+(-> convert-history--legacy-p (list) boolean)
+(defun convert-history--legacy-p (record)
+  "Return true if RECORD needs a current representation."
+  (let ((fields (rest record)))
+    (case (first record)
+      (:tool-result
+       (or (not (getf fields :category))
+           (and (getf fields :images)
+                (not (plist-key-present-p fields :content-blocks))
+                (not (plist-key-present-p fields :wire-json)))))
+      (:side-status
+       (and (not (plist-key-present-p fields :document))
+            (plist-key-present-p fields :spans)))
+      (:message
+       (or (stringp (getf (getf fields :submission) :source))
+           (eq (getf (getf (getf fields :operation-request) :message) :kind) ':subscription)))
+      (:papercut
+       (not (typep (getf fields :issue-kind) 'papercut-issue-kind))))))
 
-(-> convert-history--segment (pathname pathname) null)
-(defun convert-history--segment (identity path)
-  "Compare the projected items and sequence of one converted segment with a fresh replay."
-  (let ((expected (conversation--from-header identity path (conversation--peek-segment-header path)))
-        (modified (file-write-date path)))
-    (convert-history--log path expected)
-    ;; Workspace resumption uses the modification time of the active segment.
-    (ls-compat.posix:set-file-times path modified)
-    (let ((actual (conversation--load-active-segment identity path nil)))
-      (unless (and (= (conversation-next-sequence expected) (conversation-next-sequence actual))
-                   (equal (conversation-title expected) (conversation-title actual))
-                   (equalp (conversation-input-items expected) (conversation-input-items actual)))
-        (error 'conversation-invariant-error :pathname path :sequence nil
-               :message "The saved conversation differs from the converted history."))))
+(-> convert-history--log (pathname) null)
+(defun convert-history--log (path)
+  "Convert complete records at PATH and verify the temporary log before publication."
+  (let ((modified (file-write-date path))
+        (count    0))
+    ;; Most segments already use the current format. Stop the scan at the first change.
+    (when (block scan
+            (log-map (lambda (record)
+                       (when (convert-history--legacy-p record)
+                         (return-from scan t)))
+                     path)
+            nil)
+      (log-write-streaming
+       path
+       (lambda (emit)
+         (log-map (lambda (record)
+                    (incf count)
+                    (funcall emit (if (convert-history--legacy-p record)
+                                      (convert-history--record record)
+                                      record)))
+                  path))
+       :prepare-function
+       (lambda (temporary)
+         (multiple-value-bind (position partial-p)
+             (log-map (lambda (record)
+                        (unless (convert-history--legacy-p record)
+                          (decf count)))
+                      temporary)
+           (declare (ignore position))
+           (unless (and (not partial-p) (zerop count))
+             (error 'configuration-error :message (format nil "Could not verify converted records for ~A." path))))
+         ;; Workspace resumption depends on the modification time of the active segment.
+         (ls-compat.posix:set-file-times temporary modified)))))
   nil)
 
 (-> convert-history--task-groups (configuration list) null)
@@ -176,10 +199,11 @@
 
 (-> convert-history (configuration) null)
 (defun convert-history (configuration)
-  "Convert all conversation segments, reports and outstanding input in the offline copy at CONFIGURATION."
+  "Convert older segments, reports and outstanding input for CONFIGURATION."
   (let ((reports (configuration-papercut-path configuration)))
     (when (probe-file reports)
-      (convert-history--log reports)
+      (call-with-file-lock (readable-state-lock-pathname reports "papercuts.lock")
+                           (lambda () (convert-history--log reports)))
       (sexp-store:store-read (papercut--store configuration))))
   (dolist (directory '("pending-inputs/" "recovery-input-vault/"))
     (let ((root (merge-pathnames directory (config :state-root configuration))))
@@ -191,7 +215,6 @@
                               (conversation-storage-identities (configuration-inference-root configuration))
                               (conversation-task-pathnames (config :data-root configuration))))
       (dolist (path (conversation-storage-pathnames identity))
-        (convert-history--segment identity path))
-      (when (conversation-storage-occupied-p identity)
-        (conversation--map-storage-records identity #'identity))))
+        (call-with-file-lock (conversation-picker-source-lock-pathname identity)
+                             (lambda () (convert-history--log path))))))
   nil)

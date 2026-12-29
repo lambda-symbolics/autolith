@@ -40,6 +40,13 @@
        (push record records)))
     (nreverse records)))
 
+(-> test-startup-migration-removal () null)
+(defun test-startup-migration-removal ()
+  "Test that the temporary startup migrations expire at 0.90.0."
+  (test-assert (version< *autolith-version* "0.90.0")
+               "Remove the startup migrations, their fixtures and this test.")
+  nil)
+
 (-> test-convert-history () null)
 (defun test-convert-history ()
   "Test that conversion covers sealed records, the active segment and unprocessed input."
@@ -65,8 +72,9 @@
                                     :work (list (list :message "second" :submission submission))))
       (task-continuity--write (merge-pathnames "tasks/foo-bar/job/continuity.sexp" (config :data-root configuration))
                               '(:execution-id "job" :completion-owner-conversation "foo.bar"))
-      (load (asdf:system-relative-pathname :autolith "script/convert-history.lisp"))
-      (funcall (symbol-function 'convert-history) configuration)
+      (test-assert (and (startup-migrate-state configuration)
+                        (not (startup-migrate-state configuration)))
+                   "Only the first server startup converts this state.")
       (let* ((records (test-conversation--all-records conversation))
              (state   (input-state-from-form (snapshot-read pending) id)))
         (test-assert (and (eq (getf (getf (rest (first records)) :submission) :source) ':queue)

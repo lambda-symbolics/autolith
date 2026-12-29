@@ -1,11 +1,8 @@
 (in-package #:autolith)
 
-;;;; -- Offline Private Image Conversion --
+;;;; -- Private Image Startup Migration --
 
-;; Remove this script and its fixture after the next release. Load it after the
-;; strict Autolith system, then call (convert-image configuration) in a separate
-;; process. Point CONFIGURATION at a trusted, stopped copy. You can move the
-;; converted copy after the conversion succeeds.
+;; Run before private replay. Remove this migration in 0.90.0.
 
 (-> convert-image--legacy-manifest (configuration string (option string)) list)
 (defun convert-image--legacy-manifest (configuration identifier history-commit)
@@ -37,32 +34,32 @@
              (symbol    (self-read-form (getf entry :target) :read-eval nil))
              (value     (self-read-form (getf entry :source) :read-eval nil))
              (home      (and (symbolp symbol) (symbol-package symbol)))
-             (form      (list 'defparameter symbol value)))
+             (form      (list 'defparameter symbol value))
+             (converted (copy-tree entry)))
         (unless (and home (not (constantp symbol)))
           (error 'image-commit-error
                  :message  "A legacy assignment does not name a mutable interned variable."
                  :pathname nil
                  :stage    ':conversion))
-        (image-commit--complete-entry
-         configuration
-         (list :kind         ':definition
-               :id           (getf entry :id)
-               :target       (definition-key form)
-               :package      (package-name *package*)
-               :home-package (package-name home)
-               :source       (with-standard-io-syntax
-                               (let ((*package*      (find-package '#:autolith))
-                                     (*print-circle* t))
-                                 (write-to-string form))))))
+        (setf (getf converted :kind) ':definition
+              (getf converted :target) (definition-key form)
+              (getf converted :package) (package-name *package*)
+              (getf converted :home-package) (package-name home)
+              (getf converted :source) (with-standard-io-syntax
+                                        (let ((*package*      (find-package '#:autolith))
+                                              (*print-circle* t))
+                                          (write-to-string form))))
+        (image-commit--complete-entry configuration converted))
       entry))
 
 (-> convert-image (configuration) (option image-commit))
 (defun convert-image (configuration)
-  "Convert the selected private image in an offline copy. Return the new commit or NIL.
+  "Migrate the selected private image before replay. Return the new commit or NIL.
 
-Read v2 manifests from their recorded Git commit. Preserve the selected
-snapshot's replay order, source revision and consumed mutations. Probe and
-retain the new snapshot in private Git before replacing the copied pointer."
+Read v2 manifests from their recorded Git commit without loading old scripts.
+Preserve replay order, source revision and consumed mutations. Probe the new
+snapshot in a clean process and retain it before atomically selecting it.
+Leave already-current selections untouched."
   (let ((pathname (configuration-current-image-commit-path configuration)))
     (when (probe-file pathname)
       (handler-case

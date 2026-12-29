@@ -973,6 +973,8 @@
   test-conversation-ephemeral-then-durable-call
   test-conversation-reload-keeps-exchange-order
   test-convert-history
+  test-convert-worktrees
+  test-startup-migration-removal
   test-conversation-persistence
   test-conversation-private-storage
   test-conversation-origin-directory
@@ -1138,7 +1140,6 @@
   copilot-test--request-failure-context)
 
 (define-test-suite opencode-provider
-  test-api-key-offline-conversion
   opencode-provider-test--selection
   opencode-provider-test--credential-source
   opencode-provider-test--login
