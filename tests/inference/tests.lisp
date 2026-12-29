@@ -1857,14 +1857,16 @@ A frame sends its shared views and its task as consecutive user messages."
         (configuration (test-configuration)))
     (unwind-protect
          (progn
+           (register-provider "child-b" :family ':codex
+                              :factory          (constantly (make-instance 'rlm-map-test-provider))
+                              :models           '((:name "child-other" :reasoning-efforts ("low" "high"))
+                                                  (:name "child-shared" :reasoning-efforts ("high"))))
            (register-provider "child-a" :family ':codex
-                              :factory          #'provider-selection-tests--factory
+                              :factory          (constantly (make-instance 'rlm-map-test-provider))
                               :models           '((:name "child-root" :reasoning-efforts ("low" "high"))
                                                   (:name "child-fixed" :reasoning-efforts ("on"))
-                                                  (:name "child-low" :reasoning-efforts ("low"))))
-           (register-provider "child-b" :family ':codex
-                              :factory          #'provider-selection-tests--factory
-                              :models           '((:name "child-other" :reasoning-efforts ("low" "high"))))
+                                                  (:name "child-low" :reasoning-efforts ("low"))
+                                                  (:name "child-shared" :reasoning-efforts ("high"))))
            (setf (configuration-validation-deferred-p configuration) t
                  (config :model configuration) "child-root"
                  (config :model-provider configuration) ""
@@ -1916,7 +1918,51 @@ A frame sends its shared views and its task as consecutive user messages."
                                "A fixed root effort does not authorize a ranked effort.")
                   (dolist (effort '(nil "on"))
                     (test-assert (equal (getf (route "child-fixed" effort) :value) "answer")
-                                 "A child may inherit or explicitly request the same fixed effort.")))))))
+                                 "A child may inherit or explicitly request the same fixed effort."))))))
+           (setf (config :model configuration) "child-other"
+                 (config :model-provider configuration) "child-b"
+                 (config :reasoning-effort configuration) "high")
+           (test-assert
+            (equal "child-a" (provider-registration-name
+                              (nth-value 1 (provider-resolve-model "child-shared"))))
+            "Bare lookup prefers A while the root explicitly uses B.")
+           (let* ((resolve-environment (symbol-function 'rlm--resolve-environment))
+                  (provider            (make-instance 'rlm-map-test-provider))
+                  (effective-route     nil)
+                  (endpoint            (rlm-endpoint-start
+                                        :provider provider :configuration configuration
+                                        :budget (rlm-budget-create :calls 8 :tokens 100000 :depth 2))))
+             (unwind-protect
+                  (test-call-with-function-replacements
+                   (list (list 'rlm--resolve-environment
+                               (lambda (&rest arguments)
+                                 (multiple-value-bind (provider selected)
+                                     (apply resolve-environment arguments)
+                                   (setf effective-route
+                                         (list (config :model selected)
+                                               (configuration-model-provider-name selected)))
+                                   (values provider selected)))))
+                   (lambda ()
+                     (dolist (model '("child-shared" "child-b/child-shared"))
+                       (let ((result (rlm-map--run-item
+                                      (list :task "shared map route" :model model)
+                                      :provider provider :configuration configuration
+                                      :contract ':text :budget (rlm-budget-create))))
+                         (test-assert
+                          (and (getf result :value)
+                               (equal effective-route '("child-shared" "child-b")))
+                          "A map child keeps B and the canonical model through inference configuration copying."))
+                       (let ((response
+                               (rest (rlm-endpoint-test-call
+                                      endpoint
+                                      (list :rlm-request :token (rlm-endpoint-token endpoint)
+                                            :operation   ':infer
+                                            :arguments   (list :task "shared endpoint route" :model model))))))
+                         (test-assert
+                          (and (eq (getf response :status) ':ok)
+                               (equal effective-route '("child-shared" "child-b")))
+                          "An endpoint child keeps B and the canonical model through inference configuration copying.")))))
+               (rlm-endpoint-stop endpoint))))
       (provider--registry-restore snapshot)))
   nil)
 
@@ -2241,6 +2287,27 @@ A frame sends its shared views and its task as consecutive user messages."
              (test-assert (and (eq (getf (rest response) ':status) ':ok)
                                (= (length (getf (rest response) ':value)) 2))
                           "proxied maps fan out and return ordered results"))
+           (let ((results '((:task "done" :value "answer" :trace "done-trace" :tokens 7)
+                            (:task "cut" :status :incomplete :trace "cut-trace" :partial-items ("evidence"))
+                            (:task "failed" :error "scripted failure"))))
+             (test-call-with-function-replacements
+              (list (list 'rlm-map (lambda (&rest arguments)
+                                    (declare (ignore arguments))
+                                    results)))
+              (lambda ()
+                (let ((response
+                        (rest (rlm-endpoint-test-call
+                               endpoint
+                               (list :rlm-request :token (rlm-endpoint-token endpoint)
+                                     :operation ':map :arguments '(:tasks ("done" "cut" "failed")))))))
+                  (test-assert (equal (getf response :value) results)
+                               "A mixed map returns completed, incomplete and failed siblings in order.")
+                  (test-assert
+                   (equal (getf (first records) :children)
+                          '((:task "done" :child-trace "done-trace" :tokens 7)
+                            (:task "cut" :status :incomplete :child-trace "cut-trace")
+                            (:task "failed" :error "scripted failure")))
+                   "The map ledger retains incomplete status and evidence links without invented token spend.")))))
            (let ((response
                    (rlm-endpoint-test-call
                     endpoint
@@ -2311,7 +2378,7 @@ A frame sends its shared views and its task as consecutive user messages."
            (let ((operations (mapcar (lambda (record)
                                        (getf record ':operation))
                                      (reverse records))))
-             (test-assert (equal operations '(:infer :map :run :finish))
+             (test-assert (equal operations '(:infer :map :map :run :finish))
                           "the ledger records every served operation in order"))
            (let ((infer-record (find ':infer records
                                      :key (lambda (record)

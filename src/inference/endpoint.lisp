@@ -57,12 +57,7 @@
     :initform      nil
     :accessor      rlm-endpoint--frames
     :type          (option rlm-frame-set)
-    :documentation "The background frames the environment submitted, once it has.")
-   (active-operations
-    :initform      0
-    :accessor      rlm-endpoint--active-operations
-    :type          (integer 0)
-    :documentation "The admitted inference operations still running."))
+    :documentation "The background frames the environment submitted, once it has."))
   (:documentation
    "An unpublished loopback endpoint proxying environment inference calls."))
 
@@ -98,27 +93,15 @@ normally, bounded by the shared budget."
   (with-lock-held ((rlm-endpoint--lock endpoint))
     (when (rlm-endpoint--final-p endpoint)
       (error 'rlm-inference-error
-             :message "The run already recorded its final value."))
-    (incf (rlm-endpoint--active-operations endpoint)))
-  nil)
-
-(-> rlm-endpoint--release (rlm-endpoint) null)
-(defun rlm-endpoint--release (endpoint)
-  "Release one admitted inference operation."
-  (with-lock-held ((rlm-endpoint--lock endpoint))
-    (decf (rlm-endpoint--active-operations endpoint)))
+             :message "The run already recorded its final value.")))
   nil)
 
 (-> rlm-endpoint--call-admitted (rlm-endpoint t function) list)
 (defun rlm-endpoint--call-admitted (endpoint admit-p function)
-  "Call FUNCTION, holding an admission lease while ADMIT-P."
-  (if admit-p
-      (progn
-        (rlm-endpoint--admit endpoint)
-        (unwind-protect
-             (funcall function)
-          (rlm-endpoint--release endpoint)))
-      (funcall function)))
+  "Call FUNCTION after checking that admitted operations may still start."
+  (when admit-p
+    (rlm-endpoint--admit endpoint))
+  (funcall function))
 
 (-> rlm-endpoint--record (rlm-endpoint list) null)
 (defun rlm-endpoint--record (endpoint record)
@@ -310,6 +293,7 @@ A task's own :MODEL and :EFFORT win over the call's in ARGUMENTS."
                                                (getf arguments ':effort))
                  (infer task
                         :model             model
+                        :model-provider    (and model (config :model-provider routed-configuration))
                         :effort            effort
                         :context           (getf arguments ':context)
                         :contract          (or (getf arguments ':contract) ':text)
@@ -350,15 +334,7 @@ A task's own :MODEL and :EFFORT win over the call's in ARGUMENTS."
                endpoint
                (list :operation :map
                      :children
-                     (loop for result in results
-                           collect (append
-                                    (list :task (getf result ':task))
-                                    (if (getf result ':error)
-                                        (list :error (getf result ':error))
-                                        (list :child-trace
-                                              (getf result ':trace)
-                                              :tokens
-                                              (getf result ':tokens)))))))
+                     (mapcar #'rlm-endpoint--child-record results)))
               (list :rlm-response :status :ok :value results))))
          (:submit
           (let ((tasks (getf arguments ':tasks)))

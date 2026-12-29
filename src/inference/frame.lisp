@@ -176,8 +176,11 @@ it. Resolve both models within the effective registration of the root."
                (effective-effort (or effort root))
                (efforts          *supported-reasoning-efforts*))
           (handler-case
-              (unless (nth-value 1 (provider-resolve-model effective-model :provider provider))
-                (refuse "Unsupported model ~S in the root provider ~A." effective-model provider))
+              (multiple-value-bind (canonical registration)
+                  (provider-resolve-model effective-model :provider provider)
+                (unless registration
+                  (refuse "Unsupported model ~S in the root provider ~A." effective-model provider))
+                (setf effective-model canonical))
             (model-selection-error ()
               (refuse "Unsupported model ~S in the root provider ~A." effective-model provider)))
           (unless (and (stringp effective-effort)
@@ -191,7 +194,7 @@ it. Resolve both models within the effective registration of the root."
               (unless (and child-rank root-rank (< child-rank root-rank))
                 (refuse "The child effort ~S must equal or rank below the root effort ~S."
                         effective-effort root))))
-          (values model effort
+          (values (and model effective-model) effort
                   (configuration-copy configuration :model-provider (or provider "")))))))
 
 (-> rlm--purpose-model-route

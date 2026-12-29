@@ -49,6 +49,7 @@
                 (rlm--child-route configuration (getf item ':model) (getf item ':effort))
               (infer task
                      :model             model
+                     :model-provider    (and model (config :model-provider routed-configuration))
                      :effort            effort
                      :context           (append (rlm--context-designators context)
                                                 (rlm--context-designators
