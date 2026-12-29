@@ -493,6 +493,25 @@
                  (write-line "(in-package #:autolith)" stream))
                (read-resource first-context "workspace:sample.lisp")
                (read-resource first-context "agenda:current"))
+             (test-call-with-function-replacements
+              (list (list 'knowledge-now (lambda () 2000000000)))
+              (lambda ()
+                (dolist (identifier '("ordering-c" "ordering-a" "ordering-b"))
+                  (fact-resource-tests--persist-identifier
+                   configuration identifier :title "Ordering fixture" :content "orderingfixture"))))
+             (dolist (inventory (list (fact-list configuration) (fact-current configuration)))
+               (test-assert (equal '("ordering-a" "ordering-b" "ordering-c")
+                                   (loop for fact in inventory
+                                         when (equal (fact-content fact) "orderingfixture")
+                                           collect (node-identifier fact)))
+                            "Stored and evaluated inventories break equal timestamps by identifier."))
+             (let* ((limited (read-resource first-context "fact:relevant" "query" "orderingfixture" "max-results" 2))
+                    (content (tool-result-content limited))
+                    (first   (search "ordering-a" content))
+                    (second  (search "ordering-b" content)))
+               (test-assert (and (tool-result-success-p limited) first second (< first second)
+                                 (not (search "ordering-c" content)))
+                            "Filtering preserves the inventory order at the collection page boundary."))
              (let* ((all-read (read-resource first-context "fact:all"))
                     (search-read
                       (read-resource first-context "fact:all"                                     "query" "response preference"))

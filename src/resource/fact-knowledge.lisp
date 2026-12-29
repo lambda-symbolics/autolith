@@ -58,16 +58,10 @@
                         (fact-current configuration :visibility kind :view view)
                         (fact-list configuration :visibility kind :base base)))
          (delivered nil))
-    (let* ((matches (sort (loop for fact in inventory
-                               for evaluated = (and view (view-node view (node-identifier fact)))
-                               when (fact-resource--matches-p fact evaluated terms)
-                                 collect (cons fact evaluated))
-                          (lambda (left right)
-                            (let ((a (fact-updated-at (first left)))
-                                  (b (fact-updated-at (first right))))
-                              (if (= a b)
-                                  (string< (node-identifier (first left)) (node-identifier (first right)))
-                                  (> a b))))))
+    (let* ((matches (loop for fact in inventory
+                          for evaluated = (and view (view-node view (node-identifier fact)))
+                          when (fact-resource--matches-p fact evaluated terms)
+                            collect (cons fact evaluated)))
            (shown   (subseq matches 0 (min maximum-results (length matches)))))
       (values
        (with-output-to-string (stream)
