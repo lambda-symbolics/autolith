@@ -29,17 +29,6 @@
              (autolith-error-message condition)
              (lode-git-error-detail condition)))))
 
-(-> lode-git--hex-string-p (t) boolean)
-(defun lode-git--hex-string-p (value)
-  "Return true when VALUE is a 4 to 64 character hexadecimal string."
-  (and (stringp value)
-       (<= 4 (length value) 64)
-       (every (lambda (character)
-                (or (char<= #\0 character #\9)
-                    (char<= #\a character #\f)
-                    (char<= #\A character #\F)))
-              value)))
-
 (-> lode-git--ref-name-p (t) boolean)
 (defun lode-git--ref-name-p (value)
   "Return true when VALUE is a nonempty ref name without whitespace or control characters."
@@ -86,12 +75,12 @@ A git specification keeps the generic source shape and accepts only :ref and
                   "A git source ~S name must be a nonempty string without whitespace or control characters, not ~S."
                   kind name)))
               (:commit
-               (unless (lode-git--hex-string-p name)
+               (unless (lode--hex-string-p name)
                  (lode--source-spec-error
                   "A git source :commit must be a 4 to 64 character hexadecimal string, not ~S."
                   name)))))))
       (when (member :hash options :test #'eq)
-        (unless (lode-git--hex-string-p (getf options :hash))
+        (unless (lode--hex-string-p (getf options :hash))
           (lode--source-spec-error
            "A git source :hash must be a 4 to 64 character hexadecimal string, not ~S."
            (getf options :hash))))
