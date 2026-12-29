@@ -593,6 +593,16 @@ into the copy leaves BASE, which readers may still be using, unchanged."
 (defvar *annealing-replay-credits* nil
   "The unpublished base and its table of reusable turn credits by workspace during a fold of the log.")
 
+(-> knowledge--ledger-fail (pathname string &key (:repair-position (option (integer 0))) (:code keyword)) nil)
+(defun knowledge--ledger-fail (pathname message &key repair-position (code ':corrupt))
+  "Signal a ledger error with PATHNAME and MESSAGE, without any record contents."
+  (error 'knowledge-ledger-error
+         :code            code
+         :pathname        pathname
+         :subject         (namestring pathname)
+         :repair-position repair-position
+         :message         (format nil "Knowledge ledger ~A: ~A" pathname message)))
+
 (-> knowledge--fold-from (pathname knowledge-base integer)
     (values knowledge-base integer boolean))
 (defun knowledge--fold-from (pathname base position)
@@ -602,25 +612,33 @@ BASE must not be shared yet. Return BASE, the position after the last complete
 record, and whether an incomplete final record remains. Position zero starts
 with the header."
   (let* ((header-p                     (zerop position))
+         (damaged-position             nil)
+         (previous-start               nil)
+         (repairable-p                 nil)
          (*annealing-replay-revisions* (make-hash-table :test #'eq :weakness ':key))
          (*annealing-replay-credits*   (cons base (make-hash-table :test #'equal))))
     (multiple-value-bind (next incomplete-p)
         (sexp-store:log-map
-         (lambda (form)
-           (if header-p
-               (progn
-                (unless (sexp-store:record-check form :tag     ':facts
-                                                     :versions (list *knowledge-format-version*))
-                  (knowledge--fail ':corrupt (namestring pathname)
-                                   "The fact ledger header is not supported."))
-                (setf header-p nil))
-               (progn
-                 (unless (knowledge--record-valid-p form)
-                   (knowledge--fail ':corrupt (namestring pathname)
-                                    "A complete knowledge record is malformed."))
-                 (knowledge--reduce pathname base form))))
-         pathname
-         :start-position position)
+         (lambda (form start end)
+           (declare (ignore end))
+           (when damaged-position
+             (knowledge--ledger-fail pathname "A malformed record precedes more records. Manual repair is required."))
+           (cond
+             (header-p
+              (unless (sexp-store:record-check form :tag ':facts :versions (list *knowledge-format-version*))
+                (knowledge--ledger-fail pathname "The header is not supported. Manual repair is required."))
+              (setf header-p nil))
+             ((not (knowledge--record-valid-p form))
+              (setf damaged-position start
+                    repairable-p (and (not (eql start previous-start))
+                                      (not (and (consp form) (eq (first form) ':transaction))))))
+             (t
+              (knowledge--reduce pathname base form)))
+           (setf previous-start start))
+         pathname :start-position position :with-positions-p t)
+      (when damaged-position
+        (knowledge--ledger-fail pathname "A complete knowledge record is malformed."
+                              :repair-position (and repairable-p (not incomplete-p) damaged-position)))
       (values base next incomplete-p))))
 
 (-> knowledge--read-current (configuration) (values knowledge-base boolean))
@@ -666,13 +684,66 @@ only read if no saved state matches the log."
   "Call FUNCTION, reporting storage failures as KNOWLEDGE-ERROR."
   (handler-case (funcall function)
     (sexp-store:store-error (cause)
-      (error 'knowledge-error
-             :code    ':storage
-             :subject (namestring (sexp-store:store-error-pathname cause))
-             :message (sexp-store:store-error-message cause)))))
+      (if (typep (sexp-store:store-error-cause cause) 'reader-error)
+          (knowledge--ledger-fail (sexp-store:store-error-pathname cause)
+                                  "The ledger contains unreadable syntax. Manual repair is required.")
+          (knowledge--ledger-fail (sexp-store:store-error-pathname cause)
+                                  "Storage could not be read or published. Manual inspection is required."
+                                  :code ':storage)))
+    (file-error (cause)
+      (knowledge--ledger-fail (pathname (file-error-pathname cause))
+                              "File access failed. Check the ledger and its directory permissions."
+                              :code ':storage))))
 
 
 ;;;; -- Reading and Transactions --
+
+(-> knowledge--check-repair-tail (pathname (integer 0)) null)
+(defun knowledge--check-repair-tail (pathname position)
+  "Require exactly one malformed nontransaction physical form after POSITION."
+  (let ((count     0)
+        (invalid-p nil))
+    (multiple-value-bind (next incomplete-p)
+        (sexp-store:log-map
+         (lambda (form)
+           (incf count)
+           (setf invalid-p (and (not (knowledge--record-valid-p form))
+                                (not (and (consp form)
+                                          (member (first form) '(:transaction :sexp-store-batch)))))))
+         pathname :start-position position :physical-forms-p t)
+      (declare (ignore next))
+      (unless (and (= count 1) invalid-p (not incomplete-p))
+        (knowledge--ledger-fail pathname "The damaged tail contains a transaction or additional data. Manual repair is required."))))
+  nil)
+
+(-> knowledge--repair-tail (configuration) null)
+(defun knowledge--repair-tail (configuration)
+  "Revalidate a malformed final record under the writer lock and quarantine its exact octets before repair."
+  (let* ((pathname (configuration-fact-path configuration))
+         (octets   (read-file-into-byte-vector pathname)))
+    (handler-case
+        (knowledge--fold-from pathname (make-instance 'knowledge-base :pathname pathname) 0)
+      (knowledge-ledger-error (condition)
+        (let ((position (knowledge-ledger-error-repair-position condition)))
+          (unless position
+            (error condition))
+          (knowledge--check-repair-tail pathname position)
+          (let ((quarantine (pathname (format nil "~A.damaged-~A" pathname (make-identifier)))))
+            (sexp-store:snapshot-write-octets quarantine (subseq octets position) :require-absent t)
+            (sexp-store:files-publish
+             (list (list :pathname pathname :expected octets :octets (subseq octets 0 position))))))))
+    (remhash (namestring pathname) *knowledge-base-cache*))
+  nil)
+
+(-> knowledge--read-locked-current (configuration) (values knowledge-base boolean))
+(defun knowledge--read-locked-current (configuration)
+  "Read CONFIGURATION under its writer lock and recover only a single malformed final record."
+  (handler-case (knowledge--read-current configuration)
+    (knowledge-ledger-error (condition)
+      (unless (knowledge-ledger-error-repair-position condition)
+        (error condition))
+      (knowledge--repair-tail configuration)
+      (knowledge--read-current configuration))))
 
 (-> knowledge-base-read (configuration) knowledge-base)
 (defun knowledge-base-read (configuration)
@@ -692,7 +763,11 @@ The returned base is shared; callers must not modify it."
                              (equal identity (platform-file-status-identity status))
                              (= size (platform-file-status-size status)))
                     base)))
-              (knowledge--read-current configuration))))))))
+              (handler-case (knowledge--read-current configuration)
+                (knowledge-ledger-error (condition)
+                  (unless (knowledge-ledger-error-repair-position condition)
+                    (error condition))
+                  (knowledge-call-with-locked-base configuration #'identity))))))))))
 
 (-> knowledge-call-with-locked-base (configuration function) t)
 (defun knowledge-call-with-locked-base (configuration function)
@@ -703,7 +778,7 @@ The returned base is shared; callers must not modify it."
        (call-with-file-lock
         (knowledge--lock-pathname configuration)
         (lambda ()
-          (funcall function (knowledge--read-current configuration))))))))
+           (funcall function (knowledge--read-locked-current configuration))))))))
 
 (-> knowledge-transact (configuration function) t)
 (defun knowledge-transact (configuration update)
@@ -719,7 +794,7 @@ append."
          (call-with-file-lock
           (knowledge--lock-pathname configuration)
           (lambda ()
-            (multiple-value-bind (base incomplete-p) (knowledge--read-current configuration)
+            (multiple-value-bind (base incomplete-p) (knowledge--read-locked-current configuration)
               (when incomplete-p
                 (sexp-store:log-repair-tail pathname)
                 (setf base (knowledge--read-current configuration)))

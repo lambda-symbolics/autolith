@@ -525,6 +525,7 @@
 (define-test-suite knowledge
   test-knowledge-claim-identity
   test-knowledge-store
+  test-knowledge-ledger-recovery
   test-knowledge-saved-state
   test-knowledge-retracted-history
   test-knowledge-applicability
@@ -1462,6 +1463,7 @@
   test-client-welcome-layout
   test-client-welcome-input
   test-world-server-startup-context
+  test-world-server-ledger-errors
   test-client-welcome-boot
   test-client-initial-attach-boot
   test-client-boot-linger-setting)

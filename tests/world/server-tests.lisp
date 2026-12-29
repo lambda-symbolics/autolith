@@ -66,6 +66,30 @@
     (unwind-protect (funcall function connection)
       (world-mux-close connection))))
 
+(-> test-world-server-ledger-errors () null)
+(defun test-world-server-ledger-errors ()
+  "Test that an unsafe ledger failure reaches an opening client with its path but no record contents."
+  (world-server-tests--call
+   (lambda (server configuration root)
+     (knowledge-define-schema configuration (knowledge-tests--event-schema))
+     (let ((pathname (configuration-fact-path configuration)))
+       (with-open-file (stream pathname :direction ':output :if-exists ':append)
+         (write-string "(:claim-asserted :private \"secret tail\") (:future-kind :version 9)" stream))
+       (let ((before (read-file-into-byte-vector pathname)))
+         (world-server-tests--call-with-mux
+          server
+          (lambda (connection)
+            (let ((condition (handler-case (world-client-open connection :directory root)
+                               (world-mux-request-error (condition) condition))))
+              (test-assert (and (typep condition 'world-mux-request-error)
+                                (eq ':unavailable (world-mux-request-error-code condition))
+                                (search (namestring pathname) (princ-to-string condition))
+                                (not (search "secret tail" (princ-to-string condition))))
+                           "The client receives a path-bearing ledger failure without private contents."))))
+         (test-assert (equalp before (read-file-into-byte-vector pathname))
+                      "A client startup failure leaves interior corruption untouched.")))))
+  nil)
+
 (-> test-world-independent-client-launch () null)
 (defun test-world-independent-client-launch ()
   "Test that the client CLI can require an immutable world before it launches the client."

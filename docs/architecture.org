@@ -291,6 +291,11 @@ current if it contains the pathname, size and write date of the active segment.
   incomplete final forms and fold new records into the cached state. Derivations,
   statuses, and conflicts are evaluated from the journal, cited files, and time.
   The results are not stored. Rule definitions contain =:activation :automatic=.
+  Readers recover a single malformed complete final record under the writer lock.
+  They preserve its exact bytes beside the journal as =facts.sexp.damaged-<id>=
+  before replacing the journal with its valid prefix. Interior corruption,
+  malformed transactions and unreadable syntax require manual inspection.
+  Client errors identify the ledger path without including record contents.
 - The folded state of =facts.sexp= is saved in =facts-state.sexp= under the cache
   root. After a start, only the records after the saved state are read. The
   complete journal is read if this file is missing or if the code of the fact

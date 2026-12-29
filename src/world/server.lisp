@@ -1037,6 +1037,8 @@ its agent, serves it again."
            (values result nil terminal-p)))
         (t
          (world-server-request server method fields :connection connection :request-id request-id)))
+    (knowledge-ledger-error (condition)
+      (world-mux-reject ':unavailable (autolith-error-message condition)))
     (application-interaction-error (condition)
       (world-mux-reject (application-interaction-error-code condition) "The interaction answer was refused."))
     (application-client-invalid-argument ()

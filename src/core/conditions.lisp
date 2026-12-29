@@ -495,6 +495,20 @@ treats it like any other refused item."))
     :documentation "The identifier, predicate, or value involved, when known."))
   (:documentation "Structured knowledge, or an operation on it, is invalid."))
 
+(define-condition knowledge-ledger-error (knowledge-error)
+  ((pathname
+    :initarg       :pathname
+    :reader        knowledge-ledger-error-pathname
+    :type          pathname
+    :documentation "The fact ledger that could not be read or repaired.")
+   (repair-position
+    :initarg       :repair-position
+    :initform      nil
+    :reader        knowledge-ledger-error-repair-position
+    :type          (option (integer 0))
+    :documentation "The byte position of a single malformed final record, if recovery is safe."))
+  (:documentation "A fact ledger needs recovery or manual inspection. Messages omit record contents."))
+
 (define-condition papercut-error (autolith-error)
   ((pathname
     :initarg       :pathname
