@@ -79,6 +79,8 @@ BUDGET counts row characters. If the selectors exceed it, return zero."
 (-> procedure-catalog-context (request-context) (option context-contribution))
 (defun procedure-catalog-context (request)
   "Return the first active workspace procedures in name order and the omitted count."
+  (when (provider-discovery-tools-p (request-context-tool-namespaces request))
+    (return-from procedure-catalog-context nil))
   (when-let ((base (knowledge-catalog--base request)))
     (let* ((workspace (knowledge--workspace (request-context-configuration request)))
            (entries   (remove-if (lambda (entry) (getf entry :retired-p))

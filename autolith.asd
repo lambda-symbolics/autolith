@@ -271,6 +271,7 @@
                                           (:file "tools/web-search")
                                           (:file "tools/ollama-web")
                                           (:file "tools/defaults")
+                                          (:file "tools/discovery")
                                           (:file "agent/compaction-reports")
                                           (:file "agent/reasoning-repeat")
                                           (:file "agent/runtime")

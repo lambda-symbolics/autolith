@@ -467,9 +467,8 @@ REASONING-CONTEXT is the retention mode its response metadata reports."
            (json-object
             "type" "function_call"
             "call_id" "call-1"
-            "namespace" "test"
-            "name" "echo"
-            "arguments" "{\"value\":\"hello\"}"))
+            "name" "use"
+            "arguments" "{\"name\":\"test.echo\",\"arguments\":{\"value\":\"hello\"}}"))
          (blank-message       (agent-test-message "   "))
          (message
            (json-object
@@ -539,6 +538,31 @@ REASONING-CONTEXT is the retention mode its response metadata reports."
                 (result
                   (agent-run-user-turn
                    agent "run the echo" :observer observer)))
+           (let ((stored (second (conversation-input-items conversation))))
+             (test-assert (and (equal (scripted-provider-tool-schema-counts provider) '(2 2))
+                               (equal (function-call-canonical-name stored) "test.echo")
+                               (equal (json-get (json-decode (json-get stored "arguments")) "value") "hello"))
+                          "ordinary requests expose two tools and persist the inner call"))
+           (dolist (encoder (list (make-instance 'codex-subscription-provider :configuration configuration)
+                                  (make-instance 'anthropic-api-key-provider :configuration configuration)
+                                  (make-instance 'vertex-gemini-provider :configuration configuration :project "example")
+                                  (make-instance 'ollama-cloud-provider :configuration configuration)
+                                  (make-instance 'openai-compatible-provider :configuration configuration
+                                                 :display-name "Inert" :family ':openai-compatible)))
+             (let* ((schemas (learn-tool-schemas (make-learn-tool configuration registry encoder)))
+                    (body    (provider-request-object encoder conversation schemas))
+                    (tools   (json-get body "tools"))
+                    (entries (or (json-get (aref tools 0) "functionDeclarations") tools))
+                    (history (or (json-get body "input") (json-get body "messages") (json-get body "contents"))))
+               (test-assert (equal '("learn" "use")
+                                   (loop for entry across entries
+                                         for function = (or (json-get entry "function") entry)
+                                         when (or (json-get function "parameters") (json-get function "input_schema"))
+                                           collect (json-get function "name")))
+                            "each provider declares the two bare functions with argument schemas")
+               (let ((text (json-encode history)))
+                 (test-assert (and (search "\"use\"" text) (search "test.echo" text) (search "hello" text))
+                              "each provider replays the canonical call through use"))))
            (test-assert
             (string= (provider-result-response-id result) "response-2")
             "the agent returns the final tool-free provider result")

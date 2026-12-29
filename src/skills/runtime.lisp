@@ -327,6 +327,10 @@ Return a warning instead if the instructions cannot be read."
 (-> skill--load-tool-visible-p (request-context) boolean)
 (defun skill--load-tool-visible-p (request)
   "Return true when REQUEST exposes the exact skill.load tool."
+  (when (provider-discovery-tools-p (request-context-tool-namespaces request))
+    (return-from skill--load-tool-visible-p
+      (and *request-context-tool-registry*
+           (not (null (tool-registry-find *request-context-tool-registry* "skill" "load"))))))
   (not
    (null
     (loop for namespace

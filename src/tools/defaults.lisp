@@ -348,7 +348,7 @@ KNOWLEDGE-P enables proposition proofs and structured views in fact: resources."
    registry
    (list 'procedure-define-tool
          "procedure" "define"
-          "Define or replace a procedure of the workspace. Procedures are Common Lisp LAMBDA forms that have keyword parameters, documentation strings and bodies. Procedure bodies run in the AUTOLITH package of the active image. They can contain any Lisp. Call tools as functions with keyword arguments, such as (resource.read :uri \"workspace:README.org\"). Tool functions return the result text. They signal TOOL-ERROR if a call fails. Active procedures are listed in the request context."
+          "Define or replace a procedure of the workspace. Procedures are Common Lisp LAMBDA forms that have keyword parameters, documentation strings and bodies. Procedure bodies run in the AUTOLITH package of the active image. They can contain any Lisp. Call tools as functions with keyword arguments, such as (resource.read :uri \"workspace:README.org\"). Tool functions return the result text. They signal TOOL-ERROR if a call fails. Discover procedures with learn in the procedure namespace."
          (tool-object-schema
           (json-object
            "id" (tool-string-property

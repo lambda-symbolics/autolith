@@ -790,10 +790,8 @@
                         "the registered Lisp command compacts below the automatic threshold")
            (test-assert
             (and (equal (scripted-provider-compaction-flags provider) '(t))
-                 (equal (scripted-provider-tool-schema-counts provider)
-                        (list (length (agent--tool-namespaces (application-agent application)
-                                                              :tools-p t)))))
-            "manual compaction makes one request that declares the tools of ordinary requests")
+                 (equal (scripted-provider-tool-schema-counts provider) '(1)))
+            "manual compaction makes one request with only the submission tool")
            (test-assert
             (= (conversation-next-sequence conversation) (+ sequence-before 2))
             "manual compaction appends its metered request and one checkpoint without starting a user turn")

@@ -135,6 +135,49 @@ A smaller drop in cache reads is not a lost prefix."))
                                                                   :credentials  credentials))))))
   nil)
 
+(-> provider-discovery-tools-p (vector) boolean)
+(defun provider-discovery-tools-p (tools)
+  "Recognize the ordinary declaration pair before or after provider conversion."
+  (flet ((named-p (entry name)
+           (json-string= (json-get (or (json-get entry "function") entry) "name") name)))
+    (and (= (length tools) 2)
+         (named-p (aref tools 0) "learn")
+         (named-p (aref tools 1) "use"))))
+
+(-> provider--discovery-history (list) list)
+(defun provider--discovery-history (items)
+  "Project canonical calls onto use and omit old native discovery exchanges."
+  (loop for item in items
+        unless (and (json-object-p item)
+                    (member (json-get item "type") '("tool_search_call" "tool_search_output") :test #'equal))
+          collect (if (and (function-call-item-p item) (non-empty-string-p (json-get item "namespace")))
+                      (let ((copy (json-object-copy item)))
+                        (remhash "namespace" copy)
+                        (remhash "responses_wire_name" copy)
+                        (setf (gethash "name" copy) "use"
+                              (gethash "arguments" copy)
+                              (json-encode (json-object "name" (function-call-canonical-name item)
+                                                        "arguments" (json-decode (json-get item "arguments")))))
+                        copy)
+                      item)))
+
+(-> provider--discovery-projection (cl-llm-provider-api:wire-request) cl-llm-provider-api:wire-request)
+(defun provider--discovery-projection (projection)
+  "Copy the history segments of PROJECTION for the provider encoder."
+  (let ((options (copy-list (cl-llm-provider-api:wire-request-options projection))))
+    (dolist (key '(:shared-items :durable-items :ephemeral-items))
+      (when (getf options key)
+        (setf (getf options key) (provider--discovery-history (getf options key)))))
+    (when (getf options :stall-durable-history)
+      (setf (getf options :stall-durable-history)
+            (mapcar #'provider--discovery-history (getf options :stall-durable-history))))
+    (make-instance 'cl-llm-provider-api:wire-request
+                   :model   (cl-llm-provider-api:wire-request-model projection)
+                   :prefix  (cl-llm-provider-api:wire-request-prefix projection)
+                   :items   (provider--discovery-history (cl-llm-provider-api:wire-request-items projection))
+                   :suffix  (cl-llm-provider-api:wire-request-suffix projection)
+                   :options options)))
+
 (defmethod provider-request-object :around
     ((provider model-provider) (projection cl-llm-provider-api:wire-request)
      (tool-namespaces vector) &key goal-context compaction-p)
@@ -143,26 +186,31 @@ A smaller drop in cache reads is not a lost prefix."))
 The encoder's second value counts its volatile suffix. One-response history
 may also change an earlier merged message, so compare its durable projection
 before bounding the prefix the next request may reuse."
-  (declare (ignore goal-context))
   (when (and *provider-context-request* (not compaction-p))
     (setf (getf *provider-context-request* :encoder) provider
           (getf *provider-context-request* :projection) projection
           (getf *provider-context-request* :tools) tool-namespaces))
-  (if (or compaction-p (null *provider-cache-prefix-function*))
-      (call-next-method)
-      (multiple-value-bind (request volatile-items)
-          (progn
+  ;; Compare the original items by identity before making copies for the wire.
+  (flet ((encode ()
+           (let ((wire (if (provider-discovery-tools-p tool-namespaces)
+                           (provider--discovery-projection projection)
+                           projection)))
+             (call-next-method provider wire tool-namespaces :goal-context goal-context :compaction-p compaction-p))))
+    (if (or compaction-p (null *provider-cache-prefix-function*))
+        (encode)
+        (multiple-value-bind (request volatile-items)
+            (progn
+              (setf *provider-cache-request-prefix*
+                    (provider-cache-prefix-create projection tool-namespaces))
+              (encode))
+          (let ((volatile-items
+                  (max (or volatile-items 0)
+                       (provider-cache-prefix--volatile-count
+                        provider projection tool-namespaces :request request))))
             (setf *provider-cache-request-prefix*
-                  (provider-cache-prefix-create projection tool-namespaces))
-            (call-next-method))
-        (let ((volatile-items
-                (max (or volatile-items 0)
-                     (provider-cache-prefix--volatile-count
-                      provider projection tool-namespaces :request request))))
-          (setf *provider-cache-request-prefix*
-                (append *provider-cache-request-prefix*
-                        (list :volatile-items volatile-items)))
-          (values request volatile-items)))))
+                  (append *provider-cache-request-prefix*
+                          (list :volatile-items volatile-items)))
+            (values request volatile-items))))))
 
 (defgeneric provider-prepare-stream-request (provider request credentials)
   (:documentation
@@ -741,7 +789,8 @@ Return the ordinary context delivery as a second value. Put request-local
 context after history or in the top-level instructions field, according to the
 provider placement policy. Compaction uses the compaction instructions instead."
   (let* ((configuration       (provider-configuration provider))
-         (hosted-tools        (provider-request-hosted-tools provider))
+         (discovery-p         (provider-discovery-tools-p tool-namespaces))
+         (hosted-tools        (unless discovery-p (provider-request-hosted-tools provider)))
          (hosted-web-search-p (provider-hosted-web-search-tools-p hosted-tools))
          (web-run-p           (and (provider-standalone-web-search-endpoint
                                     provider :hosted-web-search-p hosted-web-search-p)
@@ -750,6 +799,7 @@ provider placement policy. Compaction uses the compaction instructions instead."
          (request-namespaces  (if web-run-p tool-namespaces
                                   (provider-request--without-web-run-namespaces tool-namespaces)))
          (deferred-p          (and (typep provider 'codex-subscription-provider)
+                                   (not discovery-p)
                                    (provider-deferred-tool-loading-p provider)))
          (effective-namespaces
            (concatenate 'vector

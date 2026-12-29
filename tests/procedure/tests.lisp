@@ -28,6 +28,21 @@
                              (tool-result-content
                               (call "run" "id" "read-note" "arguments" (json-object "name" "notes.txt"))))
                      "the procedure calls a tool as a function")
+        (let* ((catalog (make-learn-tool configuration registry nil))
+               (learned (tool-execute catalog context (json-object "namespace" "procedure" "query" "note")))
+               (tools   (json-get (json-decode (tool-result-content learned)) "tools"))
+               (name    (json-get (aref tools 0) "name"))
+               (direct  (json-object "type" "function_call" "name" "use"
+                                     "arguments" (json-encode (json-object "name" name "arguments"
+                                                                            (json-object "name" "notes.txt"))))))
+          (test-assert (and (= 1 (length tools)) (equal name "procedure.read-note"))
+                       "the query finds the direct procedure name")
+          (tool-use-unwrap direct)
+          (test-assert (search "quarterly notes"
+                               (tool-result-content
+                                (tool-registry-execute-call registry direct context
+                                                            :resolved-tool (learn-tool-resolve catalog configuration direct))))
+                       "the learned name accepts keyword arguments directly"))
         (procedure-retire configuration "read-note")
         (test-assert (not (tool-result-success-p
                            (call "run" "id" "read-note" "arguments" (json-object "name" "notes.txt"))))

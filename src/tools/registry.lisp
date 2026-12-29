@@ -427,14 +427,14 @@ returns a resource URI where the complete text can be read, or NIL if storage
 is unavailable. Without a URI, the result's tail is discarded.")
 
 (-> tool-success
-    (t &key (:content-blocks list) (:details t)
+    (t &key (:limit (integer 1)) (:content-blocks list) (:details t)
          (:native-value t) (:native-present-p boolean))
     tool-result)
-(defun tool-success (content &key content-blocks details native-value native-present-p)
-  "Return a successful bounded tool result with optional native data."
+(defun tool-success (content &key (limit 8000) content-blocks details native-value native-present-p)
+  "Return a successful tool result with up to LIMIT characters of CONTENT and optional native data."
   (let* ((blocks (tool-result--normalize-content-blocks content-blocks))
          (bounded-content
-           (bounded-string content
+           (bounded-string content :limit limit
                            :overflow-uri-function *tool-result-overflow-function*))
          (native-copy
            (when (and native-present-p (null blocks)

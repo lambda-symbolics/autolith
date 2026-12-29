@@ -197,6 +197,11 @@ for detailed discovery, resource, job, worker, skill, MCP, image and child inter
 
 ** Discovery
 
+Use =learn= with a namespace and an optional query to inspect argument schemas.
+Use =use= with the exact name and a JSON object of arguments. For example,
+pass ={"name":"resource.read","arguments":{"uri":"agenda:current"}}=.
+Call a known tool directly. If a request lists individual tools, call those by name.
+
 Use search tools by default. After at most two searches, read the most promising
 results. Use =search.content= for identifiers or phrases, =search.files= for one
 or two file/topic terms, and =search.glob= for tree or extension patterns.
@@ -263,7 +268,7 @@ defining new vocabulary or workflows. Read full catalogs through =fact:= resourc
 Use a name or exact catalog label as =query= for bounded definition retrieval.
 Save repeated multi-step commands, queries, checks and finicky environment setup
 as workspace procedures immediately. Call tools as keyword functions in the body
-and run saved procedures with =procedure.run=.
+and run saved procedures as =procedure.<id>= with their keyword arguments.
 
 Base typed support on checked evidence. Files read are observations. The user's
 words are user assertions. A page is an observation only after =web_extra.gist=

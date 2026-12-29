@@ -4273,10 +4273,9 @@
                     (label     (tool-display-name tool))
                     (call      (json-object "type" "function_call"
                                             "call_id" "durable-label"
-                                            "namespace" (tool-namespace tool)
-                                            "name" (tool-name tool)
-                                            "arguments" "{}"))
-                    (wire-json (json-encode call))
+                                            "name" "use"
+                                            "arguments" (json-encode (json-object "name" (tool-canonical-name tool)
+                                                                                  "arguments" (json-object)))))
                     (provider  (make-instance
                                 'scripted-provider
                                 :results (list (agent-test-result "labels-1" (list call))
@@ -4286,9 +4285,7 @@
                                              :provider      provider
                                              :conversation  conversation
                                              :tool-registry registry :worker ':unused)))
-               (agent-run-user-turn agent "read the scripted file"
-                                    :tool-restriction-p t
-                                    :tool-allowlist     (list (tool-canonical-name tool)))
+               (agent-run-user-turn agent "read the scripted file")
                (mcp-manager-close manager)
                (let* ((loaded        (conversation-load (conversation-pathname conversation)))
                       (records       (let ((records nil))
@@ -4298,7 +4295,7 @@
                       (call-record   (find-if
                                       (lambda (record)
                                         (and (eq (first record) ':provider-item)
-                                             (equal (getf (rest record) :wire-json) wire-json)))
+                                             (function-call-item-p (json-decode (getf (rest record) :wire-json)))))
                                       records))
                       (result-record (find ':tool-result records :key #'first)))
                  (test-assert (and call-record result-record)
@@ -4312,8 +4309,10 @@
                                 "encoded identity is absent from replay presentation"))
                  (test-assert (null (application-tests--client-entry application result-record))
                               "unregistered successful MCP results are hidden")
-                 (test-assert (string= wire-json (getf (rest call-record) :wire-json))
-                              "the persisted provider call retains its exact identity")
+                 (let ((item (json-decode (getf (rest call-record) :wire-json))))
+                   (test-assert (and (equal (tool-canonical-name tool) (function-call-canonical-name item))
+                                     (equal "durable-label" (json-get item "call_id")))
+                                "the persisted call contains the MCP name and original call ID"))
                  (test-assert (equal (tool-canonical-name tool) (getf (rest result-record) :tool))
                               "result correlation retains the dispatch identity")
                  (test-assert (every (lambda (item) (not (nth-value 1 (gethash "tool-label" item))))
@@ -4369,7 +4368,7 @@
          (*provider-tool-choice* ':auto))
     (labels ((request (agent)
                (provider-request-object (agent-provider agent) conversation
-                                        (agent--tool-namespaces agent :tools-p t)))
+                                        (agent--mcp-provider-schemas agent)))
 
              (headers ()
                (mapcar (lambda (agent) (json-encode (json-get (request agent) "tools")))
@@ -4384,7 +4383,7 @@
                                           "status" "completed" "arguments" (json-object "query" query))))
                  (agent--append-provider-item native search :request-number 1)
                  (agent--answer-tool-searches native (agent-test-result "mcp-search" (list search))
-                                              (agent--tool-namespaces native :tools-p t)
+                                              (agent--mcp-provider-schemas native)
                                               :mcp-candidates catalog :request-number 1)))
 
              (invoke (agent mode call &key targets)
@@ -4408,6 +4407,17 @@
                               '("search" "call"))
                        "the fallback declares both helpers before discovery"))
         (mcp-tool-registry--replace-dynamic-tools registry manager catalog)
+        (let* ((discovery (make-learn-tool configuration registry (agent-provider native)))
+               (envelope  (json-object "name" (tool-canonical-name mutate) "arguments" (json-object "value" "direct")))
+               (call      (json-object "type" "function_call" "call_id" "mcp-direct" "name" "use"
+                                       "arguments" (json-encode envelope)))
+               (plan      (first (agent--tool-call-plans native (list call) :catalog discovery
+                                                                           :mcp-mode ':direct
+                                                                           :mcp-targets catalog)))
+               (outcome   (agent--execute-tool-plan native plan :observer observer)))
+          (test-assert (and (equal approval (list mutate "direct" "mcp-direct"))
+                            (eq (tool-result-error-code (getf outcome :result)) ':permission-denied))
+                       "the direct call asks for permission on the MCP target and its arguments"))
         (test-assert (equal initial (headers)) "first discovery does not redeclare provider tools")
         (let ((plans (agent--tool-call-plans
                       native (mapcar (lambda (tool) (call (tool-namespace tool) (tool-name tool) (json-object)))

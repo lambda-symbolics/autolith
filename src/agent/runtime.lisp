@@ -1012,25 +1012,31 @@ If CREATE-P is true, add a missing slot initialized to NIL."
 (-> agent--tool-call-plans
     (agent list &key
            (:tool-failures (option hash-table))
+           (:catalog (option learn-tool))
            (:mcp-mode (option keyword))
            (:mcp-targets list))
     list)
-(defun agent--tool-call-plans (agent calls &key tool-failures mcp-mode mcp-targets)
+(defun agent--tool-call-plans (agent calls &key tool-failures catalog mcp-mode mcp-targets)
   "Return CALLS annotated with tools, request authority, and execution barriers."
   (let ((barrier-seen-p nil)
         (plans          nil)
         (registry       (agent-tool-registry agent)))
     (dolist (call calls)
-      (let* ((namespace (json-get call "namespace"))
+      (let* ((argument-error
+               (or (agent--sanitize-tool-call-arguments call)
+                   (and catalog (tool-use-unwrap call))))
+             (namespace (json-get call "namespace"))
              (name      (json-get call "name"))
-             (argument-error
-               (agent--sanitize-tool-call-arguments call))
              (exact-tool
                (when (non-empty-string-p name)
                  (handler-case
-                     (if (non-empty-string-p namespace)
-                         (tool-registry-find registry namespace name)
-                         (tool-registry--only-named registry name))
+                     (cond
+                       (catalog
+                        (learn-tool-resolve catalog (agent-configuration agent) call))
+                       ((non-empty-string-p namespace)
+                        (tool-registry-find registry namespace name))
+                       (t
+                        (tool-registry--only-named registry name)))
                    (tool-error (condition)
                      (setf argument-error (princ-to-string condition))
                      nil))))
@@ -1187,13 +1193,15 @@ If CREATE-P is true, add a missing slot initialized to NIL."
     (cond
       ((getf plan :mcp-denied-p)
        t)
-      ((not (non-empty-string-p name))
+      ((or (not (non-empty-string-p name)) (typep (getf plan :dispatch-tool) 'learn-tool))
        nil)
       ((not (non-empty-string-p namespace))
        (some (lambda (tool)
                (and (typep tool '(or mcp-provider-tool mcp-search-tool mcp-call-tool))
                     (string= name (tool-name tool))))
              (tool-registry-tools registry)))
+      ((and selected (eq (getf plan :mcp-mode) ':direct))
+       (not (member selected (mcp-tool-registry-discovered-tools registry))))
       (t
        (let ((current (tool-registry-find registry namespace name)))
          (or (and (or selected (typep current 'mcp-provider-tool))
@@ -1957,7 +1965,7 @@ new evidence from the selected items as unsummarized."
 (defun agent--mcp-context-contributions (agent)
   "Return MCP guidance for the current model's discovery protocol."
   (mcp-tool-registry-context-contributions
-   (agent-tool-registry agent) :native-p (provider-deferred-tool-loading-p (agent-provider agent))))
+   (agent-tool-registry agent) :direct-p t))
 
 (-> agent--tool-namespaces
     (agent &key (:tools-p boolean) (:tool-restriction-p boolean) (:tool-allowlist (option list))
@@ -1966,13 +1974,14 @@ new evidence from the selected items as unsummarized."
 (defun agent--tool-namespaces
     (agent &key tools-p tool-restriction-p tool-allowlist compaction-p
                 (experience-p (annealing-enabled-p (agent-configuration agent))))
-  "Return the tool namespaces AGENT's requests declare.
-
-A request that offers tools also declares compaction.submit, unless AGENT
-never compacts in the ordinary course. A compaction request then repeats the
-declarations of the ordinary requests around it and only forces that call, so
-it reads the prompt prefix they cached instead of paying for the whole history
-again. A COMPACTION-P request declares compaction.submit in any case."
+  "Return the discovery pair for ordinary turns and explicit tools for restricted turns."
+  (when (and tools-p (not tool-restriction-p))
+    (return-from agent--tool-namespaces
+      (if compaction-p
+          (continuation-tool-namespaces :experience-p experience-p)
+          (learn-tool-schemas (make-learn-tool (agent-configuration agent)
+                                               (agent-tool-registry agent)
+                                               (agent-provider agent))))))
   (let ((offered (if tools-p
                      (agent--mcp-provider-schemas agent
                                                   :tool-restriction-p tool-restriction-p
@@ -2004,6 +2013,7 @@ again. A COMPACTION-P request declares compaction.submit in any case."
                 (agent--configured-max-output-tokens agent)))
           (*provider-tool-choice*
             (agent--request-tool-choice tools-p tool-restriction-p tool-rounds))
+          (*request-context-tool-registry* (agent-tool-registry agent))
           (*context-request-contributions*
             (and tools-p (not tool-restriction-p)
                  (agent--mcp-context-contributions agent))))
@@ -2047,7 +2057,8 @@ A provider without a request encoder gets the known-history estimate."
          :family        (provider-family provider))))
     (let* ((*provider-context-request*
              (provider-context-request-create
-               provider conversation (agent--mcp-provider-schemas agent)))
+               provider conversation tools))
+           (*request-context-tool-registry*  (agent-tool-registry agent))
            (*request-context-participant*
              (participant-state-identity (agent-participant-state agent)))
            (*provider-hosted-tools-enabled-p* (not tool-restriction-p))
@@ -2273,11 +2284,16 @@ compaction before the user message."
                                   (agent-restricted-final-tool-choice agent)))
                (tool-calls-p    (and tools-p (or (not (null final-tool)) (eq tool-choice ':auto))))
               ;; Keep the same schemas on the final request so it can reuse the cached prefix.
+               (catalog
+                 (and tools-p (not tool-restriction-p)
+                      (make-learn-tool (agent-configuration agent) (agent-tool-registry agent) (agent-provider agent))))
                (tool-namespaces
-                 (agent--tool-namespaces agent
-                                         :tools-p            tools-p
-                                         :tool-restriction-p tool-restriction-p
-                                         :tool-allowlist     tool-allowlist))
+                 (if catalog
+                     (learn-tool-schemas catalog)
+                     (agent--tool-namespaces agent
+                                             :tools-p            tools-p
+                                             :tool-restriction-p tool-restriction-p
+                                             :tool-allowlist     tool-allowlist)))
                (cache-prefix    nil)
                (context-request nil)
                (mcp-mode        nil)
@@ -2305,9 +2321,9 @@ compaction before the user message."
                                  (context-request
                                    (setf context-request
                                          (provider-context-request-create
-                                          provider conversation
-                                            (agent--mcp-provider-schemas agent))))
+                                           provider conversation tool-namespaces)))
                                  (*provider-context-request*       context-request)
+                                 (*request-context-tool-registry*  (agent-tool-registry agent))
                                  (*request-context-participant*
                                    (participant-state-identity (agent-participant-state agent)))
                                  (*provider-hosted-tools-enabled-p*
@@ -2327,6 +2343,8 @@ compaction before the user message."
                                       nil)
                                      (tool-restriction-p
                                       ':restricted)
+                                     (catalog
+                                      ':direct)
                                      ((provider-deferred-tool-loading-p provider)
                                       ':native)
                                      (t
@@ -2335,8 +2353,10 @@ compaction before the user message."
                                    (and (eq mcp-mode ':native)
                                         (mcp-tool-registry-discovered-tools (agent-tool-registry agent)))
                                    mcp-targets
-                                   (and mcp-mode
-                                        (agent--mcp-request-targets agent mcp-mode :tool-allowlist tool-allowlist)))
+                                   (if catalog
+                                       (learn-tool-targets catalog)
+                                       (and mcp-mode
+                                            (agent--mcp-request-targets agent mcp-mode :tool-allowlist tool-allowlist))))
                             (flet ((generate (monitor)
                                      (let ((callback (agent--provider-event-callback
                                                       observer :conversation   conversation
@@ -2437,6 +2457,7 @@ compaction before the user message."
                         (unless submission-p
                           (setf call-plans (agent--tool-call-plans agent calls
                                                                   :tool-failures tool-failures
+                                                                  :catalog       catalog
                                                                   :mcp-mode      mcp-mode
                                                                   :mcp-targets   mcp-targets)))
                         (setf persistence-started-p t)
@@ -2459,7 +2480,13 @@ compaction before the user message."
               (let ((*provider-hosted-tools-enabled-p* (not tool-restriction-p))
                     (*provider-tool-choice*            (or final-tool tool-choice)))
                 (agent--answer-tool-searches agent result
-                                             (if tool-calls-p tool-namespaces #())
+                                             (cond
+                                               ((not tool-calls-p)
+                                                #())
+                                               ((and catalog (provider-result-tool-search-calls result))
+                                                (agent--mcp-provider-schemas agent))
+                                               (t
+                                                tool-namespaces))
                                              :request-number request-number :mcp-candidates mcp-candidates)))
             (agent--note-persisted-assistant-response
              observer result request-number)

@@ -10,6 +10,22 @@
   ()
   (:documentation "A tool for running procedures."))
 
+(defclass procedure-tool (procedure-run-tool)
+  ((identifier
+    :initarg       :identifier
+    :reader        procedure-tool-identifier
+    :type          string
+    :documentation "The stored procedure identifier.")
+   (keywords
+    :initarg       :keywords
+    :reader        procedure-tool-keywords
+    :type          list
+    :documentation "An association list from JSON parameter names to Lisp keyword names."))
+  (:documentation "A stored procedure exposed as a tool with direct keyword arguments."))
+
+(defgeneric procedure-tool--run (tool context arguments)
+  (:documentation "Run TOOL with ARGUMENTS in CONTEXT and return rendered text and evaluation sections."))
+
 (defmethod tool-execution-policy ((tool procedure-run-tool))
   "Return the exclusive execution policy for procedure calls."
   (declare (ignore tool))
@@ -51,6 +67,94 @@ shell.run calls return native handoff records. Get the job ID with
     (loop for key being the hash-keys of object using (hash-value value)
           append (list (intern (string-upcase key) '#:keyword) value))))
 
+(-> procedure--tool (list) procedure-tool)
+(defun procedure--tool (entry)
+  "Return a direct tool with documentation and keyword parameters from ENTRY."
+  (let* ((identifier (getf entry :id))
+         (form       (procedure-form (getf entry :source)))
+         (properties (json-object))
+         (bindings   nil))
+    (multiple-value-bind (required optional rest keywords allow-other-keys auxiliary)
+        (parse-ordinary-lambda-list (second form))
+      (declare (ignore required optional rest auxiliary))
+      (dolist (specification keywords)
+        (let* ((keyword     (first (first specification)))
+               (symbol-name (symbol-name keyword))
+               (name        (if (string= symbol-name (string-upcase symbol-name))
+                                (string-downcase symbol-name)
+                                symbol-name)))
+          (push (cons name keyword) bindings)
+          (setf (gethash name properties)
+                (json-object "description"
+                             (format nil "Keyword ~S. Default form: ~S."
+                                     keyword (second specification))))))
+      (let ((schema (tool-object-schema properties nil)))
+        (setf (gethash "additionalProperties" schema) (json-boolean allow-other-keys))
+        (make-instance 'procedure-tool
+                     :namespace             "procedure"
+                     :name                  (if (member identifier '("run" "define") :test #'string=)
+                                                (concatenate 'string "_" identifier)
+                                                identifier)
+                     :description           (if (non-empty-string-p (third form))
+                                                (third form)
+                                                (format nil "Run procedure ~A." identifier))
+                     :parameters            schema
+                     :correction-metadata-p nil
+                     :identifier            identifier
+                     :keywords              bindings)))))
+
+(-> procedure-tools (configuration &optional (option string)) list)
+(defun procedure-tools (configuration &optional identifier)
+  "Return active workspace procedures as direct tools, or only IDENTIFIER.
+
+Return NIL when knowledge is disabled. IDENTIFIER may be a stored ID or the
+escaped tool name _run or _define. Other tool names are the stored IDs.
+Keyword parameters are optional and accept JSON values without inferred Lisp
+types. Their defaults are evaluated only by the existing procedure runner."
+  (when (knowledge-active-p configuration)
+    (let* ((base      (knowledge-base-read configuration))
+           (workspace (knowledge--workspace configuration))
+           (entries
+             (if identifier
+                 (let ((entry (knowledge-base-procedure
+                               base workspace
+                               (if (member identifier '("_run" "_define") :test #'string=)
+                                   (subseq identifier 1)
+                                   identifier))))
+                   (when entry (list entry)))
+                 (knowledge-base-procedures base workspace))))
+      (loop for entry in entries
+            unless (getf entry :retired-p)
+              collect (procedure--tool entry)))))
+
+(-> procedure-tool-count (configuration) (integer 0))
+(defun procedure-tool-count (configuration)
+  "Return the active workspace procedure count without constructing tool objects."
+  (let ((count 0))
+    (when (knowledge-active-p configuration)
+      (let ((base      (knowledge-base-read configuration))
+            (workspace (knowledge--workspace configuration)))
+        (maphash (lambda (key entry)
+                   (when (and (equal (first key) workspace) (not (getf entry :retired-p)))
+                     (incf count)))
+                 (knowledge-base-procedures-table base))))
+    count))
+
+(defmethod procedure-tool--run ((tool procedure-run-tool) (context tool-context) arguments)
+  "Run the legacy procedure tool with its identifier and nested argument object."
+  (declare (ignore tool))
+  (procedure-run context (tool-argument arguments "id" :required t)
+                 (procedure--arguments (tool-argument arguments "arguments"))))
+
+(defmethod procedure-tool--run ((tool procedure-tool) (context tool-context) arguments)
+  "Pass every direct argument to the stored procedure without consuming metadata."
+  (procedure-run
+   context (procedure-tool-identifier tool)
+   (loop for name being the hash-keys of arguments using (hash-value value)
+         append (list (or (cdr (assoc name (procedure-tool-keywords tool) :test #'string=))
+                          (intern (string-upcase name) '#:keyword))
+                      value))))
+
 (defmethod tool-execute ((tool procedure-define-tool)
                          (context tool-context)
                          (arguments hash-table))
@@ -71,7 +175,6 @@ shell.run calls return native handoff records. Get the job ID with
                          (context tool-context)
                          (arguments hash-table))
   "Run a procedure of the workspace."
-  (declare (ignore tool))
   (let ((shell-calls nil)
         (omitted     0)
         (receive     *procedure-shell-result-function*))
@@ -101,8 +204,7 @@ shell.run calls return native handoff records. Get the job ID with
                         shell-calls)))))
         (handler-case
             (multiple-value-bind (text evaluation)
-                (procedure-run context (tool-argument arguments "id" :required t)
-                               (procedure--arguments (tool-argument arguments "arguments")))
+                (procedure-tool--run tool context arguments)
               (tool-success text :details (details evaluation)))
           (shell-command-error (condition)
             (let ((result (shell-command-error-result condition)))
