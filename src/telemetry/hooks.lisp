@@ -162,32 +162,28 @@
               (writes     (if metadata
                               (provider-response-metadata-cache-write-tokens metadata)
                               (provider-cache-write-tokens provider usage))))
-         (when writes
-           (unless (hash-table-p normalized)
-             (setf normalized (make-hash-table :test 'equal))))
-         (when (hash-table-p normalized)
-           (remhash "cache_creation_input_tokens" normalized)
-           (when writes
-             (setf (gethash "cache_creation_input_tokens" normalized) writes)))
          (telemetry-note-model
-          :run            *telemetry-run*
-          :provider       (telemetry--call-safely (lambda () (telemetry--provider-name provider)))
-          :request-model  (telemetry--call-safely
-                           (lambda ()
-                             (config :model (provider-configuration provider))))
-          :response-model (when metadata (provider-response-metadata-model metadata))
+          :run                *telemetry-run*
+          :provider           (telemetry--call-safely (lambda () (telemetry--provider-name provider)))
+          :request-model      (telemetry--call-safely
+                               (lambda ()
+                                 (config :model (provider-configuration provider))))
+          :response-model     (when metadata (provider-response-metadata-model metadata))
           :outcome outcome :error-type error-type
-          :role           *telemetry-request-role*
-          :finish-reason  (or (when metadata (provider-response-metadata-finish-reason metadata))
-                              (when (typep result 'provider-result)
-                                (if (provider-result-tool-calls result) ':tool-calls
-                                    (case (provider-result-turn-completion result)
-                                      (:end
-                                       ':stop)
-                                      (:continue
-                                       ':continue)))))
-          :usage          normalized
-          :duration-ms    (telemetry--elapsed-milliseconds start))))))
+          :role               *telemetry-request-role*
+          :finish-reason      (or (when metadata (provider-response-metadata-finish-reason metadata))
+                                  (when (typep result 'provider-result)
+                                    (if (provider-result-tool-calls result) ':tool-calls
+                                        (case (provider-result-turn-completion result)
+                                          (:end
+                                           ':stop)
+                                          (:continue
+                                           ':continue)))))
+          :input-tokens       (when normalized (gethash "input_tokens" normalized))
+          :output-tokens      (when normalized (gethash "output_tokens" normalized))
+          :cache-read-tokens  (when normalized (gethash "cached_input_tokens" normalized))
+          :cache-write-tokens writes
+          :duration-ms        (telemetry--elapsed-milliseconds start))))))
   nil)
 
 

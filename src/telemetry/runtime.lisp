@@ -427,16 +427,6 @@ Catalog rows contain a keyword, accepted spelling and optional exporter wire spe
                             :request-model request :response-model response
                             :request-known-p request-known :response-known-p response-known))))
 
-(-> telemetry--usage-field (t string) (option (integer 0 1000000000)))
-(defun telemetry--usage-field (usage name)
-  "Read a normalized hash table or portable plist counter, never arbitrary usage fields."
-  (telemetry--count
-   (cond ((hash-table-p usage)
-          (gethash name usage))
-         ((listp usage)
-          (or (getf usage (intern (string-upcase (substitute #\- #\_ name)) :keyword))
-              (getf usage (intern (string-upcase name) :keyword)))))))
-
 (-> telemetry--run-model-identity (telemetry-run telemetry-model keyword) null)
 (defun telemetry--run-model-identity (run identity role)
   "Aggregate primary agent identities, using helper requests only in helper-only runs.
@@ -465,10 +455,12 @@ Different primary identities become mixed; missing response names never inherit 
 
 (-> telemetry-note-model
     (&key (:run (option telemetry-run)) (:provider t) (:request-model t) (:response-model t)
-          (:outcome t) (:finish-reason t) (:error-type t) (:role t) (:usage t) (:duration-ms t))
+          (:outcome t) (:finish-reason t) (:error-type t) (:role t) (:duration-ms t)
+          (:input-tokens t) (:output-tokens t) (:cache-read-tokens t) (:cache-write-tokens t))
     null)
 (defun telemetry-note-model (&key (run *telemetry-run*) provider request-model response-model
-                                 outcome finish-reason error-type role usage duration-ms)
+                                 outcome finish-reason error-type role duration-ms
+                                 input-tokens output-tokens cache-read-tokens cache-write-tokens)
   "Record one actual provider attempt, projecting only aliases and token counters."
   (when run
     (let ((controller (telemetry-run-controller run)))
@@ -485,10 +477,10 @@ Different primary identities become mixed; missing response names never inherit 
                   (telemetry--enum (if (stringp finish-reason) (string-downcase finish-reason) finish-reason)
                                    *telemetry-finish-reasons*)
                   (telemetry-model-error-type identity) (telemetry--enum error-type *telemetry-error-types*)
-                  (telemetry-model-input-tokens identity) (telemetry--usage-field usage "input_tokens")
-                  (telemetry-model-output-tokens identity) (telemetry--usage-field usage "output_tokens")
-                  (telemetry-model-cache-read-tokens identity) (telemetry--usage-field usage "cached_input_tokens")
-                  (telemetry-model-cache-write-tokens identity) (telemetry--usage-field usage "cache_creation_input_tokens"))
+                  (telemetry-model-input-tokens identity) (telemetry--count input-tokens)
+                  (telemetry-model-output-tokens identity) (telemetry--count output-tokens)
+                  (telemetry-model-cache-read-tokens identity) (telemetry--count cache-read-tokens)
+                  (telemetry-model-cache-write-tokens identity) (telemetry--count cache-write-tokens))
             (telemetry--run-model-identity
              run identity
              ;; Unlabelled requests retain their historical primary grouping.

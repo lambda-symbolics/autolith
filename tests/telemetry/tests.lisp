@@ -471,8 +471,8 @@ The caller owns termination. Keep startup stderr beside READY-PATH for failures.
                               :provider "openai" :request-model "main"
                               :response-model "private-response" :role "agent"
                               :outcome "success" :finish-reason "STOP"
-                              :usage '(:input-tokens 10 :output-tokens 3
-                                       :cached-input-tokens 0 :cache-creation-input-tokens 2))
+                              :input-tokens 10 :output-tokens 3
+                              :cache-read-tokens 0 :cache-write-tokens 2)
                              (telemetry-note-model
                               :provider "openai" :request-model "main"
                               :response-model "private-response" :role "agent"
@@ -576,7 +576,7 @@ The caller owns termination. Keep startup stderr beside READY-PATH for failures.
                    (telemetry-call-with-run
                     configuration
                     (lambda ()
-                      (telemetry-note-model :provider "local" :usage (json-object "input_tokens" 3))
+                      (telemetry-note-model :provider "local" :input-tokens 3)
                       (telemetry-note-tool :tool "shell.run" :arguments (json-object "command" "fixture"))
                       (telemetry-note-report :summary-function (lambda () (incf calls) "fixture"))
                       (values 1 2)))) '(1 2))
@@ -670,9 +670,8 @@ The caller owns termination. Keep startup stderr beside READY-PATH for failures.
                                                             "Nested provider calls reuse the ambient root.")))
             (telemetry-note-model :provider "openai" :request-model "private-local-model"
                                   :response-model "unmapped-private-model" :duration-ms 12
-                                  :usage (json-object "input_tokens" 17 "output_tokens" 3
-                                                      "cached_input_tokens" 4 "provider_secret" "usage-fixture"))
-            (telemetry-note-model :provider "private-provider" :usage '(:output-tokens 7))
+                                  :input-tokens 17 :output-tokens 3 :cache-read-tokens 4)
+            (telemetry-note-model :provider "private-provider" :output-tokens 7)
             (loop repeat 2
                   do (telemetry-note-tool :tool "external.private-tool" :outcome "success" :duration-ms 2
                                           :arguments (json-object "secret" "private-argument")))
