@@ -146,18 +146,6 @@ release_latest_tag()
   printf '%s\n' "$latest_tag"
 }
 
-legacy_release_platform_p()
-{
-  case $1 in
-    x86_64-linux|arm64-darwin|x86_64-freebsd|x86_64-netbsd|x86_64-openbsd)
-      return 0
-      ;;
-    *)
-      return 1
-      ;;
-  esac
-}
-
 release_installed_p()
 {
   release_installed_target=$1
@@ -169,22 +157,12 @@ release_installed_p()
   [ -d "$release_installed_target/bin" ] && [ ! -L "$release_installed_target/bin" ] || return 1
   for program in autolith autolithd; do
     executable=$release_installed_target/bin/$program
-    # Earlier releases only shipped the client command.
-    if [ "$program" = autolithd ] && [ ! -e "$executable" ] && [ ! -L "$executable" ]; then
-      continue
-    fi
     [ -f "$executable" ] && [ ! -L "$executable" ] && [ -x "$executable" ] || return 1
   done
   [ -f "$release_installed_record" ] && [ ! -L "$release_installed_record" ] || return 1
   [ -r "$release_installed_record" ] || return 1
   [ "$(sed -n 's/^tag=//p' "$release_installed_record")" = "$release_installed_expected_tag" ] || return 1
-  if grep -q '^platform=' "$release_installed_record"; then
-    release_installed_platform=$(sed -n 's/^platform=//p' \
-      "$release_installed_record")
-    [ "$release_installed_platform" = "$release_installed_expected_platform" ]
-  else
-    legacy_release_platform_p "$release_installed_expected_platform"
-  fi
+  [ "$(sed -n 's/^platform=//p' "$release_installed_record")" = "$release_installed_expected_platform" ]
 }
 
 # Only immediate children whose names and RELEASE records agree are owned.
@@ -195,14 +173,7 @@ installed_release_name_p()
   release_tag_valid_p "$retention_tag" || return 1
   retention_candidate=$releases_root/$retention_name
   [ -d "$retention_candidate" ] && [ ! -L "$retention_candidate" ] || return 1
-  case $retention_name in
-    "$retention_tag")
-      [ -f "$retention_candidate/RELEASE" ] && [ ! -L "$retention_candidate/RELEASE" ] || return 1
-      retention_platform=$(sed -n 's/^platform=//p' "$retention_candidate/RELEASE") || return 1
-      retention_platform=${retention_platform:-$platform}
-      ;;
-    *) retention_platform=${retention_name#*-} ;;
-  esac
+  retention_platform=${retention_name#*-}
   case $retention_platform in
     x86_64-linux|x86_64-linux-musl|aarch64-linux|aarch64-linux-musl|\
     x86_64-darwin|arm64-darwin|x86_64-freebsd|x86_64-netbsd|x86_64-openbsd) ;;
@@ -340,7 +311,6 @@ publish_links()
   if [ "$publish_command_p" = true ]; then
     mkdir -p -- "$bin_directory"
     for program in autolith autolithd; do
-      [ -x "$publish_target/bin/$program" ] || continue
       [ ! -d "$bin_directory/$program" ] ||
         fail "$bin_directory/$program is a directory, not a command link."
       command_temporary=$bin_directory/.$program.$$
@@ -505,9 +475,7 @@ release_name=autolith-$requested_tag-$platform
 archive_name=$release_name.tar.gz
 checksum_name=$archive_name.sha256
 releases_root=$install_root/releases
-qualified_target=$releases_root/$requested_tag-$platform
-legacy_target=$releases_root/$requested_tag
-target=$qualified_target
+target=$releases_root/$requested_tag-$platform
 (
   umask 077
   case $install_root in
@@ -527,13 +495,8 @@ mkdir -- "$lock_directory" || fail "another installation may be in progress ($lo
 publication_lock=$lock_directory
 previous_link=$(readlink "$install_root/current" 2>/dev/null || true)
 
-[ ! -L "$qualified_target" ] || fail "$qualified_target is not a real release directory."
-if release_installed_p "$qualified_target" "$requested_tag" "$platform"; then
-  target=$qualified_target
-  publish_links "$target"
-  say_done "Autolith ${requested_tag#v} is already installed."
-elif release_installed_p "$legacy_target" "$requested_tag" "$platform"; then
-  target=$legacy_target
+[ ! -L "$target" ] || fail "$target is not a real release directory."
+if release_installed_p "$target" "$requested_tag" "$platform"; then
   publish_links "$target"
   say_done "Autolith ${requested_tag#v} is already installed."
 else

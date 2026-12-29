@@ -128,12 +128,8 @@
     (string string string)
     boolean)
 (defun installation--release-directory-name-p (name tag platform)
-  "Return true when release directory NAME is TAG, or TAG qualified by PLATFORM.
-
-The installer names a release directory after its tag and platform, as in
-v0.50.2-x86_64-netbsd, while older installations used the bare tag."
-  (or (string= name tag)
-      (string= name (format nil "~A-~A" tag platform))))
+  "Return true if NAME is the directory for TAG on PLATFORM."
+  (string= name (format nil "~A-~A" tag platform)))
 
 (-> installation--release-fields (pathname) list)
 (defun installation--release-fields (pathname)
@@ -206,6 +202,9 @@ v0.50.2-x86_64-netbsd, while older installations used the bare tag."
                  (stringp release-directory-name)
                  (installation--release-directory-name-p
                   release-directory-name tag platform)
+                 (every (lambda (program)
+                          (platform-executable-file-p *platform* (merge-pathnames program release-root)))
+                        '("bin/autolith" "bin/autolithd"))
                  (installation--same-directory-p
                   source-root
                   (merge-pathnames "libexec/autolith/" release-root))

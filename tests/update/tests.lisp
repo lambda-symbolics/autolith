@@ -8,6 +8,10 @@
 (defun update-tests--write-release-record (pathname tag &key platform)
   "Write a strict release record carrying TAG and PLATFORM to PATHNAME."
   (ensure-directories-exist pathname)
+  (dolist (program '("bin/autolith" "bin/autolithd"))
+    (let ((file (merge-pathnames program (uiop:pathname-directory-pathname pathname))))
+      (test-write-text file "#!/bin/sh")
+      (test-fixture-set-file-mode *platform* file #o755)))
   (with-open-file (stream pathname
                           :direction         ':output
                           :if-exists         ':supersede
@@ -66,7 +70,7 @@
          (newer-tag       "v99.0.0")
          (install-root    (merge-pathnames "installation/" root))
          (release-root    (merge-pathnames
-                           (format nil "releases/~A/" release-tag)
+                           (format nil "releases/~A-x86_64-linux/" release-tag)
                            install-root))
          (packaged-source (merge-pathnames "libexec/autolith/" release-root)))
     (unwind-protect
@@ -102,7 +106,7 @@
            (ensure-directories-exist (merge-pathnames ".keep" install-root))
            (test-fixture-make-symbolic-link
             *platform*
-            (format nil "releases/~A" release-tag)
+            (format nil "releases/~A-x86_64-linux" release-tag)
             (uiop:native-namestring (merge-pathnames "current" install-root)))
            (let* ((packaged-configuration
                     (update-tests--packaged-configuration
@@ -141,7 +145,7 @@
                              (merge-pathnames "current" install-root))))
                (test-fixture-remove-link *platform* current)
                (test-fixture-make-symbolic-link
-                *platform* (format nil "releases/~A" release-tag) current))
+                *platform* (format nil "releases/~A-x86_64-linux" release-tag) current))
 
              (snapshot-write state-path
                              (list :update-state :version 1

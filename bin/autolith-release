@@ -135,18 +135,6 @@ release_tag_valid_p()
   [[ $1 =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
 }
 
-legacy_release_platform_p()
-{
-  case $1 in
-    x86_64-linux|arm64-darwin|x86_64-freebsd|x86_64-netbsd|x86_64-openbsd)
-      return 0
-      ;;
-    *)
-      return 1
-      ;;
-  esac
-}
-
 semantic_version_newer_p()
 {
   local candidate=$1
@@ -358,14 +346,14 @@ release_commit=$(release_field commit)
 semantic_version_valid_p "$release_version" || fail "RELEASE has an invalid version."
 [[ $release_tag == "v$release_version" ]] || fail "RELEASE has an inconsistent tag."
 [[ $release_commit =~ ^[0-9a-f]{40}$ ]] || fail "RELEASE has an invalid commit."
-if grep -q '^platform=' "$release_record"; then
-  release_platform=$(release_field platform)
-  [[ -n $release_platform ]] || fail "RELEASE has an invalid platform."
-else
-  legacy_release_platform_p "$host_platform" ||
-    fail "RELEASE lacks platform identity for this release variant."
-  release_platform=$host_platform
+release_platform=$(release_field platform)
+[[ -n $release_platform ]] || fail "RELEASE has an invalid platform."
+if [[ ${release_root%/*} == */releases && ${release_root##*/} != "$release_tag-$release_platform" ]]; then
+  fail "The release directory does not match RELEASE."
 fi
+for program in autolith autolithd; do
+  [[ -f $release_root/bin/$program && -x $release_root/bin/$program ]] || fail "The release lacks bin/$program."
+done
 if [[ $release_platform != "$host_platform" ]]; then
   # A translated caller reports x86_64 even when the arm64 runtime can run natively.
   [[ $release_platform == arm64-darwin && $host_platform == x86_64-darwin &&

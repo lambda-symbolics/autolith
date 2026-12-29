@@ -316,7 +316,7 @@ exec ~A \"$@\"
                             (:platform (option string)))
     pathname)
 (defun release-script-tests--make-release
-    (source-root release-root &key (library-extension "so") platform)
+    (source-root release-root &key (library-extension "so") (platform "x86_64-linux"))
   "Create a minimal packaged release fixture below RELEASE-ROOT."
   (dolist (relative
            (list "libexec/autolith/.qlot/setup.lisp"
@@ -1177,12 +1177,8 @@ printf '(:SBCL-GENERATIONS-IMAGE-MANIFEST :VERSION 2\\n)\\n' > \"$active/manifes
          (list (namestring launcher) "--autolith-release-probe")
          :environment         environment
          :ignore-error-status t)
-      (declare (ignore output))
-      (test-assert
-       (and (not (eql status 0))
-            (search "RELEASE lacks platform identity for this release variant."
-                    error-output))
-       "a musl launcher rejects legacy metadata without platform identity"))
+      (declare (ignore output error-output))
+      (test-assert (not (eql status 0)) "The launcher requires platform metadata."))
     (release-script-tests--install-linux-host-tools host-bin)
     (release-script-tests--record
      (merge-pathnames "RELEASE" release-root)
@@ -1310,21 +1306,6 @@ printf '(:SBCL-GENERATIONS-IMAGE-MANIFEST :VERSION 2\\n)\\n' > \"$active/manifes
       (declare (ignore output))
       (test-assert (zerop status)
                    (format nil "An Intel release also runs through Rosetta: ~A" error-output)))
-    (release-script-tests--install-darwin-host-tools host-bin "x86_64")
-    (release-script-tests--record
-     (merge-pathnames "RELEASE" release-root)
-     (format nil "v~A" *release-script-tests-version*))
-    (multiple-value-bind (output error-output status)
-        (release-script-tests--run
-         (list (namestring launcher) "--autolith-release-probe")
-         :environment         environment
-         :ignore-error-status t)
-      (declare (ignore output))
-      (test-assert
-       (and (not (eql status 0))
-            (search "RELEASE lacks platform identity for this release variant."
-                    error-output))
-       "the new Darwin x86-64 variant requires platform metadata"))
     (release-script-tests--record
      (merge-pathnames "RELEASE" release-root)
      "v0.12.0")
@@ -1538,7 +1519,7 @@ printf '%s\\n' \"$@\"
        (list (namestring installer) "--version" tag)
        :environment base-environment
        :output      nil)
-      (let ((next-target (merge-pathnames (format nil "releases/~A/" next-tag)
+      (let ((next-target (merge-pathnames (format nil "releases/~A-x86_64-linux/" next-tag)
                                           install-root)))
         (release-script-tests--run
          (list "cp" "-a"
@@ -1554,13 +1535,13 @@ printf '%s\\n' \"$@\"
         (delete-file (merge-pathnames "bin/aui" next-target))
         (test-write-text
          (merge-pathnames "RELEASE" next-target)
-         (format nil "version=~A~%tag=~A~%commit=~A~%"
+         (format nil "version=~A~%tag=~A~%commit=~A~%platform=x86_64-linux~%"
                  (subseq next-tag 1)
                  next-tag
                  *release-script-tests-commit*))
-        (let* ((oldest      (merge-pathnames "releases/v0.9.0/" install-root))
+        (let* ((oldest      (merge-pathnames "releases/v0.9.0-x86_64-linux/" install-root))
                (older       (merge-pathnames "releases/v0.9.1-x86_64-linux/" install-root))
-               (newer       (merge-pathnames "releases/v0.10.0/" install-root))
+               (newer       (merge-pathnames "releases/v0.10.0-x86_64-linux/" install-root))
                (unknown     (merge-pathnames "releases/v0.1.0/" install-root))
                (outside     (merge-pathnames "outside/" root))
                (shared-core (merge-pathnames "data/autolith/recovery/autolith-recovery.core" root))
@@ -1570,19 +1551,18 @@ printf '%s\\n' \"$@\"
                  (list* "AUTOLITH_RELEASE_LATEST_URL=https://example.invalid/latest"
                         (format nil "XDG_DATA_HOME=~A" (merge-pathnames "data/" root))
                         base-environment)))
-          (dolist (entry (list (list oldest "v0.9.0" nil)
+          (dolist (entry (list (list oldest "v0.9.0" "x86_64-linux")
                                (list older "v0.9.1" "x86_64-linux")
-                               (list newer "v0.10.0" nil)
+                               (list newer "v0.10.0" "x86_64-linux")
                                (list unknown "v0.1.1" nil)
                                (list outside "v0.0.1" nil)))
             (destructuring-bind (directory release-tag platform) entry
-              (let ((launcher (merge-pathnames "bin/autolith" directory)))
-                (test-write-text launcher "#!/bin/sh
-exit 0
-")
-                (release-script-tests--chmod "755" launcher)
-                (release-script-tests--record (merge-pathnames "RELEASE" directory)
-                                              release-tag :platform platform))))
+              (dolist (program '("bin/autolith" "bin/autolithd"))
+                (let ((launcher (merge-pathnames program directory)))
+                  (test-write-text launcher (format nil "#!/bin/sh~%exit 0~%"))
+                  (release-script-tests--chmod "755" launcher)))
+              (release-script-tests--record (merge-pathnames "RELEASE" directory)
+                                            release-tag :platform platform)))
           (test-write-text shared-core "shared recovery")
           (test-write-text obsolete "obsolete recovery")
           (release-script-tests--run
@@ -1625,7 +1605,7 @@ exit 0
       (test-assert
        (string= (release-script-tests--readlink
                  (merge-pathnames "current" install-root))
-                (format nil "releases/~A" next-tag))
+                (format nil "releases/~A-x86_64-linux" next-tag))
        "the installer replaces an existing selected release link")
       (test-assert
        (string= (release-script-tests--readlink
@@ -1894,7 +1874,7 @@ exec ~A \"$@\"
          (next-tag          "v0.12.0")
          (fixture-root      (merge-pathnames "update-handoff/" root))
          (install-root      (merge-pathnames "custom-installation/" fixture-root))
-         (release-root      (merge-pathnames (format nil "releases/~A/" tag)
+         (release-root      (merge-pathnames (format nil "releases/~A-x86_64-linux/" tag)
                                              install-root))
          (packaged-source   (merge-pathnames "libexec/autolith/" release-root))
          (inner-launcher    (merge-pathnames "bin/autolith" packaged-source))
@@ -1913,7 +1893,7 @@ exec ~A \"$@\"
      (list bin-directory data-home state-home fixture-bin))
     (release-script-tests--install-linux-host-tools fixture-bin)
     (uiop:run-program
-     (list "ln" "-s" (format nil "releases/~A" tag)
+     (list "ln" "-s" (format nil "releases/~A-x86_64-linux" tag)
            (namestring (merge-pathnames "current" install-root))))
     (uiop:run-program
      (list "ln" "-s" (namestring (merge-pathnames "current/bin/autolith"
@@ -1956,12 +1936,12 @@ done
 printf 'INSTALL_ROOT=%s\\n' \"$AUTOLITH_INSTALL_ROOT\" >> \"$AUTOLITH_TEST_LOG\"
 printf 'INSTALL_ARGS=without-command-link,%s\\n' \"$requested\" >> \"$AUTOLITH_TEST_LOG\"
 [ \"${AUTOLITH_TEST_INSTALL_STATUS:-0}\" = 0 ] || exit \"$AUTOLITH_TEST_INSTALL_STATUS\"
-target=$AUTOLITH_INSTALL_ROOT/releases/$requested
+target=$AUTOLITH_INSTALL_ROOT/releases/${requested}-x86_64-linux
 mkdir -p \"$target/bin\"
 cp \"$AUTOLITH_TEST_UPDATED_LAUNCHER\" \"$target/bin/autolith\"
 chmod 755 \"$target/bin/autolith\"
 temporary=$AUTOLITH_INSTALL_ROOT/.current.$$
-ln -s \"releases/$requested\" \"$temporary\"
+ln -s \"releases/${requested}-x86_64-linux\" \"$temporary\"
 mv -Tf \"$temporary\" \"$AUTOLITH_INSTALL_ROOT/current\"
 ")
     (test-write-text
@@ -2009,7 +1989,7 @@ printf 'RUNTIME=%s\\n' \"$*\" >> \"$AUTOLITH_TEST_LOG\"
            (image-marker (merge-pathnames "autolith/release-images" data-home)))
       (labels ((select-original ()
                  (sb-posix:unlink (namestring current))
-                 (sb-posix:symlink (format nil "releases/~A" tag)
+                 (sb-posix:symlink (format nil "releases/~A-x86_64-linux" tag)
                                    (namestring current))
                  (test-write-text log ""))
 
@@ -2047,7 +2027,7 @@ printf 'RUNTIME=%s\\n' \"$*\" >> \"$AUTOLITH_TEST_LOG\"
                                  "update-only never probes or rebuilds images")))
                 (test-assert
                  (string= (release-script-tests--readlink current)
-                          (format nil "releases/~A" (if installed-p next-tag tag)))
+                          (format nil "releases/~A-x86_64-linux" (if installed-p next-tag tag)))
                  "successful installation selects the update; other outcomes preserve selection")))
         (delete-file image-marker)
         (run-command '("update") :installed-p t)
@@ -2104,7 +2084,7 @@ printf 'RUNTIME=%s\\n' \"$*\" >> \"$AUTOLITH_TEST_LOG\"
   (let* ((tag           (format nil "v~A" *release-script-tests-version*))
          (fixture-root  (merge-pathnames "uninstall/" root))
          (install-root  (merge-pathnames "installation/" fixture-root))
-         (release-root  (merge-pathnames (format nil "releases/~A/" tag) install-root))
+         (release-root  (merge-pathnames (format nil "releases/~A-x86_64-linux/" tag) install-root))
          (bin-directory (merge-pathnames "bin/" fixture-root))
          (command-link  (merge-pathnames "autolith" bin-directory))
          (data-home     (merge-pathnames "data/" fixture-root))
@@ -2144,7 +2124,7 @@ printf 'RUNTIME=%s\\n' \"$*\" >> \"$AUTOLITH_TEST_LOG\"
     (uiop:ensure-all-directories-exist (list bin-directory fixture-bin))
     (release-script-tests--install-linux-host-tools fixture-bin)
     (uiop:run-program
-     (list "ln" "-s" (format nil "releases/~A" tag)
+     (list "ln" "-s" (format nil "releases/~A-x86_64-linux" tag)
            (namestring (merge-pathnames "current" install-root))))
     (uiop:run-program
      (list "ln" "-s" (namestring (merge-pathnames "current/bin/autolith" install-root))
@@ -2940,6 +2920,7 @@ esac
            (list "cp" "-a" (format nil "~A." (namestring release-root))
                  (namestring fixture-release))
            :output nil)
+          (release-script-tests--record (merge-pathnames "RELEASE" fixture-release) tag :platform platform)
           (release-script-tests--chmod "a-w" fixture-release)
           (release-script-tests--run
            (list "tar" "-czf" (namestring archive)
