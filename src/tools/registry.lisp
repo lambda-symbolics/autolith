@@ -1650,9 +1650,9 @@ signals with the candidate canonical names."
        (first matches)))))
 
 (-> tool-registry--execute-call
-    (tool-registry json-object tool-context &key (:native-p boolean))
+    (tool-registry json-object tool-context &key (:native-p boolean) (:resolved-tool (option tool)))
     tool-result)
-(defun tool-registry--execute-call (registry call context &key native-p)
+(defun tool-registry--execute-call (registry call context &key native-p (resolved-tool nil resolved-p))
   "Validate and execute CALL, selecting native decoding only for internal callers."
   (let* ((namespace      (json-get call "namespace"))
          (name           (json-get call "name"))
@@ -1665,9 +1665,11 @@ signals with the candidate canonical names."
           (unless (non-empty-string-p name)
             (error 'tool-error
                    :message "The provider returned a function call without a tool name."))
-          (let ((tool (if (non-empty-string-p namespace)
-                          (tool-registry-find registry namespace name)
-                          (tool-registry--only-named registry name))))
+          (let ((tool (if resolved-p
+                          resolved-tool
+                          (if (non-empty-string-p namespace)
+                              (tool-registry-find registry namespace name)
+                              (tool-registry--only-named registry name)))))
             (unless tool
               (error 'tool-error
                      :message (format nil "Unknown tool ~A." canonical-name)))
@@ -1714,11 +1716,13 @@ signals with the candidate canonical names."
          :denied-p (typep condition '(or tool-authority-denied command-authorization-unavailable)))))))
 
 (-> tool-registry-execute-call
-    (tool-registry json-object tool-context)
+    (tool-registry json-object tool-context &key (:resolved-tool (option tool)))
     tool-result)
-(defun tool-registry-execute-call (registry call context)
-  "Validate and execute one textual provider function CALL through REGISTRY."
-  (tool-registry--execute-call registry call context))
+(defun tool-registry-execute-call (registry call context &key (resolved-tool nil resolved-p))
+  "Validate and execute CALL, using RESOLVED-TOOL when planning already selected it."
+  (if resolved-p
+      (tool-registry--execute-call registry call context :resolved-tool resolved-tool)
+      (tool-registry--execute-call registry call context)))
 
 (-> tool-registry-execute-native-call
     (tool-registry json-object tool-context)

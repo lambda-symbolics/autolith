@@ -327,7 +327,7 @@
       :parameters
       (tool-object-schema
        (json-object
-        "value" (tool-string-property "The stable retry identity."))
+        "value" (json-object "description" "The JSON value to retry."))
        '("value"))))
     registry))
 
@@ -846,8 +846,8 @@ REASONING-CONTEXT is the retention mode its response metadata reports."
              (test-call-with-function-replacements
               (list
                (list 'tool-registry-execute-call
-                     (lambda (registry call context)
-                       (let ((result (funcall execute registry call context)))
+                     (lambda (registry call context &rest options)
+                       (let ((result (apply execute registry call context options)))
                          (setf (gethash (json-get call "call_id") codes)
                                (tool-result-error-code result))
                          result))))
@@ -1463,22 +1463,20 @@ REASONING-CONTEXT is the retention mode its response metadata reports."
                     (make-instance
                      'scripted-provider
                      :results
-                     (list
-                      (agent-test-result
-                       "failure-1"
-                       (list (agent-test-call
-                              :call-id   "failure-1"
-                              :name      "changing-failure"
-                              :arguments "{\"value\":\"same\"}")))
-                      (agent-test-result
-                       "failure-2"
-                       (list (agent-test-call
-                              :call-id   "failure-2"
-                              :name      "changing-failure"
-                              :arguments "{\"value\":\"same\"}")))
-                      (agent-test-result
-                       "failure-done"
-                       (list (agent-test-message "failures diagnosed"))))))
+                     (append
+                      (loop for value in '("\"Foo\"" "\"foo\"" "\"\"" "[]" "{}"
+                                           "{\"a\":1,\"b\":2}" "{\"b\":2,\"a\":1}")
+                            for index from 1
+                            for id = (format nil "failure-~D" index)
+                            collect (agent-test-result
+                                     id (list (agent-test-call
+                                               :call-id   id
+                                               :name      "changing-failure"
+                                               :arguments (format nil "{\"value\":~A}" value)))))
+                      (list
+                       (agent-test-result
+                        "failure-done"
+                        (list (agent-test-message "failures diagnosed")))))))
                   (agent
                     (agent-create
                      :configuration configuration
@@ -1489,13 +1487,14 @@ REASONING-CONTEXT is the retention mode its response metadata reports."
              (agent-run-user-turn agent "retry the same failed call")
              (let ((outputs (agent-test-tool-outputs conversation)))
                (test-assert
-                (string= (first outputs) "changing failure 1")
-                "the initial failure is returned without inherited diagnosis")
+                (equal (subseq outputs 0 6)
+                       (loop for index from 1 to 6 collect (format nil "changing failure ~D" index)))
+                "Distinct string cases and empty JSON values have independent diagnoses.")
                (test-assert
-                (and (search "changing failure 2" (second outputs))
-                     (search "Previous failure for this exact call: changing failure 1"
-                             (second outputs)))
-                "a changed exact-call failure quotes the previous diagnosis"))))
+                (and (search "changing failure 7" (seventh outputs))
+                     (search "Previous failure for this exact call: changing failure 6"
+                             (seventh outputs)))
+                "Reordering object members preserves the previous diagnosis."))))
       (platform-delete-directory-tree *platform* root :validate t :if-does-not-exist ':ignore)))
   nil)
 
@@ -2495,7 +2494,7 @@ REASONING-CONTEXT is the retention mode its response metadata reports."
                 :arguments "{\"label\":\"before\",\"delay\":0.02}")
                (agent-test-call
                 :call-id   "exclusive"
-                :namespace "concurrency"
+                :namespace ""
                 :name      "exclusive"
                 :arguments "{\"label\":\"exclusive\",\"delay\":0.02}")
                (agent-test-call

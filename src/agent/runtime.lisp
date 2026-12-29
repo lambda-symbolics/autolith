@@ -929,17 +929,18 @@ If CREATE-P is true, add a missing slot initialized to NIL."
 
 (-> agent--tool-signature-value (t) t)
 (defun agent--tool-signature-value (value)
-  "Return VALUE in a deterministic tree suitable for EQUALP call comparison."
+  "Return a type-preserving deterministic tree for EQUAL call comparison."
   (cond
+    ((stringp value)
+     value)
     ((json-object-p value)
-     (sort
-      (loop for key being the hash-keys of value
-            using (hash-value child)
-            collect (cons key (agent--tool-signature-value child)))
-      #'string<
-      :key #'first))
+     (cons ':object
+           (sort (loop for key being the hash-keys of value
+                         using (hash-value child)
+                       collect (cons key (agent--tool-signature-value child)))
+                 #'string< :key #'first)))
     ((vectorp value)
-     (map 'list #'agent--tool-signature-value value))
+     (cons ':array (map 'list #'agent--tool-signature-value value)))
     (t
      value)))
 
@@ -1025,9 +1026,14 @@ If CREATE-P is true, add a missing slot initialized to NIL."
              (argument-error
                (agent--sanitize-tool-call-arguments call))
              (exact-tool
-               (and (non-empty-string-p namespace)
-                    (non-empty-string-p name)
-                    (tool-registry-find registry namespace name)))
+               (when (non-empty-string-p name)
+                 (handler-case
+                     (if (non-empty-string-p namespace)
+                         (tool-registry-find registry namespace name)
+                         (tool-registry--only-named registry name))
+                   (tool-error (condition)
+                     (setf argument-error (princ-to-string condition))
+                     nil))))
              (fallback-search-p
                (and (eq mcp-mode ':fallback) (typep exact-tool 'mcp-search-tool)))
              (fallback-target
@@ -1048,6 +1054,7 @@ If CREATE-P is true, add a missing slot initialized to NIL."
                        ':durable))))
         (push (list :call              call
                     :tool              tool
+                    :dispatch-tool     exact-tool
                     :mcp-direct        (and (typep exact-tool 'mcp-provider-tool) exact-tool)
                     :mcp-mode          mcp-mode
                     :mcp-denied-p      mcp-denied-p
@@ -1253,7 +1260,7 @@ If CREATE-P is true, add a missing slot initialized to NIL."
                     observer call-id
                     (lambda ()
                       (tool-registry-execute-call
-                       (agent-tool-registry agent) call context)))))))
+                       (agent-tool-registry agent) call context :resolved-tool (getf plan :dispatch-tool))))))))
       (serious-condition (failure)
         (setf condition failure)))
     (list
@@ -2212,15 +2219,30 @@ Return issued request count and optional next-request details."
 
 REQUEST-NUMBER counts provider requests already issued in this turn, including
 compaction before the user message."
-    (let ((*task-unfinished-work-agent* agent)
-          (*context-prepared-delivery*  nil)
-          (tool-failures                (make-hash-table :test #'equalp))
-          (tool-rounds                  0)
-          (tool-calls                   0)
-          (maximum-output-tokens        (agent--configured-max-output-tokens agent))
-          (next-request-details         nil))
-     (declare (special *task-unfinished-work-agent*))
-     (loop for recovery-used-p = nil do
+  (let* ((*task-unfinished-work-agent* agent)
+         (*context-prepared-delivery*  nil)
+         (tool-failures                (make-hash-table :test #'equal))
+         (tool-rounds                  0)
+         (tool-calls                   0)
+         (maximum-output-tokens        (agent--configured-max-output-tokens agent))
+         (next-request-details         nil)
+         (compact-context
+           (lambda ()
+             "Compact the current context and account for its provider requests."
+             (multiple-value-bind (compaction-requests details)
+                 (agent-compact-conversation
+                  agent observer
+                  :tool-allowlist              tool-allowlist
+                  :tool-restriction-p          tool-restriction-p
+                  :tools-p                     tools-p
+                  :goal-context                goal-context
+                  :request-number              request-number
+                  :next-request-status-details t
+                  :next-request-tool-rounds    tool-rounds)
+               (incf request-number compaction-requests)
+               (setf next-request-details details)))))
+    (declare (special *task-unfinished-work-agent*))
+    (loop for recovery-used-p = nil do
         ;; A fresh slot per step: the soft check below captures the
         ;; step's context delivery and the step's first request takes it.
         (setf *context-prepared-delivery* (context-prepared-delivery-create))
@@ -2241,18 +2263,7 @@ compaction before the user message."
           ;; Compaction changes the history and checkpoint the captured
           ;; context was resolved for, so the step's request resolves afresh.
           (context--prepared-delivery-take *context-prepared-delivery*)
-          (multiple-value-bind (compaction-requests details)
-              (agent-compact-conversation
-               agent observer
-               :tool-allowlist              tool-allowlist
-               :tool-restriction-p          tool-restriction-p
-               :tools-p                     tools-p
-               :goal-context                goal-context
-               :request-number              request-number
-               :next-request-status-details t
-               :next-request-tool-rounds    tool-rounds)
-            (incf request-number compaction-requests)
-            (setf next-request-details details)))
+          (funcall compact-context))
         (let* ((conversation    (agent-conversation agent))
                (tool-choice     (agent--request-tool-choice tools-p tool-restriction-p tool-rounds))
                (final-tool      (when (and tools-p tool-restriction-p
@@ -2354,18 +2365,7 @@ compaction before the user message."
                        ;; Mission supervision and zero-usage settlement have unwound.
                        (when recovery-used-p (error condition))
                        (setf recovery-used-p t)
-                       (multiple-value-bind (compaction-requests details)
-                           (agent-compact-conversation
-                            agent observer
-                            :tool-allowlist              tool-allowlist
-                            :tool-restriction-p          tool-restriction-p
-                            :tools-p                     tools-p
-                            :goal-context                goal-context
-                            :request-number              request-number
-                            :next-request-status-details t
-                            :next-request-tool-rounds    tool-rounds)
-                         (incf request-number compaction-requests)
-                         (setf next-request-details details)))
+                       (funcall compact-context))
                      (provider-error (condition)
                        (conversation-append-provider-metadata
                         conversation
@@ -2508,7 +2508,7 @@ compaction before the user message."
                        (agent-turn-completion-details agent)))
                      (return result))
                    (agent--apply-steering-input
-                    agent observer request-number)))))))))
+                     agent observer request-number)))))))))
 
 (defmethod initialize-instance :after ((agent agent) &key conversation)
   "Attach a new execution to its participant's context backing."
