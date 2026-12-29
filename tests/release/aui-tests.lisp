@@ -176,15 +176,14 @@ If NATIVE-P, include a packager-supplied native tool and its license."
          (uiop:with-current-directory (root)
            (dolist (path '("lightfast/LICENSE.lisp" "fltk-release-1.4.5/COPYING"
                            "fltk-release-1.4.5/png/LICENSE" "fltk-release-1.4.5/jpeg/README"
-                           "fltk-release-1.4.5/zlib/README" "colorlisp/LICENSE"
-                           "colorlisp/vendor/licenses/grammar.txt"))
+                           "fltk-release-1.4.5/zlib/README"))
              (test-write-text (merge-pathnames path root) "Fixture license contents."))
            (progv (list (find-symbol "*DARWIN-P*" package)) (list t)
              (let ((builds  0)
                    (prepare (symbol-function (find-symbol "STAGE--PREPARE-NATIVE-DEPENDENCIES" package))))
                (test-call-with-function-replacements
                 (list (list (find-symbol "STAGE--COLORLISP-ROOT" package)
-                            (lambda () (merge-pathnames "colorlisp/" root)))
+                            (lambda () (asdf:system-source-directory :colorlisp)))
                       (list (find-symbol "STAGE--BUILD-FLTK" package)
                             (lambda ()
                               (incf builds)
@@ -198,6 +197,9 @@ If NATIVE-P, include a packager-supplied native tool and its license."
                                  (equal (uiop:read-file-string "stage/share/aui/licenses/FLTK")
                                         "Fixture license contents."))
                             "A warm AUI build reuses the installed FLTK library and license")))
+           (test-assert (equal (uiop:read-file-string (asdf:system-relative-pathname :colorlisp "LICENSE.lisp"))
+                               (uiop:read-file-string "stage/share/aui/licenses/ColorLisp/LICENSE"))
+                        "The native stage includes the license from the locked ColorLisp source")
            (test-assert (equal (uiop:read-file-string "lightfast/LICENSE.lisp")
                                (uiop:read-file-string "stage/share/aui/licenses/Lightfast"))
                         "The native stage includes the complete Lightfast source license"))

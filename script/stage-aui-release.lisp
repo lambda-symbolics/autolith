@@ -252,7 +252,7 @@
       (stage--license file (merge-pathnames (file-namestring file) "common-licenses/"))))
   (stage--license "lightfast/LICENSE.lisp" "Lightfast")
   (let ((root (stage--colorlisp-root)))
-    (stage--license (merge-pathnames "LICENSE" root) "ColorLisp/LICENSE")
+    (stage--license (merge-pathnames "LICENSE.lisp" root) "ColorLisp/LICENSE")
     (dolist (file (uiop:directory-files (merge-pathnames "vendor/licenses/" root)))
       (stage--license file (merge-pathnames (file-namestring file) "ColorLisp/")))))
 
