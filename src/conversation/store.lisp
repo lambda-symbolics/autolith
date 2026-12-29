@@ -3231,16 +3231,11 @@ malformed current evidence returns NIL."
   "Delete IDENTIFIER's private artifacts: its prompt images and the conversations of its children.
 
 The caller holds IDENTIFIER's lease and has deleted, or is deleting, its history."
-  (let* ((normalized
-           (conversation-identifier-storage-component identifier))
-         (task-fragment
-           (or (conversation-identifier-path-fragment normalized)
-               (string-downcase normalized))))
+  (let ((normalized (conversation-identifier-storage-component identifier)))
     (handler-case
         (dolist (root (list (merge-pathnames (format nil "conversation-images/~A/" normalized)
                                              (config :data-root configuration))
-                            (merge-pathnames (format nil "tasks/~A/" task-fragment)
-                                             (config :data-root configuration))))
+                            (task--artifact-group-root configuration normalized)))
           (when (probe-file root)
             (funcall *conversation-delete-directory-tree-function*
                      root

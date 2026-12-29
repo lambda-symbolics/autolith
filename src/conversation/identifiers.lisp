@@ -54,6 +54,13 @@
   "Return canonical IDENTIFIER unchanged for case-sensitive private paths."
   (and (identifier-p identifier) identifier))
 
+(-> task--artifact-group-root (configuration string) pathname)
+(defun task--artifact-group-root (configuration identifier)
+  "Return the directory for tasks owned by the primary conversation IDENTIFIER."
+  (merge-pathnames (make-pathname :directory (list :relative "tasks"
+                                                  (conversation-identifier-storage-component identifier)))
+                   (config :data-root configuration)))
+
 
 ;;;; -- Chunk Storage Paths --
 

@@ -2239,9 +2239,8 @@ Return the pathname of the chunk."
          (image-root
            (merge-pathnames "conversation-images/delete-me/"
                             (config :data-root configuration)))
-         (task-root
-           (merge-pathnames "tasks/delete-me/"
-                            (config :data-root configuration)))
+         (task-root     (task--artifact-group-root configuration "delete-me"))
+         (other-root    (task--artifact-group-root configuration "delete.me"))
          (lease         nil))
     (unwind-protect
          (progn
@@ -2253,6 +2252,8 @@ Return the pathname of the chunk."
                            '(:image))
            (snapshot-write (merge-pathnames "task/result.sexp" task-root)
                            '(:task))
+           (snapshot-write (merge-pathnames "task/result.sexp" other-root)
+                           '(:other-task))
            (snapshot-write (conversation-context-anchors-pathname pathname)
                            '(:version 1 :anchors nil))
            (setf lease (conversation-lease-acquire configuration "delete-me"))
@@ -2276,6 +2277,11 @@ Return the pathname of the chunk."
                         "deletion removes private image artifacts")
            (test-assert (not (probe-file task-root))
                         "deletion removes child task artifacts")
+           (test-assert (equal '(:other-task) (snapshot-read (merge-pathnames "task/result.sexp" other-root)))
+                        "deleting delete-me preserves the tasks of delete.me")
+           (test-assert (equal (task--artifact-group-root configuration "K8vQ2mp")
+                               (task--artifact-group-root configuration "K-8vQ2mp"))
+                        "the display hyphen does not change task ownership")
            (test-assert
             (handler-case
                 (progn

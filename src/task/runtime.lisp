@@ -66,26 +66,6 @@
           nil))))
   nil)
 
-(-> task--identifier-fragment ((option string)) (option string))
-(defun task--identifier-fragment (value)
-  "Return VALUE normalized for child identifiers and artifact names."
-  (let* ((unbounded (string-downcase (task--trim (or value ""))))
-         (text      (subseq unbounded
-                            0
-                            (min (length unbounded)
-                                 *task-identifier-maximum-characters*)))
-         (mapped
-          (map 'string
-               (lambda (character)
-                 (if (or (alphanumericp character)
-                         (member character '(#\HYPHEN-MINUS #\LOW_LINE) :test
-                                 #'char=))
-                     character
-                     #\HYPHEN-MINUS))
-               text))
-         (trimmed   (string-trim '(#\HYPHEN-MINUS) mapped)))
-    (and (non-empty-string-p trimmed) trimmed)))
-
 (-> task-execution--claim-directory (pathname) boolean)
 (defun task-execution--claim-directory (directory)
   "Exclusively claim a new execution DIRECTORY, returning NIL when already occupied.

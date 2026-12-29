@@ -152,16 +152,6 @@ matches signal a TASK-ERROR naming the candidates."
           resolved)
         arguments)))
 
-(-> task--artifact-group-root (configuration string) pathname)
-(defun task--artifact-group-root (configuration conversation-identifier)
-  "Return the common artifact root for one primary conversation."
-  (merge-pathnames
-   (format nil "tasks/~A/"
-           (or (conversation-identifier-path-fragment conversation-identifier)
-               (task--identifier-fragment conversation-identifier)
-               "conversation"))
-   (config :data-root configuration)))
-
 (-> task--safe-owner-path (configuration pathname) pathname)
 (defun task--safe-owner-path (configuration path)
   "Reject links and special-file ancestors within configured private storage."
