@@ -25,16 +25,19 @@ TOOL-REGISTRY contains the tools of the server."
 (defun application-tests--projected-tool-results (server presenter &key tool category output details)
   "Return live and replayed records with the entries presented from each."
   (let* ((conversation (application-conversation server))
-         (call-id      (make-identifier)))
-    (application--present-transient-tool-result
-     server (list :call-id call-id :tool tool :category category :output output :details details))
+         (scope        (application-client-history--scope conversation))
+         (call-id      (make-identifier))
+         (record       (list ':tool-result :call-id call-id :tool tool :category category
+                             :details (conversation--bounded-tool-details details) :output output)))
+    (application-transcript-local server :kind ':tool-result
+                                         :data (application-transcript--tool-result scope record))
     (let* ((locals (application-transcript-local-records server))
            (live   (first (deque-ref locals (1- (deque-count locals))))))
       (conversation-append-tool-result conversation call-id :tool-name tool :output output
                                        :details details :category category :success-p (eq category ':success))
       (let* ((raw    (block newest
                        (conversation--map-record-window conversation (lambda (record) (return-from newest record)))))
-             (replay (application-transcript--durable (application-client-history--scope conversation) raw server)))
+             (replay (application-transcript--durable scope raw server)))
         (loop for wire in (list live replay)
               collect (list wire (conversation-record-entry presenter (terminal-channel-records--tool wire))))))))
 

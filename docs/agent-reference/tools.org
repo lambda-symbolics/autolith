@@ -254,14 +254,14 @@ success, or =nil= and a failure status.
 
 ** Skills and MCP
 
-The skill namespace selects Autolith Skills for the current logical
-turn.
+Reuse skill instructions from conversation history. If compaction omits
+instructions you need, call =skill.load= again.
 Look up each configured MCP server by its exact namespace in =learn=.
 Autolith updates MCP discovery automatically.
 
 | Tool                              | Use                                                                                  |
 |-----------------------------------+--------------------------------------------------------------------------------------|
-| =skill.load=                        | Exact catalog name. Instructions are injected into subsequent requests in this turn. |
+| =skill.load=                        | Read the current instructions by exact catalog name.                                  |
 | =mcp.status=                        | Inspect connections.                                                                 |
 | =mcp.resources= / =mcp.read-resource= | Resources.                                                                           |
 | =mcp.prompts= / =mcp.get-prompt=      | Prompts.                                                                             |

@@ -45,10 +45,9 @@ This function is available only during an explicitly enabled worker evaluation."
 
 (-> worker-host--bindings () list)
 (defun worker-host--bindings ()
-  "Capture only the explicit ordinary tool and logical-turn bindings."
+  "Capture the tool access and admission bindings for worker host calls."
   (list (cons '*workspace-tool-readable-roots* *workspace-tool-readable-roots*)
         (cons '*resource-readable-schemes* *resource-readable-schemes*)
-        (cons '*skill-logical-turn-state* *skill-logical-turn-state*)
         (cons '*worker-host-tool-policy* (copy-tree *worker-host-tool-policy*))
         (cons '*worker-host-admission* *worker-host-admission*)))
 

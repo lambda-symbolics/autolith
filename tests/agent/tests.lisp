@@ -8,7 +8,7 @@
     :initform      nil
     :reader        scripted-provider-configuration
     :type          (option configuration)
-    :documentation "Optional configuration used to inspect request-local Skills.")
+    :documentation "Optional configuration for provider requests.")
    (results
     :initarg       :results
     :accessor      scripted-provider-results
@@ -24,16 +24,6 @@
     :accessor      scripted-provider-input-snapshots
     :type          list
     :documentation "Request projections observed before each provider request.")
-   (skill-selection-snapshots
-    :initform      nil
-    :accessor      scripted-provider-skill-selection-snapshots
-    :type          list
-    :documentation "Logical-turn Skill names observed before each request.")
-   (skill-contribution-snapshots
-    :initform      nil
-    :accessor      scripted-provider-skill-contribution-snapshots
-    :type          list
-    :documentation "Skill contribution identifiers observed before each request.")
    (tool-schema-counts
     :initform      nil
     :accessor      scripted-provider-tool-schema-counts
@@ -87,17 +77,7 @@
     (push (copy-list input-items)
           (scripted-provider-input-snapshots provider))
     (push (length input-items)
-        (scripted-provider-input-counts provider))
-    (push (skill-logical-turn-selection-names)
-          (scripted-provider-skill-selection-snapshots provider))
-    (push
-     (and (scripted-provider-configuration provider)
-          (mapcar
-           #'context-contribution-identifier
-           (skill-request-contributions
-            (scripted-provider-configuration provider)
-            conversation)))
-     (scripted-provider-skill-contribution-snapshots provider)))
+          (scripted-provider-input-counts provider)))
   (push (length tool-namespaces)
         (scripted-provider-tool-schema-counts provider))
   (push *provider-tool-choice*
@@ -189,11 +169,6 @@
     :accessor      agent-test-concurrency-state-overlap-observed-p
     :type          boolean
     :documentation "Whether two tool bodies executed at the same time.")
-   (logical-turn-states
-    :initform      nil
-    :accessor      agent-test-concurrency-state-logical-turn-states
-    :type          list
-    :documentation "The turn-scoped Skill state observed by each tool worker.")
    (events
     :initform      nil
     :accessor      agent-test-concurrency-state-events
@@ -246,8 +221,6 @@
          (fatal
            (tool-argument arguments "fatal")))
     (with-lock-held ((agent-test-concurrency-state-lock state))
-      (push *skill-logical-turn-state*
-            (agent-test-concurrency-state-logical-turn-states state))
       (incf (agent-test-concurrency-state-active-count state))
       (setf (agent-test-concurrency-state-maximum-active-count state)
             (max (agent-test-concurrency-state-maximum-active-count state)
@@ -1811,157 +1784,37 @@ REASONING-CONTEXT is the retention mode its response metadata reports."
        root :validate t :if-does-not-exist ':ignore)))
   nil)
 
-(-> test-agent-skill-provider-barrier () null)
-(defun test-agent-skill-provider-barrier ()
-  "Test skill.load correlation, persistence, and same-result action blocking."
-  (let* ((base-configuration (test-configuration))
-         (root               (test-configuration-root base-configuration))
-         (project            (merge-pathnames "project/" root))
-         (skill-root         (merge-pathnames ".autolith/skills/" project))
-         (configuration
-           (progn
-             (ensure-directories-exist
-              (merge-pathnames ".git/marker" project))
-             (configuration-copy
-              base-configuration :working-directory
-              project)))
-         (conversation
-           (conversation-create configuration
-                                :identifier "agent-skill-barrier"))
-         (before-call
-           (agent-test-call
-            :call-id   "before-call"
-            :arguments "{\"value\":\"before\"}"))
-         (skill-call
-           (agent-test-call
-            :call-id   "skill-call"
-            :namespace "skill"
-            :name      "load"
-            :arguments "{\"name\":\"alpha\"}"))
-         (after-call
-           (agent-test-call
-            :call-id   "after-call"
-            :arguments "{\"value\":\"after\"}"))
-         (provider
-           (make-instance
-            'scripted-provider
-            :configuration configuration
-            :results
-            (list
-             (agent-test-result
-              "skill-barrier-1"
-              (list before-call skill-call after-call))
-             (agent-test-result
-              "skill-barrier-2"
-              (list (agent-test-message "Applied selected instructions."))
-              :turn-completion ':end))))
-         (registry
-           (skill-augment-tool-registry (agent-test-registry)))
-         (application
-           (make-instance 'application
-                          :configuration configuration
-                          :conversation  conversation
-                          :tool-registry registry
-                          :world-server  (test-world-server configuration)))
-         (observer           (application-agent-observer application)))
-    (unwind-protect
-         (progn
-           (skill-tests--write
-            skill-root
-            "alpha/SKILL.sexp"
-            (skill-tests--definition
-             "alpha"
-             "Apply the barrier test instructions."
-             "BARRIER-SKILL-INSTRUCTIONS"))
-           (agent-run-user-turn
-            (agent-create :configuration configuration
-                          :provider      provider
-                          :conversation  conversation
-                          :tool-registry registry
-                          :worker        nil)
-            "Select the relevant Skill, then continue."
-            :observer observer)
-           (let* ((snapshots
-                    (reverse
-                     (scripted-provider-input-snapshots provider)))
-                  (second-request (second snapshots))
-                  (outputs
-                    (loop for item in second-request
-                          when (string=
-                                (or (json-get item "type") "")
-                                "function_call_output")
-                            collect item))
-                  (records
-                    (test-conversation-records
-                     (conversation-pathname conversation)))
-                  (record-source
-                    (with-output-to-string (stream)
-                      (prin1 records stream))))
-             (test-assert
-              (equal
-               (reverse
-                (scripted-provider-skill-selection-snapshots provider))
-               '(nil ("alpha")))
-              "skill.load selection remains active at the required provider boundary")
-             (test-assert
-              (equal
-               (second
-                (reverse
-                 (scripted-provider-skill-contribution-snapshots provider)))
-               '("skill-catalog" "skill-selected-alpha"))
-              "the provider retry receives the selected instructions before more actions")
-             (test-assert
-              (and (= (length second-request) 7)
-                   (equal
-                    (mapcar
-                     (lambda (item)
-                       (json-get item "call_id"))
-                     (rest second-request))
-                    '("before-call"
-                      "skill-call"
-                      "after-call"
-                      "before-call"
-                      "skill-call"
-                      "after-call")))
-              "mixed durable and request-local calls preserve provider wire order")
-             (test-assert
-              (and (= (length outputs) 3)
-                   (search "echo: before"
-                           (json-get (first outputs) "output"))
-                   (search "Selected skill alpha"
-                           (json-get (second outputs) "output"))
-                   (search "preceding tool requires a provider round trip"
-                           (json-get (third outputs) "output"))
-                   (null (search "echo: after"
-                                 (json-get (third outputs) "output"))))
-              "calls after skill.load are explicitly deferred instead of executed")
-             (test-assert
-              (and (search "skill-call" record-source)
-                   (null (search "after-call" record-source))
-                   (null (search "BARRIER-SKILL-INSTRUCTIONS" record-source)))
-              "selection metadata persists without instruction bodies or deferred calls")
-             (test-assert
-              (and (= (length (conversation-input-items conversation)) 6)
-                   (null (conversation-ephemeral-input-entries conversation)))
-              "a successful response consumes deferred correlation and retains selection metadata")
-             (let ((reloaded
-                     (conversation-load-by-id
-                      configuration
-                      "agent-skill-barrier")))
-               (test-assert
-                (and (= (length (conversation-input-items reloaded)) 6)
-                     (equal
-                      (loop for item in (conversation-input-items reloaded)
-                            for call-id = (json-get item "call_id")
-                            when call-id collect call-id)
-                      '("before-call" "skill-call" "before-call" "skill-call"))
-                     (string=
-                      (json-encode (coerce (conversation-input-items reloaded) 'vector))
-                      (json-encode (coerce (conversation-input-items conversation) 'vector))))
-                "replay restores complete durable call pairs in their original order"))))
-      (platform-delete-directory-tree *platform* root
-                                      :validate          t
-                                      :if-does-not-exist ':ignore)))
+(-> test-agent-skill-history () null)
+(defun test-agent-skill-history ()
+  "Test that a skill and the next call in its batch survive replay and a later turn."
+  (with-test-configuration (configuration)
+    (let* ((body         (make-string 16000 :initial-element #\a))
+           (conversation (conversation-create configuration :identifier "skill-history"))
+           (registry     (skill-augment-tool-registry (agent-test-registry)))
+           (calls        (list (agent-test-call :call-id "skill-call" :namespace "skill" :name "load"
+                                                :arguments "{\"name\":\"alpha\"}")
+                               (agent-test-call :call-id "after-call" :arguments "{\"value\":\"after\"}")))
+           (provider     (make-instance 'scripted-provider
+                                        :configuration configuration
+                                        :results (list (agent-test-result "load" calls)
+                                                       (agent-test-result "reply" (list (agent-test-message "Done."))
+                                                                          :turn-completion ':end)
+                                                       (agent-test-result "next" (list (agent-test-message "OK."))
+                                                                          :turn-completion ':end))))
+           (agent        (agent-create :configuration configuration :provider provider
+                                       :conversation conversation :tool-registry registry :worker nil)))
+      (skill-tests--write (skill-global-root configuration) "alpha/SKILL.sexp"
+                          (skill-tests--definition "alpha" "Example skill." body))
+      (agent-run-user-turn agent "Use alpha.")
+      (agent-run-user-turn agent "Continue.")
+      (dolist (items (list (first (scripted-provider-input-snapshots provider))
+                           (conversation-input-items (conversation-load-by-id configuration "skill-history"))))
+        (test-assert
+         (equal (loop for item in items
+                      when (equal (json-get item "type") "function_call_output")
+                        collect (list (json-get item "call_id") (json-get item "output")))
+                (list (list "skill-call" body) (list "after-call" "echo: after")))
+         "The provider and saved conversation contain both complete results in order."))))
   nil)
 
 (-> agent-tests--request-numbers (conversation) list)
@@ -2344,15 +2197,6 @@ REASONING-CONTEXT is the retention mode its response metadata reports."
            (test-assert
             (= (agent-test-concurrency-state-maximum-active-count state) 2)
             "one provider batch uses two concurrent tool workers")
-           (let ((logical-turn-states
-                   (agent-test-concurrency-state-logical-turn-states state)))
-             (test-assert
-              (and (= (length logical-turn-states) 2)
-                   (first logical-turn-states)
-                   (every (lambda (turn-state)
-                            (eq turn-state (first logical-turn-states)))
-                          (rest logical-turn-states)))
-              "parallel tool workers share the active logical-turn state"))
            (test-assert
             (= callback-maximum-active-count 1)
             "observer callbacks remain serialized across tool workers")

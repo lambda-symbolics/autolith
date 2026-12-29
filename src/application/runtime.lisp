@@ -1853,54 +1853,6 @@ input of that command as :COMMAND."
            *application-thinking-words*)
       "pondering"))
 
-(-> application--present-transient-tool-result (application list) null)
-(defun application--present-transient-tool-result (application details)
-  "Publish one transient tool result from DETAILS as a tool result record of APPLICATION."
-  (let* ((record (list :tool-result
-                       :call-id (getf details :call-id)
-                       :tool     (getf details :tool)
-                       :category (getf details :category)
-                       :details  (conversation--bounded-tool-details (getf details :details))
-                       :output   (or (getf details :output) "")))
-         (data   (application-transcript--tool-result
-                  (application-client-history--scope (application-conversation application)) record)))
-    (when data
-      (application-transcript-local application :kind ':tool-result :data data))))
-
-(-> application--skill-load-result-details
-    (t)
-    (values (option string) boolean boolean))
-(defun application--skill-load-result-details (details)
-  "Return a validated Skill name, selection state, and validity flag."
-  (let ((missing (gensym "MISSING-SKILL-LOAD-DETAIL-")))
-    (handler-case
-        (let ((kind (getf details ':kind missing))
-              (name (getf details ':name missing))
-              (newly-selected-p
-                (getf details ':newly-selected-p missing)))
-          (if (and (listp details)
-                   (evenp (length details))
-                   (eq kind ':skill-load)
-                   (non-empty-string-p name)
-                   (not (eq newly-selected-p missing))
-                   (typep newly-selected-p 'boolean))
-              (values name newly-selected-p t)
-              (values nil nil nil)))
-      (type-error ()
-        (values nil nil nil)))))
-
-(-> application--present-skill-load-result (application t) boolean)
-(defun application--present-skill-load-result (application details)
-  "Present a finalized marker for one valid request-local Skill selection."
-  (multiple-value-bind (name newly-selected-p valid-p)
-      (application--skill-load-result-details (getf details :details))
-    (and valid-p
-         (application-present-document
-          application
-          (document-line (list (if newly-selected-p "loaded skill: " "skill already loaded: ")
-                               (document-span ':title name))
-                         :subject ':skill-load)))))
-
 (-> application--related-facts-notice
     ((integer 0) &key (:stale (integer 0)) (:unverified (integer 0)) (:ids list)) list)
 (defun application--related-facts-notice (count &key (stale 0) (unverified 0) ids)
@@ -2089,13 +2041,6 @@ The sequence is NIL before the first message and :CLOSED after the turn.")
               (:tool-call-started
                (application-set-activity application (format nil "running ~A" (getf details :tool))))
               (:tool-call-completed
-               (let ((tool-name (or (getf details :tool) "")))
-                 (cond
-                   ((string= tool-name "skill.load")
-                    (if (and (getf details :success-p)
-                             (nth-value 2 (application--skill-load-result-details (getf details :details))))
-                        (application--present-skill-load-result application details)
-                        (application--present-transient-tool-result application details)))))
                (application-set-activity application activity-label))
               (:steering-applied
                (setf related-facts-shown-p nil)

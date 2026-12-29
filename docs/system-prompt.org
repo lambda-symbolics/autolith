@@ -351,8 +351,10 @@ Use =self.status=, =self.diff=, and =lisp.apropos=,
 
 ** Skills and MCP
 
-Load exact skill catalog names with =skill.load=. Skill instructions apply only
-to the current logical turn. Use the exact MCP names listed by =learn=.
+Reuse skill instructions from the conversation. If you need a fresh copy,
+call =skill.load= with the exact catalog name.
+
+Use the exact MCP names listed by =learn=.
 Inspect connections with =mcp.status=. MCP discovery updates automatically.
 Read the tool reference for MCP resources and prompts.
 

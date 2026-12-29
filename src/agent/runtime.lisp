@@ -578,46 +578,41 @@ the portable metadata its transcript entry shows in place of the text."))
   (unless (agent-provider agent)
     (error 'configuration-error
            :message "No model is selected. Use (model) to select one. Sign in to the provider first if needed."))
-  (call-with-skill-logical-turn
-   content
-   (lambda ()
-     (with-lock-held ((agent-turn-lock agent))
-       (let ((conversation (agent-conversation agent)))
-         (conversation-flush-async-lisp-events conversation)
-           ;; The first admission check runs after the fresh question is appended.
-         (let ((compaction-requests 0))
-          (when (conversation-async-lisp--safe-boundary-p conversation)
-            (task-completion-deliver agent))
-          (multiple-value-bind (item record)
-              (conversation-append-user-message
-               conversation
-               content
-               :pending-input-identifier pending-input-identifier
-               :automatic-p              automatic-p
-               :operation-request        operation-request)
-            (declare (ignore item))
-            (agent-observer-status
-             observer
-             :user-message-persisted
-             (append
-              (list :sequence (getf (rest record) :seq)
-                    :time     (getf (rest record) :time))
-              (when pending-input-identifier
-                (list :pending-input-identifier pending-input-identifier)))))
-          (unwind-protect
-               (progn
-                (when initial-steering-function
-                  (agent--persist-steering-input
-                   agent observer :messages       (funcall initial-steering-function)
-                                  :request-number (1+ compaction-requests)))
-                (agent--run-provider-loop
-                 agent observer
-                 :goal-context       goal-context
-                 :tools-p            tools-p
-                 :tool-allowlist     tool-allowlist
-                 :tool-restriction-p tool-restriction-p
-                 :request-number     compaction-requests))
-            (conversation-clear-ephemeral-input-items conversation))))))))
+  (with-lock-held ((agent-turn-lock agent))
+    (let ((conversation        (agent-conversation agent))
+          (compaction-requests 0))
+      (conversation-flush-async-lisp-events conversation)
+      (when (conversation-async-lisp--safe-boundary-p conversation)
+        (task-completion-deliver agent))
+      (multiple-value-bind (item record)
+          (conversation-append-user-message
+           conversation content
+           :pending-input-identifier pending-input-identifier
+           :automatic-p              automatic-p
+           :operation-request        operation-request)
+        (declare (ignore item))
+        (agent-observer-status
+         observer
+         :user-message-persisted
+         (append
+          (list :sequence (getf (rest record) :seq)
+                :time     (getf (rest record) :time))
+          (when pending-input-identifier
+            (list :pending-input-identifier pending-input-identifier)))))
+      (unwind-protect
+           (progn
+             (when initial-steering-function
+               (agent--persist-steering-input
+                agent observer :messages       (funcall initial-steering-function)
+                               :request-number (1+ compaction-requests)))
+             (agent--run-provider-loop
+              agent observer
+              :goal-context       goal-context
+              :tools-p            tools-p
+              :tool-allowlist     tool-allowlist
+              :tool-restriction-p tool-restriction-p
+              :request-number     compaction-requests))
+        (conversation-clear-ephemeral-input-items conversation)))))
 
 
 ;;;; -- Provider and Persistence Flow --
@@ -1229,15 +1224,13 @@ worker results become explicit unknown outcomes so provider history stays valid.
 (-> agent--tool-thread-function (function) function)
 (defun agent--tool-thread-function (function)
   "Return FUNCTION wrapped with the current turn-scoped tool bindings."
-  (let ((skill-logical-turn-state   *skill-logical-turn-state*)
-        (worker-host-tool-policy    (copy-tree *worker-host-tool-policy*))
+  (let ((worker-host-tool-policy    (copy-tree *worker-host-tool-policy*))
         (telemetry-run              *telemetry-run*)
         (mission-admitted-operation *mission-admitted-operation*)
         (provider-hosted-tools-p    *provider-hosted-tools-enabled-p*)
         (provider-tool-choice       *provider-tool-choice*))
     (lambda ()
-      (let ((*skill-logical-turn-state*        skill-logical-turn-state)
-            (*worker-host-tool-policy*         worker-host-tool-policy)
+      (let ((*worker-host-tool-policy*         worker-host-tool-policy)
             (*telemetry-run*                   telemetry-run)
             (*mission-admitted-operation*      mission-admitted-operation)
             (*provider-hosted-tools-enabled-p* provider-hosted-tools-p)
@@ -1477,7 +1470,6 @@ tool registry reaches the very next provider request."
          :pending-input-identifier identifier
          :automatic-p              (not (null request))
          :operation-request        request)
-        (skill-record-steering-input message)
         (when identifier
           (agent-observer-steering-persisted observer identifier))))
     (when messages

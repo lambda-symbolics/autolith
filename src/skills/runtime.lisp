@@ -1,118 +1,5 @@
 (in-package #:autolith)
 
-;;;; -- Autolith Skill Policy --
-
-(defclass skill-logical-turn-state ()
-  ((selection-names
-    :initform      nil
-    :accessor      skill-logical-turn-state-selection-names
-    :type          list
-    :documentation "Exact skill names selected during this logical user turn.")
-   (lock
-    :initform      (make-lock "Autolith skill logical turn")
-    :reader        skill-logical-turn-state-lock
-    :type          t
-    :documentation "The lock serializing selection updates and snapshots."))
-  (:documentation "Shared request-local Skill selection state for one logical turn."))
-
-(defvar *skill-logical-turn-state* nil
-  "The dynamically scoped shared Skill selection state for the active logical turn.")
-
-(-> skill-logical-turn-selection-names () list)
-(defun skill-logical-turn-selection-names ()
-  "Return a stable copy of the active logical turn's selected Skill names."
-  (if-let ((state *skill-logical-turn-state*))
-      (with-lock-held ((skill-logical-turn-state-lock state))
-        (copy-list (skill-logical-turn-state-selection-names state)))
-      nil))
-
-(define-condition skill-selection-error (autolith-error)
-  ((name
-    :initarg       :name
-    :reader        skill-selection-error-name
-    :type          string
-    :documentation "The exact case-sensitive skill name that was requested.")
-   (reason
-    :initarg       :reason
-    :reader        skill-selection-error-reason
-    :type          (member :inactive-turn :unknown-skill)
-    :documentation "The machine-readable reason selection could not proceed."))
-  (:documentation "A skill could not be selected for the active logical turn."))
-
-(defmethod tool-failure-code ((condition skill-selection-error))
-  "Expose the structured selection reason as the tool failure code."
-  (skill-selection-error-reason condition))
-
-
-;;;; -- Logical-Turn Selection --
-
-(-> call-with-skill-logical-turn (user-message-input function) t)
-(defun call-with-skill-logical-turn (input function)
-  "Call FUNCTION with a new shared request-local Skill selection state."
-  (declare (ignore input))
-  (let ((*skill-logical-turn-state*
-          (make-instance 'skill-logical-turn-state)))
-    (funcall function)))
-
-(-> skill--logical-turn-record (skill-metadata) boolean)
-(defun skill--logical-turn-record (metadata)
-  "Record the skill named in METADATA for the active logical turn.
-
-Return true only if the name is newly added. Signal SKILL-SELECTION-ERROR if no
-logical turn is active."
-  (let ((state *skill-logical-turn-state*))
-    (unless state
-      (error 'skill-selection-error
-             :message
-             "A skill can be selected only during an active logical user turn."
-             :name   (skill-metadata-name metadata)
-             :reason ':inactive-turn))
-    (let ((name (skill-metadata-name metadata)))
-      (with-lock-held ((skill-logical-turn-state-lock state))
-        (let ((selection-names
-                (skill-logical-turn-state-selection-names state)))
-          (if (member name selection-names :test #'string=)
-              nil
-              (progn
-                (setf (skill-logical-turn-state-selection-names state)
-                      (append selection-names (list name)))
-                t)))))))
-
-(-> skill-record-steering-input ((or string user-message-input)) null)
-(defun skill-record-steering-input (input)
-  "Leave skill selection unchanged when steering input arrives."
-  (declare (ignore input))
-  nil)
-
-(-> skill-select-for-logical-turn
-    (configuration string)
-    (values skill-metadata boolean))
-(defun skill-select-for-logical-turn (configuration name)
-  "Select exact discovered skill NAME for CONFIGURATION's active logical turn.
-
-Return the selected metadata and true when this call newly selected it. Only
-SKILL.LOAD selects a skill; catalog text and durable conversation text do not."
-  (unless *skill-logical-turn-state*
-    (error 'skill-selection-error
-           :message
-           "A skill can be selected only during an active logical user turn."
-           :name   name
-           :reason ':inactive-turn))
-  (let ((metadata
-          (skill-catalog-find
-           (skill-catalog-for-configuration configuration)
-           name)))
-    (unless metadata
-      (error 'skill-selection-error
-             :message
-             (format nil
-                     "No discovered skill has the exact case-sensitive name ~S."
-                     name)
-             :name   name
-             :reason ':unknown-skill))
-    (values metadata (skill--logical-turn-record metadata))))
-
-
 ;;;; -- Model-Visible Catalog Adapter --
 
 (-> skill--catalog-prefix () string)
@@ -122,9 +9,9 @@ SKILL.LOAD selects a skill; catalog text and durable conversation text do not."
 
 (-> skill--catalog-guidance () string)
 (defun skill--catalog-guidance ()
-  "Return the rules for selecting and applying skills."
+  "Return guidance for using the skills in the catalog."
   (format nil
-          "~%If the user names a listed skill or the task clearly matches one, call `skill.load` once per applicable skill with the exact name before other task actions. Do not read the skill source directly. Read the full instruction body from request context before acting. Select the skill again to use it in a later turn.~2%Resolve relative links from the source directory. Use needed resources and prefer provided scripts and assets. If a skill is unavailable or does not apply, say so and continue without it."))
+          "~%If the user names a skill or the task clearly matches one, use its instructions from the conversation. If you need the instructions, call `skill.load` with the exact catalog name. Resolve relative links from the source directory. Prefer provided scripts and assets."))
 
 (-> skill-catalog-render
     (skill-catalog &key (:character-budget (integer 1)))
@@ -199,25 +86,7 @@ bundled, then the configured extra skill roots in their given order."
   (merge-pathnames "skills/" (config :config-root configuration)))
 
 
-;;;; -- Request-Local Skill Instructions --
-
-(-> skill--explicit-instruction (skill-metadata string) string)
-(defun skill--explicit-instruction (metadata instructions)
-  "Return a request-local contribution containing selected INSTRUCTIONS."
-  (format nil
-          "Skill ~A is selected for this request. Its complete current instruction body from ~A follows. Apply it for this request only; do not carry it into later turns unless selected again.~2%~A"
-          (skill-metadata-name metadata)
-          (namestring (skill-metadata-pathname metadata))
-          instructions))
-
-(-> skill--read-failure-instruction (skill-metadata skill-read-error) string)
-(defun skill--read-failure-instruction (metadata condition)
-  "Return an ephemeral warning for a selected unreadable skill."
-  (format nil
-          "Skill ~A was selected for this request but could not be read from ~A: ~A Continue with the best fallback and do not claim that its instructions were applied."
-          (skill-metadata-name metadata)
-          (namestring (skill-metadata-pathname metadata))
-          condition))
+;;;; -- Skill Catalog Context --
 
 (-> skill--diagnostic-summary (skill-catalog) (option string))
 (defun skill--diagnostic-summary (catalog)
@@ -244,128 +113,34 @@ bundled, then the configured extra skill roots in their given order."
           (format nil "~A~2%~A" rendered summary)
           rendered))))
 
-(-> skill--context-identifier (string string) string)
-(defun skill--context-identifier (prefix name)
-  "Return a stable context contribution identifier from PREFIX and skill NAME."
-  (format nil "~A-~A" prefix name))
-
-(-> skill--warning-contribution (skill-metadata string) context-contribution)
-(defun skill--warning-contribution (metadata warning)
-  "Return one mandatory request-local WARNING for selected skill METADATA."
-  (make-context-contribution
-   :identifier
-   (skill--context-identifier "skill-warning" (skill-metadata-name metadata))
-   :instruction warning
-   :priority    910
-   :class       ':mandatory
-   :deduplication-key
-   (skill--context-identifier "skill-warning" (skill-metadata-name metadata))))
-
-(-> skill--missing-selection-contribution (string) context-contribution)
-(defun skill--missing-selection-contribution (name)
-  "Return a request-local warning when selected skill NAME disappeared."
-  (let ((identifier (skill--context-identifier "skill-warning" name)))
-    (make-context-contribution
-     :identifier        identifier
-     :instruction
-     (format nil
-             "Skill ~A was selected for this request but its valid source definition is no longer discoverable. Continue with the best fallback and do not claim that its instructions were applied."
-             name)
-     :priority          910
-     :class             ':mandatory
-     :deduplication-key identifier)))
-
-(-> skill--selected-contribution (skill-metadata) context-contribution)
-(defun skill--selected-contribution (metadata)
-  "Return the instructions of the skill named in METADATA as a contribution.
-Return a warning instead if the instructions cannot be read."
-  (handler-case
-      (let ((identifier (skill--context-identifier "skill-selected" (skill-metadata-name metadata))))
-        (make-context-contribution
-         :identifier        identifier
-         :instruction       (skill--explicit-instruction
-                             metadata (skill--metadata-instructions metadata))
-         :priority          920
-         :class             ':mandatory
-         :deduplication-key identifier))
-    (skill-read-error (condition)
-      (skill--warning-contribution
-       metadata (skill--read-failure-instruction metadata condition)))))
-
-(-> skill--request-contributions-for-catalog
-    (skill-catalog conversation)
-    list)
-(defun skill--request-contributions-for-catalog (catalog conversation)
-  "Return request-local contributions selected from metadata CATALOG."
-  (declare (ignore conversation))
-  (let* ((skills          (skill-catalog-skills catalog))
-         (selection-names (skill-logical-turn-selection-names)))
-    (when (or skills selection-names)
-      (append
-       (list (make-context-contribution
-              :identifier        "skill-catalog"
-              :instruction       (skill--catalog-instruction catalog)
-              :priority          900
-              :class             ':mandatory
-              :deduplication-key "skill-catalog"))
-       (loop for name in selection-names
-             unless (skill-catalog-find catalog name)
-               collect (skill--missing-selection-contribution name))
-       (loop for metadata in skills
-             when (member (skill-metadata-name metadata) selection-names :test #'string=)
-               collect (skill--selected-contribution metadata))))))
-
-(-> skill-request-contributions
-    (configuration conversation)
-    list)
-(defun skill-request-contributions (configuration conversation)
-  "Return catalog and selected skill contributions for one provider request."
-  (skill--request-contributions-for-catalog
-   (skill-catalog-for-configuration configuration)
-   conversation))
-
 (-> skill--load-tool-visible-p (request-context) boolean)
 (defun skill--load-tool-visible-p (request)
-  "Return true when REQUEST exposes the exact skill.load tool."
-  (when (provider-discovery-tools-p (request-context-tool-namespaces request))
-    (return-from skill--load-tool-visible-p
-      (and *request-context-tool-registry*
-           (not (null (tool-registry-find *request-context-tool-registry* "skill" "load"))))))
-  (not
-   (null
-    (loop for namespace
-            across (request-context-tool-namespaces request)
-          for namespace-name =
-            (and
-             (json-object-p namespace)
-             (json-get namespace "name"))
-          for tools =
-            (and
-             (json-object-p namespace)
-             (json-get namespace "tools"))
-          thereis
-          (and
-           (stringp namespace-name)
-           (string= namespace-name "skill")
-           (vectorp tools)
-           (loop for tool across tools
-                 for tool-name =
-                   (and
-                    (json-object-p tool)
-                    (json-get tool "name"))
-                 thereis
-                 (and
-                  (stringp tool-name)
-                  (string= tool-name "load"))))))))
+  "Return true if REQUEST offers skill.load directly or through use."
+  (loop for schema across (request-context-tool-namespaces request)
+        for name = (and (json-object-p schema) (json-get schema "name"))
+        thereis (or (and (equal name "use")
+                         (equal (json-get schema "type") "function")
+                         *request-context-tool-registry*
+                         (not (null (tool-registry-find *request-context-tool-registry* "skill" "load"))))
+                    (and (equal name "skill")
+                         (vectorp (json-get schema "tools"))
+                         (loop for tool across (json-get schema "tools")
+                               thereis (and (json-object-p tool)
+                                            (equal (json-get tool "name") "load")))))))
 
 (-> skill-context-contributor (request-context) list)
 (defun skill-context-contributor (request)
-  "Return skill contributions for ordinary requests that offer skill.load."
+  "Return the catalog for ordinary requests that offer skill.load."
   (when (and (not (request-context-compaction-p request))
              (skill--load-tool-visible-p request))
-    (skill-request-contributions
-     (request-context-configuration request)
-     (request-context-conversation request))))
+    (let ((catalog (skill-catalog-for-configuration (request-context-configuration request))))
+      (when (skill-catalog-skills catalog)
+        (list (make-context-contribution
+               :identifier        "skill-catalog"
+               :instruction       (skill--catalog-instruction catalog)
+               :priority          900
+               :class             ':mandatory
+               :deduplication-key "skill-catalog"))))))
 
 (register-context-contributor
  "skills" 'skill-context-contributor :source ':built-in)

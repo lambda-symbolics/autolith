@@ -1,6 +1,6 @@
 (in-package #:autolith)
 
-;;;; -- Skill Selection Tool Tests --
+;;;; -- Skill Tool Tests --
 
 (-> skill-tool-tests--write (pathname string string) pathname)
 (defun skill-tool-tests--write (root relative-path content)
@@ -22,77 +22,29 @@
 
 (-> test-skill-provider-context () null)
 (defun test-skill-provider-context ()
-  "Exercise selection and ephemeral injection through every provider projection."
+  "Test that only requests with skill.load receive the catalog."
   (with-test-configuration (configuration)
-    (let* ((body         "SELECTED-SKILL-PROVIDER-BOUNDARY-PROBE")
-           (conversation (conversation-create configuration :identifier "skill-provider"))
+    (let* ((conversation (conversation-create configuration :identifier "skill-provider"))
            (registry     (skill-augment-tool-registry (make-instance 'tool-registry)))
-           (namespaces   (tool-registry-provider-schemas registry))
-           (context      (make-instance 'tool-context :configuration configuration
-                                                     :worker nil :conversation conversation
-                                                     :registry       registry))
-           (providers    (list (provider-create configuration)
-                               (grok-provider-create configuration)
-                               (openai-compatible-provider-create
-                                configuration :name "skill-test" :family ':skill-test)
-                               (anthropic-provider-create configuration)
-                               (test-vertex-gemini-provider configuration))))
-      (skill-tool-tests--write
-       (skill-global-root configuration) "probe/SKILL.sexp"
-       (skill-tests--definition "probe" "Probe request-local injection." body))
-      (conversation-append-user-message conversation "Use the probe skill.")
-      (dolist (provider providers)
-        (call-with-skill-logical-turn
-         (user-message-input-create :text "Select probe.")
-         (lambda ()
-           (test-assert
-            (not (search body (json-encode
-                               (provider-request-object provider conversation namespaces))))
-            "an unselected skill contributes only catalog metadata")
-           (let ((result (skill-tool-tests--call registry context "probe")))
-             (test-assert (and (tool-result-success-p result)
-                               (not (search body (tool-result-content result))))
-                          "skill.load selects without returning instructions"))
-           (dotimes (attempt 2)
-             (multiple-value-bind (request delivery)
-                 (provider-request-object provider conversation namespaces)
-               (test-assert
-                (and (search body (json-encode request))
-                     (skill-tool-tests--contribution
-                      (context-delivery-contributions delivery) "skill-selected-probe"))
-                (format nil "~A injects the selected body on subsequent requests"
-                        (class-name (class-of provider))))))
-           (test-assert
-            (not (search body (json-encode
-                               (provider-request-object provider conversation #()))))
-            "requests without skill.load do not receive selected instructions")
-           (let* ((ordinary   (test-request-history
-                               provider (provider-request-object provider conversation namespaces)))
-                  (compaction (test-request-history
-                               provider (provider-request-object provider conversation namespaces
-                                                                 :compaction-p t)))
-                  (shared     (1- (length compaction))))
-             (test-assert (equal (subseq ordinary 0 shared) (subseq compaction 0 shared))
-                          "compaction repeats the history ordinary requests send, anchored instructions included"))))
-        (test-assert
-         (not (search body (json-encode
-                            (provider-request-object provider conversation namespaces))))
-         "selection ends with the logical turn"))
-      (test-assert
-       (and (= 1 (length (conversation-input-items conversation)))
-            (not (search body (json-encode (conversation-input-items conversation)))))
-       "provider context never persists the selected body")))
+           (*request-context-tool-registry* registry)
+           (direct       (tool-registry-provider-schemas registry))
+           (discovery    (learn-tool-schemas (make-learn-tool configuration registry nil))))
+      (skill-tool-tests--write (skill-global-root configuration) "probe/SKILL.sexp"
+                               (skill-tests--definition "probe" "Example skill." "Probe instructions."))
+      (flet ((catalog (schemas &key compaction-p)
+               (skill-context-contributor
+                (make-instance 'request-context :configuration configuration
+                                                :conversation conversation
+                                                :tool-namespaces schemas
+                                                :compaction-p compaction-p))))
+        (dolist (schemas (list direct discovery))
+          (let ((entries (catalog schemas)))
+            (test-assert (and (= (length entries) 1)
+                              (search "probe" (context-contribution-instruction (first entries))))
+                         "Direct and discovery requests expose the skill catalog.")))
+        (test-assert (null (catalog #())) "A restricted request omits the catalog.")
+        (test-assert (null (catalog discovery :compaction-p t)) "Compaction omits the catalog."))))
   nil)
-
-(-> skill-tool-tests--contribution
-    (list string)
-    (option context-contribution))
-(defun skill-tool-tests--contribution (contributions identifier)
-  "Return the contribution named IDENTIFIER from CONTRIBUTIONS."
-  (find identifier
-        contributions
-        :key  #'context-contribution-identifier
-        :test #'string=))
 
 (-> test-skill-source-resource () null)
 (defun test-skill-source-resource ()
@@ -172,261 +124,31 @@
 
 (-> test-skill-load-tool () null)
 (defun test-skill-load-tool ()
-  "Test exact, ephemeral Skill selection through skill.load."
-  (let* ((base-configuration (test-configuration))
-         (root               (test-configuration-root base-configuration))
-         (project            (merge-pathnames "project/" root))
-         (skill-root         (merge-pathnames ".autolith/skills/" project))
-         (secret-body
-           "FOLLOW-THE-ALPHA-INSTRUCTION-BODY-ONLY-IN-REQUEST-CONTEXT")
-         (configuration
-           (progn
-             (ensure-directories-exist
-              (merge-pathnames ".git/marker" project))
-             (configuration-copy
-              base-configuration :working-directory
-              project)))
-         (conversation
-           (conversation-create configuration
-                                :identifier "skill-load-tool"))
-         (registry
-           (skill-augment-tool-registry
-            (make-instance 'tool-registry)))
-         (tool               (tool-registry-find registry "skill" "load"))
-         (context
-           (make-instance 'tool-context
-                          :configuration configuration
-                          :worker        nil
-                          :conversation  conversation
-                          :registry      registry)))
-    (unwind-protect
-         (progn
-           (skill-tool-tests--write
-            skill-root
-            "alpha/SKILL.sexp"
-            (format nil
-                    "(:autolith-skill :version 1 :name \"alpha\" :description \"Apply the alpha workflow.\" :instructions ~S)~%"
-                    secret-body))
-           (skill-tool-tests--write
-            skill-root
-            "oversized/SKILL.sexp"
-            (format nil
-                    "(:autolith-skill :version 1 :name \"oversized\" :description \"Exercise deferred instruction reading.\" :instructions ~S)~%"
-                    (make-string 256 :initial-element #\x)))
-           (test-assert tool
-                        "skill registry augmentation installs skill.load")
-           (test-assert (eq tool
-                            (tool-registry-find
-                             (skill-augment-tool-registry registry)
-                             "skill"
-                             "load"))
-                        "skill registry augmentation is idempotent")
-           (test-assert
-             (and (eq (tool-conversation-persistence tool) ':durable)
-                  (tool-provider-round-trip-barrier-p tool))
-             "skill.load retains selection metadata and requires a provider barrier")
-           (let ((schema (tool-provider-schema tool)))
-             (test-assert
-              (and (string= (json-get schema "name") "load")
-                   (equal (coerce
-                           (json-get (json-get schema "parameters")
-                                     "required")
-                           'list)
-                          '("name"))
-                   (json-false-p (gethash "additionalProperties" (json-get schema "parameters"))))
-              "skill.load exposes one required exact-name argument"))
-           (let ((outside-turn
-                   (skill-tool-tests--call registry context "alpha")))
-             (test-assert
-              (and (not (tool-result-success-p outside-turn))
-                   (eq (tool-result-error-code outside-turn) ':inactive-turn))
-              "skill.load rejects selection that cannot survive a logical turn"))
-           (call-with-skill-logical-turn
-            (user-message-input-create :text "Use the relevant workflow.")
-            (lambda ()
-              (let* ((before
-                       (skill-request-contributions
-                        configuration
-                        conversation))
-                     (result
-                       (skill-tool-tests--call
-                        registry
-                        context
-                        "alpha")))
-                (test-assert
-                 (null
-                  (skill-tool-tests--contribution
-                   before
-                   "skill-selected-alpha"))
-                 "an implicit skill is absent before skill.load selects it")
-                (test-assert
-                 (tool-result-success-p result)
-                 "skill.load selects an exact discovered skill")
-                (test-assert
-                 (equal (skill-logical-turn-selection-names) '("alpha"))
-                 "skill.load accumulates selection in logical-turn state")
-                (test-assert
-                 (and (< (length (tool-result-content result)) 256)
-                      (not (search secret-body
-                                   (tool-result-content result)))
-                      (equal (tool-result-details result)
-                             '(:kind :skill-load
-                               :name "alpha"
-                               :newly-selected-p t))
-                      (null (test-tool-result-images result)))
-                 "the request-local result contains bounded presentation metadata")
-                (let* ((after
-                         (skill-request-contributions
-                          configuration
-                          conversation))
-                       (selected
-                         (skill-tool-tests--contribution
-                          after
-                          "skill-selected-alpha")))
-                  (test-assert
-                   (and selected
-                        (search
-                         secret-body
-                         (context-contribution-instruction selected)))
-                   "subsequent requests in the turn receive the complete body ephemerally"))
-                (let ((duplicate
-                        (skill-tool-tests--call
-                         registry
-                         context
-                         "alpha")))
-                  (test-assert
-                   (and (tool-result-success-p duplicate)
-                        (search "already selected"
-                                (tool-result-content duplicate))
-                        (equal (tool-result-details duplicate)
-                               '(:kind :skill-load
-                                 :name "alpha"
-                                 :newly-selected-p nil))
-                        (equal (skill-logical-turn-selection-names)
-                               '("alpha")))
-                   "repeated selection is idempotent")))))
-           (let ((*skill-instruction-character-limit* 128))
-             (call-with-skill-logical-turn
-              (user-message-input-create :text "Use the large workflow.")
-              (lambda ()
-                (let ((result
-                        (skill-tool-tests--call
-                         registry
-                         context
-                         "oversized")))
-                  (test-assert
-                   (tool-result-success-p result)
-                   "skill.load selects from metadata without reading the body")
-                  (let ((warning
-                          (skill-tool-tests--contribution
-                           (skill-request-contributions
-                            configuration
-                            conversation)
-                           "skill-warning-oversized")))
-                    (test-assert
-                     (and warning
-                          (eq (context-contribution-class warning)
-                              ':mandatory))
-                     "deferred body failure becomes request-local warning")))))))
-      (platform-delete-directory-tree *platform* root
-                                      :validate          t
-                                      :if-does-not-exist ':ignore)))
-  nil)
-
-
-;;;; -- Cache-Prefix Projection --
-
-(-> test-skill-cache-prefix () null)
-(defun test-skill-cache-prefix ()
-  "Test that selected skill bodies follow the history and expire at the end of the turn."
+  "Test that each load reads the current instructions or reports a lookup or read failure."
   (with-test-configuration (configuration)
-    (let* ((*context-contributors* nil)
-           (*context-resolver*     (cl-llm-provider-api:make-context-resolver))
-           (conversation           (conversation-create configuration :identifier "skill-cache"))
-           (registry               (skill-augment-tool-registry (make-instance 'tool-registry)))
-           (schemas                (tool-registry-provider-schemas registry))
-           (context                (make-instance 'tool-context :configuration configuration
-                                                              :worker nil :conversation conversation
-                                                              :registry        registry))
-           (provider               (provider-create configuration))
-           (body                   (concatenate 'string "ALPHA-CACHE-BODY-" (make-string 16000 :initial-element #\a)))
-           (state                  "Mutable state one."))
-      (register-context-contributor "skills" 'skill-context-contributor :source ':built-in)
-      (dolist (name '("alpha" "beta"))
-        (skill-tool-tests--write
-         (skill-global-root configuration) (format nil "~A/SKILL.sexp" name)
-         (skill-tests--definition name "Cache projection fixture."
-                                  (if (string= name "alpha") body "BETA-CACHE-BODY"))))
-      (labels ((request (&optional (namespaces schemas))
-                 (let ((*context-request-contributions*
-                         (list (make-context-contribution
-                                :identifier "mutable" :instruction state :class ':mandatory))))
-                   (provider-request-object provider conversation namespaces)))
-
-               (select (name)
-                 (let* ((tool        (tool-registry-find registry "skill" "load"))
-                        (persistence (tool-conversation-persistence tool))
-                        (call-id     (format nil "select-~A" name)))
-                   (conversation-append-provider-item
-                    conversation
-                    (json-object "type" "function_call" "namespace" "skill" "name" "load"
-                                 "call_id" call-id
-                                 "arguments" (json-encode (json-object "name" name)))
-                    :persistence persistence)
-                   (let ((result (skill-tool-tests--call registry context name)))
-                     (test-assert (tool-result-success-p result) "skill selection succeeds")
-                     (conversation-append-tool-result
-                      conversation call-id :tool-name "skill.load"
-                      :output (tool-result-content result) :success-p t :persistence persistence))))
-
-               (check-placement (request text)
-                 "Check that TEXT occurs in the suffix after the durable wire history."
-                 (let* ((input         (json-get request "input"))
-                        (compaction    (json-get (provider-request-object provider conversation schemas :compaction-p t)
-                                                 "input"))
-                        (history-count (1- (length compaction))))
-                   (test-assert
-                    (and (string= (json-encode (subseq input 0 history-count))
-                                  (json-encode (subseq compaction 0 history-count)))
-                         (not (search text (json-encode compaction)))
-                         (search text (json-encode (subseq input history-count))))
-                    "ordinary and compaction requests share the history without the skill body"))))
-        (conversation-append-user-message conversation "Initial work.")
-        (call-with-skill-logical-turn
-         (user-message-input-create :text "Load skills.")
-         (lambda ()
-           (select "alpha")
-           (check-placement (request) body)
-           (conversation-clear-ephemeral-input-items conversation)
-           (conversation-append-user-message conversation "Continue work.")
-           (setf state "Mutable state two.")
-           (check-placement (request) body)
-           (select "beta")
-           (skill-tool-tests--write
-            (skill-global-root configuration) "alpha/SKILL.sexp"
-            (skill-tests--definition "alpha" "Cache projection fixture." "UPDATED-ALPHA-BODY"))
-           (let ((edited (request)))
-             (check-placement edited "UPDATED-ALPHA-BODY")
-             (test-assert (and (search "BETA-CACHE-BODY" (json-encode edited))
-                               (not (search body (json-encode edited))))
-                          "the request contains the current body of both selected skills"))
-           (test-assert (not (search "UPDATED-ALPHA-BODY" (json-encode (request #()))))
-                        "tool restrictions remove skill instructions")))
-        (let* ((next     (json-encode (request)))
-               (loaded   (conversation-load (conversation-pathname conversation)))
-               (replayed (json-encode (coerce (conversation-input-items loaded) 'vector))))
-          (test-assert (and (not (search "UPDATED-ALPHA-BODY" next))
-                            (not (search "BETA-CACHE-BODY" next)))
-                       "selection expires at the logical-turn boundary")
-          (test-assert (and (search "select-alpha" replayed) (search "select-beta" replayed)
-                            (not (search body replayed))
-                            (not (search "UPDATED-ALPHA-BODY" replayed)))
-                       "selection metadata replays without skill bodies")))))
+    (let* ((root     (skill-global-root configuration))
+           (registry (skill-augment-tool-registry (make-instance 'tool-registry)))
+           (context  (make-instance 'tool-context :configuration configuration
+                                                  :conversation (conversation-create configuration)
+                                                  :worker nil :registry registry)))
+      (dolist (body '("Original instructions." "Revised instructions."))
+        (skill-tool-tests--write root "alpha/SKILL.sexp"
+                                 (skill-tests--definition "alpha" "Example skill." body))
+        (let ((result (skill-tool-tests--call registry context "alpha")))
+          (test-assert (and (tool-result-success-p result) (equal (tool-result-content result) body))
+                       "A new load returns the current body.")))
+      (test-assert (eq (tool-result-error-code (skill-tool-tests--call registry context "Alpha"))
+                       ':unknown-skill)
+                   "Skill names are case-sensitive.")
+      (let ((*skill-instruction-character-limit* 8))
+        (test-assert (eq (tool-result-error-code (skill-tool-tests--call registry context "alpha"))
+                         ':skill-read-error)
+                     "An oversized skill fails at load time."))))
   nil)
 
 (-> test-skill-description-resource () null)
 (defun test-skill-description-resource ()
-  "Read a shortened catalog description whole through skill:NAME, selecting nothing."
+  "Test that skill:NAME returns the full description without the instructions."
   (with-test-configuration (configuration)
     (let* ((description (format nil "~A END-OF-DESCRIPTION"
                                 (make-string 400 :initial-element #\d)))
@@ -447,26 +169,13 @@
              (skill-tool-tests--write
               (skill-global-root configuration) "long/SKILL.sexp"
               (skill-tests--definition "long" description "LONG-SKILL-BODY"))
-             (call-with-skill-logical-turn
-              (user-message-input-create :text "Pick a skill.")
-              (lambda ()
-                (let ((catalog (skill-catalog-render
-                                (skill-catalog-for-configuration configuration)))
-                      (result  (read-uri "skill:long")))
-                  (test-assert
-                     (and (search "skill:NAME" catalog)
-                        (search "skill:NAME"
-                                (tool-description
-                                 (tool-registry-find registry "resource" "read"))))
-                     "the catalog and tool direct readers to the skill resource")
-                  (test-assert
-                   (and (tool-result-success-p result)
-                        (search description (tool-result-content result))
-                        (not (search "LONG-SKILL-BODY" (tool-result-content result))))
-                   "skill:NAME returns the whole description and no instructions")
-                  (test-assert (null (skill-logical-turn-selection-names))
-                               "reading a description selects nothing")
-                  (test-assert (not (tool-result-success-p (read-uri "skill:missing")))
-                               "an unknown skill name fails")))))
+             (let ((result (read-uri "skill:long")))
+               (test-assert
+                (and (tool-result-success-p result)
+                     (search description (tool-result-content result))
+                     (not (search "LONG-SKILL-BODY" (tool-result-content result))))
+                "skill:NAME returns the whole description and no instructions"))
+             (test-assert (not (tool-result-success-p (read-uri "skill:missing")))
+                          "an unknown skill name fails"))
         (tool-registry-close-runtime-state registry))))
   nil)

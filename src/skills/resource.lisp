@@ -2,9 +2,6 @@
 
 ;;;; -- Skill Description Resources --
 
-;;; The catalog shortens a long description. skill:NAME returns the whole
-;;; description of one skill, and reading it never selects the skill.
-
 (defclass skill-resource (read-only-resource)
   ((metadata
     :initarg       :metadata

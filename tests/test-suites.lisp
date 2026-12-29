@@ -872,15 +872,11 @@
   skill-tests--roots-and-rendering
   skill-tests--extra-root-setting
   skill-tests--extra-root-discovery
-  skill-tests--ephemeral-selection
-  skill-tests--concurrent-parent-child-selection
-  skill-tests--selection-failures-and-limits
   skill-tests--lode-skill-catalog)
 
 (define-test-suite skill-tool
   test-skill-load-tool
   test-skill-provider-context
-  test-skill-cache-prefix
   test-skill-source-resource
   test-skill-description-resource)
 
@@ -1327,7 +1323,7 @@
   test-agent-provider-failure-persistence
   test-agent-incomplete-provider-failure-persistence
   test-agent-provider-credential-failure-containment
-  test-agent-skill-provider-barrier
+  test-agent-skill-history
   test-agent-compaction-rejected-submission
   test-agent-compaction-failed-generation
   test-agent-compaction-without-submission

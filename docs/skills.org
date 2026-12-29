@@ -3,9 +3,8 @@
 
 * Skills
 
-A Skill is a named bundle of request-local instructions for the model.
-Autolith shows the model a bounded catalog, then the model calls =skill.load=
-to load each applicable Skill before work that depends on it.
+A Skill is a named set of instructions for the model. The model can look up
+Skills in a bounded catalog of names, descriptions, and source paths.
 
 * Standard =SKILL.md=
 
@@ -114,15 +113,10 @@ still be selected.
 
 * Loading
 
-- Every inference provider request gets a bounded catalog when Skills exist.
-- The catalog contains names, descriptions, and original source paths.
-- =skill.load= records the selected name for the current logical turn.
-- The terminal shows a =◆ loaded skill: NAME= marker when selection succeeds.
-  The marker survives redraws and is not written to conversation history.
-- At the next provider boundary, Autolith rereads the original source. A
-  changed =SKILL.md= is rehashed and reconverted before its current Markdown
-  body is injected.
-- Selected Skills stack in catalog order.
+Call =skill.load= with the exact catalog name to read the current instructions.
+Autolith saves the complete instructions in conversation history as an ordinary
+tool result. The model can reuse that result across turns. Call =skill.load=
+again if the source changes or compaction omits instructions you need.
 
 * Diagnostics
 
@@ -130,5 +124,4 @@ The =(skills)= command inspects the catalog. It shows selected definitions,
 descriptions, paths, and diagnostics for rejected or shadowed files. With no
 Skills, it shows the roots where you can create one.
 
-Use =(context)= to show the catalog, selected contributions, omissions, and
-contributor failures.
+Use =(context)= to inspect the catalog and any contributor failures.

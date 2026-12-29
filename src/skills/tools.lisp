@@ -1,36 +1,10 @@
 (in-package #:autolith)
 
-;;;; -- Skill Selection Tool --
-
-(defclass skill-load-result (tool-result)
-  ((name
-    :initarg       :name
-    :reader        skill-load-result-name
-    :type          string
-    :documentation "The exact selected Skill name shown to the user.")
-   (newly-selected-p
-    :initarg       :newly-selected-p
-    :reader        skill-load-result-newly-selected-p
-    :type          boolean
-    :documentation "True when this call selected the Skill for the first time."))
-  (:documentation
-   "A request-local Skill selection result with presentation metadata."))
-
-(defmethod tool-result-details ((result skill-load-result))
-  "Return bounded metadata for presenting one Skill selection."
-  (list :kind             ':skill-load
-        :name             (skill-load-result-name result)
-        :newly-selected-p (skill-load-result-newly-selected-p result)))
+;;;; -- Skill Instructions --
 
 (defclass skill-load-tool (tool)
   ()
-  (:documentation
-   "Select one discovered Autolith skill for the active logical turn."))
-
-(defmethod tool-provider-round-trip-barrier-p ((tool skill-load-tool))
-  "Require a provider round trip before any action may follow skill selection."
-  (declare (ignore tool))
-  t)
+  (:documentation "Read the current instructions of a discovered skill."))
 
 (-> skill-load-tool--name (json-object) string)
 (defun skill-load-tool--name (arguments)
@@ -43,28 +17,19 @@
 
 (defmethod tool-execute
     ((tool skill-load-tool) (context tool-context) (arguments hash-table))
-  "Select one exact skill name without putting its instruction body in history."
+  "Return the instructions as a normal tool result in the conversation."
   (declare (ignore tool))
-  (let ((name (skill-load-tool--name arguments)))
-    (multiple-value-bind (metadata newly-selected-p)
-        (skill-select-for-logical-turn
-         (tool-context-configuration context)
-         name)
-      (declare (ignore metadata))
-      (make-instance
-       'skill-load-result
-       :name             name
-       :newly-selected-p newly-selected-p
-       :content
-       (bounded-string
-        (if newly-selected-p
-            (format nil
-                    "Selected skill ~A for this logical turn. Autolith will inject its current :instructions string ephemerally into subsequent provider requests in this turn."
-                    name)
-            (format nil
-                    "Skill ~A is already selected for this logical turn. Its current :instructions string remains available ephemerally."
-                    name)))
-       :success-p        t))))
+  (let* ((name     (skill-load-tool--name arguments))
+         (catalog  (skill-catalog-for-configuration (tool-context-configuration context)))
+         (metadata (skill-catalog-find catalog name)))
+    (if metadata
+        (handler-case
+            (let ((body (skill--metadata-instructions metadata)))
+              (tool-success body :limit (max 1 (length body))))
+          (skill-read-error (condition)
+            (tool-failure (princ-to-string condition) :code ':skill-read-error)))
+        (tool-failure (format nil "No discovered skill has the exact case-sensitive name ~S." name)
+                      :code ':unknown-skill))))
 
 (-> skill-augment-tool-registry (tool-registry) tool-registry)
 (defun skill-augment-tool-registry (registry)
@@ -72,7 +37,7 @@
   (unless (tool-registry-find registry "skill" "load")
     (tool-registry-describe-namespace
      registry "skill"
-     "Request-local loading of discovered Autolith Skills.")
+     "Read discovered Autolith skills.")
     (resource-registry-register (tool-registry-resource-registry registry)
                                 (make-instance 'skill-resolver :scheme "skill"))
     (resource-registry-register (tool-registry-resource-registry registry)
@@ -84,7 +49,7 @@
       :namespace "skill"
       :name      "load"
       :description
-      "Select one discovered Autolith skill by exact name. Use this when a request names a skill or matches catalog metadata instead of reading SKILL.sexp; Autolith injects only the complete current :instructions string ephemerally into subsequent provider requests in the logical turn."
+      "Read a skill by exact catalog name. The result contains its complete current instructions."
       :parameters
       (tool-object-schema
        (json-object

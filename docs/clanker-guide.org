@@ -1605,15 +1605,10 @@ The first request after resuming or compacting establishes a fresh baseline.
 Without comparable read counters or prefix measurements, no loss is inferred
 from total input. The setting is off by default and persists across restarts.
 
-In Responses requests, skill catalogs and selected skill instructions keep their
-first surviving history position instead of moving after each new message.
-Autolith reads the current skill contents and checks activation on every request.
-Selected instructions expire with the logical turn; only the small selection
-call and result enter durable history. Mutable session state and other ordinary
-request context follow history. After compaction or removed history boundaries,
-Autolith places active skill context after the new history. Use =(context)= to
-inspect contribution sizes. Provider cache hits and savings depend on the
-provider and are not guaranteed.
+The skill catalog is part of the request context. The instructions from
+=skill.load= appear in conversation history as an ordinary tool result.
+The model can reuse them across turns or load them again if compaction
+omits them.
 
 ** Providers
 
