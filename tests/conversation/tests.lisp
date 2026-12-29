@@ -73,6 +73,7 @@
       (snapshot-write (merge-pathnames "abandoned.sexp" pending)
                       '(:pending-inputs :version 1 :conversation-id "abandoned" :steering nil
                         :work ((:command "/resume"))))
+      (snapshot-write-text (merge-pathnames "damaged.sexp" pending) "#<damaged>")
       (task-continuity--write (merge-pathnames "tasks/foo-bar/job/continuity.sexp" (config :data-root configuration))
                               '(:execution-id "job" :completion-owner-conversation "foo.bar"))
       (test-assert (and (startup-migrate-state configuration)
