@@ -223,7 +223,7 @@ exec ~A \"$@\"
 (defun release-script-tests--fixture-curl ()
   "Return a curl substitute serving files from the test fixture root."
   (format nil
-          "#!/bin/sh~%set -eu~%output=~%write_out=~%url=~%while [ \"$#\" -gt 0 ]; do~%  case $1 in~%    --output) output=$2; shift 2 ;;~%    --write-out) write_out=$2; shift 2 ;;~%    --retry|--proto|--max-time) shift 2 ;;~%    --*) shift ;;~%    *) url=$1; shift ;;~%  esac~%done~%case $url in~%  */latest|*/latest/*)~%    [ -n \"$write_out\" ]~%    [ -z \"${AUTOLITH_TEST_LATEST_PATH:-}\" ] || [ \"${url#https://example.invalid}\" = \"$AUTOLITH_TEST_LATEST_PATH\" ]~%    printf \"%s\" \"https://example.invalid/releases/${AUTOLITH_TEST_LATEST_TAG:-v0.11.0}\"~%    exit 0~%    ;;~%esac~%cp \"$AUTOLITH_TEST_RELEASE_FIXTURE/${url##*/}\" \"$output\"~%"))
+          "#!/bin/sh~%set -eu~%output=~%write_out=~%url=~%while [ \"$#\" -gt 0 ]; do~%  case $1 in~%    --output) output=$2; shift 2 ;;~%    --write-out) write_out=$2; shift 2 ;;~%    --retry|--proto) shift 2 ;;~%    --*) shift ;;~%    *) url=$1; shift ;;~%  esac~%done~%case $url in~%  */latest|*/latest/*)~%    [ -n \"$write_out\" ]~%    [ -z \"${AUTOLITH_TEST_LATEST_PATH:-}\" ] || [ \"${url#https://example.invalid}\" = \"$AUTOLITH_TEST_LATEST_PATH\" ]~%    printf \"%s\" \"https://example.invalid/releases/${AUTOLITH_TEST_LATEST_TAG:-v0.11.0}\"~%    exit 0~%    ;;~%esac~%cp \"$AUTOLITH_TEST_RELEASE_FIXTURE/${url##*/}\" \"$output\"~%"))
 
 (-> release-script-tests--install-linux-host-tools
     (pathname &key (:architecture string) (:libc string))

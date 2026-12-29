@@ -139,7 +139,7 @@ release_tag_valid_p()
 release_latest_tag()
 {
   effective_url=$(curl --fail --silent --show-error --location \
-    --max-time 10 --output /dev/null --write-out '%{url_effective}' \
+    --output /dev/null --write-out '%{url_effective}' \
     "$release_latest_url") || return 1
   latest_tag=${effective_url##*/}
   release_tag_valid_p "$latest_tag" || return 1

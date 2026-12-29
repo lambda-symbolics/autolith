@@ -159,7 +159,7 @@ release_latest_tag()
   local tag
 
   effective_url=$(curl --fail --silent --show-error --location \
-    --max-time 5 --output /dev/null --write-out '%{url_effective}' \
+    --output /dev/null --write-out '%{url_effective}' \
     "$release_latest_url") || return 1
   tag=${effective_url##*/}
   release_tag_valid_p "$tag" || return 1
