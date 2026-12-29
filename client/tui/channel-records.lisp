@@ -299,8 +299,11 @@ TEXT contains the report of the job."
                                                    :condition   (sanitize (getf data :condition))))
               (list (terminal-span (if (eq (getf data :state) ':completed) ':success ':failure) text))))))
 
-(-> terminal-channel-records--entry (transcript-presenter terminal-channel-block integer) list)
-(defun terminal-channel-records--entry (application block width)
+(-> terminal-channel-records--entry
+    (transcript-presenter terminal-channel-block integer
+     &key (:collapsed-p boolean) (:toggle-action (option list)))
+    list)
+(defun terminal-channel-records--entry (application block width &key collapsed-p toggle-action)
   "Lay out a message, reasoning summary or notice at WIDTH."
   (let* ((*application-transcript-layout-columns* width)
          (record                                  (terminal-channel-block-record block))
@@ -310,7 +313,9 @@ TEXT contains the report of the job."
       ((:input :output)
        (or (terminal-channel-records-lisp-entry application record source) (list (terminal-span ':plain source))))
       (:thought
-       (application--reasoning-summary-entry application source))
+       (application--reasoning-summary-entry application source
+                                             :collapsed-p   collapsed-p
+                                             :toggle-action toggle-action))
       (:message
        (let ((mentions (terminal-channel-records--mention-bindings (getf data :mentions))))
          (if (getf data :delivery)
@@ -546,12 +551,25 @@ Commit parser offsets after successful replacement."
   "Construct source-backed presentation callbacks without an eager initial layout."
   (let ((application (terminal-channel-records-presenter renderer))
         (record      (terminal-channel-block-record block)))
-    (if (and (eq (getf record :kind) ':message) (getf (getf record :data) :active-p))
-        (list :content-layout (lambda (width prefix)
-                                (terminal-channel-records--stream-content renderer block width :prefix prefix))
-              :source-characters (lambda () (terminal-channel-records--source-characters block)) :group ':stream)
-        (list :entry-layout      (lambda (width) (terminal-channel-records--entry application block width))
-              :source-characters (lambda () (terminal-channel-records--source-characters block))))))
+    (cond
+      ((and (eq (getf record :kind) ':message) (getf (getf record :data) :active-p))
+       (list :content-layout (lambda (width prefix)
+                               (terminal-channel-records--stream-content renderer block width :prefix prefix))
+             :source-characters (lambda () (terminal-channel-records--source-characters block)) :group ':stream))
+      ((eq (getf record :kind) ':thought)
+       (let ((toggle-action (list ':toggle-reasoning (getf record :id))))
+         (list :entry-layout
+               (lambda (width)
+                 (terminal-channel-records--entry application block width
+                   :collapsed-p t :toggle-action toggle-action))
+               :expanded-entry-layout
+               (lambda (width)
+                 (terminal-channel-records--entry application block width
+                   :collapsed-p nil :toggle-action toggle-action))
+               :source-characters (lambda () (terminal-channel-records--source-characters block)))))
+      (t
+       (list :entry-layout      (lambda (width) (terminal-channel-records--entry application block width))
+             :source-characters (lambda () (terminal-channel-records--source-characters block)))))))
 
 (-> terminal-channel-records--presentation (terminal-channel-records terminal-channel-block) list)
 (defun terminal-channel-records--presentation (renderer block)

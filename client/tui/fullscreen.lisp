@@ -464,7 +464,7 @@ row that still overruns instead of scrolling."
 
 (-> terminal-ui-fullscreen--click (terminal-ui integer integer) boolean)
 (defun terminal-ui-fullscreen--click (ui column row)
-  "Expand resident input or queue the transcript action under COLUMN and ROW.
+  "Toggle a resident expanded entry or queue the transcript action under COLUMN and ROW.
 
 External actions run after TERMINAL-UI-PROCESS-EVENT releases the presentation
 lock, because copying and browser launches present notices of their own."
@@ -472,6 +472,8 @@ lock, because copying and browser launches present notices of their own."
     (cond
       ((eq (first action) ':toggle-tool-input)
        (terminal-ui-fullscreen--toggle-tool-input ui (second action)))
+      ((eq (first action) ':toggle-reasoning)
+       (terminal-ui-fullscreen--toggle-expanded ui (second action)))
       (action
        (setf (terminal-ui-pending-action ui) action)
        t)

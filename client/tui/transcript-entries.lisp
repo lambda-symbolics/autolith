@@ -178,20 +178,11 @@ successful results are visible. Other tools have the generic layout.")
 (defparameter *application-reasoning-preview-row-limit* 5
   "The maximum rows shown for one unfinished reasoning summary.")
 
-(-> application--reasoning-summary-rows (transcript-presenter string) list)
-(defun application--reasoning-summary-rows (application summary)
-  "Return styled rows for one provider-visible reasoning SUMMARY."
-  (let* ((safe-summary
-           (string-right-trim '(#\Space #\Tab #\Newline #\Return)
-                              (sanitize-text summary)))
-         (body-width
-           (max 1
-                 (- (application--transcript-columns application)
-                   5))))
-    (cons
-     (list (terminal-span ':hint "◇ reasoning summary"))
-     (loop for row in (termdown:markdown-render-inline safe-summary body-width)
-           collect (append (list (terminal-span ':dim "  │ ")) row)))))
+(defparameter *application-reasoning-summary-paragraph-limit* 5
+  "The maximum number of paragraphs shown in a collapsed reasoning summary.")
+
+(defparameter *application-reasoning-summary-paragraph-word-limit* 20
+  "The maximum number of words shown in each paragraph of a collapsed reasoning summary.")
 
 (-> application--reasoning-preview-tail (list (integer 1)) (values list boolean))
 (defun application--reasoning-preview-tail (spans lines)
@@ -256,14 +247,173 @@ successful results are visible. Other tools have the generic layout.")
                 (when clipped (list (list (terminal-span ':dim "  │ …"))))
                 (nreverse rows))))))
 
-(-> application--reasoning-summary-entry (transcript-presenter string) list)
-(defun application--reasoning-summary-entry (application summary)
+(-> application--reasoning-summary-paragraphs (string) list)
+(defun application--reasoning-summary-paragraphs (text)
+  "Return character ranges for non-blank paragraphs in TEXT."
+  (let ((paragraphs      nil)
+        (line-start      0)
+        (paragraph-start nil)
+        (paragraph-end   nil)
+        (length          (length text)))
+    (flet ((blank-line-p (start end)
+             "Return true when the line from START to END contains only spaces or tabs."
+             (loop for index from start below end
+                   always (find (char text index) '(#\Space #\Tab)))))
+      (loop for index from 0 to length
+            for character = (and (< index length) (char text index))
+            do (cond
+                 ((or (null character)
+                      (char= character #\Newline)
+                      (char= character #\Return))
+                  (if (blank-line-p line-start index)
+                      (when paragraph-start
+                        (push (cons paragraph-start paragraph-end) paragraphs)
+                        (setf paragraph-start nil
+                              paragraph-end nil))
+                      (progn
+                        (unless paragraph-start
+                          (setf paragraph-start line-start))
+                        (setf paragraph-end index)))
+                  (setf line-start (1+ index)))
+                 (t
+                   nil))))
+    (when paragraph-start
+      (push (cons paragraph-start paragraph-end) paragraphs))
+    (nreverse paragraphs)))
+
+(-> application--reasoning-summary-word-cut (string integer integer) (values integer boolean))
+(defun application--reasoning-summary-word-cut (text start end)
+  "Return the word-capped end offset in TEXT and whether words were omitted."
+  (let ((index start)
+        (words 0)
+        (cut   start))
+    (loop while (< index end)
+          do (progn
+               (loop while (and (< index end)
+                                (find (char text index) '(#\Space #\Tab #\Newline #\Return)))
+                      do (incf index))
+               (when (< index end)
+                 (incf words)
+                 (when (> words *application-reasoning-summary-paragraph-word-limit*)
+                   (return-from application--reasoning-summary-word-cut
+                     (values cut t)))
+                 (loop while (and (< index end)
+                                  (not (find (char text index) '(#\Space #\Tab #\Newline #\Return))))
+                       do (incf index))
+                 (when (= words *application-reasoning-summary-paragraph-word-limit*)
+                   (setf cut index)))))
+    (values end nil)))
+
+(-> application--reasoning-summary-wrap-spans (list string integer) list)
+(defun application--reasoning-summary-wrap-spans (spans text width)
+  "Wrap styled SPANS for TEXT at WIDTH without reparsing Markdown."
+  (let ((rows   nil)
+        (cursor 0))
+    (dolist (row-text (wrap-text text width) (nreverse rows))
+      (let* ((start (if (zerop (length row-text))
+                        cursor
+                        (search row-text text :start2 cursor)))
+             (end   (+ start (length row-text))))
+        (push (application--reasoning-preview-slice spans start end) rows)
+        (setf cursor end)))))
+
+(-> application--reasoning-summary-rows
+    (transcript-presenter string &key (:collapsed-p boolean))
+    (values list boolean))
+(defun application--reasoning-summary-rows (application summary &key collapsed-p)
+  "Return styled rows for SUMMARY and whether a collapsed rendering was truncated."
+  (let* ((safe-summary
+           (string-right-trim '(#\Space #\Tab #\Newline #\Return)
+                              (sanitize-text summary)))
+         (body-width
+           (max 1
+                (- (application--transcript-columns application)
+                   5))))
+    (if (not collapsed-p)
+        (values
+         (cons
+          (list (terminal-span ':hint "◇ reasoning summary"))
+          (loop for row in (termdown:markdown-render-inline safe-summary body-width)
+                collect (append (list (terminal-span ':dim "  │ ")) row)))
+         nil)
+        (let* ((spans              (termdown:markdown-inline-spans safe-summary))
+               (text               (with-output-to-string (output)
+                                     (dolist (span spans)
+                                       (write-string (termdown:item-text span) output))))
+               (paragraphs         (application--reasoning-summary-paragraphs text))
+               (paragraph-limit    (max 0 *application-reasoning-summary-paragraph-limit*))
+               (kept-count         (min (length paragraphs) paragraph-limit))
+               (omitted-paragraphs (max 0 (- (length paragraphs) paragraph-limit)))
+               (truncated-p        (> omitted-paragraphs 0))
+               (paragraph-data
+                 (loop for paragraph in (subseq paragraphs 0 kept-count)
+                       for start = (first paragraph)
+                       for end = (rest paragraph)
+                       collect (multiple-value-bind (cut word-truncated-p)
+                                   (application--reasoning-summary-word-cut text start end)
+                                 (when word-truncated-p
+                                   (setf truncated-p t))
+                                 (list start end cut word-truncated-p))))
+               (rows               nil))
+          (unless truncated-p
+            (return-from application--reasoning-summary-rows
+              (values (application--reasoning-summary-rows application summary) nil)))
+          (loop for (start end cut word-truncated-p) in paragraph-data
+                for first-paragraph-p = t then nil
+                do (let* ((paragraph-end (if word-truncated-p cut end))
+                          (sliced-spans
+                            (application--reasoning-preview-slice spans start paragraph-end))
+                          (sliced-text   (subseq text start paragraph-end))
+                          (paragraph-spans
+                            (if word-truncated-p
+                                (append sliced-spans (list (terminal-span ':dim "...")))
+                                sliced-spans))
+                          (paragraph-text
+                            (if word-truncated-p
+                                (concatenate 'string sliced-text "...")
+                                sliced-text))
+                          (wrapped
+                            (application--reasoning-summary-wrap-spans
+                             paragraph-spans paragraph-text body-width)))
+                     (unless first-paragraph-p
+                       (push (list (terminal-span ':dim "  │ ")) rows))
+                     (dolist (row wrapped)
+                       (push (cons (terminal-span ':dim "  │ ") row) rows))))
+          (when (plusp omitted-paragraphs)
+            (let* ((note       (format nil "... (+~D more paragraph~:P)" omitted-paragraphs))
+                   (note-spans (list (terminal-span ':dim note)))
+                   (wrapped    (application--reasoning-summary-wrap-spans
+                                note-spans note body-width)))
+              (dolist (row wrapped)
+                (push (cons (terminal-span ':dim "  │ ") row) rows))))
+          (values
+           (cons (list (terminal-span ':hint "◇ reasoning summary"))
+                 (nreverse rows))
+           t)))))
+
+(-> application--reasoning-summary-entry
+    (transcript-presenter string &key (:collapsed-p boolean) (:toggle-action (option list)))
+    list)
+(defun application--reasoning-summary-entry (application summary &key collapsed-p toggle-action)
   "Return one railed transcript entry for provider-visible reasoning SUMMARY."
-  (loop for row in (application--reasoning-summary-rows application summary)
-        for first-row-p = t then nil
-        append (if first-row-p
-                   row
-                   (cons (terminal-span ':plain (string #\Newline)) row))))
+  (multiple-value-bind (rows truncated-p)
+      (application--reasoning-summary-rows application summary :collapsed-p collapsed-p)
+    (let ((toggle-p (and toggle-action (or (not collapsed-p) truncated-p))))
+      (loop for row in rows
+            for first-row-p = t then nil
+            for styled-row = (if toggle-p
+                                 (mapcar (lambda (span)
+                                           (if (termdown:widget-p span)
+                                               span
+                                               (termdown:make-widget
+                                                (terminal-span-style span)
+                                                (terminal-span-text span)
+                                                toggle-action)))
+                                         row)
+                                 row)
+            append (if first-row-p
+                       styled-row
+                       (cons (terminal-span ':plain (string #\Newline)) styled-row))))))
 
 (-> application--tool-schema-entry (transcript-presenter list) (option list))
 (defun application--tool-schema-entry (application names)

@@ -43,9 +43,9 @@
             (terminal-ui-fullscreen--index-record ui next))))))
   nil)
 
-(-> terminal-ui-fullscreen--toggle-tool-input (terminal-ui t) boolean)
-(defun terminal-ui-fullscreen--toggle-tool-input (ui key)
-  "Toggle the resident input at KEY under UI's presentation lock and repaint."
+(-> terminal-ui-fullscreen--toggle-expanded (terminal-ui t) boolean)
+(defun terminal-ui-fullscreen--toggle-expanded (ui key)
+  "Toggle the resident expanded entry at KEY under UI's presentation lock and repaint."
   (let* ((index  (terminal-ui-presentation-records ui))
          (record (gethash key index)))
     (when (and record (getf record :expanded-entry-layout))
@@ -66,6 +66,11 @@
               (progn
                 (terminal-ui-fullscreen--forget-evicted ui (list (getf record :identifier)))
                 nil)))))))
+
+(-> terminal-ui-fullscreen--toggle-tool-input (terminal-ui t) boolean)
+(defun terminal-ui-fullscreen--toggle-tool-input (ui key)
+  "Toggle the resident input at KEY under UI's presentation lock and repaint."
+  (terminal-ui-fullscreen--toggle-expanded ui key))
 
 (-> terminal-ui-fullscreen--record-content
     (terminal-ui list integer &key (:entry (or string list)))

@@ -775,6 +775,7 @@
   test-terminal-channel-record-history
   test-terminal-channel-record-incremental-markdown
   test-terminal-channel-record-settlement
+  test-terminal-channel-record-reasoning-summary
   test-terminal-ui-lock-admission)
 
 (define-test-suite channel-view-interaction
