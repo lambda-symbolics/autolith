@@ -167,6 +167,19 @@ messages."
                  :repaired-output-p #'conversation-compaction--repaired-output-p)))
       (min start (clinker-transcript:compaction-plan-retained-start plan)))))
 
+(-> compaction-recovery-output-notice (json-object) (option string))
+(defun compaction-recovery-output-notice (item)
+  "Return an elision notice only when it reduces the encoded output of ITEM."
+  (let* ((output (json-get item "output"))
+         (notice (and (stringp output)
+                      (format nil "[Emergency compaction Tier2: old tool output elided; original ~D characters.]"
+                              (length output)))))
+    (when (and notice
+               (let ((notice-size (length (json-encode notice))))
+                 (or (> (length output) notice-size)
+                     (< notice-size (length (json-encode output))))))
+      notice)))
+
 (-> compaction-recovery-stub-candidates (compaction-recovery conversation) list)
 (defun compaction-recovery-stub-candidates (state view)
   "Return eligible old tool outputs newest-first, outside all protected groups."
@@ -180,6 +193,7 @@ messages."
           repeat end
           when (and (json-string= (json-get item "type") "function_call_output")
                     (stringp (json-get item "output"))
+                    (compaction-recovery-output-notice item)
                     (not (equal (json-get item "output") *conversation-interrupted-tool-output*))
                     (not (and previous (native-compaction-item-p previous)))
                     (not (and next (native-compaction-item-p next))))
@@ -189,23 +203,25 @@ messages."
 (-> compaction-recovery-stub (compaction-recovery conversation json-object) conversation)
 (defun compaction-recovery-stub (state view item)
   "Replace one old output without changing its identifier, batch or position."
-  (let* ((copy       (compaction-recovery-copy item))
-         (size       (length (json-get item "output")))
-         (items      (conversation-input-items view))
-         (remap      (make-hash-table :test #'eq))
-         (projection (clinker-transcript:make-projection
-                      :items (substitute copy item items :test #'eq))))
-    (setf (gethash "output" copy)
-          (format nil "[Emergency compaction Tier2: old tool output elided; original ~D characters.]" size))
-    (dolist (original items)
-      (setf (gethash original remap) (if (eq original item) copy original)))
-    (clinker-transcript:projection-copy-metadata
-     (conversation-projection view) projection
-     :remap remap :value-function #'compaction-recovery-copy)
-    (compaction-recovery-replace state item copy)
-    (compaction-recovery-note state :tool-output   :call-id (json-get item "call_id")
-                              :original-characters size)
-    (conversation-compaction-summary-view view projection)))
+  (let ((notice (compaction-recovery-output-notice item)))
+    (unless notice
+      (return-from compaction-recovery-stub view))
+    (let* ((copy       (compaction-recovery-copy item))
+           (size       (length (json-get item "output")))
+           (items      (conversation-input-items view))
+           (remap      (make-hash-table :test #'eq))
+           (projection (clinker-transcript:make-projection
+                        :items (substitute copy item items :test #'eq))))
+      (setf (gethash "output" copy) notice)
+      (dolist (original items)
+        (setf (gethash original remap) (if (eq original item) copy original)))
+      (clinker-transcript:projection-copy-metadata
+       (conversation-projection view) projection
+       :remap remap :value-function #'compaction-recovery-copy)
+      (compaction-recovery-replace state item copy)
+      (compaction-recovery-note state :tool-output   :call-id (json-get item "call_id")
+                                :original-characters size)
+      (conversation-compaction-summary-view view projection))))
 
 (-> compaction-recovery-text-item (t) (values t (integer 0)))
 (defun compaction-recovery-text-item (value)
