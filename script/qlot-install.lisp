@@ -46,6 +46,10 @@ directory's path relative to QLOT-HOME."
   (unless (probe-file quicklisp-setup)
     (error "Autolith bootstrap needs Quicklisp at ~A" quicklisp-setup))
   (load quicklisp-setup)
+  ;; Quicklisp can search user source trees outside the ASDF registry.
+  ;; Limit overrides to the local projects in this Quicklisp installation.
+  (setf (symbol-value (uiop:find-symbol* '#:*local-project-directories* '#:ql))
+        (list (uiop:symbol-call '#:ql '#:qmerge "local-projects/")))
   (autolith-script-configure-cffi)
   (uiop:symbol-call '#:ql '#:quickload :qlot :silent t)
   (qlot-install--remove-broken-dists project-root)
