@@ -185,7 +185,7 @@ An exception leaves the intent on disk and exposes RETRY-CLEANUP."
                    (channels   (getf plan :channels))
                    (identities (channel--removal-identities plan)))
               (dolist (identifier channels)
-                (task-worktree-discard configuration identifier :pathname (gethash identifier identities)))
+                (task-worktree-discard configuration identifier))
               (task-child-delete-storage configuration channels identities)
               (dolist (identifier channels)
                 (let ((pathname (gethash identifier identities)))

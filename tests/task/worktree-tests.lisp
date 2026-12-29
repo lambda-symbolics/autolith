@@ -289,24 +289,12 @@
 
 (-> test-task-worktree-interruption () null)
 (defun test-task-worktree-interruption ()
-  "Preserve edits after failed extraction and scope legacy checkout deletion."
+  "Test that interrupted extraction preserves edits and cleanup rejects the shared root."
   (task-worktree-tests--fixture
    (lambda (configuration source parent id tool context)
+     (declare (ignore source))
      (multiple-value-bind (child metadata) (task-worktree-tests--prepare configuration parent id)
-       (let* ((path             (config :working-directory child))
-              (legacy-path      (merge-pathnames "task-worktrees/checkouts/legacy-task/"
-                                                 (config :data-root configuration)))
-              (manager          (task-worktree--manager configuration #'task-worktree-tests--authorize))
-              (legacy           (cl-worktree:create-worktree manager :source source :path legacy-path
-                                                                    :owner "legacy-owner" :baseline "HEAD"))
-              (legacy-directory (merge-pathnames "legacy-result/" (config :data-root configuration)))
-              (record           (merge-pathnames "worktree.sexp" legacy-directory)))
-         (ensure-directories-exist record)
-         (snapshot-write record (task-worktree--metadata legacy ':patch (namestring record)))
-         (task-worktree-discard configuration "legacy-task"
-                                :pathname (merge-pathnames "conversation.sexp" legacy-directory))
-         (test-assert (not (probe-file legacy-path)) "Discard removes the verified legacy checkout.")
-         (test-assert (probe-file (merge-pathnames "file" path)) "Legacy discard preserves the sibling checkout.")
+       (let ((path (config :working-directory child)))
          (test-assert (handler-case
                           (progn (task-worktree--cleanup-root configuration
                                   (merge-pathnames "task-worktrees/checkouts/" (config :data-root configuration))) nil)

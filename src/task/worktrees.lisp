@@ -511,23 +511,17 @@ If REQUIRE-ABSENT is true, an existing file is an error."
 
 (-> task-worktree--cleanup-root (configuration pathname) pathname)
 (defun task-worktree--cleanup-root (configuration checkout)
-  "Select only one owned checkout or its dedicated workspace container.
-Legacy checkouts directly beneath checkouts/ never authorize deleting their parent."
+  "Return the dedicated container of CHECKOUT or signal an ownership error."
   (let* ((root             (uiop:ensure-directory-pathname
                             (merge-pathnames "task-worktrees/checkouts/" (config :data-root configuration))))
          (checkout         (uiop:ensure-directory-pathname checkout))
          (parent           (uiop:pathname-parent-directory-pathname checkout))
          (container-parent (uiop:pathname-parent-directory-pathname parent)))
-    (cond
-      ((and (equal parent root)
-            (stringp (lastcar (pathname-directory checkout))))
-       checkout)
-      ((and (equal container-parent root)
-            (stringp (lastcar (pathname-directory parent)))
-            (equal (lastcar (pathname-directory checkout)) "workspace"))
-       parent)
-      (t
-       (task-worktree--error "Checkout is outside its dedicated task container." :code ':ownership)))))
+    (unless (and (equal container-parent root)
+                 (stringp (lastcar (pathname-directory parent)))
+                 (equal (lastcar (pathname-directory checkout)) "workspace"))
+      (task-worktree--error "Checkout is outside its dedicated task container." :code ':ownership))
+    parent))
 
 (-> task-worktree--discard-completed-p (cl-worktree:manager list) boolean)
 (defun task-worktree--discard-completed-p (manager metadata)
@@ -544,35 +538,25 @@ Legacy checkouts directly beneath checkouts/ never authorize deleting their pare
         (task-worktree--error (format nil "Cannot verify worktree removal: ~A"
                                       (cl-worktree:failure-detail condition)))))))
 
-(-> task-worktree-discard (configuration string &key (:pathname (option pathname))
-                                         (:parent-identifier (option string))
-                                         (:authorize (option function))) null)
-(defun task-worktree-discard (configuration channel
-                              &key pathname parent-identifier
-                                (authorize (constantly ':full-access)))
-  "Discard a removed child's verified checkout without widening legacy cleanup.
+(-> task-worktree-discard
+    (configuration string &key (:parent-identifier (option string)) (:authorize (option function))) null)
+(defun task-worktree-discard (configuration channel &key parent-identifier (authorize (constantly ':full-access)))
+  "Discard the verified checkout of a removed child.
 PARENT-IDENTIFIER identifies a child whose spawn failed before world publication.
 AUTHORIZE governs Git cleanup, defaulting to trusted channel-removal authority."
   (unless authorize
     (task-worktree--error "Worktree cleanup requires command authorization." :code ':authority))
-  (let* ((pathname (or pathname
-                       (conversation-task-pathname-for-id configuration channel)))
-         (record   (and pathname
-                        (merge-pathnames "worktree.sexp" (uiop:pathname-directory-pathname pathname))))
-         (node     (world-channel-find (world-load configuration) channel))
+  (let* ((node     (world-channel-find (world-load configuration) channel))
          (parent   (or parent-identifier (and node (channel-parent node))))
-         (metadata (or (and (conversation-identifier-path-fragment channel)
-                            (if parent
-                                (task-worktree--read-metadata configuration parent channel)
-                                (task-worktree--removed-metadata configuration channel)))
-                       (and record (probe-file record) (snapshot-read record)))))
+         (metadata (and (conversation-identifier-path-fragment channel)
+                        (if parent
+                            (task-worktree--read-metadata configuration parent channel)
+                            (task-worktree--removed-metadata configuration channel)))))
     (when metadata
       (with-lock-held (*task-worktree-lock*)
         (let* ((checkout     (pathname (getf metadata :path)))
                (cleanup-root (task-worktree--cleanup-root configuration checkout))
-               (sidecar      (and (conversation-identifier-path-fragment channel)
-                                  (task-worktree--metadata-path configuration "" channel)))
-               (modern-p     (and sidecar (equal (getf metadata :metadata-path) (namestring sidecar))))
+               (sidecar      (pathname (getf metadata :metadata-path)))
                (manager      (task-worktree--manager
                               configuration authorize
                               :writable-roots (cons cleanup-root
@@ -580,20 +564,19 @@ AUTHORIZE governs Git cleanup, defaulting to trusted channel-removal authority."
                                                      (pathname (getf metadata :source))))))
                (handle       (handler-case (task-worktree--find-handle manager metadata)
                                (task-worktree-error (condition)
-                                 (unless (and modern-p (getf metadata :discarding)
-                                               (task-worktree--discard-completed-p manager metadata))
+                                 (unless (and (getf metadata :discarding)
+                                              (task-worktree--discard-completed-p manager metadata))
                                    (error condition))
                                  nil))))
           (when handle
-            (when modern-p
-              (setf (getf metadata :discarding) t)
-              (snapshot-write sidecar metadata))
+            (setf (getf metadata :discarding) t)
+            (snapshot-write sidecar metadata)
             (unless (cl-worktree:cleanup-worktree manager handle
                                                   :owner (getf metadata :owner) :discard-dirty t)
               (task-worktree--error "Worktree cleanup was retained." :code ':cleanup-pending)))
           (platform-delete-directory-tree *platform* cleanup-root
                                           :validate t :if-does-not-exist ':ignore)
-          (when (and modern-p (probe-file sidecar))
+          (when (probe-file sidecar)
             (delete-file sidecar))))))
   nil)
 
