@@ -297,6 +297,11 @@
                 --eval '(let ((result (autolith::acp-launcher-tests--initialize-with-caller-environment "${autolith}/bin/autolith"))) (assert (equal "autolith" (agentcomms:json-get (agentcomms:json-get result "agentInfo") "name"))) (assert (agentcomms:acp-capability-enabled-p (agentcomms:json-get result "agentCapabilities") "loadSession")))'
               touch "$out"
             '';
+          } // pkgs.lib.optionalAttrs pkgs.stdenv.hostPlatform.isDarwin {
+            release-archive = import ./nix/darwin-release.nix {
+              inherit pkgs bundle;
+              source = ./.;
+            };
           };
         };
     };

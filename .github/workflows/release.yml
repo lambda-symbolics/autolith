@@ -324,22 +324,52 @@ jobs:
     name: Package macOS arm64
     needs: release-source
     if: github.event_name == 'repository_dispatch' || inputs.platform == 'macos-arm64'
-    runs-on: macos-15
-    env:
-      AUTOLITH_PACKAGE_AUI: "1"
-    timeout-minutes: 45
+    runs-on: ubuntu-24.04
     steps:
       - *checkout-release
-      - *cache-release
-
-      - name: Install dependencies
+      - uses: cachix/install-nix-action@v31
+        with:
+          github_access_token: ${{ secrets.GITHUB_TOKEN }}
+          set_as_trusted_user: true
+      - name: Verify the signed Apple Silicon archive from Circus
+        shell: bash
         run: |
-          brew install rust gnu-tar coreutils cmake pkgconf openssl@3
-          echo "$(brew --prefix coreutils)/libexec/gnubin" >> "$GITHUB_PATH"
+          set -euo pipefail
+          cache=https://ci.chakany.systems/projects/autolith/nix-cache
+          trust=$(nix eval --json --impure --expr '(import ./flake.nix).nixConfig.extra-trusted-public-keys' |
+            jq -er '[.[] | select(startswith("ci.chakany.systems-1:"))] | if length == 1 then .[0] else error("Expected one Circus key") end')
+          path=$(nix eval --raw --no-update-lock-file .#checks.aarch64-darwin.release-archive.outPath)
+          [[ "$path" =~ ^/nix/store/[0-9a-z]{32}-[^/]+$ ]]
+          nix store verify --no-contents --sigs-needed 1 --option trusted-public-keys "$trust" \
+            --store "$cache" "$path"
+          nix copy --from "$cache" --option trusted-public-keys "$trust" "$path"
+          nix store verify --sigs-needed 1 --option trusted-public-keys "$trust" "$path"
+          test "$(cat "$path/tree")" = "$(git rev-parse HEAD^{tree})"
+          name="autolith-$AUTOLITH_RELEASE_TAG-arm64-darwin"
+          (cd "$path" && sha256sum -c "$name.tar.gz.sha256")
 
-      - name: Package macOS release
-        run: |
-          GITHUB_REF_NAME="$AUTOLITH_RELEASE_TAG" ./script/ci-package-release dist/
+          # The flake has no Git history. Bind the verified tree to the tag commit.
+          commit=$(git rev-parse HEAD)
+          timestamp=$(git show -s --format=%ct HEAD)
+          mkdir -p dist
+          cd dist
+          tar -xzf "$path/$name.tar.gz"
+          record="$name/RELEASE"
+          build="$name/share/aui/BUILD"
+          grep -Fx "tag=$AUTOLITH_RELEASE_TAG" "$record"
+          grep -Fx 'platform=arm64-darwin' "$record"
+          snapshot=$(sed -n 's/^commit=//p' "$record")
+          [[ "$snapshot" =~ ^[0-9a-f]{40}$ ]]
+          grep -Fx "autolith=$snapshot" "$build"
+          chmod u+w "$record" "$build"
+          sed "s/^commit=$snapshot\$/commit=$commit/" "$record" > metadata
+          cat metadata > "$record"
+          sed "s/^autolith=$snapshot\$/autolith=$commit/" "$build" > metadata
+          cat metadata > "$build"
+          chmod a-w "$record" "$build"
+          tar --sort=name --mtime="@$timestamp" --owner=0 --group=0 --numeric-owner -cf - "$name" |
+            gzip -n > "$name.tar.gz"
+          sha256sum "$name.tar.gz" > "$name.tar.gz.sha256"
 
       - name: Upload macOS release artifacts
         env:
