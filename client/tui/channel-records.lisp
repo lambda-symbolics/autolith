@@ -223,16 +223,27 @@ use a separate viewport and share the live transcript presenter."
 
 (-> terminal-channel-records--tool (list) list)
 (defun terminal-channel-records--tool (record)
-  "Return a call or result with native arguments and its scoped identifier."
-  (let ((data (getf record :data)))
-    (if (eq (getf record :kind) ':tool-result)
-        (list :tool-result :tool (getf data :name) :tool-label (getf data :label) :call-id (getf data :call-id)
-              :status (getf data :status) :output (getf data :text)
-              :details (terminal-channel-records--result-details data))
-        (let ((call (copy-list data)))
-          (when (eq (getf call :arguments) ':null)
-            (setf (getf call :arguments) nil))
-          (cons ':tool-call call)))))
+  "Return a schema row for a lookup or a native call or result for the transcript."
+  (let* ((data    (getf record :data))
+         (name    (getf data :name))
+         (learn-p (equal name "learn")))
+    (cond
+      ((eq (getf record :kind) ':tool-result)
+       ;; A merged schema row has no single call to update. Show failures separately.
+       (list :tool-result :tool name :tool-label (getf data :label)
+             :call-id (unless learn-p (getf data :call-id))
+             :status (getf data :status) :output (getf data :text)
+             :details (terminal-channel-records--result-details data)))
+      (learn-p
+       (let* ((arguments (getf data :arguments))
+              (namespace (and (json-object-p arguments) (json-get arguments "namespace")))
+              (label     (and (stringp namespace) (sanitize-text namespace :single-line-p t))))
+         (list :tool-schemas :names (when (non-empty-string-p label) (list label)))))
+      (t
+       (let ((call (copy-list data)))
+         (when (eq (getf call :arguments) ':null)
+           (setf (getf call :arguments) nil))
+         (cons ':tool-call call))))))
 
 (-> terminal-channel-records--mention-bindings (t) list)
 (defun terminal-channel-records--mention-bindings (mentions)
@@ -662,7 +673,7 @@ Commit parser offsets after successful replacement."
                  (terminal-channel-records--flush-preview renderer))
                (when-let ((presentation (terminal-channel-records--presentation renderer block)))
                  (let ((key (getf (third presentation) :call-key)))
-                   (if (and (eq (getf record :kind) ':tool-result)
+                   (if (and key (eq (getf record :kind) ':tool-result)
                             (not (gethash key (terminal-ui-presentation-records ui))))
                        ;; Defer a result at a page boundary until its call arrives.
                        (push record (terminal-channel-records-unmatched renderer))

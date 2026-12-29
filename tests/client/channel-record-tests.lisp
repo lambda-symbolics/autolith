@@ -422,23 +422,34 @@
 
 (-> channel-record-test--tool-schemas () null)
 (defun channel-record-test--tool-schemas ()
-  "Test that tool search outputs show one row of namespace names, which a later output extends."
-  (flet ((output (sequence &rest namespaces)
+  "Test that live lookups and replay share one schema row and show lookup failures."
+  (flet ((lookup (sequence id namespace)
            (application-transcript--durable
             "scope" (list :provider-item :seq sequence :wire-json
-                          (json-encode
-                           (json-object "type"  "tool_search_output"
-                                        "tools" (map 'vector
-                                                     (lambda (namespace)
-                                                       (json-object "type" "namespace" "name" namespace))
-                                                     namespaces)))))))
+                          (json-encode (json-object "type" "function_call" "call_id" id "name" "learn"
+                                                    "arguments" (json-encode (json-object "namespace" namespace)))))))
+
+         (result (sequence id &key (category ':success) (output "{}"))
+           (application-transcript--durable
+            "scope" (list :tool-result :seq sequence :tool "learn" :call-id id :category category :output output))))
     (with-terminal-ui (ui (terminal-ui-create :terminal (make-instance 'recording-terminal :columns 100 :rows 20)))
-      (let ((renderer (terminal-channel-records-create ui)))
-        (terminal-channel-records-reset renderer (list (output 1 "resource")) nil)
-        (terminal-channel-records-apply renderer (list :op ':insert :records (list (output 2 "lisp" "resource"))))
+      (let ((renderer (terminal-channel-records-create ui))
+            (records  (list (lookup 1 "a" "resource") (result 2 "a")
+                            (lookup 3 "b" "lisp") (lookup 4 "c" "resource") (result 5 "b") (result 6 "c"))))
+        (terminal-channel-records-reset renderer nil nil)
+        (dolist (record records)
+          (terminal-channel-records-apply renderer (list :op ':insert :records (list record))))
         (test-assert (equal (mapcar (partial #'string-right-trim '(#\Newline)) (channel-record-test--contents ui))
                             (list "▸ tool schemas: resource, lisp"))
-                     "Adjacent tool search outputs share one row, which contains each namespace once."))))
+                     "Adjacent lookups share one row in first-seen namespace order.")
+        (let ((rows (channel-record-test--rows ui)))
+          (terminal-channel-records-reset renderer records nil)
+          (test-assert (equal rows (channel-record-test--rows ui)) "Schema rows replay with the live styling."))
+        (terminal-channel-records-apply
+         renderer (list :op ':insert :records (list (lookup 7 "d" "lisp")
+                                                   (result 8 "d" :category ':mechanics :output "Invalid offset"))))
+        (test-assert (some (partial #'search "Invalid offset") (channel-record-test--contents ui))
+                     "A lookup failure is visible after a merged schema row."))))
   nil)
 
 (-> channel-record-test--local-operations () null)
