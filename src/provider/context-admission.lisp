@@ -61,30 +61,23 @@ may use provider token counts when available; the default is not a tokenizer."))
         (values tokens uncertain-p)
         (provider-context--input-tokens provider nil (provider-request-body provider request)))))
 
-(-> provider-context--soft-header (model-provider vector) (option list))
-(defun provider-context--soft-header (provider tools)
-  "Return the fingerprint of the prompt and TOOLS if PROVIDER has a configuration."
-  (when-let ((configuration (and (compute-applicable-methods #'provider-configuration (list provider))
-                                 (provider-configuration provider))))
-    (provider-cache-prefix--entry
-     (vector (symbol-name (class-name (class-of provider)))
-             (config :model configuration) (config :model-provider configuration)
-             (config :reasoning-effort configuration) (config :provider-endpoint configuration)
-             (provider-system-prompt provider configuration) tools))))
-
-(-> provider-context--header-components (model-provider vector) list)
+(-> provider-context--header-components (model-provider vector) (values list (option list)))
 (defun provider-context--header-components (provider tools)
-  "Return separate accounting entries for the policy, prompt and TOOLS."
-  (when-let ((configuration (and (compute-applicable-methods #'provider-configuration (list provider))
-                                 (provider-configuration provider))))
-    (let ((prompt (provider-system-prompt provider configuration)))
-      (list :policy      (provider-cache-prefix--entry
-                          (vector (symbol-name (class-name (class-of provider)))
-                                  (config :model configuration) (config :model-provider configuration)
-                                  (config :reasoning-effort configuration) (config :provider-endpoint configuration)))
-            :prompt      (provider-cache-prefix--entry prompt)
-            :tool-header (provider-cache-prefix--entry tools)
-            :header-text (list prompt (json-encode tools))))))
+  "Render the prompt once and return its accounting components and combined fingerprint."
+  (if-let ((configuration (and (compute-applicable-methods #'provider-configuration (list provider))
+                               (provider-configuration provider))))
+    (let* ((prompt (provider-system-prompt provider configuration))
+           (policy (vector (symbol-name (class-name (class-of provider)))
+                           (config :model configuration) (config :model-provider configuration)
+                           (config :reasoning-effort configuration) (config :provider-endpoint configuration))))
+      (values (list :policy          (provider-cache-prefix--entry policy)
+                    :prompt          (provider-cache-prefix--entry prompt)
+                    :tool-header     (provider-cache-prefix--entry tools)
+                    :header-text     (list prompt (json-encode tools))
+                    :measured-model  (config :model configuration)
+                    :measured-effort (config :reasoning-effort configuration))
+              (provider-cache-prefix--entry (concatenate 'vector policy (vector prompt tools)))))
+    (values nil nil)))
 
 (-> provider-context--header-charge (list list) (integer 0))
 (defun provider-context--header-charge (sample components)
@@ -110,15 +103,15 @@ may use provider token counts when available; the default is not a tokenizer."))
 (-> provider-context-request-create (model-provider conversation vector) list)
 (defun provider-context-request-create (provider conversation tools)
   "Start ordinary request-local evidence; ephemera require the unmeasured fallback."
-  (let* ((tools  (provider-request-tool-namespaces provider tools))
-         (header (provider-context--soft-header provider tools)))
-    ;; Preallocate mutable fields to preserve the shared evidence plist head.
-    (append (and header (provider-context--header-components provider tools))
-     (list :provider provider :conversation conversation
-          :history     (and header (provider-context--history provider conversation))
-          :soft-header header
-          :eligible-p  (and header (null (conversation-ephemeral-input-entries conversation)) t)
-          :encoder nil :projection nil :tools nil :wire nil :wire-characters 0))))
+  (let ((tools (provider-request-tool-namespaces provider tools)))
+    (multiple-value-bind (components header) (provider-context--header-components provider tools)
+      ;; Preallocate mutable fields to preserve the shared evidence plist head.
+      (append components
+              (list :provider provider :conversation conversation
+                    :history     (and header (provider-context--history provider conversation))
+                    :soft-header header
+                    :eligible-p  (and header (null (conversation-ephemeral-input-entries conversation)) t)
+                    :encoder nil :projection nil :tools nil :wire nil :wire-characters 0)))))
 
 (-> provider-context--wire-plan (model-provider hash-table) list)
 (defun provider-context--wire-plan (provider request)
@@ -172,20 +165,18 @@ Use one fingerprint function for the items and their combined digest."
 (defun provider-context--switch-source-model (provider sample)
   "Identify the measured model under the same Codex endpoint and provider."
   (let* ((configuration (provider-configuration provider))
-         (registration  (model-provider-registration provider))
-         (name          (config :model-provider configuration))
-         (model-digest  (rest (assoc "model" (getf sample :encoder-fields) :test #'equal))))
-    (when (and registration model-digest)
-      (loop for candidate in (provider-registration-models registration)
-            for model = (provider-model-name candidate)
-            when (and (equal model-digest (provider-cache-prefix--entry model))
-                      (loop for effort in (configuration--reasoning-efforts-for model name)
-                            thereis (equal (getf sample :policy)
-                                           (provider-cache-prefix--entry
-                                            (vector (symbol-name (class-name (class-of provider)))
-                                                    model name effort
-                                                    (config :provider-endpoint configuration))))))
-              return model))))
+         (model         (getf sample :measured-model))
+         (effort        (getf sample :measured-effort)))
+    (when (and (non-empty-string-p model)
+               (plist-key-present-p sample :measured-effort)
+               (equal (rest (assoc "model" (getf sample :encoder-fields) :test #'equal))
+                      (provider-cache-prefix--entry model))
+               (equal (getf sample :policy)
+                      (provider-cache-prefix--entry
+                       (vector (symbol-name (class-name (class-of provider)))
+                               model (config :model-provider configuration) effort
+                               (config :provider-endpoint configuration)))))
+      model)))
 
 (-> provider-context--switch-history (model-provider conversation &key (:sample list) (:current list))
     (values list boolean))
@@ -489,17 +480,19 @@ messages that later change fail closed."
               (when (provider-context--wire-fields-compatible-p (getf wire :fields) (getf (getf context :wire) :fields))
                 (let ((sample
                         (list :format 2 :soft-header (getf context :soft-header)
-                              :policy         (getf context :policy)
-                              :prompt         (getf context :prompt)
-                              :tool-header    (getf context :tool-header)
-                              :history-count  (length entries)
-                              :history-digest (provider-cache-prefix--entry (coerce entries 'vector))
-                              :wire-fields    (getf (getf context :wire) :fields)
-                              :encoder-fields (getf wire :fields)
-                              :wire-count     (length (getf wire :items))
-                              :wire-digest    (provider-cache-prefix--entry
-                                               (coerce (getf wire :items) 'vector))
-                              :tokens         (max (+ input output) (or total 0))
+                              :policy          (getf context :policy)
+                              :prompt          (getf context :prompt)
+                              :tool-header     (getf context :tool-header)
+                              :measured-model  (getf context :measured-model)
+                              :measured-effort (getf context :measured-effort)
+                              :history-count   (length entries)
+                              :history-digest  (provider-cache-prefix--entry (coerce entries 'vector))
+                              :wire-fields     (getf (getf context :wire) :fields)
+                              :encoder-fields  (getf wire :fields)
+                              :wire-count      (length (getf wire :items))
+                              :wire-digest     (provider-cache-prefix--entry
+                                                (coerce (getf wire :items) 'vector))
+                              :tokens          (max (+ input output) (or total 0))
                               :temporary-characters
                               (max 0 (- (getf context :wire-characters) base-characters)))))
                  (when (typep provider 'codex-subscription-provider)

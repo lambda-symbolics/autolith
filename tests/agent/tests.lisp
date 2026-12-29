@@ -2056,6 +2056,7 @@ REASONING-CONTEXT is the retention mode its response metadata reports."
            (sample
              (let ((empty (provider-cache-prefix--entry #())))
                (list :format 2 :soft-header empty :policy empty :prompt empty :tool-header empty
+                     :measured-model (config :model configuration) :measured-effort (config :reasoning-effort configuration)
                      :history-count 0 :history-digest empty :wire-fields nil :encoder-fields nil
                      :wire-count 0 :wire-digest empty :tokens 1200 :temporary-characters 0))))
       (labels ((verify-replay (historical-p intent)

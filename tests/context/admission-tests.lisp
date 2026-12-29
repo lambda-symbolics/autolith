@@ -1302,8 +1302,8 @@ admission."
          (conversation-append-record conversation (list :context-usage :sample legacy))
          (let ((loaded (conversation-context-usage-sample
                         (conversation-load (conversation-pathname conversation)))))
-           (test-assert (and (= 26 (length loaded)) (null (getf loaded :header-text)))
-                        "genuine fingerprint-only format-two records load without invented text")
+           (test-assert (and loaded (null (getf loaded :header-text)))
+                        "A sample can omit repeated header text.")
            (test-call-with-function-replacements
             (list (list 'system-prompt
                          (lambda (configuration &key web-run-p hosted-web-search-p)
@@ -1312,7 +1312,7 @@ admission."
             (lambda ()
               (test-assert (= 15 (provider-context--header-charge
                                   loaded (provider-context--header-components provider #())))
-                           "old format-two evidence charges current UTF-8 bytes until remeasured")))))
+                           "Without retained text, admission charges current UTF-8 bytes.")))))
        (setf (conversation-context-usage-sample conversation) sample)
        (let* ((components (provider-context--header-components provider #()))
               (history    (provider-history-items provider conversation :include-ephemeral-p nil)))
@@ -1449,6 +1449,18 @@ admission."
                      (declare (ignore configuration conversation tools goal-context compaction-p))
                      nil)))
        (lambda ()
+         (let ((renders 0))
+           (test-call-with-function-replacements
+            (list (list 'system-prompt
+                        (lambda (configuration &key web-run-p hosted-web-search-p)
+                          (declare (ignore configuration web-run-p hosted-web-search-p))
+                          (incf renders)
+                          (format nil "prompt ~D" renders))))
+            (lambda ()
+              (let ((context (provider-context-request-create old-provider conversation #())))
+                (test-assert (= renders 1) "Request accounting renders its system prompt once.")
+                (test-assert (equal (getf context :prompt) (provider-cache-prefix--entry "prompt 1"))
+                             "Component accounting uses that same rendered prompt.")))))
          (conversation-set-model-selection conversation "gpt-6.2-astra" "high" :provider "chatgpt")
          (conversation-append-user-message conversation (make-string 160000 :initial-element #\a))
          (let* ((*provider-context-request* (provider-context-request-create old-provider conversation #()))
@@ -1461,6 +1473,19 @@ admission."
             *provider-context-request*
             (make-instance 'provider-result :output-items (list reasoning)
                            :usage                         (json-object "input_tokens" 1000 "output_tokens" 200))))
+         (let ((sample (conversation-context-usage-sample conversation)))
+           (test-assert (equal "gpt-6.2-astra" (provider-context--switch-source-model new-provider sample))
+                        "The stored measured model can be validated without catalog discovery.")
+           (dolist (case '((:measured-model "other-model") (:measured-effort "low")))
+             (let ((changed (copy-tree sample)))
+               (setf (getf changed (first case)) (second case))
+               (test-assert (null (provider-context--switch-source-model new-provider changed))
+                            "Changed measured identity cannot reuse a policy proof.")))
+           (let ((legacy (copy-tree sample)))
+             (remf legacy :measured-model)
+             (remf legacy :measured-effort)
+             (test-assert (null (conversation-context-usage-resolve legacy sample))
+                          "A sample without the measured identity expires on replay.")))
          (conversation-set-model-selection conversation "gpt-6.1-sol" "high" :provider "chatgpt")
          (let* ((loaded                     (conversation-load (conversation-pathname conversation)))
                 (*provider-context-request* (provider-context-request-create new-provider loaded #()))

@@ -2666,6 +2666,10 @@ history it covers. Compaction replaces the measured history."
        (loop for tail on sample by (partial #'nthcdr 2)
              always (keywordp (first tail)))
        (eql (getf sample :format) 2)
+       (non-empty-string-p (getf sample :measured-model))
+       (plist-key-present-p sample :measured-effort)
+       (or (null (getf sample :measured-effort))
+           (stringp (getf sample :measured-effort)))
        (member (getf sample :wire-history-p) '(nil t))
        (every (lambda (key) (get-properties sample (list key)))
               '(:format :soft-header :policy :prompt :tool-header

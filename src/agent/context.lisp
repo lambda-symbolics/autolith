@@ -549,8 +549,7 @@ new retained history here; admission replaces temporary context when encoding."
          (sample  (conversation-context-usage-sample conversation)))
     ;; Without a measurement, estimate the current input directly.
     (when (and provider sample (null (conversation-ephemeral-input-entries conversation)))
-      (let ((header     (provider-context--soft-header provider tools))
-            (components (provider-context--header-components provider tools)))
+      (multiple-value-bind (components header) (provider-context--header-components provider tools)
         (when (provider-context--sample-matches-p
                sample header items :components components)
           (let* ((new    (nthcdr (getf sample :history-count) items))
