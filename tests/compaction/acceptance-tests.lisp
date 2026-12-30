@@ -324,7 +324,7 @@ it submits a checkpoint."
                               proactive-p)))
                 (lambda ()
                   (let ((failure nil))
-                    (handler-case (agent--run-provider-loop agent observer :goal-context goal :tools-p nil)
+                    (handler-case (agent--run-provider-loop agent observer :goal-context goal)
                       (error (condition) (setf failure condition)))
                     (format t "~&FINAL-ADMISSION-WITNESS mission=~S compactions=~D transport=~D error=~S~%"
                             mission-p (compaction-gap-test-compactions observer)
@@ -446,10 +446,10 @@ it submits a checkpoint."
      :instruction (format nil "Context marker ~D." (incf (first *prepared-soft-test-invocations*))))))
 
 (-> prepared-soft-test--run
-    (&key (:measured-tool-characters (integer 0)) (:goal-characters (integer 0)) (:tools-p boolean))
+    (&key (:measured-tool-characters (integer 0)) (:goal-characters (integer 0)))
     list)
 (defun prepared-soft-test--run
-    (&key (measured-tool-characters 0) (goal-characters 0) (tools-p t))
+    (&key (measured-tool-characters 0) (goal-characters 0))
   "Run one ordinary step after a measured Codex turn and report the delivered requests."
   (with-test-environment (("AUTOLITH_CONTEXT_WINDOW" "5000")
                           ("AUTOLITH_CONTEXT_OUTPUT_RESERVE" "256"))
@@ -497,7 +497,7 @@ it submits a checkpoint."
            (register-context-contributor "prepared-soft-marker" 'prepared-soft-test--contribute)
            (let ((goal    (and (plusp goal-characters) (make-string goal-characters :initial-element #\g)))
                  (failure nil))
-             (handler-case (agent--run-provider-loop agent observer :goal-context goal :tools-p tools-p)
+             (handler-case (agent--run-provider-loop agent observer :goal-context goal)
                (error (condition) (setf failure condition)))
              (list :requests    (reverse (scripted-provider-compaction-flags provider))
                    :transport   (context-admission-test-provider-network-calls provider)
@@ -508,11 +508,10 @@ it submits a checkpoint."
 (-> test-compaction-prepared-soft-threshold () null)
 (defun test-compaction-prepared-soft-threshold ()
   "Test that only the necessary requests are sent and that the ordinary request contains fresh context."
-  (dolist (scenario '((12000 0 nil (nil)) (0 15600 t (t nil))))
-    (destructuring-bind (tool-characters goal-characters tools-p requests) scenario
+  (dolist (scenario '((12000 0 (nil)) (0 15600 (t nil))))
+    (destructuring-bind (tool-characters goal-characters requests) scenario
       (let* ((report (prepared-soft-test--run :measured-tool-characters tool-characters
-                                              :goal-characters          goal-characters
-                                              :tools-p                  tools-p))
+                                              :goal-characters          goal-characters))
              (count  (getf report :invocations))
              (sent   (getf report :sent)))
         (test-assert (null (getf report :failure)) "the step completes")

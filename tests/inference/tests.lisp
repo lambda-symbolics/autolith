@@ -1621,7 +1621,7 @@ A frame sends its shared views and its task as consecutive user messages."
   "Apply and clear the configured generation cap on ordinary agent turns."
   (with-test-configuration (configuration)
     (flet ((observed-limit (active-configuration)
-             "Run one tool-free turn and return the observed output limits."
+             "Run one turn and return the observed output limits."
              (let* ((provider
                       (make-instance
                        'rlm-inference-test-provider
@@ -1634,7 +1634,7 @@ A frame sends its shared views and its task as consecutive user messages."
                        :conversation  (conversation-create active-configuration)
                        :tool-registry (make-instance 'tool-registry)
                        :worker        ':unused)))
-               (agent-run-user-turn agent "Say plain." :tools-p nil)
+               (agent-run-user-turn agent "Say plain.")
                (reverse (rlm-inference-test-provider-output-limits provider)))))
       (test-assert
        (equal (observed-limit

@@ -1302,7 +1302,6 @@
   test-agent-portable-value
   test-agent-tool-loop
   test-agent-shell-authorization-unavailable
-  test-agent-tool-free-turn
   test-agent-read-only-tool-allowlist
   test-agent-restricted-resource-schemes
   test-agent-restricted-tool-round-limit

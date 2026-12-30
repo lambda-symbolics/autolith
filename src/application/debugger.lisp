@@ -210,7 +210,6 @@
                                       (application-debugger-portable-snapshot session)
                                       :stream stream)))
                            :observer           observer
-                           :tools-p            t
                            :tool-restriction-p t
                            :tool-allowlist
                            '("resource.read" "search.files" "search.glob"
