@@ -31,6 +31,7 @@
                             #:cl-jobpond/schedules
                             #:cl-jobpond/mailboxes
                             #:cl-jobpond/completions
+                            #:cl-ppcre
                             #:cl-resources
                             #:cl-rfc8252
                             #:cl-rfc8628
@@ -241,6 +242,7 @@
                                           (:file "resource/fact-knowledge")
                                           (:file "resource/papercut")
                                           (:file "tools/search")
+                                          (:file "tools/search-tree")
                                           (:file "workers/search")
                                           (:file "workers/lisp")
                                           (:file "workers/host-calls")

@@ -90,55 +90,83 @@ AUTOLITH_FFF_LIBRARY overrides the library path; the Nix package uses this overr
       (error 'tool-error :message "Use asdf:SYSTEM as the search root."))
     (resource-check-readable-scheme root scheme)
     (let* ((primary   (string-right-trim "/" (workspace-file--decode-identifier scheme identifier)))
-           (files     (asdf-source-files primary))
-           (directory (uiop:native-namestring (asdf-source-root (first files))))
+           (declared  (asdf-source-files primary))
+           (directory (uiop:native-namestring (asdf-source-root (first declared))))
            (allowed   (workspace-tool-path context directory :tool-name "search.content"))
-           (*workspace-tool-readable-roots* (list allowed))
-           (searched  0)
-           (matches   nil)
-           (truncated nil))
-      (loop for file in (nthcdr (min file-offset (length files)) files)
-            while (< (length matches) maximum-results)
-            do (incf searched)
-               (multiple-value-bind (rows more-p)
-                   (search-tool--source-matches (resource-observe file context) patterns
-                                                :limit maximum-matches-per-file :context-lines context-lines)
-                 (when more-p
-                   (push (resource-uri file) truncated))
-                 (setf matches (nconc matches rows))))
-      (let ((next (+ file-offset searched)))
-        (clifff:render-content-result
-         (list :count                    (length matches)
-               :matches                  matches
-               :searched                 searched
-               :eligible                 (length files)
-               :total-files              (length files)
-               :maximum-matches-per-file maximum-matches-per-file
-               :truncated-paths          (nreverse truncated)
-               :next-file-offset         (if (< next (length files)) next 0)))))))
+           (files     (remove-if-not #'tool-path-visible-p declared :key #'asdf-source-pathname))
+           (*workspace-tool-readable-roots* (list allowed)))
+      (search-tool--content-page
+       files (lambda (file) (text-resource-observation-lines (resource-observe file context)))
+       (search-tool--literal-matcher patterns)
+       :path-function #'resource-uri :total-files (length files) :file-offset file-offset
+       :maximum-results maximum-results :maximum-matches-per-file maximum-matches-per-file
+       :context-lines context-lines))))
 
-(-> search-tool--source-matches
-    (text-resource-observation list &key (:limit integer) (:context-lines integer))
-    (values list boolean))
-(defun search-tool--source-matches (observation patterns &key limit context-lines)
-  "Return the first LIMIT matching lines of OBSERVATION and whether any matches were omitted."
-  (let ((lines   (text-resource-observation-lines observation))
-        (matches nil))
+
+;;;; -- Shared Content Pages --
+
+(-> search-tool--literal-matcher (list) function)
+(defun search-tool--literal-matcher (patterns)
+  "Return a function that finds the first column of any of the literal PATTERNS."
+  (lambda (line)
+    (loop with best = nil
+          for pattern in patterns
+          for position = (search pattern line)
+          when (and position (or (not best) (< position best)))
+            do (setf best position)
+          finally (return best))))
+
+(-> search-tool--content-page
+    (list function function &key (:path-function function) (:total-files integer) (:file-offset integer)
+                                 (:maximum-results integer) (:maximum-matches-per-file integer)
+                                 (:context-lines integer) (:regex-fallback-error (option string)))
+    string)
+(defun search-tool--content-page
+    (files read-lines match-column &key path-function total-files file-offset maximum-results
+                                      maximum-matches-per-file context-lines regex-fallback-error)
+  "Render a page of FILES with READ-LINES and MATCH-COLUMN. Resume at the next complete file."
+  (let ((searched  0)
+        (matches   nil)
+        (truncated nil)
+        (eligible  (length files)))
+    (loop for file in (nthcdr (min file-offset eligible) files)
+          while (< (length matches) maximum-results)
+          do (incf searched)
+             (when-let ((lines (funcall read-lines file)))
+               (let ((path (funcall path-function file)))
+                 (multiple-value-bind (rows more-p)
+                     (search-tool--line-matches path lines match-column
+                                                :limit maximum-matches-per-file :context-lines context-lines)
+                   (when more-p
+                     (push path truncated))
+                   (setf matches (nconc matches rows))))))
+    (let ((next (+ file-offset searched)))
+      (clifff:render-content-result
+       (list :count                    (length matches)
+             :matches                  matches
+             :searched                 searched
+             :eligible                 eligible
+             :total-files              total-files
+             :maximum-matches-per-file maximum-matches-per-file
+             :truncated-paths          (nreverse truncated)
+             :regex-fallback-error     regex-fallback-error
+             :next-file-offset         (if (< next eligible) next 0))))))
+
+(-> search-tool--line-matches
+    (string vector function &key (:limit integer) (:context-lines integer)) (values list boolean))
+(defun search-tool--line-matches (path lines match-column &key limit context-lines)
+  "Return up to LIMIT matching LINES of PATH and whether any matches were omitted."
+  (let ((matches nil))
     (flet ((context (start end)
              (loop for index from (max 0 start) below (min (length lines) end)
                    collect (aref lines index))))
       (loop for line across lines
             for index from 0
-            for column = (loop with best = nil
-                               for pattern in patterns
-                               for position = (search pattern line)
-                               when (and position (or (not best) (< position best)))
-                                 do (setf best position)
-                               finally (return best))
+            for column = (funcall match-column line)
             when column
               do (when (zerop limit)
-                   (return-from search-tool--source-matches (values (nreverse matches) t)))
-                 (push (list :path           (resource-observation-uri observation)
+                   (return-from search-tool--line-matches (values (nreverse matches) t)))
+                 (push (list :path           path
                              :line-number    (1+ index)
                              :column         column
                              :line-content   line

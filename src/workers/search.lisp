@@ -36,8 +36,11 @@ which may no longer exist."
     (worker configuration &key (:operation keyword) (:arguments list))
     (or string list))
 (defun search-worker-request (worker configuration &key operation arguments)
-  "Execute one isolated clifff request for CONFIGURATION."
-  (tool-path-blacklist-check (config :working-directory configuration))
+  "Search the visible files of CONFIGURATION or use the index for an unrestricted workspace."
+  (let ((root (tool-path-blacklist-check (config :working-directory configuration))))
+    ;; An alias can appear below any root after the recursive watcher starts.
+    (when *tool-path-blacklist*
+      (return-from search-worker-request (search-tree-request root operation arguments))))
   ;; Channel construction does not require the installation. Existing helpers
   ;; can also serve requests after the script has been removed.
   (unless (worker-process worker)
@@ -82,7 +85,7 @@ which may no longer exist."
                                  &key (:argument-name string) (:glob-p boolean))
     tool-result)
 (defun search-tool--execute-files (tool context arguments &key argument-name glob-p)
-  "Search indexed paths using the required ARGUMENT-NAME and matching mode."
+  "Search workspace paths with the required ARGUMENT-NAME and matching mode."
   (let ((query (tool-string-argument arguments argument-name :required t))
         (page  (tool-integer-argument arguments "page" :fallback 0 :maximum #xffffffff))
         (maximum-results
@@ -108,19 +111,19 @@ which may no longer exist."
 (defmethod tool-execute ((tool search-files-tool)
                          (context tool-context)
                          (arguments hash-table))
-  "Fuzzy-search indexed workspace paths through isolated clifff."
+  "Find workspace paths by fuzzy match."
   (search-tool--execute-files tool context arguments :argument-name "query" :glob-p nil))
 
 (defmethod tool-execute ((tool search-glob-tool)
                          (context tool-context)
                          (arguments hash-table))
-  "Glob indexed workspace paths through isolated clifff."
+  "Find workspace paths that match a glob."
   (search-tool--execute-files tool context arguments :argument-name "pattern" :glob-p t))
 
 (defmethod tool-execute ((tool search-content-tool)
                          (context tool-context)
                          (arguments hash-table))
-  "Search the workspace index or the declared sources of one loaded dependency."
+  "Search workspace files or the declared sources of one loaded dependency."
   (let* ((query       (tool-string-argument arguments "query"))
          (patterns    (tool-argument arguments "patterns"))
          (root        (tool-string-argument arguments "root" :empty-p nil))

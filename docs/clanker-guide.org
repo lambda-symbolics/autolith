@@ -1166,11 +1166,19 @@ On other systems, protection applies only to native tool path arguments.
 On all systems, Autolith checks the requested and resolved paths before approval,
 including descendants that do not exist yet. It checks retained observations
 and prepared edits again before access or publication. Native tools report
-unavailable paths as =not-found=. In =resource.read= directory listings,
-only visible entries count toward the limit.
+unavailable paths as =not-found=. Only visible entries count toward
+listing limits, search totals and page offsets. Directory listings, path
+completion, searches and recursive Lisp checks omit protected directories.
 
-Autolith enforces the policy in native code. It omits the configuration and
-startup warnings from model instructions.
+If you configure protected directories, Autolith walks the visible files
+for each workspace search instead of starting the recursive indexer.
+This covers aliases even in workspaces outside the configured directories.
+Autolith skips symbolic links and applies local ignore files. File ranking
+and regular expression syntax can differ from the indexed search.
+
+Autolith omits the configuration and startup warnings from model instructions.
+External commands can still show directory names if the OS permits them
+to list the parent.
 
 Linux requires Landlock ABI 8 or later for thread synchronization. Landlock
 grants access to existing sibling trees. For ancestor directories,

@@ -126,6 +126,21 @@
                                 "The folder policy applies to dependency reads.")
                    (test-assert (not (tool-result-success-p (call "search" "content" "root" root "query" "wire-request")))
                                 "The folder policy applies to dependency searches."))))
+             (let* ((*tool-path-blacklist* (list (merge-pathnames "docs/" workspace-root)))
+                    (page (search-worker-request (search-tool-engine files-tool) configuration
+                                                 :operation ':structured-files
+                                                 :arguments '("**/*" :glob-p t :page 1 :page-size 1)))
+                    (result (test-resource-call registry context :namespace "search" :name "content"
+                                                :arguments '("patterns" #("AUTOLITH_FFF_SECONDARY" "AUTOLITH_FFF_PRIMARY")
+                                                             "max-results" 1))))
+               (test-assert (and (= 2 (getf page :total-files) (getf page :total-matched))
+                                 (null (getf page :next-page))
+                                 (string= "src/specials.lisp" (getf (first (getf page :items)) :path)))
+                            "Count and page only visible paths for file search and completion.")
+               (test-assert (and (tool-result-success-p result)
+                                 (search "src/model-selection.lisp" (tool-result-content result))
+                                 (not (search "docs/search-guide.org" (tool-result-content result))))
+                            "Skip unavailable branches before consuming a page of content matches."))
              (let ((result (test-resource-call registry context
                                                :namespace "search"
                                                :name      "files"
