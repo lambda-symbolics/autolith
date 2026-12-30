@@ -1155,7 +1155,8 @@
 (define-test-suite ollama-provider
   test-ollama-provider-authentication
   test-ollama-provider-models
-  test-ollama-provider-stream-and-replay)
+  test-ollama-provider-stream-and-replay
+  test-ollama-provider-stream-inactivity)
 
 (define-test-suite ollama-account
   test-ollama-account-api
