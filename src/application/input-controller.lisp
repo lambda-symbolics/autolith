@@ -2448,9 +2448,6 @@ user model turn, while retaining cancellation and error presentation."
           (:user-message-persisted-function (option function))
           (:pending-operations-function (option function))
           (:pending-input-identifier (option non-empty-string))
-          (:tools-p boolean)
-          (:tool-allowlist (option list))
-          (:tool-restriction-p boolean)
           (:goal-continuations-p boolean)
           (:fatal-agent-loop-errors-p boolean))
     keyword)
@@ -2459,8 +2456,7 @@ user model turn, while retaining cancellation and error presentation."
      &key steering-function steering-persisted-function
           initial-steering-function
           user-message-persisted-function pending-operations-function
-          pending-input-identifier (tools-p t)
-          tool-allowlist (tool-restriction-p nil) (goal-continuations-p t)
+          pending-input-identifier (goal-continuations-p t)
           (fatal-agent-loop-errors-p t))
   "Run model INPUT with established expected, cancellation, and fatal handling."
   (application--call-with-model-error-handling
@@ -2474,9 +2470,6 @@ user model turn, while retaining cancellation and error presentation."
       :user-message-persisted-function user-message-persisted-function
       :pending-operations-function     pending-operations-function
       :pending-input-identifier        pending-input-identifier
-      :tools-p                         tools-p
-      :tool-allowlist                  tool-allowlist
-      :tool-restriction-p              tool-restriction-p
       :goal-continuations-p            goal-continuations-p))
    :fatal-agent-loop-errors-p fatal-agent-loop-errors-p))
 

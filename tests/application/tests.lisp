@@ -4472,7 +4472,7 @@ Pass the arguments in this form: {}" "Missing: uri.")
          (test-assert (eq (application-provider application) provider)
                       "the user can select a model after the rejected message")))
       (test-assert
-       (eq (application--run-message-input application "Hello after selection." :tools-p nil) ':continue)
+       (eq (application--run-message-input application "Hello after selection.") ':continue)
        "a later message completes in the same application")
       (test-assert
        (and (= (length (scripted-provider-input-snapshots provider)) 1)

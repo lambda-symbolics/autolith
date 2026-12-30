@@ -1494,7 +1494,7 @@
            (when owned-p (compaction-owner-test--settled application 150))
            (compaction-owner-test--call-with-credentials
             application (lambda ()
-                         (application--run-message-input application "Later actual user input." :tools-p nil :goal-continuations-p nil)))
+                         (application--run-message-input application "Later actual user input." :goal-continuations-p nil)))
            (test-assert (equal '(nil t) (compaction-owner-compaction-flags provider)) "Later input gets its ordinary answer.")
            (when owned-p (compaction-owner-test--settled application 180)))
          (setf (application-input-controller application) nil)))
@@ -1563,9 +1563,9 @@
                       (:manual
                        (application-compact application))
                       (:turn
-                       (nth-value 1 (application--run-turn application "Perform requested work." :tools-p nil :continuation-p t)))
+                       (nth-value 1 (application--run-turn application "Perform requested work." :continuation-p t)))
                       (:message
-                       (application--run-message-input application "Actual mission input." :tools-p nil))
+                       (application--run-message-input application "Actual mission input."))
                       (:continuation
                        (application--run-goal-continuations application))
                       (:wakeup
@@ -1795,7 +1795,7 @@
                                              :usage (json-object "input_tokens" 20 "output_tokens" 10))))
               (handler-case
                   (setf reuse-result (application--run-message-input
-                                      application "Later explicit user work." :tools-p nil :goal-continuations-p nil))
+                                      application "Later explicit user work." :goal-continuations-p nil))
                 (error (condition)
                   (setf reuse-failure condition)))
               (setf (getf snapshot :reuse-failure) (and reuse-failure (type-of reuse-failure))
