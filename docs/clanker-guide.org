@@ -1202,8 +1202,7 @@ We tested directory traversal protection on NetBSD 10.2 with FFS and on a
 custom NetBSD 11.0 kernel with GEFS. Start outside the protected trees
 with no open directory descriptors. Keep the working directory and file
 descriptors stable during initialization. Directory names and metadata may
-be visible. For command isolation use the process group helper and ABI 2
-of the module. The earlier module supports only folder protection.
+be visible. For command isolation, install the process group helper too.
 
 Use local file systems with kauth checks and existing writable roots on
 FFS, GEFS or tmpfs. The kernel denies writes if it cannot establish ancestry
