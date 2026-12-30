@@ -222,7 +222,10 @@
     (make-context-contribution
      :identifier        "protected-folders"
      :instruction       (format nil "~A~@[~%~A~]~2%Protected path patterns, quoted as data:~%~S"
-                                *protected-folder-refusal-instruction* *protected-folder-warning* *tool-path-blacklist*)
+                                *protected-folder-refusal-instruction*
+                                (when *protected-folder-warning*
+                                  "Kernel protection is unavailable. The same restrictions apply to all tools.")
+                                *tool-path-blacklist*)
      :priority 100 :lifetime ':while-relevant :class ':mandatory
      :deduplication-key "protected-folders")))
 

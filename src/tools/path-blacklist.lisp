@@ -182,9 +182,13 @@ For recursive requests, accept any prefix of a possible match."
            (when targets
              (setf *protected-folder-targets* targets)
              (platform-protect-folders *platform* (remove-duplicates (mapcar #'second targets) :test #'equal))))
-       ((or configuration-error platform-error file-error sb-posix:syscall-error cl-exec-sandbox:sandbox-error) ()
+       ((or configuration-error platform-error file-error sb-posix:syscall-error cl-exec-sandbox:sandbox-error) (condition)
          (setf *protected-folder-warning*
-               "The kernel could not protect all configured folders. Native tools enforce the blacklist, but commands, Lisp and extensions may access those folders. Check the configuration and OS support, then restart the world server.")))
+               (format nil "Could not ~A: ~A~%Native tools enforce the blacklist, but commands, Lisp and extensions may access those folders. Fix the cause and restart the world server."
+                       (if *protected-folder-targets*
+                           "activate kernel protection for the configured folders"
+                           "resolve the protected folders")
+                       (bounded-string (princ-to-string condition) :limit 2000)))))
      (setf *protected-folder-policy* (mapcar (lambda (entry)
                                                (if (stringp entry)
                                                    (copy-seq entry)

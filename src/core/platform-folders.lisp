@@ -170,23 +170,45 @@
 ;;;; -- macOS Seatbelt --
 
 #+darwin
+(-> seatbelt--folder-profile (list) string)
+#+darwin
+(defun seatbelt--folder-profile (directories)
+  "Return a Seatbelt profile that denies access to DIRECTORIES and their contents."
+  (with-output-to-string (stream)
+    (write-line "(version 1) (allow default)" stream)
+    (dolist (directory directories)
+      ;; SBCL can print base strings as #A arrays. Seatbelt accepts only quoted paths.
+      (write-string "(deny file-read* file-write* process-exec (subpath \"" stream)
+      (loop for character across (string-right-trim "/" (uiop:native-namestring directory))
+            do (when (< (char-code character) 32)
+                 (error 'platform-error :operation ':protect-folders
+                                        :message   "Seatbelt paths cannot contain control characters."))
+               (when (member character '(#\\ #\"))
+                 (write-char #\\ stream))
+               (write-char character stream))
+      (write-line "\"))" stream))))
+
+#+darwin
 (defmethod platform-protect-folders ((platform posix-platform) directories)
   "Apply one Seatbelt profile to the current process and its descendants."
-  (let ((profile
-          (with-output-to-string (stream)
-            (write-line "(version 1) (allow default)" stream)
-            (dolist (directory directories)
-              (let ((path (string-right-trim "/" (uiop:native-namestring directory))))
-                (when (some (lambda (character) (< (char-code character) 32)) path)
-                  (error 'platform-error :operation ':protect-folders
-                                         :message "Seatbelt paths cannot contain control characters."))
-                (with-standard-io-syntax
-                  (format stream "(deny file-read* file-write* process-exec (subpath ~S))~%" path)))))))
+  (let ((profile (seatbelt--folder-profile directories)))
     (sb-alien:load-shared-object "/usr/lib/libsandbox.dylib")
-    (posix--check-protection
-     (sb-alien:alien-funcall
-      (sb-alien:extern-alien "sandbox_init" (function sb-alien:int sb-alien:c-string
-                                                     sb-alien:unsigned-long-long sb-alien:system-area-pointer))
-      profile 0 (sb-sys:int-sap 0))
-     "sandbox_init"))
+    (sb-alien:with-alien ((diagnostic sb-alien:system-area-pointer (sb-sys:int-sap 0)))
+      (unwind-protect
+           (unless (zerop (sb-alien:alien-funcall
+                           (sb-alien:extern-alien "sandbox_init"
+                                                  (function sb-alien:int (sb-alien:c-string :external-format :utf-8)
+                                                            sb-alien:unsigned-long-long (* sb-alien:system-area-pointer)))
+                           profile 0 (sb-alien:addr diagnostic)))
+             (let* ((code   (sb-alien:get-errno))
+                    (detail (unless (zerop (sb-sys:sap-int diagnostic))
+                              (sb-alien:deref (sb-alien:cast (sb-alien:addr diagnostic) (* sb-alien:c-string))))))
+               (error 'platform-error :operation ':sandbox-init
+                                      :code      code
+                                      :message   (format nil "macOS Seatbelt sandbox_init failed (errno ~D): ~A"
+                                                         code (or detail (sb-int:strerror code))))))
+        (unless (zerop (sb-sys:sap-int diagnostic))
+          (sb-alien:alien-funcall (sb-alien:extern-alien "sandbox_free_error"
+                                                         (function sb-alien:void sb-alien:system-area-pointer))
+                                  diagnostic)))))
   nil)
