@@ -310,8 +310,8 @@
                   (events                         nil)
                   (conversation                   nil))
              (labels ((response-source (text)
-                        "Return native lines that contain TEXT and a terminal event."
-                        (format nil "~{~A~%~}"
+                        "Return indented NDJSON lines that contain TEXT and a terminal event."
+                        (format nil "~{  ~A~%~}"
                                 (mapcar #'json-encode
                                         (list (json-object "message" (json-object "role"    "assistant"
                                                                                   "content" text)

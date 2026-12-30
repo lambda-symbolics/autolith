@@ -498,7 +498,6 @@
                 #:*rlm-default-call-budget*
                 #:*rlm-default-depth-budget*
                 #:*rlm-default-token-budget*
-                #:*provider-transport-operation-wrapper*
                 #:*sse-read-line-function*
                 #:*stream-limit-error-class*
                 #:assistant-delta-event
