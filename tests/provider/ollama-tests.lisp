@@ -300,11 +300,11 @@
   "Test that a stalled NDJSON stream reconnects and that steady output renews the deadline."
   (with-test-environment (("OLLAMA_API_KEY" "fixture-chat"))
     (loop
-      for (line-delays expected-text expected-attempts) in '(((0.6 0.6 0.6) "first" 1)
-                                                             ((0 2)         "second" 2))
+      for (line-delays expected-text expected-attempts) in '(((1.2 1.2 1.2) "first" 1)
+                                                             ((0 4)         "second" 2))
       do (with-test-configuration (configuration)
            (let* ((configuration                  (configuration-copy configuration :provider-validation-p nil))
-                  (*sse-inactivity-seconds*       1)
+                  (*sse-inactivity-seconds*       3)
                   (*bounded-retry-sleep-function* (constantly nil))
                   (attempts                       0)
                   (events                         nil)
