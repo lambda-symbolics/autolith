@@ -523,7 +523,7 @@ REASONING-CONTEXT is the retention mode its response metadata reports."
                                   (make-instance 'ollama-cloud-provider :configuration configuration)
                                   (make-instance 'openai-compatible-provider :configuration configuration
                                                  :display-name "Inert" :family ':openai-compatible)))
-             (let* ((schemas (learn-tool-schemas (make-learn-tool configuration registry encoder)))
+             (let* ((schemas (learn-tool-schemas (make-learn-tool registry encoder)))
                     (body    (provider-request-object encoder conversation schemas))
                     (tools   (json-get body "tools"))
                     (entries (or (json-get (aref tools 0) "functionDeclarations") tools))

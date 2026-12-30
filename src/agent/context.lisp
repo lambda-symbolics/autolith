@@ -564,7 +564,7 @@ stays cached across midnight; this separate block carries the change instead."
 A matched measurement already includes request-local guidance. Charge only
 new retained history here; admission replaces temporary context when encoding."
   (let* ((tools   (if tool-registry
-                      (learn-tool-schemas (make-learn-tool configuration tool-registry provider))
+                      (learn-tool-schemas (make-learn-tool tool-registry provider))
                       #()))
          (items   (conversation-input-items-for-family
                     conversation (or family (and provider (provider-family provider))

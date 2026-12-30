@@ -1783,9 +1783,7 @@ new evidence from the selected items as unsummarized."
     (return-from agent--tool-namespaces
       (if compaction-p
           (continuation-tool-namespaces :experience-p experience-p)
-          (learn-tool-schemas (make-learn-tool (agent-configuration agent)
-                                               (agent-tool-registry agent)
-                                               (agent-provider agent))))))
+          (learn-tool-schemas (make-learn-tool (agent-tool-registry agent) (agent-provider agent))))))
   (let ((offered (if restricted-tools
                      (tool-registry-provider-schemas (agent-tool-registry agent) :tools restricted-tools)
                      #())))
@@ -2088,7 +2086,7 @@ compaction before the user message."
               ;; Keep the same schemas on the final request so it can reuse the cached prefix.
                (catalog
                  (and tools-p (not tool-restriction-p)
-                      (make-learn-tool (agent-configuration agent) (agent-tool-registry agent) (agent-provider agent))))
+                      (make-learn-tool (agent-tool-registry agent) (agent-provider agent))))
                (restricted-tools
                  (and tools-p tool-restriction-p (agent--restricted-tools agent tool-allowlist)))
                (tool-namespaces

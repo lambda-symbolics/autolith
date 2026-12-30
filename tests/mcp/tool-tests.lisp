@@ -2147,7 +2147,7 @@
                     (tool-registry-find registry "mcp" "get-prompt"))
                   (schemas
                     (tool-result-content
-                     (tool-execute (make-learn-tool configuration registry nil) context
+                     (tool-execute (make-learn-tool registry nil) context
                                    (json-object "namespace" (tool-namespace provider-tool)))))
                   (identity
                     (format
@@ -4207,7 +4207,7 @@
              (test-mcp--lease registry manager)
              (let* ((read-tool (test-mcp--tool-with-raw-name registry "read file"))
                     (mutate (test-mcp--tool-with-raw-name registry "mutate"))
-                    (catalog (make-learn-tool configuration registry provider)))
+                    (catalog (make-learn-tool registry provider)))
                (labels ((call (tool arguments &key restricted-p)
                           (if restricted-p
                               (json-object "type" "function_call" "call_id" "mcp-direct"
@@ -4268,7 +4268,7 @@
                          (= before (send-count)))
                     "refresh revokes the request's old projection without sending"))
                  (let* ((fresh (test-mcp--tool-with-raw-name registry "read file"))
-                        (snapshot (make-learn-tool configuration registry provider)))
+                        (snapshot (make-learn-tool registry provider)))
                    (test-assert (and (not (eq read-tool fresh))
                                      (tool-result-success-p
                                       (invoke (call fresh (json-object)) :snapshot snapshot)))

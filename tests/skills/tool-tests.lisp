@@ -28,7 +28,7 @@
            (registry     (skill-augment-tool-registry (make-instance 'tool-registry)))
            (*request-context-tool-registry* registry)
            (direct       (tool-registry-provider-schemas registry))
-           (discovery    (learn-tool-schemas (make-learn-tool configuration registry nil))))
+           (discovery    (learn-tool-schemas (make-learn-tool registry nil))))
       (skill-tool-tests--write (skill-global-root configuration) "probe/SKILL.sexp"
                                (skill-tests--definition "probe" "Example skill." "Probe instructions."))
       (flet ((catalog (schemas &key compaction-p)
