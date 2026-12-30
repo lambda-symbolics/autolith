@@ -427,7 +427,21 @@ if [[ $update_requested == true ]]; then
   exit $?
 fi
 
-if ! release_images_usable_p; then
+if release_images_usable_p; then
+  if [[ ${launcher_path##*/} == autolith && $from_source_requested == false &&
+        $recovery_requested == false ]]; then
+    # Share the successful probe only with this invocation of the bundled launcher.
+    # Keep its traps and shell options local to the child.
+    (
+      set +e +o pipefail
+      # Bash arrays cannot be imported from the environment.
+      release_probe=("$source_root" "$active_core" "$sbcl_command")
+      # shellcheck source=autolith
+      source "$source_root/bin/autolith" "$@"
+    )
+    exit $?
+  fi
+else
   release_images_build
 fi
 
