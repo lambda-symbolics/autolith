@@ -1365,7 +1365,6 @@ worker results become explicit unknown outcomes so provider history stays valid.
                  (clrhash wave-keys))))
       (loop for remaining on call-plans
             for plan = (first remaining)
-            for call = (getf plan :call)
             for tool = (getf plan :tool)
             for barrier-p = (and tool
                                  (tool-provider-round-trip-barrier-p tool))
@@ -1385,16 +1384,6 @@ worker results become explicit unknown outcomes so provider history stays valid.
                  :message
                  "This call was not executed because a preceding tool requires a provider round trip. Retry it after inspecting that tool's result and the refreshed instructions.")
                 (return))
-              (when (and tool-restriction-p
-                         (not (agent--tool-call-allowed-p call tool-allowlist)))
-                (error 'agent-loop-error
-                       :message
-                       (format nil
-                               "Tool ~A is unavailable during this restricted turn."
-                               (function-call-canonical-name call))
-                       :conversation-id
-                       (conversation-identifier (agent-conversation agent))
-                       :request-number nil))
               (when (or exclusive-p
                         (and key (gethash key wave-keys)))
                 (flush-wave))
