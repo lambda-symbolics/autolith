@@ -1283,6 +1283,7 @@
    #:debug-register-default-tools
    ;; Knowledge and recursive inference
    #:infer
+   #:procedure.run
    #:rlm-budget-create
    #:rlm-complete
    #:rlm-context-object-find
