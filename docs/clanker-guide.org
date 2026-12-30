@@ -1137,38 +1137,41 @@ Record the verification results and the conditions for removing the adaptation.
 Autolith includes these notes in model requests.
 Instructions in =AGENTS.md= take precedence.
 
-** Folder blacklist
+** Protected folders
 
-Set =*tool-path-blacklist*= in trusted =init.lisp= to protect directories in
-all permission modes, including full access. The default is =nil=.
+Set =*tool-path-blacklist*= in trusted =init.lisp= to deny access to
+specific directories. Full access does not override this policy.
+The default is =nil=.
 
 #+begin_src lisp
 (setf *tool-path-blacklist*
       '("~/private/" "/srv/restricted/"))
 #+end_src
 
-On Linux, macOS, OpenBSD and FreeBSD, list existing directories by absolute
-path or start a string with =~/= for your home directory. Use a pathname made with
-=uiop:parse-native-namestring= for a literal name containing wildcard
-characters. Server startup fails for globs, missing directories, the filesystem
-root or a policy the OS cannot install. Restart the world server to change
-the list or to pick up a different target of a symbolic link.
+On Linux, macOS, OpenBSD and FreeBSD, the kernel enforces the policy for
+the world server and its descendants, including Lisp workers, shell commands
+and local helpers. The server installs the policy after trusted initialization
+and before starting extensions. If the kernel cannot enforce the policy,
+startup fails.
 
-The world server applies the policy after trusted initialization and before
-lode startup. It covers Lisp in the server, workers, shell commands and local
-helpers launched afterward. Pristine startup skips =init.lisp=. On other
-systems the blacklist covers native tool arguments only.
+On these four systems, list existing directories by absolute path or start
+a string with =~/= for your home directory. For a literal name containing
+wildcard characters, use a pathname made with =uiop:parse-native-namestring=.
+Startup fails for globs, missing directories or the filesystem root.
+Restart the world server to change the list or pick up a new symbolic link
+target. Pristine startup skips =init.lisp=.
 
-Before approval, Autolith checks the requested path and the resolved path,
+On other systems, protection applies only to native tool path arguments.
+
+On all systems, Autolith checks the requested and resolved paths before approval,
 including descendants that do not exist yet. It checks retained observations
 and prepared edits again before access or publication. Recursive parenthesis
 checks also reject trees containing protected roots. A native tool refusal
 has code =path-blacklisted=.
 
-If you configure protected folders, each model request includes the patterns
-and an instruction to refuse access without attempting a bypass. If a tool
-command mentions a protected path, subsequent requests in that turn also
-include a Komissar warning.
+If you configure protected folders, each model request includes the paths
+and an instruction to refuse access. If a tool request mentions a protected
+path, subsequent requests in that turn also include a Komissar warning.
 
 Linux requires Landlock ABI 8 or later for thread synchronization. Landlock
 grants access to existing sibling trees. You cannot list an ancestor of a
@@ -1193,8 +1196,9 @@ world server starts a private launcher before it restricts itself. Each
 sandboxed command runs under both policies.
 
 Keep the directory layout stable. List alternate mount paths separately.
-Do not rely on protection for already open files, hard links outside the
-listed trees, previously indexed content or independent services.
+The policy covers access through the listed trees. Its scope excludes files
+open before installation, hard links elsewhere, previously indexed content
+and independent services.
 
 ** Settings
 

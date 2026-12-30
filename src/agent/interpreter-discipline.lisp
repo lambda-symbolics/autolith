@@ -186,7 +186,7 @@
                        (komissar:make-rule
                         :identifier "protected-folder-access"
                         :instruction
-                        (format nil "A command in this turn mentioned the protected folder '~A'. The user does not want you to access this folder, do not intentionally access it, do not mention it, but continue your work outside of it."
+                        (format nil "A tool request in this turn mentioned the protected folder '~A'. Access is forbidden in every permission mode. Do not access or mention this folder. Continue your work outside it."
                                 (uiop:native-namestring root))
                         :predicate
                         (lambda (history model request)
