@@ -26,6 +26,11 @@ The cache keys include the build environment and the inputs for each group.
 Each build stages AUI and creates a new archive. Both musl jobs relink the
 static runtime with the selected native libraries.
 
+To rebuild both Linux archives for one libc, dispatch =Release= on the default
+branch. Set =tag= to the existing release tag and =platform= to =linux-glibc=
+or =linux-musl=. For glibc 2.31 compatibility, we build on Ubuntu 20.04 and
+use the Linux headers and syscall names from Ubuntu 22.04 for the sandbox.
+
 For a NetBSD rebuild, dispatch =Package NetBSD= with =tag= set to an existing
 release tag. The NetBSD job verifies the checksum before uploading the archive
 and checksum to the existing GitHub release.

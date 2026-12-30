@@ -17,6 +17,7 @@ on:
         description: Packages to rebuild
         type: choice
         options:
+          - linux-glibc
           - linux-musl
           - macos-arm64
           - macos-x86_64
@@ -97,7 +98,7 @@ jobs:
   package-linux-x86_64:
     name: Package Linux x86-64
     needs: release-source
-    if: github.event_name == 'repository_dispatch'
+    if: github.event_name == 'repository_dispatch' || inputs.platform == 'linux-glibc'
     runs-on: ubuntu-22.04
     env:
       AUTOLITH_PACKAGE_AUI: "1"
@@ -146,6 +147,30 @@ jobs:
             sh -s -- -y --default-toolchain 1.97.1 --profile minimal
           echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
 
+      - &linux-sandbox-headers
+        name: Prepare Linux sandbox headers
+        shell: bash
+        run: |
+          # Ubuntu 20.04 provides glibc 2.31. Use the kernel headers and syscall
+          # names from Ubuntu 22.04 for Landlock and openat2.
+          cd "$(mktemp -d)"
+          case $(dpkg --print-architecture) in
+            amd64) mirror=https://archive.ubuntu.com/ubuntu ;;
+            arm64) mirror=https://ports.ubuntu.com/ubuntu-ports ;;
+          esac
+          echo "deb $mirror jammy main" > sources.list
+          mkdir -p lists/partial
+          apt=(apt-get -o Dir::Etc::sourcelist="$PWD/sources.list" -o Dir::Etc::sourceparts=-
+               -o Dir::State::lists="$PWD/lists")
+          "${apt[@]}" update
+          "${apt[@]}" download linux-libc-dev libc6-dev
+          dpkg-deb -x linux-libc-dev_*.deb kernel
+          dpkg-deb -x libc6-dev_*.deb libc
+          arch=$(gcc -print-multiarch)
+          include=$PWD/kernel/usr/include
+          install -Dm644 "libc/usr/include/$arch/bits/syscall.h" "$include/$arch/bits/syscall.h"
+          echo "C_INCLUDE_PATH=$include/$arch:$include" >> "$GITHUB_ENV"
+
       - name: Package Linux release
         run: ./script/ci-package-release dist/
 
@@ -167,7 +192,7 @@ jobs:
   package-linux-aarch64:
     name: Package Linux aarch64
     needs: release-source
-    if: github.event_name == 'repository_dispatch'
+    if: github.event_name == 'repository_dispatch' || inputs.platform == 'linux-glibc'
     runs-on: ubuntu-24.04-arm
     env:
       AUTOLITH_PACKAGE_AUI: "1"
@@ -206,6 +231,8 @@ jobs:
             https://sh.rustup.rs |
             sh -s -- -y --default-toolchain 1.97.1 --profile minimal
           echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+
+      - *linux-sandbox-headers
 
       - name: Package Linux release
         run: ./script/ci-package-release dist/
