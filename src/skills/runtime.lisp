@@ -115,18 +115,11 @@ bundled, then the configured extra skill roots in their given order."
 
 (-> skill--load-tool-visible-p (request-context) boolean)
 (defun skill--load-tool-visible-p (request)
-  "Return true if REQUEST offers skill.load directly or through use."
-  (loop for schema across (request-context-tool-namespaces request)
-        for name = (and (json-object-p schema) (json-get schema "name"))
-        thereis (or (and (equal name "use")
-                         (equal (json-get schema "type") "function")
-                         *request-context-tool-registry*
-                         (not (null (tool-registry-find *request-context-tool-registry* "skill" "load"))))
-                    (and (equal name "skill")
-                         (vectorp (json-get schema "tools"))
-                         (loop for tool across (json-get schema "tools")
-                               thereis (and (json-object-p tool)
-                                            (equal (json-get tool "name") "load")))))))
+  "Return true if REQUEST offers skill.load through use."
+  (and (find "use" (request-context-tool-namespaces request)
+             :key (lambda (schema) (json-get schema "name")) :test #'equal)
+       *request-context-tool-registry*
+       (not (null (tool-registry-find *request-context-tool-registry* "skill" "load")))))
 
 (-> skill-context-contributor (request-context) list)
 (defun skill-context-contributor (request)

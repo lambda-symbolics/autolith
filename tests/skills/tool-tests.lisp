@@ -27,8 +27,7 @@
     (let* ((conversation (conversation-create configuration :identifier "skill-provider"))
            (registry     (skill-augment-tool-registry (make-instance 'tool-registry)))
            (*request-context-tool-registry* registry)
-           (direct       (tool-registry-provider-schemas registry))
-           (discovery    (learn-tool-schemas (make-learn-tool registry nil))))
+           (ordinary     (learn-tool-schemas (make-learn-tool registry nil))))
       (skill-tool-tests--write (skill-global-root configuration) "probe/SKILL.sexp"
                                (skill-tests--definition "probe" "Example skill." "Probe instructions."))
       (flet ((catalog (schemas &key compaction-p)
@@ -37,13 +36,13 @@
                                                 :conversation conversation
                                                 :tool-namespaces schemas
                                                 :compaction-p compaction-p))))
-        (dolist (schemas (list direct discovery))
-          (let ((entries (catalog schemas)))
-            (test-assert (and (= (length entries) 1)
-                              (search "probe" (context-contribution-instruction (first entries))))
-                         "Direct and discovery requests expose the skill catalog.")))
-        (test-assert (null (catalog #())) "A restricted request omits the catalog.")
-        (test-assert (null (catalog discovery :compaction-p t)) "Compaction omits the catalog."))))
+        (let ((entries (catalog ordinary)))
+          (test-assert (and (= (length entries) 1)
+                            (search "probe" (context-contribution-instruction (first entries))))
+                       "An ordinary request contains the skill catalog."))
+        (test-assert (null (catalog (tool-registry-provider-schemas registry)))
+                     "A restricted request omits the catalog.")
+        (test-assert (null (catalog ordinary :compaction-p t)) "Compaction omits the catalog."))))
   nil)
 
 (-> test-skill-source-resource () null)
