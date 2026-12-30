@@ -46,7 +46,7 @@
                                   "recovery/launcher.lisp"
                                   "bin/autolith"
                                   "bin/autolithd"
-                                  "bin/autolithd.lisp"
+                                  "script/launcher-cli.sh"
                                   "bin/autolith-active"
                                   "bin/autolith-runtime"
                                   "script/check"
@@ -74,7 +74,7 @@
                        :source-launcher-blob        (file-identity "recovery/launcher.lisp")
                        :stable-launcher-blob        (file-identity "bin/autolith")
                        :daemon-launcher-blob        (file-identity "bin/autolithd")
-                       :daemon-entry-blob           (file-identity "bin/autolithd.lisp")
+                       :launcher-cli-blob           (file-identity "script/launcher-cli.sh")
                        :active-source-launcher-blob (file-identity "bin/autolith-active")
                        :runtime-adapter-blob        (file-identity "bin/autolith-runtime")
                        :check-blob                  (file-identity "script/check")

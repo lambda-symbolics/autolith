@@ -86,11 +86,8 @@
            (declare (ignore server))
            (let ((result
                    (acp-launcher-tests--initialize
-                    (sbcl-command)
-                    :arguments (list "--noinform" "--no-sysinit" "--no-userinit" "--script"
-                                     (namestring (asdf:system-relative-pathname
-                                                  :autolith "script/launcher.lisp"))
-                                     "--from-source" "acp")
+                    (namestring (asdf:system-relative-pathname :autolith "bin/autolith"))
+                    :arguments '("--from-source" "acp")
                     :directory root)))
              (test-assert
               (equal "autolith" (agentcomms:json-get
@@ -114,9 +111,7 @@
      (lambda ()
        (multiple-value-bind (output diagnostics status)
            (uiop:run-program
-            (list (sbcl-command) "--noinform" "--no-sysinit" "--no-userinit"
-                  "--script" (namestring (asdf:system-relative-pathname
-                                          :autolith "script/launcher.lisp"))
+            (list (namestring (asdf:system-relative-pathname :autolith "bin/autolith"))
                   "--from-source" "--pristine" "acp" "--permissions" "invalid")
             :directory root :input nil :output ':string :error-output ':string
             :ignore-error-status t)
