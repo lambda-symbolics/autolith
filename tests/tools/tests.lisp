@@ -635,10 +635,8 @@
                     (test-assert (and (not executed-p)
                                       (eq (tool-result-error-code result) ':unknown-arguments))
                                  "argument mechanics rejects before dispatch")
-                    (test-assert (and (equal (json-get retry "namespace") "probe")
-                                      (equal (json-get retry "name") "contract")
-                                      (equal (json-get (json-get retry "arguments") "path") "workspace:probe"))
-                                 "mechanics retry carries tool identity and supplied value"))
+                    (test-assert (equalp retry (json-object "path" "workspace:probe"))
+                                 "the expected form contains the corrected name and the supplied value"))
                   (let ((result (tool-registry-execute-call
                                  probe-registry
                                  (json-object "namespace" "probe" "name" "contract"

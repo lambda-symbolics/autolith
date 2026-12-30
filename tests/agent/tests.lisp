@@ -1399,7 +1399,7 @@ REASONING-CONTEXT is the retention mode its response metadata reports."
 
 (-> test-agent-tool-retry-guidance () null)
 (defun test-agent-tool-retry-guidance ()
-  "Test missing-argument skeletons and inherited diagnoses for changed failures."
+  "Test that argument errors show the expected form and that changed failures inherit diagnoses."
   (let* ((configuration (test-configuration))
          (root          (test-configuration-root configuration)))
     (unwind-protect
@@ -1443,11 +1443,9 @@ REASONING-CONTEXT is the retention mode its response metadata reports."
                         (conversation-pathname conversation)))))
                (test-assert
                 (and (= (length outputs) 2)
-                     (search "required arguments are missing: value"
-                             (first outputs))
-                     (search "Call skeleton:" (first outputs))
-                     (search "\"value\":\"\"" (first outputs)))
-                "a missing required argument returns a concrete retry skeleton")
+                     (equalp (json-decode (subseq (first outputs) (position #\{ (first outputs))))
+                             (json-object "value" "")))
+                "a missing required argument returns the expected form of the arguments")
                (test-assert
                 (string= (second outputs) "echo: fixed")
                 "the corrected call executes on the following provider round")
