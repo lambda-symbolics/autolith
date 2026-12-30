@@ -1027,7 +1027,29 @@
                          (search "Temporary context" context-content)))
                   "goal and mutable context trail cacheable conversation history")
                  (test-assert (null (json-get request "prompt_cache_key"))
-                  "generic OpenAI-compatible requests omit unsupported cache fields"))))
+                             "generic OpenAI-compatible requests omit unsupported cache fields")))
+             (conversation-append-provider-item
+              conversation (json-object "type" "reasoning_content" "content" "Check both files."))
+             (conversation-append-provider-item
+              conversation (json-object "type" "message" "role" "assistant" "content" "I will read both."))
+             (dolist (id '("first" "second"))
+               (conversation-append-provider-item
+                conversation (json-object "type" "function_call" "call_id" id "namespace" "fs"
+                                          "name" "read" "arguments" "{}")))
+             (dolist (id '("first" "second"))
+               (conversation-append-tool-result conversation id :tool-name "fs.read" :output id :success-p t))
+             (let* ((loaded   (conversation-load (conversation-pathname conversation)))
+                    (messages (json-get (provider-request-object provider loaded tools) "messages"))
+                    (answer   (aref messages 2)))
+               (test-assert
+                (and (equal (json-get answer "reasoning_content") "Check both files.")
+                     (equal (json-get answer "content") "I will read both.")
+                     (equal (map 'list (lambda (call) (json-get call "id")) (json-get answer "tool_calls"))
+                            '("first" "second"))
+                     (equal (json-get (aref messages 3) "tool_call_id") "first")
+                     (equal (json-get (aref messages 4) "tool_call_id") "second")
+                     (notany #'chat-reasoning-item-p (conversation-input-items-for-family loaded ':openai)))
+                "After reload, only the original provider gets the reasoning with the text and both calls")))
            (register-openai-compatible-provider :name           "test-openai-no-stream-usage"
                                                 :models         '("test/no-stream-usage")
                                                 :endpoint
