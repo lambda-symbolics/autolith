@@ -467,7 +467,7 @@ jobs:
       - name: Package FreeBSD release
         uses: vmactions/freebsd-vm@v1
         with:
-          release: "15"
+          release: "15.2"
           mem: 8192
           envs: AUTOLITH_PACKAGE_CACHE
           # A prepared disk includes the old source tree. The next sync does
@@ -481,14 +481,18 @@ jobs:
             set -eu
             export PATH="$HOME/bin:/usr/local/bin:$PATH"
             AUTOLITH_PACKAGE_AUI=1 ./script/ci-package-release dist/
+            sh script/package-bsd-module
 
       - name: Upload FreeBSD release artifacts
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          module=autolith-"$AUTOLITH_RELEASE_TAG"-amd64-freebsd-15.2-RELEASE-GENERIC-mac_exec_sandbox.ko
+          (cd dist && sha256sum -c "$module.sha256")
           gh release upload "$AUTOLITH_RELEASE_TAG" \
             dist/autolith-"$AUTOLITH_RELEASE_TAG"-x86_64-freebsd.tar.gz \
             dist/autolith-"$AUTOLITH_RELEASE_TAG"-x86_64-freebsd.tar.gz.sha256 \
+            "dist/$module" "dist/$module.sha256" \
             --clobber
 
   package-netbsd-x86_64:

@@ -1,0 +1,55 @@
+#!/bin/sh
+# Build in a fresh directory against the source set for the release VM.
+set -eu
+
+case "$(uname -srm)" in
+  'FreeBSD 15.2-RELEASE amd64')
+    test "$(sysctl -n kern.ident)" = GENERIC
+    os=freebsd
+    module=mac_exec_sandbox.ko
+    url=https://download.freebsd.org/releases/amd64/15.2-RELEASE/src.txz
+    digest=721bdb69c0a33db4269120b7870b30a229bbc7d2831faf7fc222eca60984ad1d
+    ;;
+  'NetBSD 10.2 amd64')
+    case "$(uname -v)" in
+      'NetBSD 10.2 (GENERIC) '*) ;;
+      *) exit 1 ;;
+    esac
+    os=netbsd
+    module=exec_sandbox.kmod
+    url=https://cdn.netbsd.org/pub/NetBSD/NetBSD-10.2/source/sets/syssrc.tgz
+    digest=561515bdfc8d35fc25489f3e4c28ec1a7a13ac35d391aa9cf86b67d70fdc956e
+    ;;
+  *) echo "Unsupported kernel: $(uname -srm)" >&2; exit 1 ;;
+esac
+
+revision=$(awk -F '"' '
+  $2 == "cl-exec-sandbox" { locked = 1 }
+  locked && /:version / { sub(/^git-/, "", $2); print $2; exit }
+' qlfile.lock)
+case "$revision" in *[!0-9a-f]*) exit 1 ;; esac
+test "${#revision}" -eq 40
+helper=.qlot/dists/cl-exec-sandbox/software/cl-exec-sandbox-ref-$revision/helper/$os
+work=$(mktemp -d /var/tmp/autolith-module.XXXXXX)
+trap 'rm -rf "$work"' EXIT
+cp -R "$helper" "$work/module"
+archive=${1:-$work/${url##*/}}
+if [ "$#" -eq 0 ]; then
+  curl -fsSL "$url" -o "$archive"
+fi
+test "$(sha256 -q "$archive")" = "$digest"
+case "$os" in
+  freebsd)
+    tar -C "$work" -xf "$archive" usr/src/sys
+    (cd "$work/module" && make -s SYSDIR="$work/usr/src/sys" all)
+    ;;
+  netbsd)
+    tar -C "$work" -xzf "$archive"
+    (cd "$work/module" && make -s NETBSDSRCDIR="$work/usr/src" dependall)
+    ;;
+esac
+
+name=autolith-v$(cat VERSION)-amd64-$os-$(uname -r)-GENERIC-$module
+mkdir -p dist
+cp "$work/module/$module" "dist/$name"
+(cd dist && printf '%s  %s\n' "$(sha256 -q "$name")" "$name" > "$name.sha256")

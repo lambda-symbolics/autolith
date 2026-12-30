@@ -65,7 +65,7 @@ jobs:
       - name: Package NetBSD release
         uses: vmactions/netbsd-vm@v1
         with:
-          release: "10"
+          release: "10.2"
           mem: 8192
           envs: RELEASE_TAG PROVISION_ONLY AUTOLITH_PACKAGE_CACHE
           cache-after-prepare: false
@@ -124,6 +124,7 @@ jobs:
               exit 0
             fi
             AUTOLITH_PACKAGE_AUI=1 ./script/ci-package-release dist/
+            sh script/package-bsd-module
             release_name=autolith-"$RELEASE_TAG"-x86_64-netbsd
             (cd dist && sha256sum -c "$release_name.tar.gz.sha256")
 
@@ -132,7 +133,10 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          module=autolith-"$RELEASE_TAG"-amd64-netbsd-10.2-GENERIC-exec_sandbox.kmod
+          (cd dist && sha256sum -c "$module.sha256")
           gh release upload "$RELEASE_TAG" \
             dist/autolith-"$RELEASE_TAG"-x86_64-netbsd.tar.gz \
             dist/autolith-"$RELEASE_TAG"-x86_64-netbsd.tar.gz.sha256 \
+            "dist/$module" "dist/$module.sha256" \
             --clobber
