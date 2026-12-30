@@ -11,7 +11,7 @@
     :reader        learn-tool-procedures-p
     :type          boolean
     :documentation "Whether this registry permits workspace procedure calls."))
-  (:documentation "A request-local catalog for discovery and direct dispatch."))
+  (:documentation "A request-local catalog for the discovery and the resolution of tools."))
 
 (defparameter *learn-tool-page-size* 16
   "The maximum number of full schemas to return in one discovery result.")
@@ -147,17 +147,14 @@
 (-> learn-tool-resolve (learn-tool configuration json-object) (option tool))
 (defun learn-tool-resolve (catalog configuration call)
   "Resolve CALL against CATALOG. Replace a use envelope with the exact target and its arguments."
-  (let* ((direct-p (non-empty-string-p (json-get call "namespace")))
-         (name     (json-get call "name"))
-         (envelope (and (not direct-p) (json-string= name "use") (json-decode (json-get call "arguments"))))
-         (target   (if envelope (json-get envelope "name") (function-call-canonical-name call))))
-    (unless (or direct-p envelope)
-      (return-from learn-tool-resolve (and (json-string= name "learn") catalog)))
-    (when (and envelope
-               (not (and (non-empty-string-p target) (or (position #\. target) (string= target "learn"))
-                         (json-object-p (json-get envelope "arguments")))))
+  (unless (json-string= (json-get call "name") "use")
+    (return-from learn-tool-resolve (and (json-string= (json-get call "name") "learn") catalog)))
+  (let* ((envelope (json-decode (json-get call "arguments")))
+         (target   (json-get envelope "name")))
+    (unless (and (non-empty-string-p target) (or (position #\. target) (string= target "learn"))
+                 (json-object-p (json-get envelope "arguments")))
       (error 'tool-error :message "Pass namespace.name or learn and a JSON object of arguments to use."))
-    (when (and envelope (member target '("learn" "functions.learn") :test #'string=))
+    (when (member target '("learn" "functions.learn") :test #'string=)
       (setf (gethash "name" call) "learn"
             (gethash "arguments" call) (json-encode (json-get envelope "arguments")))
       (return-from learn-tool-resolve catalog))
@@ -165,10 +162,9 @@
                     (when (and (learn-tool-procedures-p catalog) (uiop:string-prefix-p "procedure." target))
                       (let ((id (subseq target (length "procedure."))))
                         (tool-resolve-target target (procedure-tools configuration id)))))))
-      (when envelope
-        (unless tool
-          (error 'tool-error :message (format nil "Unknown tool ~A." target)))
-        (setf (gethash "namespace" call) (tool-namespace tool)
-              (gethash "name" call)      (tool-name tool)
-              (gethash "arguments" call) (json-encode (json-get envelope "arguments"))))
+      (unless tool
+        (error 'tool-error :message (format nil "Unknown tool ~A." target)))
+      (setf (gethash "namespace" call) (tool-namespace tool)
+            (gethash "name" call)      (tool-name tool)
+            (gethash "arguments" call) (json-encode (json-get envelope "arguments")))
       tool)))

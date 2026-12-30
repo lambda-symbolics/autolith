@@ -322,24 +322,33 @@
        '("value"))))
     registry))
 
-(-> agent-test-call
-    (&key
-     (:call-id (option string))
-     (:namespace string)
-     (:name string)
-     (:arguments string))
+(-> agent-test-direct-call
+    (&key (:call-id (option string)) (:namespace (option string)) (:name string) (:arguments string))
     json-object)
-(defun agent-test-call
+(defun agent-test-direct-call
     (&key call-id (namespace "test") (name "echo") (arguments "{}"))
-  "Return a scripted function call with optional CALL-ID."
+  "Return a call that contains the name of the tool directly, with optional CALL-ID and NAMESPACE."
   (let ((call (json-object
                "type" "function_call"
-               "namespace" namespace
                "name" name
                "arguments" arguments)))
+    (when namespace
+      (setf (gethash "namespace" call) namespace))
     (when call-id
       (setf (gethash "call_id" call) call-id))
     call))
+
+(-> agent-test-call
+    (&key (:call-id (option string)) (:namespace string) (:name string) (:arguments string))
+    json-object)
+(defun agent-test-call
+    (&key call-id (namespace "test") (name "echo") (arguments "{}"))
+  "Return a scripted call of the tool NAMESPACE.NAME through use, with optional CALL-ID."
+  (agent-test-direct-call :call-id   call-id
+                          :namespace nil
+                          :name      "use"
+                          :arguments (format nil "{\"name\":\"~A.~A\",\"arguments\":~A}"
+                                             namespace name arguments)))
 
 (-> agent-test-message (string) json-object)
 (defun agent-test-message (text)
@@ -354,8 +363,8 @@
 (defun agent-test-checkpoint-call
     (&optional (arguments "{\"intent\":\"Resume the pending request.\",\"notes\":[{\"kind\":\"completed\",\"text\":\"Earlier work is recorded.\",\"refs\":[]}],\"next\":\"Verify the result.\",\"next_refs\":[]}"))
   "Return a scripted compaction.submit call with ARGUMENTS, by default a valid checkpoint."
-  (agent-test-call :call-id "checkpoint" :namespace "compaction" :name "submit"
-                   :arguments arguments))
+  (agent-test-direct-call :call-id "checkpoint" :namespace "compaction" :name "submit"
+                          :arguments arguments))
 
 (-> agent-test-refusal () json-object)
 (defun agent-test-refusal ()
@@ -717,7 +726,7 @@ REASONING-CONTEXT is the retention mode its response metadata reports."
              (agent-test-result
               "read-only-call"
               (list
-               (agent-test-call
+               (agent-test-direct-call
                 :call-id   "read-only-call"
                 :arguments "{\"value\":\"inspect\"}")))
              (agent-test-result
@@ -756,7 +765,7 @@ REASONING-CONTEXT is the retention mode its response metadata reports."
                       (agent-test-result
                        "forbidden-mutation"
                        (list
-                        (agent-test-call
+                        (agent-test-direct-call
                          :call-id   "forbidden-mutation"
                          :namespace "mutation"
                          :name      "write"
@@ -806,7 +815,7 @@ REASONING-CONTEXT is the retention mode its response metadata reports."
              (agent-test-result
               "restricted-workspace-read"
               (list
-               (agent-test-call
+               (agent-test-direct-call
                 :call-id   "restricted-workspace-read"
                 :namespace "resource"
                 :name      "read"
@@ -815,7 +824,7 @@ REASONING-CONTEXT is the retention mode its response metadata reports."
              (agent-test-result
               "restricted-agenda-read"
               (list
-               (agent-test-call
+               (agent-test-direct-call
                 :call-id   "restricted-agenda-read"
                 :namespace "resource"
                 :name      "read"
@@ -824,7 +833,7 @@ REASONING-CONTEXT is the retention mode its response metadata reports."
              (agent-test-result
               "restricted-fact-read"
               (list
-               (agent-test-call
+               (agent-test-direct-call
                 :call-id   "restricted-fact-read"
                 :namespace "resource"
                 :name      "read"
@@ -903,13 +912,13 @@ REASONING-CONTEXT is the retention mode its response metadata reports."
              (agent-test-result
               "tool-limit-first"
               (list
-               (agent-test-call
+               (agent-test-direct-call
                 :call-id   "tool-limit-first"
                 :arguments "{\"value\":\"first\"}")))
              (agent-test-result
               "tool-limit-second"
               (list
-               (agent-test-call
+               (agent-test-direct-call
                 :call-id   "tool-limit-second"
                 :arguments "{\"value\":\"second\"}"))))))
          (agent
@@ -953,7 +962,7 @@ REASONING-CONTEXT is the retention mode its response metadata reports."
              (agent-test-result
               "empty-allowlist-call"
               (list
-               (agent-test-call
+               (agent-test-direct-call
                 :call-id   "empty-allowlist-call"
                 :arguments "{\"value\":\"blocked\"}"))))))
          (agent
@@ -1184,15 +1193,15 @@ REASONING-CONTEXT is the retention mode its response metadata reports."
     (unwind-protect
          (let* ((conversation (conversation-create configuration
                                                   :identifier "duplicate-call-identity"))
-                (call         (agent-test-call :call-id "reused"))
+                (call         (agent-test-direct-call :call-id "reused"))
                 (reordered    (json-object "status" "completed"
                                            "call_id" "reused"
                                            "arguments" "{}"
                                            "name" "echo"
                                            "namespace" "test"
                                            "type" "function_call"))
-                (conflict     (agent-test-call :call-id   "reused"
-                                               :arguments "{\"value\":1}"))
+                (conflict     (agent-test-direct-call :call-id   "reused"
+                                                      :arguments "{\"value\":1}"))
                 (anonymous    (json-object "type" "function_call"
                                            "arguments" "{}"
                                            "name" "echo"
@@ -1293,12 +1302,12 @@ REASONING-CONTEXT is the retention mode its response metadata reports."
                               configuration :identifier (string-downcase (symbol-name scenario))))
                (items        (case scenario
                                (:duplicate
-                                (list (agent-test-call :call-id "twice" :arguments "{}")
-                                      (agent-test-call :call-id "twice" :arguments "{\"value\":1}")))
+                                (list (agent-test-direct-call :call-id "twice" :arguments "{}")
+                                      (agent-test-direct-call :call-id "twice" :arguments "{\"value\":1}")))
                                (:arguments
-                                (list (agent-test-call :call-id "string" :arguments "\"{}\"")))
+                                (list (agent-test-direct-call :call-id "string" :arguments "\"{}\"")))
                                (:missing-identifier
-                                (list (agent-test-call :arguments "{}")))
+                                (list (agent-test-direct-call :arguments "{}")))
                                (:accepted
                                 (list (agent-test-message "accepted")))))
                (result       (agent-test-result "accounted" items))
@@ -1548,7 +1557,7 @@ REASONING-CONTEXT is the retention mode its response metadata reports."
              (test-assert
               (equal (mapcar (lambda (record) (getf (rest record) :category))
                              tool-results)
-                     '(:success :failure))
+                     '(:success :mechanics))
               "successful and failed calls remain explicitly distinguished")))
       (platform-delete-directory-tree *platform* root :validate t :if-does-not-exist ':ignore)))
   nil)
@@ -1856,7 +1865,7 @@ REASONING-CONTEXT is the retention mode its response metadata reports."
 (defun test-agent-compaction-rejected-submission ()
   "Test a rejected submission earns one follow-up naming its problem and stays out of durable history."
   (loop for (rejected problem) in
-        (list (list (agent-test-call :call-id "call-wait" :namespace "job" :name "wait")
+        (list (list (agent-test-direct-call :call-id "call-wait" :namespace "job" :name "wait")
                     "exactly one compaction.submit call")
               (list (agent-test-checkpoint-call
                      "{\"intent\":\"Go on.\",\"title\":\"Rejected title\",\"notes\":[],\"next\":\"\",\"next_refs\":[\"missing\"]}")
@@ -2534,18 +2543,15 @@ REASONING-CONTEXT is the retention mode its response metadata reports."
          (conversation
            (conversation-create configuration :identifier "shell-authorization"))
          (call
-           (json-object
-            "type" "function_call"
-            "call_id" "shell-authorization-call"
-            "namespace" "shell"
-            "name" "run"
-            "arguments"
-            (json-encode
-             (json-object
-              "command"
-              (format nil "printf ran > ~A"
-                      (uiop:escape-shell-token (namestring marker)))
-              "directory" (namestring root)))))
+           (agent-test-call
+            :call-id   "shell-authorization-call"
+            :namespace "shell"
+            :name      "run"
+            :arguments (json-encode
+                        (json-object
+                         "command"   (format nil "printf ran > ~A"
+                                             (uiop:escape-shell-token (namestring marker)))
+                         "directory" (namestring root)))))
          (provider
            (make-instance
             'scripted-provider

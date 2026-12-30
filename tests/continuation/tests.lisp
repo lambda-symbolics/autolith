@@ -206,7 +206,7 @@
       (plan-update configuration steps)
       (conversation-append-user-message conversation "Fix the parser.")
       (conversation-append-provider-item
-       conversation (agent-test-call :call-id "call-1" :namespace "shell" :name "run"))
+       conversation (agent-test-direct-call :call-id "call-1" :namespace "shell" :name "run"))
       (conversation-append-tool-result conversation "call-1" :tool-name "shell.run"
                                                              :output    "12 tests passed"
                                                              :success-p t)

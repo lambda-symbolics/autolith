@@ -816,7 +816,7 @@
          (test-assert
           (tool-result-success-p
            (tool-registry-execute-call registry
-                                       (agent-test-call :namespace "mission" :name "verify")
+                                       (agent-test-direct-call :namespace "mission" :name "verify")
                                        (mission-test--context application)))
           "model verification uses the registered tool boundary")
          (test-assert (eq ':blocked (getf (application-goal application) :status))
