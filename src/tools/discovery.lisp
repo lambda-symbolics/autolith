@@ -11,14 +11,16 @@
     :reader        learn-tool-procedures-p
     :type          boolean
     :documentation "Whether this registry permits workspace procedure calls."))
-  (:documentation "A request-local catalog for the discovery and the resolution of tools."))
+  (:documentation "A catalog that is used to find and resolve the tools of one request."))
 
 (defparameter *learn-tool-page-size* 16
   "The maximum number of full schemas to return in one discovery result.")
 
 (-> learn-tool--description (list boolean) string)
 (defun learn-tool--description (targets procedures-p)
-  "List the names in TARGETS by namespace. Mention stored procedures if PROCEDURES-P is true."
+  "Return a text that contains the names in TARGETS, sorted by namespace.
+
+Stored procedures are also mentioned if PROCEDURES-P is true."
   (let ((groups (make-hash-table :test #'equal)))
     (dolist (tool targets)
       (push (tool-name tool) (gethash (tool-namespace tool) groups)))

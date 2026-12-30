@@ -2438,7 +2438,9 @@ scheduled wakeup before continuing."
           initial-steering-function
           user-message-persisted-function pending-operations-function
           pending-input-identifier (goal-continuations-p t))
-  "Run one user turn for CONTENT with optional goal continuations.
+  "Run one user turn for CONTENT.
+
+The active goal is continued after the turn if GOAL-CONTINUATIONS-P is true.
 
 When an input controller is present and no steering function is supplied, use
 the controller's steering hooks for command-driven messages."

@@ -493,12 +493,12 @@ a Responses function-call output has."
 
 (-> test-provider-web-search-offer () null)
 (defun test-provider-web-search-offer ()
-  "Test that web.run is offered only if the provider can execute it."
+  "Test that web.run is only offered if the provider can execute it."
   (with-test-configuration (configuration)
     (let ((registry (make-default-tool-registry :configuration configuration))
           (disabled (configuration-copy configuration :web-search-mode ':disabled)))
       (flet ((offered (provider)
-               "Return the names of the web tools that learn offers for PROVIDER."
+               "Return the names of the web tools that are offered by learn for PROVIDER."
                (sort (loop for tool in (learn-tool-targets (make-learn-tool registry provider))
                            when (uiop:string-prefix-p "web" (tool-namespace tool))
                              collect (tool-canonical-name tool))

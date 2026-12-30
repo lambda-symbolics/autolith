@@ -41,8 +41,8 @@
                             (search "probe" (context-contribution-instruction (first entries))))
                        "An ordinary request contains the skill catalog."))
         (test-assert (null (catalog (tool-registry-provider-schemas registry)))
-                     "A restricted request omits the catalog.")
-        (test-assert (null (catalog ordinary :compaction-p t)) "Compaction omits the catalog."))))
+                     "A restricted request does not contain the catalog.")
+        (test-assert (null (catalog ordinary :compaction-p t)) "A compaction request does not contain the catalog."))))
   nil)
 
 (-> test-skill-source-resource () null)
