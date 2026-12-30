@@ -37,11 +37,10 @@ let
   # - Servers, mail, Scalar and the Tk interfaces.
   # The binary cache has no such build, so skip the long Git test suite.
   gitMinimal = (pkgs.gitMinimal.override {
-    withGettext = false;
     doInstallCheck = false;
   }).overrideAttrs (old: {
     buildInputs = builtins.filter (input: (input.pname or "") != "curl") old.buildInputs;
-    makeFlags = old.makeFlags ++ [ "NO_CURL=1" ];
+    makeFlags = old.makeFlags ++ [ "NO_GETTEXT=1" "NO_CURL=1" ];
     nativeBuildInputs = old.nativeBuildInputs ++ [ pkgs.removeReferencesTo ];
     # Removing files before the fixup phase keeps the debug output free of
     # links to them.
