@@ -1182,10 +1182,13 @@ Some metadata, such as file sizes, can still be visible.
 macOS uses Seatbelt. OpenBSD uses locked =unveil= and explicit =pledge=
 exec promises. Programs that need their own =unveil= rules can fail.
 
-On FreeBSD and NetBSD, load the module before starting the server if you
-configure protected folders. Run as an ordinary user outside jails and
-chroots. Release assets include separate modules and SHA-256 checksums for
-amd64 GENERIC kernels on FreeBSD 15.2-RELEASE and NetBSD 10.2. Verify the
+On FreeBSD and NetBSD, load the module before starting the server for
+folder protection or command isolation. Without the module, the server
+starts and warns clients that sandbox mode is unavailable.
+
+Run as an ordinary user outside jails and chroots. Release assets include
+separate modules and SHA-256 checksums for amd64 GENERIC kernels on
+FreeBSD 15.2-RELEASE and NetBSD 10.2. Verify the
 checksum and kernel match. For custom or updated kernels, build from the
 pinned =cl-exec-sandbox= revision against your exact kernel sources.
 Neither module supports unloading before reboot.
@@ -1199,7 +1202,15 @@ We tested directory traversal protection on NetBSD 10.2 with FFS and on a
 custom NetBSD 11.0 kernel with GEFS. Start outside the protected trees
 with no open directory descriptors. Keep the working directory and file
 descriptors stable during initialization. Directory names and metadata may
-be visible. NetBSD has no workspace write or network sandbox.
+be visible. For command isolation use the process group helper and ABI 2
+of the module. The earlier module supports only folder protection.
+
+Use local file systems with kauth checks and existing writable roots on
+FFS, GEFS or tmpfs. The kernel denies writes if it cannot establish ancestry
+from the name cache. In sandbox mode you cannot create sockets, including
+local sockets. Autolith reserves missing project metadata names such as
+=.agents= with temporary empty directories. Direct deletions in the parent
+of protected metadata can fail even for unrelated files.
 
 Full-access commands inherit installed kernel restrictions. In sandbox mode,
 commands can write to the workspace and temporary directories. The rest of
