@@ -16,9 +16,6 @@
 (defparameter *learn-tool-page-size* 16
   "The maximum number of full schemas to return in one discovery result.")
 
-(defparameter *learn-tool-page-limit* 16000
-  "The maximum number of characters per page. The web.run schema needs about 12,000.")
-
 (-> learn-tool--description (list boolean) string)
 (defun learn-tool--description (targets procedures-p)
   "List the names in TARGETS by namespace. Mention stored procedures if PROCEDURES-P is true."
@@ -110,29 +107,13 @@
          (count   (length matches))
          (start   (min offset count))
          (end     (min count (+ start *learn-tool-page-size*)))
-         (schemas (map 'vector (lambda (target) (learn-tool--schema target context)) (subseq matches start end))))
-    (learn-tool--page-result schemas start count)))
-
-(-> learn-tool--page-result (vector (integer 0) (integer 0)) tool-result)
-(defun learn-tool--page-result (schemas start count)
-  "Return complete SCHEMAS from START. Include the next offset if fewer than COUNT have been returned."
-  (loop for size = (length schemas) then (ceiling size 2)
-        for end = (+ start size)
-        for page = (json-object "total" count "tools" (subseq schemas 0 size))
-        do (when (< end count)
-             (setf (gethash "next_offset" page) end))
-           (let ((text (json-encode page)))
-             (when (<= (length text) *learn-tool-page-limit*)
-               (return (tool-success text :limit *learn-tool-page-limit*))))
-           (when (<= size 1)
-             (let* ((schema (aref schemas 0))
-                    (uri    (and *tool-result-overflow-function*
-                                 (funcall *tool-result-overflow-function* (json-encode schema)))))
-               (unless uri
-                 (return (tool-failure "Could not store the oversized tool schema.")))
-               (setf (gethash "tools" page)
-                     (vector (json-object "name" (json-get schema "name") "schema_uri" uri)))
-               (return (tool-success (json-encode page) :limit *learn-tool-page-limit*))))))
+         (page    (json-object "total" count
+                               "tools" (map 'vector (lambda (target) (learn-tool--schema target context))
+                                            (subseq matches start end)))))
+    (when (< end count)
+      (setf (gethash "next_offset" page) end))
+    (let ((text (json-encode page)))
+      (tool-success text :limit (length text)))))
 
 (-> tool-resolve-target (string list) (option tool))
 (defun tool-resolve-target (name targets)
