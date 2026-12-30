@@ -253,7 +253,18 @@
                             (uiop:escape-sh-token (namestring outside))))))
              (test-assert (not (tool-result-success-p result)) "Refuse writes beyond the original workspace")
              (test-assert (probe-file inside) "Allow writes inside the workspace")
-             (test-assert (not (probe-file outside)) "Retain the sandbox write boundary"))
+             (test-assert (not (probe-file outside)) "Retain the sandbox write boundary")
+             #+linux
+             (progn
+               (setf (config :sandbox-procfs configuration) ':inherit)
+               (test-assert (handler-case (progn (shell-session-tests--run context "confined") nil)
+                              (tool-error ()
+                                t))
+                            "A change of procfs mode requires a new shell.")
+               (test-assert (tool-result-success-p
+                             (tool-execute (tool-registry-find registry "shell" "reset") context
+                                           (json-object "session" "confined")))
+                            "A reset starts a shell with inherited procfs.")))
         (tool-registry-close-runtime-state registry))))
   nil)
 

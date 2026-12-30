@@ -222,8 +222,10 @@ Other paths require full access through WORKSPACE-TOOL-AUTHORIZE-OUTSIDE-PATH."
                             :details  (list :shell-invocation-diagnostic-p t)))))
       (if (eq authorization ':deny)
           (shell-command-denial-result denial)
-          (let ((configuration (tool-context-configuration context))
-                (output-limit  *shell-maximum-output-characters*))
+          (let* ((configuration (tool-context-configuration context))
+                 (mount-proc-p  (and (eq authorization ':sandboxed)
+                                     (platform-sandbox-mount-proc-p configuration)))
+                 (output-limit  *shell-maximum-output-characters*))
             (when (eq authorization ':sandboxed)
               (workspace-tool-confined-path context directory-argument))
             (tool-execution-invoke
@@ -246,6 +248,7 @@ Other paths require full access through WORKSPACE-TOOL-AUTHORIZE-OUTSIDE-PATH."
                    (:sandboxed
                     (platform-call-with-command-sandbox
                       *platform* (config :working-directory configuration) #'run
+                      :mount-proc-p   mount-proc-p
                       :writable-roots (task-worktree-command-writable-roots context)))
                    (:full-access
                     (run (external-sandbox-policy) nil)))))

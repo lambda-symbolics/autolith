@@ -90,9 +90,12 @@
 (defun shell-session--scope (context authorization)
   "Snapshot every permission and filesystem scope governing a shell lifetime."
   (let ((configuration (tool-context-configuration context)))
-    (list authorization (config :permission-mode configuration)
-          (config :working-directory configuration)
-          (copy-list (task-worktree-command-writable-roots context)))))
+    (list :authorization   authorization
+          :permission-mode (config :permission-mode configuration)
+          :workspace       (config :working-directory configuration)
+          :writable-roots  (copy-list (task-worktree-command-writable-roots context))
+          :mount-proc-p    (and (eq authorization ':sandboxed)
+                                (platform-sandbox-mount-proc-p configuration)))))
 
 (-> shell-session--find (tool-context string) (option shell-session))
 (defun shell-session--find (context name)
@@ -150,17 +153,18 @@
         (platform-shell-session-delete-directory *platform* directory))))
   nil)
 
-(-> shell-session--start (shell-session tool-context keyword) null)
-(defun shell-session--start (session context authorization)
-  "Start one supervised shell and retain sandbox scope until its process tree dies."
-  (let* ((configuration (tool-context-configuration context))
-         (workspace     (config :working-directory configuration))
+(-> shell-session--start (shell-session) null)
+(defun shell-session--start (session)
+  "Start a supervised shell with the captured sandbox scope of SESSION."
+  (let* ((scope         (shell-session-scope session))
+         (authorization (getf scope :authorization))
+         (workspace     (getf scope :workspace))
          (programs      (platform-shell-session-programs *platform*))
          (temporary     (platform-make-temporary-directory
                          *platform* (uiop:temporary-directory) "autolith-shell-"))
          (staging       (platform-make-temporary-directory
                          *platform* (uiop:temporary-directory) "autolith-shell-publish-"))
-         (roots         (or (task-worktree-command-writable-roots context) (list workspace)))
+         (roots         (or (getf scope :writable-roots) (list workspace)))
          (exit-code     nil))
     (setf (shell-session-temporary session) temporary
           (shell-session-staging session) staging
@@ -200,7 +204,9 @@
                         (ecase authorization
                           (:sandboxed
                            (platform-call-with-command-sandbox
-                            *platform* workspace #'run :writable-roots (append roots (list temporary))))
+                            *platform* workspace #'run
+                            :mount-proc-p   (getf scope :mount-proc-p)
+                            :writable-roots (append roots (list temporary))))
                           (:full-access
                            (run (external-sandbox-policy) nil))))
                     (error (condition)
@@ -230,13 +236,13 @@
   "Run one serialized command without replay, using normal retained shell logs."
   (with-recursive-lock-held ((shell-session-lock session))
     (unless (equal (shell-session-scope session) (shell-session--scope context authorization))
-      (shell-session--fail "Shell permissions or workspace scopes changed; use shell.reset."))
+      (shell-session--fail "Shell permissions or sandbox settings changed. Use shell.reset."))
     (when (or (shell-session-dead-p session) (shell-session-stop-p session))
       (shell-session--fail "Shell is dead; use shell.reset before running another command."))
     (unless (or change-directory-p (equal directory (shell-session-directory session)))
       (shell-session--fail "Shell directory changed while this command was queued; retry for authorization."))
     (unless (shell-session-thread session)
-      (shell-session--start session context authorization))
+      (shell-session--start session))
     (let ((complete-p nil)
           (status     nil))
       (unwind-protect

@@ -815,6 +815,14 @@
        (application-operation-call application 'settings 'terminal-theme ':almighty)
        (test-assert (eq (config :terminal-theme configuration) ':almighty)
                     "symbol names and native choice values follow the schema")
+       (test-assert (eq (config :sandbox-procfs configuration) ':private)
+                    "Linux sandboxes default to a private procfs.")
+       (let ((evaluation (application-lisp-evaluate
+                          "(setf (settings :sandbox-procfs) :inherit)" :application application)))
+         (test-assert (and (eq (application-lisp-evaluation-status evaluation) ':ok)
+                           (eq (config :sandbox-procfs configuration) ':inherit)
+                           (eq (getf (preferences-load-values configuration) :sandbox-procfs) ':inherit))
+                      "The settings command saves explicit procfs inheritance."))
        (test-assert
         (eq (application-lisp-evaluation-status
              (application-lisp-evaluate
@@ -831,7 +839,7 @@
          (dolist
              (arguments
               '((:channel-idle-minutes "2") (:onboarding-p "off") (:onboarding-p 2)
-                (:terminal-theme :unknown)))
+               (:terminal-theme :unknown) (:sandbox-procfs :auto) (:sandbox-procfs nil)))
            (test-assert
             (handler-case
              (progn (apply #'application-operation-call application 'settings arguments) nil)

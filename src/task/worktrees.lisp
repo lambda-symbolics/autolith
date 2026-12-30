@@ -109,6 +109,7 @@
           (:sandboxed
            (platform-call-with-command-sandbox
             *platform* (config :working-directory configuration) #'run
+            :mount-proc-p (platform-sandbox-mount-proc-p configuration)
             :writable-roots
             (remove-duplicates
              (append writable-roots

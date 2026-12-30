@@ -1232,6 +1232,23 @@ The policy covers access through the listed trees. Its scope excludes files
 open before installation, hard links elsewhere, previously indexed content
 and independent services.
 
+On Linux, =:sandbox-procfs= defaults to =:private=. Each sandbox gets a new
+=/proc= for its PID namespace. If your container blocks this mount, enter
+this at the Autolith prompt:
+
+#+BEGIN_SRC lisp
+(setf (settings :sandbox-procfs) :inherit)
+#+END_SRC
+
+With =:inherit=, sandboxed commands see a read-only view of the existing
+=/proc= with the same masked paths. They run in a separate PID namespace
+but may see processes, PIDs and command arguments outside the sandbox.
+The container must allow namespace creation in either mode.
+
+Autolith saves the choice for future commands. Use =shell.reset= before you
+reuse an existing sandboxed named shell after a change. To switch back, enter
+=(setf (settings :sandbox-procfs) :private)=.
+
 ** Settings
 
 Use =(settings)= to open the settings picker. Select a setting to see the

@@ -471,16 +471,30 @@ Signal an error if PLATFORM cannot apply the policy to every thread."))
   (error 'platform-error :operation ':protect-folders
                          :message "This host cannot enforce protected folders."))
 
-(defgeneric platform-call-with-command-sandbox (platform workspace function &key writable-roots)
+(-> platform-sandbox-mount-proc-p (configuration) boolean)
+(defun platform-sandbox-mount-proc-p (configuration)
+  "Return whether CONFIGURATION calls for a private procfs in Linux sandboxes."
+  #-linux (declare (ignore configuration))
+  #+linux
+  (ecase (config :sandbox-procfs configuration)
+    (:private
+     t)
+    (:inherit
+     nil))
+  #-linux t)
+
+(defgeneric platform-call-with-command-sandbox
+    (platform workspace function &key writable-roots mount-proc-p)
   (:documentation
    "Call FUNCTION with a workspace sandbox policy and optional child environment.
 
 If WRITABLE-ROOTS is nonempty, allow writes to those directories and a private
-scratch directory instead of WORKSPACE. FUNCTION must wait for the command and
-its descendants before returning."))
+scratch directory instead of WORKSPACE. On Linux, pass NIL for MOUNT-PROC-P to
+inherit the existing /proc instead of mounting a private procfs. FUNCTION must
+wait for the command and its descendants before returning."))
 
 (defmethod platform-call-with-command-sandbox ((platform platform) workspace function
-                                               &key writable-roots)
+                                               &key writable-roots (mount-proc-p t))
   "Use explicit POSIX write scopes and private scratch space for owned operations."
   (if writable-roots
       (let ((temporary (platform-make-temporary-directory
@@ -489,6 +503,7 @@ its descendants before returning."))
              (funcall function
                       (workspace-write-sandbox-policy
                        :launcher                 *platform-workspace-launcher*
+                       :mount-proc-p             mount-proc-p
                        :workspace-roots          (append writable-roots (list temporary))
                        :protected-metadata-names '(".agents" ".codex")
                        :write-tmpdir-p nil :write-slash-tmp-p nil)
@@ -498,6 +513,7 @@ its descendants before returning."))
                                           :validate t :if-does-not-exist ':ignore)))
       (funcall function
                (workspace-write-sandbox-policy :launcher        *platform-workspace-launcher*
+                                               :mount-proc-p    mount-proc-p
                                                :workspace-roots (list workspace))
                nil)))
 

@@ -529,6 +529,15 @@ exist yet, and is only put in directory form."
   :type                          '(option (member :ask :auto))
   :options                       '(:ask :auto))
 
+(define-setting :sandbox-procfs (choice-setting)
+  :label                        "Linux sandbox procfs"
+  :group                        :behavior
+  :documentation                "Use :private for a fresh /proc or :inherit for the existing read-only /proc. Inherited procfs can expose processes and arguments outside the sandbox."
+  :scope                        :durable
+  :type                         '(member :private :inherit)
+  :options                      '(:private :inherit)
+  :default                      ':private)
+
 (define-setting :immutable-p (boolean-setting)
   :label                     "Immutable image"
   :group                     :process
