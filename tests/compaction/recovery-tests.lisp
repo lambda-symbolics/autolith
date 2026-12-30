@@ -852,7 +852,7 @@
                      (lambda ()
                        (handler-case
                            (if reactive-p
-                               (agent--run-provider-loop agent (make-instance 'agent-observer) :tools-p nil)
+                               (agent--run-provider-loop agent (make-instance 'agent-observer))
                                (application-compact application))
                          (error (condition) (setf failure condition)))))))
                  (let ((ledger (mission-context-goal context)))
@@ -1325,7 +1325,7 @@
           application
           (lambda ()
             (handler-case
-                (setf result (agent--run-provider-loop agent (make-instance 'agent-observer) :tools-p nil))
+                (setf result (agent--run-provider-loop agent (make-instance 'agent-observer)))
               (error (condition) (setf failure condition)))))
          (format t "~&OWNER-PROACTIVE owner=~S failure=~S flags=~S~%"
                  owned-p (and failure (type-of failure)) (compaction-owner-compaction-flags provider))
@@ -1418,7 +1418,7 @@
        (compaction-owner-test--call-with-credentials
         application
         (lambda ()
-          (handler-case (agent--run-provider-loop agent observer :tools-p nil)
+          (handler-case (agent--run-provider-loop agent observer)
             (error (condition) (setf failure condition)))))
        (format t "~&OWNER-REACTIVE failure=~S flags=~S~%" (type-of failure)
                (compaction-owner-compaction-flags provider))

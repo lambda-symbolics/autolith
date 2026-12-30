@@ -366,7 +366,7 @@
                                   "Sign-in updates the provider, agent, and model of the conversation.")
                      (test-assert (and agent
                                        (equal (provider-result-assistant-text
-                                               (agent-run-user-turn agent "hello" :tools-p nil)) "ok"))
+                                               (agent-run-user-turn agent "hello")) "ok"))
                                   "A prompt succeeds without ChatGPT credentials."))
                   (test-assert (= streams 1) "the prompt makes exactly one Copilot request")
                   (setf (config :model-provider configuration) initial-provider

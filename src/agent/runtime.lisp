@@ -495,7 +495,7 @@ INITARGS supplies subclass assignment metadata, never participant state."
 
 (defgeneric agent-run-user-turn
     (agent content
-     &key observer goal-context tools-p tool-allowlist tool-restriction-p
+     &key observer goal-context tool-allowlist tool-restriction-p
           pending-input-identifier automatic-p operation-request initial-steering-function)
   (:documentation
    "Persist user CONTENT, run model and optional tool rounds, and return the final provider result.
@@ -547,7 +547,7 @@ the portable metadata its transcript entry shows in place of the text."))
 
 (defmethod agent-run-user-turn
     ((agent agent) (content string)
-     &key (observer (make-instance 'agent-observer)) goal-context (tools-p t)
+     &key (observer (make-instance 'agent-observer)) goal-context
           tool-allowlist (tool-restriction-p nil) pending-input-identifier
           automatic-p operation-request initial-steering-function)
   "Normalize a textual user turn before running it through AGENT."
@@ -555,7 +555,6 @@ the portable metadata its transcript entry shows in place of the text."))
                        (user-message-input-create :text content)
                        :observer                  observer
                        :goal-context              goal-context
-                       :tools-p                   tools-p
                        :tool-allowlist            tool-allowlist
                        :tool-restriction-p        tool-restriction-p
                        :pending-input-identifier  pending-input-identifier
@@ -565,7 +564,7 @@ the portable metadata its transcript entry shows in place of the text."))
 
 (defmethod agent-run-user-turn
     ((agent agent) (content user-message-input)
-     &key (observer (make-instance 'agent-observer)) goal-context (tools-p t)
+     &key (observer (make-instance 'agent-observer)) goal-context
           tool-allowlist (tool-restriction-p nil) pending-input-identifier
           automatic-p operation-request initial-steering-function)
   "Run one serialized user turn through AGENT while presenting events to OBSERVER."
@@ -608,7 +607,6 @@ the portable metadata its transcript entry shows in place of the text."))
              (agent--run-provider-loop
               agent observer
               :goal-context       goal-context
-              :tools-p            tools-p
               :tool-allowlist     tool-allowlist
               :tool-restriction-p tool-restriction-p
               :request-number     compaction-requests))
@@ -1469,14 +1467,14 @@ tool registry reaches the very next provider request."
   nil)
 
 (defgeneric agent-should-compact-p
-    (agent &key tools-p tool-restriction-p tool-allowlist tool-rounds goal-context
+    (agent &key tool-restriction-p tool-allowlist tool-rounds goal-context
                 maximum-output-tokens)
   (:documentation
-   "Return true when AGENT's conversation should compact before its next request.
+   "Return true if the conversation of AGENT should be compacted before the next request.
 
-The keyword arguments describe that request's step: whether it offers tools,
-its tool restriction and allowlist, its tool round, its goal context and its
-output cap."))
+The keyword arguments describe the step of the next request. They contain the
+restriction of the tools, the allowlist, the tool round, the goal context and
+the limit of the output tokens."))
 
 (defgeneric agent-compaction-tool-p (agent)
   (:documentation
@@ -1487,11 +1485,10 @@ output cap."))
   t)
 
 (defmethod agent-should-compact-p
-    ((agent agent) &key (tools-p t) tool-restriction-p tool-allowlist (tool-rounds 0)
+    ((agent agent) &key tool-restriction-p tool-allowlist (tool-rounds 0)
                         goal-context maximum-output-tokens)
   "Compare the step's prepared request with the soft compaction threshold."
   (>= (agent--prepared-input-tokens agent
-                                    :tools-p               tools-p
                                     :tool-restriction-p    tool-restriction-p
                                     :tool-allowlist        tool-allowlist
                                     :tool-rounds           tool-rounds
@@ -1733,11 +1730,10 @@ new evidence from the selected items as unsummarized."
      :identity     (list (provider-family provider) (config :model configuration))
      :idle-seconds (provider-prompt-cache-lifetime-seconds provider))))
 
-(-> agent--request-tool-choice (boolean boolean (integer 0)) (member :auto :none))
-(defun agent--request-tool-choice (tools-p tool-restriction-p tool-rounds)
+(-> agent--request-tool-choice (boolean (integer 0)) (member :auto :none))
+(defun agent--request-tool-choice (tool-restriction-p tool-rounds)
   "Resolve the next request's tool choice from its restricted round budget."
-  (if (or (not tools-p)
-          (not tool-restriction-p)
+  (if (or (not tool-restriction-p)
           (null *agent-restricted-maximum-tool-rounds*)
           (< tool-rounds *agent-restricted-maximum-tool-rounds*))
       ':auto
@@ -1759,16 +1755,16 @@ new evidence from the selected items as unsummarized."
                            (mcp-tool-registry-discovered-tools registry)))))
 
 (-> agent--tool-namespaces
-    (agent &key (:tools-p boolean) (:tool-restriction-p boolean) (:tool-allowlist (option list))
+    (agent &key (:tool-restriction-p boolean) (:tool-allowlist (option list))
                 (:restricted-tools list) (:compaction-p boolean) (:experience-p boolean))
     vector)
 (defun agent--tool-namespaces
-    (agent &key tools-p tool-restriction-p tool-allowlist compaction-p
-                (restricted-tools (when (and tools-p tool-restriction-p)
+    (agent &key tool-restriction-p tool-allowlist compaction-p
+                (restricted-tools (when tool-restriction-p
                                     (agent--restricted-tools agent tool-allowlist)))
                 (experience-p (annealing-enabled-p (agent-configuration agent))))
   "Return the discovery pair for ordinary turns and explicit tools for restricted turns."
-  (when (and tools-p (not tool-restriction-p))
+  (unless tool-restriction-p
     (return-from agent--tool-namespaces
       (if compaction-p
           (continuation-tool-namespaces :experience-p experience-p)
@@ -1785,27 +1781,26 @@ new evidence from the selected items as unsummarized."
 (-> agent--validate-compaction-projection
     (agent conversation &key (:goal-context (option string))
                       (:tool-restriction-p boolean) (:tool-allowlist (option list))
-                       (:tools-p boolean) (:tool-rounds (integer 0))
+                       (:tool-rounds (integer 0))
                        (:maximum-output-tokens (option integer)))
     null)
 (defun agent--validate-compaction-projection
-    (agent candidate &key goal-context tool-restriction-p tool-allowlist tools-p
+    (agent candidate &key goal-context tool-restriction-p tool-allowlist
                          (tool-rounds 0) maximum-output-tokens)
   "Reject a candidate checkpoint whose fresh ordinary request cannot fit."
   (let* ((provider        (agent-provider agent))
          (tool-namespaces (agent--tool-namespaces agent
-                                                  :tools-p            tools-p
                                                   :tool-restriction-p tool-restriction-p
                                                   :tool-allowlist     tool-allowlist)))
     (let ((*provider-maximum-output-tokens*
             (or maximum-output-tokens
                 (agent--configured-max-output-tokens agent)))
           (*provider-tool-choice*
-            (agent--request-tool-choice tools-p tool-restriction-p tool-rounds))
+            (agent--request-tool-choice tool-restriction-p tool-rounds))
           (*request-context-tool-registry* (agent-tool-registry agent))
           (*context-request-contributions*
-            (and tools-p (not tool-restriction-p)
-                 (mcp-tool-registry-context-contributions (agent-tool-registry agent)))))
+            (unless tool-restriction-p
+              (mcp-tool-registry-context-contributions (agent-tool-registry agent)))))
       (multiple-value-bind (request delivery)
           (provider-request-object provider candidate tool-namespaces
                                    :goal-context goal-context)
@@ -1813,12 +1808,12 @@ new evidence from the selected items as unsummarized."
         (provider-check-request-context provider request)))))
 
 (-> agent--prepared-input-tokens
-    (agent &key (:tools-p boolean) (:tool-restriction-p boolean) (:tool-allowlist (option list))
+    (agent &key (:tool-restriction-p boolean) (:tool-allowlist (option list))
                 (:tool-rounds (integer 0)) (:goal-context (option string))
                 (:maximum-output-tokens (option integer)))
     (integer 0))
 (defun agent--prepared-input-tokens
-    (agent &key tools-p tool-restriction-p tool-allowlist (tool-rounds 0) goal-context
+    (agent &key tool-restriction-p tool-allowlist (tool-rounds 0) goal-context
                 maximum-output-tokens)
   "Estimate the input tokens of AGENT's next ordinary request for one step.
 
@@ -1832,7 +1827,6 @@ A provider without a request encoder gets the known-history estimate."
   (let ((provider     (agent-provider agent))
         (conversation (agent-conversation agent))
         (tools        (agent--tool-namespaces agent
-                                              :tools-p            tools-p
                                               :tool-restriction-p tool-restriction-p
                                               :tool-allowlist     tool-allowlist)))
     (unless (some (lambda (method) (null (method-qualifiers method)))
@@ -1852,15 +1846,15 @@ A provider without a request encoder gets the known-history estimate."
              (participant-state-identity (agent-participant-state agent)))
            (*provider-hosted-tools-enabled-p* (not tool-restriction-p))
            (*provider-tool-choice*
-             (agent--request-tool-choice tools-p tool-restriction-p tool-rounds))
+             (agent--request-tool-choice tool-restriction-p tool-rounds))
            (*provider-maximum-output-tokens*
              (or maximum-output-tokens (agent--configured-max-output-tokens agent)))
            (*provider-cache-request-prefix*   nil)
            ;; Encode as the loop does, which observes cache prefixes.
            (*provider-cache-prefix-function*  (lambda (prefix) (declare (ignore prefix))))
            (*context-request-contributions*
-             (and tools-p (not tool-restriction-p)
-                  (mcp-tool-registry-context-contributions (agent-tool-registry agent))))
+             (unless tool-restriction-p
+               (mcp-tool-registry-context-contributions (agent-tool-registry agent))))
            (request
              (agent--with-captured-delivery
                (lambda ()
@@ -1884,14 +1878,13 @@ Outside a provider loop's step, just call FUNCTION."
 (-> agent-compact-conversation
     (agent agent-observer &key (:tool-allowlist (option list))
                                (:tool-restriction-p boolean)
-                               (:tools-p boolean)
                                (:goal-context (option string))
                                (:request-number (integer 0))
                                (:next-request-status-details boolean)
                                (:next-request-tool-rounds (integer 0)))
     (values (integer 0) (option list)))
 (defun agent-compact-conversation
-    (agent observer &key tool-allowlist (tool-restriction-p nil) (tools-p t)
+    (agent observer &key tool-allowlist (tool-restriction-p nil)
                            goal-context (request-number 0)
                            (next-request-status-details nil) (next-request-tool-rounds 0))
   "Compact AGENT's conversation into a typed checkpoint.
@@ -1941,7 +1934,6 @@ Return issued request count and optional next-request details."
                                  request-prefix family :include-ephemeral-p nil)
                                 family)
               :tool-namespaces (agent--tool-namespaces agent
-                                                       :tools-p            tools-p
                                                        :tool-restriction-p tool-restriction-p
                                                        :tool-allowlist     tool-allowlist
                                                        :compaction-p       t
@@ -1974,7 +1966,6 @@ Return issued request count and optional next-request details."
                             (agent--validate-compaction-projection
                              agent candidate
                              :goal-context          goal-context
-                             :tools-p               tools-p
                              :tool-rounds           next-request-tool-rounds
                              :maximum-output-tokens next-output-tokens
                              :tool-restriction-p    tool-restriction-p
@@ -2007,15 +1998,13 @@ Return issued request count and optional next-request details."
 
 (-> agent--run-provider-loop
     (agent agent-observer &key (:goal-context (option string))
-                          (:tools-p boolean)
                           (:tool-allowlist (option list))
                           (:tool-restriction-p boolean)
                           (:request-number (integer 0)))
     provider-result)
 (defun agent--run-provider-loop
     (agent observer
-     &key goal-context (tools-p t) tool-allowlist (tool-restriction-p nil)
-          (request-number 0))
+     &key goal-context tool-allowlist (tool-restriction-p nil) (request-number 0))
   "Run provider and optional tool rounds until AGENT's turn completes.
 
 REQUEST-NUMBER counts provider requests already issued in this turn, including
@@ -2035,7 +2024,6 @@ compaction before the user message."
                   agent observer
                   :tool-allowlist              tool-allowlist
                   :tool-restriction-p          tool-restriction-p
-                  :tools-p                     tools-p
                   :goal-context                goal-context
                   :request-number              request-number
                   :next-request-status-details t
@@ -2047,14 +2035,13 @@ compaction before the user message."
         ;; A fresh slot per step: the soft check below captures the
         ;; step's context delivery and the step's first request takes it.
         (setf *context-prepared-delivery* (context-prepared-delivery-create))
-        (when (and tools-p (not tool-restriction-p))
+        (unless tool-restriction-p
           (mcp-tool-registry-refresh
            (agent-tool-registry agent)
            :only-dirty-p t))
         ;; Estimate after the same cold-cache projection preparation as the send.
         (agent--prepare-provider-request agent observer)
         (when (agent-should-compact-p agent
-                                      :tools-p               tools-p
                                       :tool-restriction-p    tool-restriction-p
                                       :tool-allowlist        tool-allowlist
                                       :tool-rounds           tool-rounds
@@ -2066,23 +2053,23 @@ compaction before the user message."
           (context--prepared-delivery-take *context-prepared-delivery*)
           (funcall compact-context))
         (let* ((conversation    (agent-conversation agent))
-               (tool-choice     (agent--request-tool-choice tools-p tool-restriction-p tool-rounds))
-               (final-tool      (when (and tools-p tool-restriction-p
+               (tool-choice     (agent--request-tool-choice tool-restriction-p tool-rounds))
+               (final-tool      (when (and tool-restriction-p
                                            (or (eq tool-choice ':none)
                                                (agent-restricted-final-request-p agent)))
                                   (agent-restricted-final-tool-choice agent)))
-               (tool-calls-p    (and tools-p (or (not (null final-tool)) (eq tool-choice ':auto))))
+               (tool-calls-p    (or (not (null final-tool)) (eq tool-choice ':auto)))
               ;; Keep the same schemas on the final request so it can reuse the cached prefix.
                (catalog
-                 (and tools-p (not tool-restriction-p)
-                      (make-learn-tool (agent-tool-registry agent) (agent-provider agent))))
+                 (unless tool-restriction-p
+                   (make-learn-tool (agent-tool-registry agent) (agent-provider agent))))
                (restricted-tools
-                 (and tools-p tool-restriction-p (agent--restricted-tools agent tool-allowlist)))
+                 (when tool-restriction-p
+                   (agent--restricted-tools agent tool-allowlist)))
                (tool-namespaces
                  (if catalog
                      (learn-tool-schemas catalog)
                      (agent--tool-namespaces agent
-                                             :tools-p            tools-p
                                              :tool-restriction-p tool-restriction-p
                                              :restricted-tools   restricted-tools)))
                (cache-prefix    nil)
@@ -2122,9 +2109,8 @@ compaction before the user message."
                                  (*provider-cache-prefix-function*
                                    (lambda (prefix) (setf cache-prefix prefix)))
                                  (*context-request-contributions*
-                                   (and tools-p
-                                        (not tool-restriction-p)
-                                        (mcp-tool-registry-context-contributions (agent-tool-registry agent)))))
+                                   (unless tool-restriction-p
+                                     (mcp-tool-registry-context-contributions (agent-tool-registry agent)))))
                             (flet ((generate (monitor)
                                      (let ((callback (agent--provider-event-callback
                                                       observer :conversation   conversation
@@ -2196,11 +2182,6 @@ compaction before the user message."
             (handler-case
                 (unwind-protect
                      (progn
-                      (when (and calls (not tools-p))
-                        (error 'agent-loop-error
-                               :message         "A tool-free model turn returned function calls."
-                               :conversation-id (conversation-identifier conversation)
-                               :request-number  request-number))
                       (when (and calls tool-restriction-p (not tool-calls-p))
                         (error 'agent-loop-error
                                :message

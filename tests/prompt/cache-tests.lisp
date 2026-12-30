@@ -415,7 +415,7 @@
                                                                                                                                                                                                :usage           (prompt-cache-tests--usage 1000 0)
                                                                                                                                                                                                :turn-completion ':end))))
        (lambda ()
-         (agent-run-user-turn agent "observe this request" :tools-p nil :observer observer)))
+         (agent-run-user-turn agent "observe this request" :observer observer)))
       (test-assert
        (and completed (= (length (getf completed :items)) 1)
             (plusp (provider-cache-prefix-characters completed)))
