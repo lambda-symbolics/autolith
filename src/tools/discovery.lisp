@@ -64,7 +64,7 @@
                        "description" "Call a tool by its exact namespace.name with a JSON object of arguments."
                        "parameters"
                        (tool-object-schema
-                        (json-object "name" (tool-string-property "The full name, such as resource.read.")
+                        (json-object "name" (tool-string-property "Use namespace.name, such as resource.read, or learn for discovery.")
                                      "arguments" (json-object "type" "object" "additionalProperties" (json-boolean t)))
                         '("name" "arguments")))))
 
@@ -153,9 +153,13 @@
     (unless (or direct-p envelope)
       (return-from learn-tool-resolve (and (json-string= name "learn") catalog)))
     (when (and envelope
-               (not (and (non-empty-string-p target) (position #\. target)
+               (not (and (non-empty-string-p target) (or (position #\. target) (string= target "learn"))
                          (json-object-p (json-get envelope "arguments")))))
-      (error 'tool-error :message "Pass name as namespace.name and arguments as a JSON object to use."))
+      (error 'tool-error :message "Pass namespace.name or learn and a JSON object of arguments to use."))
+    (when (and envelope (member target '("learn" "functions.learn") :test #'string=))
+      (setf (gethash "name" call) "learn"
+            (gethash "arguments" call) (json-encode (json-get envelope "arguments")))
+      (return-from learn-tool-resolve catalog))
     (let ((tool (or (tool-resolve-target target (learn-tool-targets catalog))
                     (when (and (learn-tool-procedures-p catalog) (uiop:string-prefix-p "procedure." target))
                       (let ((id (subseq target (length "procedure."))))
