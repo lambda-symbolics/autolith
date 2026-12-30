@@ -77,19 +77,26 @@ jobs:
             repository_path=${repository_path#*/}
             # Download all packages before installing them so a failed Rust transfer leaves no partial install.
             install_packages() {
-              for mirror in "$repository" \
-                "https://ftp.NetBSD.org/$repository_path" \
-                "https://ftp.fr.netbsd.org/$repository_path"; do
+              for mirror in "https://ftp.jaist.ac.jp/$repository_path" \
+                "$repository" "https://ftp.NetBSD.org/$repository_path"; do
                 export PKG_PATH="$mirror" PKG_REPOS="$mirror"
-                if pkg_add -u pkgin && pkgin -f -y update && pkgin -y -d install "$@"; then
+                if ! command -v pkgin >/dev/null 2>&1; then
+                  pkg_add -u pkgin || continue
+                fi
+                if pkgin -f -y update && pkgin -y -d install "$@"; then
                   pkgin -y install "$@"
                   return
                 fi
-                if command -v pkgin >/dev/null 2>&1; then
-                  pkgin -y clean || true
-                fi
+                pkgin -y clean || true
               done
               printf '%s\n' 'NetBSD build dependency downloads failed on every mirror.' >&2
+              return 1
+            }
+            fetch_set() {
+              for host in ftp.jaist.ac.jp cdn.NetBSD.org ftp.NetBSD.org; do
+                url="https://$host/pub/NetBSD/NetBSD-$(uname -r)/$1"
+                curl -fsSL --retry 3 -o "$2" "$url" && return 0
+              done
               return 1
             }
             # Cairo and Pango require the base X11 libraries during installation.
@@ -98,14 +105,14 @@ jobs:
               mozilla-rootcerts install
             fi
             if [ ! -r /usr/X11R7/include/X11/Xlib.h ] || [ ! -r /usr/X11R7/lib/libX11.so.7 ]; then
-              sets=https://cdn.NetBSD.org/pub/NetBSD/NetBSD-$(uname -r)/amd64/binary/sets
+              sets=amd64/binary/sets
               work=$(mktemp -d)
               (
                 cd "$work"
-                curl -fsSL --retry 3 -o SHA512 "$sets/SHA512"
+                fetch_set "$sets/SHA512" SHA512
                 for name in xbase xcomp xetc; do
                   file=$name.tar.xz
-                  curl -fsSL --retry 3 -o "$file" "$sets/$file"
+                  fetch_set "$sets/$file" "$file"
                   grep -Fx "$(sha512 "$file")" SHA512
                   gtar -xJpf "$file" -C /
                 done
@@ -114,6 +121,9 @@ jobs:
             install_packages bash git gmake rust cmake zstd pkgconf coreutils icu \
               openssl cairo fontconfig pango png jpeg
             for package in cairo pango pcre2; do pkg_info -e "$package-[0-9]*"; done
+            if [ "${{ inputs.provision_only }}" != true ]; then
+              fetch_set source/sets/syssrc.tgz /var/tmp/autolith-syssrc.tgz
+            fi
           run: |
             set -eu
             export PATH="$HOME/bin:/usr/pkg/bin:/usr/local/bin:/usr/X11R7/bin:$PATH"
@@ -124,7 +134,7 @@ jobs:
               exit 0
             fi
             AUTOLITH_PACKAGE_AUI=1 ./script/ci-package-release dist/
-            sh script/package-bsd-module
+            sh script/package-bsd-module /var/tmp/autolith-syssrc.tgz
             release_name=autolith-"$RELEASE_TAG"-x86_64-netbsd
             (cd dist && sha256sum -c "$release_name.tar.gz.sha256")
 
