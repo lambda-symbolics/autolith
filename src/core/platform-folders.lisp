@@ -154,12 +154,14 @@
   nil)
 
 
-;;;; -- FreeBSD MAC --
+;;;; -- FreeBSD MAC and NetBSD kauth --
 
-#+freebsd
+#+(or freebsd netbsd)
 (defmethod platform-protect-folders ((platform posix-platform) directories)
-  "Apply a mandatory MAC policy to this process and its descendants."
-  (handler-case (cl-exec-sandbox:freebsd-protect-directories directories)
+  "Apply a mandatory kernel policy to this process and its descendants."
+  (handler-case (#+freebsd cl-exec-sandbox:freebsd-protect-directories
+                 #+netbsd cl-exec-sandbox:netbsd-protect-directories
+                 directories)
     (cl-exec-sandbox:sandbox-error (condition)
       (error 'platform-error :operation ':protect-folders
                              :message   (princ-to-string condition)))))

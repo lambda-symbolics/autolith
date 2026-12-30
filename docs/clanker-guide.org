@@ -1148,13 +1148,13 @@ The default is =nil=.
       '("~/private/" "/srv/restricted/"))
 #+end_src
 
-On Linux, macOS, OpenBSD and FreeBSD, the kernel enforces the policy for
+On Linux, macOS, OpenBSD, FreeBSD and NetBSD, the kernel enforces the policy for
 the world server and its descendants, including Lisp workers, shell commands
 and local helpers. The server installs the policy after trusted initialization
 and before starting extensions. If the kernel cannot enforce the policy,
 startup fails.
 
-On these four systems, list existing directories by absolute path or start
+On these systems, list existing directories by absolute path or start
 a string with =~/= for your home directory. For a literal name containing
 wildcard characters, use a pathname made with =uiop:parse-native-namestring=.
 Startup fails for globs, missing directories or the filesystem root.
@@ -1182,14 +1182,27 @@ Some metadata, such as file sizes, can still be visible.
 macOS uses Seatbelt. OpenBSD uses locked =unveil= and explicit =pledge=
 exec promises. Programs that need their own =unveil= rules can fail.
 
-On FreeBSD, build and load =mac_exec_sandbox= from =helper/freebsd= in
-=cl-exec-sandbox= before you start the server. Use the exact source of your
-running kernel. Rebuild the module after each kernel update. Run Autolith
-as an ordinary user outside jails and chroots. The kernel applies the
+On FreeBSD and NetBSD, load the module before starting the server if you
+configure protected folders. Run as an ordinary user outside jails and
+chroots. Release assets include separate modules and SHA-256 checksums for
+amd64 GENERIC kernels on FreeBSD 15.2-RELEASE and NetBSD 10.2. Verify the
+checksum and kernel match. For custom or updated kernels, build from the
+pinned =cl-exec-sandbox= revision against your exact kernel sources.
+Neither module supports unloading before reboot.
+
+On FreeBSD, use =kldload= with =mac_exec_sandbox.ko= from =helper/freebsd=.
+The module depends on the private name cache layout. The kernel applies
 workspace rules in addition to the inherited folder restrictions.
 
-Full-access commands inherit the folder restrictions. In sandbox mode you
-can write to the workspace and temporary directories. Project metadata
+On NetBSD, use =modload= with =exec_sandbox.kmod= from =helper/netbsd=.
+We tested directory traversal protection on FFS. The module also accepts
+GEFS, which we have only compile-tested. Start outside the protected trees
+with no open directory descriptors. Keep the working directory and file
+descriptors stable during initialization. Directory names and metadata may
+be visible. NetBSD has no workspace write or network sandbox.
+
+Full-access commands inherit the folder restrictions. On systems with a
+command sandbox, you can write to the workspace and temporary directories in sandbox mode.
 is read-only and network access is blocked. On Linux use Bubblewrap with
 =--bind-fd= and =--ro-bind-fd= support. On Linux, macOS and OpenBSD the
 world server starts a private launcher before it restricts itself. Each
