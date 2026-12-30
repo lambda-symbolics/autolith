@@ -857,8 +857,7 @@
   test-context-estimate-provider-family)
 
 (define-test-suite interpreter-discipline
-  test-interpreter-discipline
-  test-protected-folder-discipline)
+  test-interpreter-discipline)
 
 (define-test-suite resume-context
   test-resume-context)

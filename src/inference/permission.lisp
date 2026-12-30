@@ -80,7 +80,7 @@ Use common sense and dont be stupid. Your task is to help the user, not fuck it 
   "Explain the effect of running without a command sandbox."
   (when (and *protected-folder-targets* (not *protected-folder-warning*))
     (return-from application--command-sandbox-unavailable-message
-      "The workspace command sandbox is unavailable. Approved commands inherit the protected folder policy."))
+      "The workspace command sandbox is unavailable. Approved commands run with the permissions of the world server."))
   (format nil "The workspace command sandbox is unavailable. ~:[~;Install Bubblewrap (bwrap) for filesystem and network isolation. ~]Sandbox mode is disabled. Approved commands run with full user privileges."
           (string-equal (software-type) "Linux")))
 

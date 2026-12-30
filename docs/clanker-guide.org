@@ -1169,9 +1169,8 @@ and prepared edits again before access or publication. Recursive parenthesis
 checks also reject trees containing protected roots. A native tool refusal
 has code =path-blacklisted=.
 
-If you configure protected folders, each model request includes the paths
-and an instruction to refuse access. If a tool request mentions a protected
-path, subsequent requests in that turn also include a Komissar warning.
+Autolith enforces the policy in native code. It omits the configuration and
+startup warnings from model instructions.
 
 Linux requires Landlock ABI 8 or later for thread synchronization. Landlock
 grants access to existing sibling trees. You cannot list an ancestor of a

@@ -23,22 +23,6 @@ normal startup. The active 0.67.66 heap was not restarted. History, saved
 generations, and the original pointer archived as
 =current-image-commit.retired-17c014d8.sexp= are available for recovery.
 
-** Scoped protected-folder warnings
-
-- Problem: A warning after a protected-folder mention contained an unqualified
-  stop instruction. Unrelated repository work was incorrectly reported as blocked.
-- Behavior: Read the matched full path in the warning. Do not intentionally access
-  or mention that folder. Continue work outside it.
-- Scope and location: The tracked fix is =272ad29157a07110b9632a0b8caf4706dfb974b7=.
-  The private override was recorded in image commit
-  =7c278a38-5a97-4c52-83f9-b60d985d8e8e=.
-- Verification: Both registered interpreter-discipline cases passed. The focused
-  live exercise and clean-process replay passed. Scoped Cheque and Parinfer passed
-  for the published source and test hashes. Papercut =a3p8DXL= is closed.
-- Retirement: Private image commit =14349493-8122-42ee-8dce-9079ab005aca=
-  removed the override on 2026-12-28 after its source matched the tracked
-  definition. The clean-process replay passed.
-
 ** Temporary removal of aggregate fact source limits
 
 - Problem: earlier source reads could prevent verification of an unrelated
