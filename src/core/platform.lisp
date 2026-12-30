@@ -457,6 +457,17 @@ validate that URL is an http or https URL before asking."))
     (error ()
       nil)))
 
+(defgeneric platform-protect-folders (platform directories)
+  (:documentation
+   "Deny access to canonical DIRECTORIES in this process and its descendants.
+Signal an error if PLATFORM cannot apply the policy to every thread."))
+
+(defmethod platform-protect-folders ((platform platform) directories)
+  "Reject a mandatory policy without native enforcement."
+  (declare (ignore directories))
+  (error 'platform-error :operation ':protect-folders
+                         :message "This host cannot enforce protected folders."))
+
 (defgeneric platform-call-with-command-sandbox (platform workspace function &key writable-roots)
   (:documentation
    "Call FUNCTION with a workspace sandbox policy and optional child environment.

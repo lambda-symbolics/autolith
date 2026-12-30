@@ -576,6 +576,18 @@ Supply both when rolling back an application registry swap under the extension l
      :level   ':error
      :subject ':lode-startup)))
 
+(-> application--load-protected-init (configuration) null)
+(defun application--load-protected-init (configuration)
+  "Publish the configured blacklist only after successful native activation."
+  (setf *tool-path-blacklist*
+        (let ((*tool-path-blacklist* (when (eq *protected-folder-policy* ':uninitialized)
+                                      (copy-list *tool-path-blacklist*))))
+          (user-init-load configuration)
+          #+(or linux darwin openbsd)
+          (tool-path-blacklist-activate)
+          *tool-path-blacklist*))
+  nil)
+
 (-> application--load-extension-configuration
     (configuration &key (:pristine-p boolean))
     list)
@@ -586,7 +598,7 @@ Return the lode startup failures as (SYSTEM DETAIL) entries. PRISTINE-P
 skips executable initialization and lode startup."
   (mcp-configuration-load configuration)
   (unless pristine-p
-    (user-init-load configuration)
+    (application--load-protected-init configuration)
     (multiple-value-bind (runs failures)
         (lode-startup configuration)
       (declare (ignore runs))
@@ -754,7 +766,7 @@ the conversation. A warning follows if the previous runtime was not fully restor
                       (progn
                         (mcp-configuration-load configuration)
                         (unless (application-pristine-p application)
-                          (user-init-load configuration))
+                          (application--load-protected-init configuration))
                         (setf configuration
                               (provider-bootstrap-configuration configuration))
                         (when old-provider

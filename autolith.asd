@@ -106,6 +106,7 @@
                                           (:file "core/bounded-text")
                                           (:file "core/platform")
                                           (:file "core/platform-posix")
+                                          (:file "core/platform-folders")
                                           (:file "core/redaction")
                                           (:file "core/supervised-process")
                                           (:file "core/source-files")

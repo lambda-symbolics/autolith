@@ -68,13 +68,17 @@ Use common sense and dont be stupid. Your task is to help the user, not fuck it 
 (defun application--command-sandbox-available-p ()
   "Return whether the workspace command sandbox can enforce network isolation."
   (handler-case
-      (and (sandbox-supported-p ':network-isolated) t)
+      ;; Landlock forbids mount changes. Seatbelt and locked unveil cannot nest.
+      (and (null *protected-folder-targets*) (sandbox-supported-p ':network-isolated) t)
     (error ()
       nil)))
 
 (-> application--command-sandbox-unavailable-message () string)
 (defun application--command-sandbox-unavailable-message ()
   "Explain the effect of running without a command sandbox."
+  (when *protected-folder-targets*
+    (return-from application--command-sandbox-unavailable-message
+      "The workspace command sandbox is unavailable. Approved commands inherit the protected folder policy."))
   (format nil "The workspace command sandbox is unavailable. ~:[~;Install Bubblewrap (bwrap) for filesystem and network isolation. ~]Sandbox mode is disabled. Approved commands run with full user privileges."
           (string-equal (software-type) "Linux")))
 

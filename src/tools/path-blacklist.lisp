@@ -3,11 +3,17 @@
 ;;;; -- Mandatory Tool Path Policy --
 
 (defparameter *tool-path-blacklist* nil
-  "Absolute directory pathnames or string globs denied to native path-taking tools.
+  "Absolute directory pathnames or namestrings denied to the server and its children.
 
 Configure this process-wide policy in trusted init.lisp. A leading ~/ expands
 against the user's home directory. Full-access approval does not override it.
-This is a tool argument policy, not confinement of arbitrary Lisp or commands.")
+The world server installs the native policy before starting extensions.")
+
+(defvar *protected-folder-policy* ':uninitialized
+  "The folder configuration at server startup, or :UNINITIALIZED before startup.")
+
+(defvar *protected-folder-targets* nil
+  "Configured roots with the canonical path and directory identity observed at startup.")
 
 (-> tool-path-blacklist--directory ((or pathname string)) pathname)
 (defun tool-path-blacklist--directory (entry)
@@ -143,6 +149,41 @@ For recursive requests, accept any prefix of a possible match."
         identities
         (cons nil identities))))
 
+(-> tool-path-blacklist--native-targets () list)
+(defun tool-path-blacklist--native-targets ()
+  "Resolve roots and record their identities before the OS can hide them."
+  (loop for root in (tool-path-blacklist--roots)
+        for entry in *tool-path-blacklist*
+        do (when (nth-value 1 (tool-path-blacklist--split root entry))
+             (error 'configuration-error
+                    :message "Use literal protected directories. Native policies cannot cover future glob matches."))
+        collect (let* ((target   (platform-truename *platform* root))
+                       (identity (and (uiop:directory-pathname-p target)
+                                      (rest (pathname-directory target))
+                                      (tool-path-blacklist--directory-identity target))))
+                  (unless identity
+                    (error 'configuration-error
+                           :message "Protect an existing directory other than the filesystem root."))
+                  (list root target identity))))
+
+(-> tool-path-blacklist-activate () null)
+(defun tool-path-blacklist-activate ()
+  "Install the mandatory policy once. Require a fresh server for changes."
+  (cond
+    ((eq *protected-folder-policy* ':uninitialized)
+     (let ((targets (tool-path-blacklist--native-targets)))
+       (when targets
+         (platform-protect-folders *platform* (remove-duplicates (mapcar #'second targets) :test #'equal)))
+       (setf *protected-folder-targets* targets
+             *protected-folder-policy* (mapcar (lambda (entry)
+                                                 (if (stringp entry)
+                                                     (copy-seq entry)
+                                                     entry))
+                                               *tool-path-blacklist*))))
+    ((not (equal *protected-folder-policy* *tool-path-blacklist*))
+     (error 'configuration-error :message "Restart the world server to change protected folders.")))
+  nil)
+
 (-> tool-path-blacklist-check
     (pathname &key (:recursive-p boolean)) pathname)
 (defun tool-path-blacklist-check (path &key recursive-p)
@@ -167,8 +208,9 @@ requested trees containing a denied root. Resolution failures propagate."
                (directory (when rules (tool-path-blacklist--directory canonical)))
                (ancestors (when rules (tool-path-blacklist--ancestor-identities canonical))))
           (loop for (root prefix patterns) in rules
-                for target = (tool-path-blacklist--directory (canonical-pathname prefix))
-                for identity = (tool-path-blacklist--directory-identity target)
+                for installed = (assoc prefix *protected-folder-targets* :test #'equal)
+                for target = (or (second installed) (tool-path-blacklist--directory (canonical-pathname prefix)))
+                for identity = (or (third installed) (tool-path-blacklist--directory-identity target))
                 for depth = (and identity (position identity ancestors :test #'equal))
                 when (or (tool-path-blacklist--covers-p canonical prefix patterns :recursive-p recursive-p)
                          (tool-path-blacklist--covers-p canonical target patterns :recursive-p recursive-p)
