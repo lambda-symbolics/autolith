@@ -27,20 +27,14 @@ let
   # writeShellApplication already uses.
   bash = pkgs.bashNonInteractive;
 
-  # Autolith runs Git only on local repositories to record source provenance.
-  # This build drops what that use never reaches:
-  # - Translations. Without them, git-sh-i18n always selects its fallthrough
-  #   scheme, so its gettext path is dead and its reference can go.
-  # - Transport over HTTP. NO_CURL removes curl and its libraries.
-  # - The contrib examples and the links to them, which pull in interactive
-  #   bash.
-  # - Servers, mail, Scalar and the Tk interfaces.
+  # Lode fetches and shell commands use this Git first on PATH. They need
+  # the curl helpers for HTTP and HTTPS. Omit translations, contrib examples,
+  # servers, mail, Scalar and the Tk interfaces to reduce the closure.
   # The binary cache has no such build, so skip the long Git test suite.
   gitMinimal = (pkgs.gitMinimal.override {
     doInstallCheck = false;
   }).overrideAttrs (old: {
-    buildInputs = builtins.filter (input: (input.pname or "") != "curl") old.buildInputs;
-    makeFlags = old.makeFlags ++ [ "NO_GETTEXT=1" "NO_CURL=1" ];
+    makeFlags = old.makeFlags ++ [ "NO_GETTEXT=1" ];
     nativeBuildInputs = old.nativeBuildInputs ++ [ pkgs.removeReferencesTo ];
     # Removing files before the fixup phase keeps the debug output free of
     # links to them.
@@ -67,6 +61,12 @@ let
       grep -q '^GIT_INTERNAL_GETTEXT_SH_SCHEME=fallthrough$' \
         "$out/libexec/git-core/git-sh-i18n"
       remove-references-to -t ${pkgs.gettext} "$out/libexec/git-core/git-sh-i18n"
+      # Query both helpers without contacting a server.
+      for protocol in http https; do
+        printf 'capabilities\n\n' |
+          "$out/bin/git" "remote-$protocol" origin "$protocol://example.invalid/" |
+          grep -Fx fetch
+      done
     '';
   });
 
