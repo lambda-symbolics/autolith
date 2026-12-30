@@ -225,15 +225,13 @@ that prefix. Count every new item and take no credit for removed reasoning."
   "Return measured occupancy plus the token estimate for new CHARACTERS."
   (max 0 (+ (getf sample :tokens 0) (ceiling (- characters replaced-characters) 4))))
 
-(-> provider-context--input-tokens ((option model-provider) list t &key (:replaced-characters (integer 0)))
-    (values (integer 0) boolean))
-(defun provider-context--input-tokens (provider sample additions &key (replaced-characters 0))
-  "Retain measured occupancy, charge additions and replace measured temporary context."
+(-> provider-context--input-tokens (model-provider list t) (values (integer 0) boolean))
+(defun provider-context--input-tokens (provider sample additions)
+  "Estimate a complete wire request or add a wire history suffix to SAMPLE.
+The measured history already includes the array delimiters."
   (multiple-value-bind (characters uncertain-p)
-      (if additions (provider-context--request-characters provider additions) (values 0 nil))
-    (values (provider-context--add-input-tokens
-             sample (- characters (if (and sample (vectorp additions) (not (stringp additions))) 2 0))
-             replaced-characters)
+      (provider-context--request-characters provider additions)
+    (values (provider-context--add-input-tokens sample characters (if sample 2 0))
             uncertain-p)))
 
 (-> provider-context--history-slice (vector (integer 0) (integer 0)) vector)
@@ -514,12 +512,10 @@ messages that later change fail closed."
                          (conversation-context-usage-resolve sample previous)))))))))))
   nil)
 
-(-> provider-context--request-characters ((option model-provider) t) (values (integer 0) boolean))
+(-> provider-context--request-characters (model-provider t) (values (integer 0) boolean))
 (defun provider-context--request-characters (provider value)
-  "Return the character weight and uncertainty of VALUE using the Autolith image
-allowance."
-  (provider-request-characters (or provider (make-instance 'model-provider)) value
-                               :image-characters (* 4 (provider-image-token-allowance))))
+  "Return the character weight and uncertainty of the encoded VALUE for PROVIDER."
+  (provider-request-characters provider value :image-characters (* 4 (provider-image-token-allowance))))
 
 (-> provider-request-output-ceilings (model-provider hash-table) list)
 (defun provider-request-output-ceilings (provider request)

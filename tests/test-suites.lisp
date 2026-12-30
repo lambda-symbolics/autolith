@@ -45,6 +45,7 @@
   test-context-admission-measured-header-identity
   test-context-admission-final-request
   test-context-admission-images
+  test-context-estimate-portable-images
   test-context-admission-tool-output-images
   test-context-admission-tool-output-image-edges
   test-context-admission-prepared-images

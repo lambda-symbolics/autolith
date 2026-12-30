@@ -888,6 +888,56 @@ admission."
     (provider-context-note-response context result))
   nil)
 
+(defclass context-admission-test-chat-provider (openai-compatible-provider) ()
+  (:default-initargs :display-name "Inert" :family ':openai-compatible)
+  (:documentation "A Chat Completions provider with an offline transport."))
+
+(defmethod provider-open-response-stream
+    ((provider context-admission-test-chat-provider) (request hash-table)
+     &key credentials conversation)
+  "Admit a Chat Completions request without sending it."
+  (declare (ignore provider request credentials conversation))
+  (values nil 200 nil))
+
+(-> test-context-estimate-portable-images () null)
+(defun test-context-estimate-portable-images ()
+  "Test that the meter counts portable images before and after a usage measurement."
+  (dolist (class '(context-admission-test-provider context-admission-test-chat-provider))
+    (context-admission-test--with-measured-context
+     (lambda (agent)
+       (let* ((configuration (agent-configuration agent))
+              (conversation  (agent-conversation agent))
+              (provider      (agent-provider agent))
+              (image         (context-admission-test--tool-image
+                              (concatenate 'string "data:image/png;base64,"
+                                           (make-string 100000 :initial-element #\a))))
+              (user          (clinker-transcript:user-message-item "inspect" (list image)))
+              (call          (json-object "type" "function_call" "call_id" "image-call"
+                                          "name" "test" "arguments" "{}"))
+              (output        (context-admission-test--tool-output (make-array 4 :initial-element image)))
+              (replacement   (- (* 4 (provider-image-token-allowance))
+                                (provider-request-characters nil image))))
+         (flet ((estimate (adapter)
+                  (multiple-value-list
+                   (context-estimate-known-tokens configuration conversation :provider adapter))))
+           (conversation-append-provider-item conversation user)
+           (let* ((input (vector "small policy" "" (vector user) #()))
+                  (cold  (ceiling (+ (provider-request-characters nil input) replacement) 4)))
+             (dolist (adapter (list provider nil))
+               (test-assert (equal (list cold nil) (estimate adapter))
+                            "the initial estimate charges one user image with or without a provider")))
+           (context-admission-test--measure agent)
+           (test-assert (equal '(1200 t) (estimate provider))
+                        "the meter uses the measured prefix including its image")
+           (conversation-append-provider-item conversation call)
+           (conversation-append-provider-item conversation output)
+           (let* ((tail (provider-request-characters nil (vector call output)))
+                  (cost (ceiling (+ (- tail 2) (* 4 replacement)) 4)))
+             (test-assert (equal (list (+ 1200 cost) nil) (estimate provider))
+                          "the meter adds only the four new tool images and their framing")))))
+     :provider-class class))
+  nil)
+
 (-> test-context-admission-measured-reasoning () null)
 (defun test-context-admission-measured-reasoning ()
   "Use full ordinary usage for retained reasoning, charging output once and new input now."

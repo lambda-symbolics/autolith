@@ -552,6 +552,15 @@ stays cached across midnight; this separate block carries the change instead."
   "Return the library's default request-context cost for product diagnostics."
   (cl-llm-provider-api:context-contribution-token-estimate contribution))
 
+(-> context--history-tokens (list list &optional (integer 0)) (integer 0))
+(defun context--history-tokens (sample items &optional (header-characters 0))
+  "Add portable ITEMS and HEADER-CHARACTERS to the measured tokens in SAMPLE.
+The measured history or the empty history in the header already includes the
+array delimiters."
+  (let ((characters (cl-llm-provider-api:portable-history-characters
+                     items :image-characters (* 4 (provider-image-token-allowance)))))
+    (provider-context--add-input-tokens sample (+ header-characters characters) 2)))
+
 (-> context-estimate-known-tokens
     (configuration conversation
      &key (:tool-registry (option tool-registry))
@@ -582,22 +591,19 @@ new retained history here; admission replaces temporary context when encoding."
           (let* ((new    (nthcdr (getf sample :history-count) items))
                  (charge (provider-context--header-charge sample components)))
             (return-from context-estimate-known-tokens
-              (values (+ charge (provider-context--input-tokens provider sample (and new (coerce new 'vector))))
+              (values (+ charge (context--history-tokens sample new))
                       (and (null new) (equal header (getf sample :soft-header)))))))
         (multiple-value-bind (added matched-p)
             (provider-context--switch-history provider conversation :sample sample :current items)
           (when matched-p
             (return-from context-estimate-known-tokens
               (values (+ (provider-context--header-charge sample components)
-                         (provider-context--input-tokens
-                          provider sample (and added (coerce added 'vector))))
-                      nil))))))
-    (values
-     (provider-context--input-tokens
-      provider nil (vector (provider-system-prompt provider configuration)
-                           (request-context-session-state configuration)
-                           (coerce items 'vector) tools))
-     nil)))
+                         (context--history-tokens sample added))
+                    nil))))))
+    (let ((header (vector (provider-system-prompt provider configuration)
+                          (request-context-session-state configuration)
+                          #() tools)))
+      (values (context--history-tokens nil items (provider-request-characters nil header)) nil))))
 
 (-> context--render (list) (option string))
 (defun context--render (contributions)
