@@ -1,19 +1,11 @@
 (in-package #:autolith)
 
-(-> emacs--initialize-registry (tool-registry (option configuration)) (option function))
+(-> emacs--initialize-registry (tool-registry (option configuration)) null)
 (defun emacs--initialize-registry (registry configuration)
   "Register Emacs operations when CONFIGURATION names an available socket."
   (when (emacs-server-available-p configuration)
-    (let* ((descriptions (tool-registry-namespace-descriptions registry))
-           (previous     (gethash "emacs" descriptions)))
-      (emacs-register-tools registry)
-      (let ((installed (gethash "emacs" descriptions)))
-        (lambda ()
-          (with-extension-registry-transaction
-            (when (eq installed (gethash "emacs" descriptions))
-              (if previous
-                  (setf (gethash "emacs" descriptions) previous)
-                  (remhash "emacs" descriptions)))))))))
+    (emacs-register-tools registry))
+  nil)
 
 (-> emacs--initialize-world (world-server) (option function))
 (defun emacs--initialize-world (server)

@@ -37,10 +37,6 @@
     (lambda (key binding) (unless (eq key :mcp) (tool-registry-bind-runtime registry key binding)))
     (tool-registry-runtime-bindings parent-registry))
    (tool-registry-bind-runtime registry 'task-orchestrator orchestrator)
-   (maphash
-    (lambda (namespace description)
-      (tool-registry-describe-namespace registry namespace description))
-    (tool-registry-namespace-descriptions parent-registry))
    (dolist (tool (tool-registry-tools parent-registry))
      (unless (typep tool 'mcp-provider-tool) (tool-registry-register registry tool)))
    (when manager

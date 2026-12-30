@@ -66,7 +66,6 @@
 (-> mission-review-augment-tool-registry (tool-registry) tool-registry)
 (defun mission-review-augment-tool-registry (registry)
   "Register explicit primary mission reviewer operations in REGISTRY."
-  (tool-registry-describe-namespace registry "mission-review" "Optional independent reviewer checkpoints and primary decisions.")
   (let* ((id      (tool-string-property "Attached checkpoint ID."))
          (strings (json-object "type" "array" "items" (json-object "type" "string")))
          (specifications

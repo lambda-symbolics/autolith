@@ -74,7 +74,6 @@
 (-> mission-schedule-register-tools (tool-registry) tool-registry)
 (defun mission-schedule-register-tools (registry)
   "Register primary-owned durable schedule operations."
-  (tool-registry-describe-namespace registry "mission-schedule" "Explicit durable mission wakeups and recovery decisions.")
   (flet ((register (name description properties required)
            (tool-registry-register registry
                                    (make-instance 'mission-schedule-tool :namespace "mission-schedule" :name name

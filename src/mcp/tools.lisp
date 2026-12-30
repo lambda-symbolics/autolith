@@ -1921,9 +1921,6 @@ With ONLY-DIRTY-P, only wait for required servers that need a new discovery."
     tool-registry)
 (defun mcp-tool-registry-register-manager (registry manager binding)
   "Register status, resource and prompt helpers for MANAGER in REGISTRY."
-  (tool-registry-describe-namespace
-   registry "mcp"
-   "MCP server status, resources, and prompts.")
   (let ((optional-server-schema
           (tool-object-schema
            (json-object

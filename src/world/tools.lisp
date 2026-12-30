@@ -156,9 +156,6 @@
 (-> channel-register-tools (tool-registry) tool-registry)
 (defun channel-register-tools (registry)
   "Register the channel tools in REGISTRY."
-  (tool-registry-describe-namespace
-   registry "channel"
-   "Messages to channels and subscriptions, as this conversation's participant.")
   (flet ((register (name description &key (class 'channel-tool) properties required)
            "Register channel tool NAME."
            (tool-registry-register
