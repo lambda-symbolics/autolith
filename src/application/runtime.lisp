@@ -1513,18 +1513,6 @@ to the recent window. Signal WORLD-FRAME-ERROR if one adjacent entry cannot fit.
     (type-error ()
       nil)))
 
-(-> application--tool-namespace-display-name (application string) string)
-(defun application--tool-namespace-display-name (application namespace)
-  "Return the readable label for one registered tool NAMESPACE."
-  (let* ((registry (and (slot-boundp application 'tool-registry)
-                        (application-tool-registry application)))
-         (tool     (and registry
-                        (find namespace (tool-registry-tools registry)
-                              :key #'tool-namespace :test #'string=))))
-    (if tool
-        (tool-display-namespace tool)
-        namespace)))
-
 (-> web-search-call-detail (json-object) string)
 (defun web-search-call-detail (item)
   "Return a short human-readable description of a web search call ITEM."
@@ -1555,37 +1543,6 @@ to the recent window. Signal WORLD-FRAME-ERROR if one adjacent entry cannot fit.
                (or (json-get action "url") "")))
       (t
        ""))))
-
-(-> application--tool-search-namespaces (json-object) list)
-(defun application--tool-search-namespaces (item)
-  "Return unique sanitized namespace names exposed by tool-search ITEM."
-  (let ((tools (json-get item "tools"))
-        (seen  (make-hash-table :test #'equal))
-        (names nil))
-    (when (vectorp tools)
-      (loop for tool across tools
-            when (and (json-object-p tool)
-                      (string= (or (json-get tool "type") "") "namespace"))
-              do (let* ((name (json-get tool "name"))
-                        (safe-name
-                          (and (stringp name)
-                               (sanitize-text name :single-line-p t))))
-                   (when (and (non-empty-string-p safe-name)
-                              (not (gethash safe-name seen)))
-                     (setf (gethash safe-name seen) t)
-                     (push safe-name names)))))
-    (nreverse names)))
-
-(-> application--tool-search-display-names (application json-object) list)
-(defun application--tool-search-display-names (application item)
-  "Return ITEM's short namespace names in first-seen display order."
-  (remove-duplicates
-   (mapcar (lambda (namespace)
-             (sanitize-text
-              (application--tool-namespace-display-name application namespace)
-              :single-line-p t))
-           (application--tool-search-namespaces item))
-   :test #'string= :from-end t))
 
 (-> application--visible-assistant-text (json-object) (option string))
 (defun application--visible-assistant-text (item)

@@ -399,8 +399,6 @@ TEXT contains the report of the job."
                 fields)))
       ((equal name "continuation")
        (list* :side-status :spans (application--continuation-entry (sanitize-text text)) fields))
-      ((equal name "tool-schemas")
-       (list* :tool-schemas :names (getf data :names) fields))
       ((document-p data)
        (list* :side-status :spans (terminal-document-entry presenter data) fields))
       ((getf data :level)

@@ -449,7 +449,12 @@
          renderer (list :op ':insert :records (list (lookup 7 "d" "lisp")
                                                    (result 8 "d" :category ':mechanics :output "Invalid offset"))))
         (test-assert (some (partial #'search "Invalid offset") (channel-record-test--contents ui))
-                     "A lookup failure is visible after a merged schema row."))))
+                     "A lookup failure is visible after a merged schema row.")
+        (test-assert (notany (partial #'find *terminal-escape-character*)
+                             (getf (rest (terminal-channel-records--tool
+                                          (lookup 9 "e" (format nil "unsafe~C[31m" *terminal-escape-character*))))
+                                   :names))
+                     "The names in a schema row contain no terminal escape sequences."))))
   nil)
 
 (-> channel-record-test--local-operations () null)

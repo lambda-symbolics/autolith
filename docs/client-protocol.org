@@ -795,7 +795,6 @@ For =:notice= records, check =:name= in =:data=:
   pending jobs. Omit counts that are absent or =nil=.
 - For ="operation"=, display =:label= above the summary in =:text=.
 - For ="idle-subscription"=, link =:author= to =:participant-id=.
-- For ="tool-schemas"=, display the tool namespaces in =:names=.
 
 Notices contain plain text and optional semantic ranges and links.
 Use =:level= as the default severity. Clients can display =:info=, =:success=,
