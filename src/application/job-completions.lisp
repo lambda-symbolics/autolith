@@ -71,15 +71,11 @@ Without a connected wakeup, no completion turn is expected."
 (-> application-job-completions--controller-admissible-p
     (application-input-controller) boolean)
 (defun application-job-completions--controller-admissible-p (controller)
-  "Check primary input authority without clearing a cancellation or pause."
+  "Return true if CONTROLLER can start a turn for a completed job."
   (let ((application (application-input-controller-application controller)))
-    (and (slot-boundp application 'agent)
-         (typep (application-agent application) 'agent)
-         (not (application-input-controller-stopping-p controller))
-         (not (application-input-controller-failure controller))
-         (not (application-input-controller-queued-work-paused-p controller))
+    (and (eq controller (application-input-controller application))
          (application-input-controller-pending-persistence-enabled-p controller)
-         (not (application-world-terminal-paused-p application)))))
+         (application-job-completions--presentation-admissible-p controller))))
 
 (-> application-job-completions-awaited-count (application) (integer 0))
 (defun application-job-completions-awaited-count (application)
@@ -413,7 +409,7 @@ completion dispatch. Both tool executions and child tasks use this job registry.
 
 (-> application-job-completions-connect (application) null)
 (defun application-job-completions-connect (application)
-  "Restore completion continuity and connect only this primary controller's wakeup."
+  "Connect the current controller to the completion subscription for this conversation."
   (let ((agent      (and (slot-boundp application 'agent) (application-agent application)))
         (controller (application-input-controller application)))
     (when (and agent controller)
@@ -426,9 +422,7 @@ completion dispatch. Both tool executions and child tasks use this job registry.
             (application-input-controller-condition-variable controller))))
        :admission
        (lambda (job)
-         (and (eq agent (application-agent application))
-              (eq controller (application-input-controller application))
-              (application-job-completions--controller-admissible-p controller)
+         (and (application-job-completions--controller-admissible-p controller)
               (if job
                   (application-job-completions--job-admissible-p application job)
                   (or (application-job-completions-awaited-p application :include-terminal-p t)

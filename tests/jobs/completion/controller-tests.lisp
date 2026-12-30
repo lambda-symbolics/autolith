@@ -256,7 +256,7 @@
 
 (-> test-job-completion-controller-real-runtime () null)
 (defun test-job-completion-controller-real-runtime ()
-  "Coalesce real terminal publications through the normal controller and busy request boundary."
+  "Test that the owner can yield to jobs and receive their results after a change in reasoning effort."
   (with-test-configuration (configuration root)
     (setf configuration (configuration-copy configuration :working-directory root))
     (let* ((*task-completion-coalescing-seconds* 0)
@@ -270,8 +270,17 @@
       (unwind-protect
            (progn
              (conversation-append-user-message (agent-conversation parent) "Start asynchronous work.")
+             (let ((provider (application-provider application)))
+               (application-set-reasoning-effort application "low")
+               (setf parent                             (application-agent application)
+                     (application-provider application) provider
+                     (agent-provider parent)            provider))
              (let ((first  (job-completion-tests--start parent runtime))
                    (second (job-completion-tests--start parent runtime)))
+               (test-assert (task-completion-wakeup-p parent first)
+                            "The first job can wake the owner after the effort change.")
+               (test-assert (task-completion-wakeup-p parent)
+                            "The owner can yield while the results are pending.")
                (test-assert (null (scripted-provider-input-snapshots (application-provider application)))
                             "publication callbacks never invoke the provider")
                (let ((work (application-input-controller--next-work controller)))
