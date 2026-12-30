@@ -1608,15 +1608,13 @@ Keep the original diagnostic for invalid calls so the model can correct misspell
                               names))
              (retry       (cl-llm-provider-api:provider-schema-argument-retry schema arguments diagnostic)))
         (tool-mechanics
-         (format nil "Tool ~A was not executed because ~A: ~{~A~^, ~}.~%Call skeleton: ~A"
+         (format nil "Tool ~A was not executed because ~A: ~{~A~^, ~}.~%Pass the arguments in this form: ~A"
                  (tool-canonical-name tool)
                  (if (eq code ':unknown-arguments)
                      "it received unknown arguments"
                      "required arguments are missing")
                  reports
-                 (json-encode (json-object "namespace" (tool-namespace tool)
-                                           "name" (tool-name tool)
-                                           "arguments" retry)))
+                 (json-encode retry))
          :code code)))))
 
 (defgeneric tool-decode-native-arguments (tool arguments)

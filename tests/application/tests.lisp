@@ -1583,7 +1583,7 @@ For each interaction, call SELECT with the offered choices and answer by label."
                      "resource.read failed: byte-count is out of range."
                      "byte-count is out of range.")
                     ("resource.read" "Tool resource.read was not executed because required arguments are missing: uri.
-Call skeleton: {}" "Missing: uri.")
+Pass the arguments in this form: {}" "Missing: uri.")
                     ("resource.read" "File not found." "File not found.")
                     ("resource.read" "backend.run failed: unavailable"
                      "backend.run failed: unavailable")
