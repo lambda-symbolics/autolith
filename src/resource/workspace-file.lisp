@@ -568,9 +568,9 @@ Directories and missing files keep their ordinary observation."
                      :code    ':not-found
                      :details (list :resource-read (list :cause (resource-tool--detail-text cause))))))
     (:file
-     (tool-success content :details details))
+     (tool-success content :limit (length content) :details details))
     (otherwise
-     (tool-success content))))
+     (tool-success content :limit (length content)))))
 
 
 ;;;; -- Resource Tool Methods --

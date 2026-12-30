@@ -68,7 +68,7 @@ TOOL-NAME and DESCRIPTION."
   "Render up to LINE-COUNT selected LINES from START-LINE within MAXIMUM-CHARACTERS.
 Return the numbered text, inclusive visible ranges and the first omitted selected line.
 Each set bit in SELECTION includes the line at that index. NIL includes all lines."
-  (let ((body   (make-array maximum-characters :element-type 'character :fill-pointer 0))
+  (let ((body   (make-array 0 :element-type 'character :adjustable t :fill-pointer 0))
         (ranges nil)
         (next   nil))
     (loop for index from (1- start-line) below (length lines)
@@ -82,8 +82,8 @@ Each set bit in SELECTION includes the line at that index. NIL includes all line
                    (setf next line)
                    (return))
                  (when ranges
-                   (vector-push #\Newline body))
-                 (loop for character across rendered do (vector-push character body))
+                   (vector-push-extend #\Newline body))
+                 (loop for character across rendered do (vector-push-extend character body))
                  (if (and ranges (= line (1+ (second (first ranges)))))
                      (setf (second (first ranges)) line)
                      (push (list line line) ranges))

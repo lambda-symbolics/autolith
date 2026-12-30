@@ -262,6 +262,7 @@
       (replace bytes (utf8-string-to-octets "needle") :start1 14)
       (replace bytes (utf8-string-to-octets "needle") :start1 50)
       (setf (aref bytes 30) 255 (aref bytes 31) 195 (aref bytes 32) 169)
+      (replace bytes (utf8-string-to-octets (format nil "~%second~%third~%")) :start1 34)
       (shell-log-tests--finish artifact bytes)
       (let* ((resource (shell-log-tests--resolve artifact context))
              (path     (merge-pathnames "output.bin" (shell-log-capture-directory artifact))))
@@ -274,6 +275,11 @@
                                              (json-object "byte-offset" 30 "byte-count" 3))))
           (test-assert (tool-result-success-p result) "Invalid UTF-8 renders without losing retained raw bytes")
           (test-assert (< (length (tool-result-content result)) 7000) "Resource text is bounded inline"))
+        (let ((result (shell-log-tests--read resource context
+                                             (json-object "start-line" 2 "end-line" 3 "line-count" 1))))
+          (test-assert (and (tool-result-success-p result)
+                            (uiop:string-suffix-p (tool-result-content result) (format nil "second~%")))
+                       "Shell log line windows count lines after malformed and multibyte output"))
         (let ((offset 0) (found nil))
           (loop
             for page = (shell-log-resource--search configuration path :query "needle"

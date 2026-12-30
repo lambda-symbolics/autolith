@@ -135,7 +135,7 @@ Signal RESOURCE-REVISION-STALE if RESOURCE has another revision."))
 (defmethod text-resource-read-tool-result ((observation text-resource-observation) content &key details)
   "Return a plain text result for backends without a source preview."
   (declare (ignore observation details))
-  (tool-success content))
+  (tool-success content :limit (length content)))
 
 (-> text-resource-observation-lines (text-resource-observation) vector)
 (defun text-resource-observation-lines (observation)
@@ -202,23 +202,23 @@ Otherwise signal RESOURCE-REVISION-STALE for RESOURCE."
 (-> text-resource--window-result
     (tool-context text-resource-observation vector
      &key (:start-line (integer 1)) (:line-count (integer 1)) (:carried list) (:reading-p boolean)
-          (:selection (option bit-vector)))
+          (:selection (option bit-vector)) (:max-chars (option (integer 1))))
     (values string list &optional))
-(defun text-resource--window-result (context observation lines &key start-line line-count carried reading-p selection)
+(defun text-resource--window-result (context observation lines &key start-line line-count carried reading-p selection max-chars)
   "Render the selected window and return its source metadata for reads.
 A read that starts with an overlong line fails before retaining its snapshot."
   (multiple-value-bind (body ranges next)
       (text--numbered-line-window
        lines :start-line start-line :line-count line-count :selection selection
        :maximum-characters
-       (min *workspace-file-resource-maximum-result-characters*
-            (max 1 (- 7600
-                      (length (resource-observation-uri observation))
-                      (length (text-resource-observation-annotations observation)))))
+       (or max-chars
+           (max 1 (- *workspace-file-resource-maximum-result-characters*
+                     (length (resource-observation-uri observation))
+                     (length (text-resource-observation-annotations observation)))))
        :line-anchor-function #'cl-hashline:line-anchor)
     (when (and reading-p next (null ranges))
       (error 'tool-error
-             :message (format nil "Line ~D exceeds the resource.read result limit and was not observed. Use bounded search to inspect it."
+             :message (format nil "Line ~D exceeds the resource.read result limit and was not observed. Increase max-chars or use search.content."
                               next)))
     (let ((state (resource-observation-state-ensure
                   (tool-context-conversation context) observation :visible-ranges (append carried ranges))))
@@ -303,6 +303,7 @@ A read that starts with an overlong line fails before retaining its snapshot."
                                                        :maximum *workspace-file-resource-maximum-line-count*)
       (let* ((observation (resource-observe resource context))
              (lines       (text-resource-observation-lines observation))
+             (max-chars   (tool-integer-argument arguments "max-chars" :minimum 1))
              (selection   (text-resource--selection lines arguments))
              (start       (if selection
                               start-line
@@ -312,8 +313,9 @@ A read that starts with an overlong line fails before retaining its snapshot."
         (when (and selection end-line (< end-line (length selection)))
           (fill selection 0 :start end-line))
         (multiple-value-bind (content details)
-            (text-resource--window-result context observation lines :start-line start :line-count line-count
-                                                                    :selection selection :reading-p t)
+            (text-resource--window-result context observation lines
+                                          :start-line start :line-count line-count :max-chars max-chars
+                                          :selection selection :reading-p t)
           (text-resource-read-tool-result observation content :details details))))))
 
 (defmethod resource-tool-edit

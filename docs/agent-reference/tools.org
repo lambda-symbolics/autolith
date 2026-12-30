@@ -20,8 +20,9 @@ After at most 2 searches, read the most promising results.
 | =search.glob=    | Extension or tree pattern.                                                                              |
 
 =search.content= accepts either query or patterns, never both.
-Path filters go in constraints, for example '*.lisp src/ !tests/',
-or inline in query, for example '*.lisp symbol'.
+Pass path filters as one string, for example =:constraints "src/"= or
+=:constraints "*.lisp src/ !tests/"=. You can also include one filter in
+=query=, for example =:query "*.lisp symbol"=.
 Use patterns for several literal alternatives.
 
 To search a loaded dependency, set =root= to its primary system URI, for
@@ -197,13 +198,17 @@ knowledge.
   Add =context= for lines before and after each substring match. Read each
   selected line once in source order. Use =line-count= to limit returned rows
   and resume with the same selectors and the reported next =start-line=.
-  Only complete rows count toward edit visibility.
+  Set =max-chars= to budget characters for numbered text rows, excluding
+  the header. Increase it to read long lines. Only complete rows count
+  toward edit visibility.
 - Use =start-sequence= and =record-count= for channel history, or =query= and
   =max-results= to search. Read another channel at =channel:id/<id>=. Use
   =channel:list= with those search parameters to filter recently changed channels.
   Status includes residents, subscribers, the workspace and the children.
-- Use =byte-offset= and =byte-count= to read a UTF-8 window of retained shell
-  output. Use =query=, =byte-offset= and =max-results= for paginated literal
+- For retained shell output, use =line-count= or =start-line= and =end-line=.
+  Count lines from the beginning of the log or the supplied =byte-offset=.
+  Each page contains at most =byte-count= bytes (4096 by default and at most).
+  Use =query=, =byte-offset= and =max-results= for paginated literal
   search. Continue from the next offset shown in the result. Share the exact
   =shell-log:= reference to let another agent read without approval. If the
   output is no longer stored, the result says so. Reads are bounded and do not

@@ -26,7 +26,7 @@
 (defmethod resource-resolver-read-documentation ((resolver shell-log-resolver))
   "Document shell-log: reads."
   (declare (ignore resolver))
-  "Use shell-log: references for retained output. Supply byte-offset and byte-count for a window, or query for literal search.")
+  "For shell-log: output, use start-line, end-line or line-count, byte-offset and byte-count, or query for literal search. Resume at the next byte offset.")
 
 (defmethod resource-resolver-resolve
     ((resolver shell-log-resolver) identifier (context tool-context))
@@ -76,22 +76,32 @@
            (resource-uri resource) (floor *shell-log-retention-age* (* 24 60 60)))))
 
 (-> shell-log-resource--read-bytes
-    (configuration pathname &key (:offset integer) (:count integer))
+    (configuration pathname &key (:offset integer) (:count integer)
+                                (:start-line (integer 1)) (:line-count (option (integer 1))))
     (values vector integer integer))
-(defun shell-log-resource--read-bytes (configuration path &key (offset 0) (count 4096))
-  "Read at most COUNT unchanged raw bytes from OFFSET without following links.
-Return the octets, current file size and actual next byte position."
+(defun shell-log-resource--read-bytes (configuration path &key (offset 0) (count 4096) (start-line 1) line-count)
+  "Read up to COUNT bytes and LINE-COUNT lines. Count lines from OFFSET.
+Return the unchanged octets, current file size and next byte position."
   (shell-log--safe-path configuration path)
   (multiple-value-bind (stream status)
       (platform-open-regular-file *platform* path :follow-links-p nil)
     (declare (ignore status))
     (unwind-protect
          (let* ((size  (file-length stream))
-                (start (min size offset))
-                (bytes (make-array (min count (- size start))
-                                   :element-type '(unsigned-byte 8))))
+                (start (min size offset)))
            (file-position stream start)
-           (let ((read (read-sequence bytes stream)))
+           (loop while (and (> start-line 1) (< start size))
+                 do (when (= (read-byte stream) 10)
+                      (decf start-line))
+                    (incf start))
+           (let* ((bytes (make-array (min count (- size start)) :element-type '(unsigned-byte 8)))
+                  (read  (read-sequence bytes stream)))
+             (when line-count
+               (loop with remaining = line-count
+                     for index below read
+                     when (and (= (aref bytes index) 10) (zerop (decf remaining)))
+                       do (setf read (1+ index))
+                          (return)))
              (values (if (= read (length bytes)) bytes (subseq bytes 0 read))
                      size (+ start read))))
       (close stream))))
@@ -132,16 +142,22 @@ The next offset resumes without skipping matches spanning the scan boundary."
 (defmethod resource-tool-read
     ((resource shell-log-resource) (tool resource-read-tool)
      (context tool-context) (arguments hash-table))
-  "Read one byte window or finite search page without conversation overflow."
+  "Read a line or byte window or a literal search page from the selected capture."
   (declare (ignore tool))
-  (dolist (key '("start-line" "end-line" "line-count" "start-sequence" "record-count"))
+  (dolist (key '("start-sequence" "record-count"))
     (when (nth-value 1 (gethash key arguments))
       (error 'tool-error
-             :message "Shell logs page by byte-offset and byte-count.")))
+             :message "Use line or byte windows for shell logs instead of channel records.")))
   (let* ((metadata      (shell-log-resource-metadata resource))
          (capture       (shell-log-resource--capture resource))
          (configuration (tool-context-configuration context))
          (offset        (tool-integer-argument arguments "byte-offset" :fallback 0))
+         (start         (tool-integer-argument arguments "start-line" :fallback 1 :minimum 1))
+         (lines         (when (or (gethash "start-line" arguments) (gethash "end-line" arguments)
+                                  (gethash "line-count" arguments))
+                          (resource-read-line-count arguments start
+                                                    :default *workspace-file-resource-default-line-count*
+                                                    :maximum *workspace-file-resource-maximum-line-count*)))
          (count         (tool-integer-argument
                          arguments "byte-count"
                          :fallback 4096
@@ -153,6 +169,8 @@ The next offset resumes without skipping matches spanning the scan boundary."
                          :maximum  *shell-log-resource-maximum-results*))
          (query         (tool-string-argument arguments "query" :empty-p nil))
          (file          (getf capture :file)))
+    (when (and lines query)
+      (error 'tool-error :message "Use byte-offset to resume a shell log search, or omit query to read lines."))
     (when (eq (getf metadata :state) ':missing)
       (return-from resource-tool-read (shell-log-resource--deleted-result resource)))
     (unless file
@@ -177,7 +195,8 @@ The next offset resumes without skipping matches spanning the scan boundary."
                (dolist (match (getf result :matches))
                  (format output "~D: ~A~%" (getf match :byte-offset) (getf match :text))))))
           (multiple-value-bind (bytes size next)
-              (shell-log-resource--read-bytes configuration path :offset offset :count count)
+              (shell-log-resource--read-bytes configuration path :offset offset :count count
+                                                                 :start-line start :line-count lines)
             (tool-success
              (format nil "URI: ~A~%Capture status: ~A; complete: ~A; truncated: ~A~%Total retained bytes: ~D; observed bytes: ~A~%Byte offset: ~D; returned bytes: ~D~%Next byte offset: ~A~%Content:~%~A"
                      (resource-uri resource) (getf capture :status) (getf capture :complete-p)
@@ -185,5 +204,5 @@ The next offset resumes without skipping matches spanning the scan boundary."
                      (if (getf capture :observed-byte-count-known-p t)
                          (getf capture :observed-byte-count 0)
                          "unknown (capture interrupted or still active)")
-                     (min size offset) (length bytes) (and (< next size) next)
+                      (- next (length bytes)) (length bytes) (and (< next size) next)
                      (cl-exec-sandbox:decode-capture-bytes bytes))))))))

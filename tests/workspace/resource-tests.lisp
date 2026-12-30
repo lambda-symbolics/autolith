@@ -696,7 +696,12 @@
                  (test-assert (not (tool-result-success-p result))
                               "an unrenderable file line does not establish edit visibility")
                  (test-assert (= before (hash-table-count states))
-                              "a refused oversized file window retains no edit observation")))
+                              "a refused oversized file window retains no edit observation"))
+               (let ((result (call first-context "resource" "read" "uri" "workspace:overlong-window.txt"
+                                   "max-chars" 13000)))
+                 (test-assert (and (tool-result-success-p result)
+                                   (search (make-string 10000 :initial-element #\x) (tool-result-content result)))
+                              "A larger character budget returns the entire source row")))
              (let* ((uri       "workspace:selected.txt")
                     (path      (merge-pathnames "selected.txt" workspace))
                     (selectors #(8 "match" #(1 2) 1 5)))

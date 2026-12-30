@@ -145,6 +145,8 @@ KNOWLEDGE-P enables proposition proofs and structured views in fact: resources."
                                 "description" "The last source line to include. Use line-count to limit returned rows further.")
         "line-count" (tool-integer-property
                       "The row limit, up to 1000. Defaults to 400 unless end-line is given.")
+        "max-chars" (json-object "type" "integer" "minimum" 1
+                                 "description" "Set the character budget for complete numbered text rows, excluding the file header. For example, use 13000 for a larger page.")
         "byte-offset" (tool-integer-property
                        "The zero-based shell-log byte offset. Defaults to 0.")
         "byte-count" (tool-integer-property
@@ -313,7 +315,7 @@ KNOWLEDGE-P enables proposition proofs and structured views in fact: resources."
                            "enum" #("plain" "regex" "fuzzy")
                            "description" "Single-query matching mode; default plain.")
                    "constraints" (tool-string-property
-                                    "Optional space-separated path filters. Directories and file paths are alternatives, as are *.ext filters, and !filters exclude, so '*.lisp src/ tests/ !tests/fixtures/' searches Lisp files under src/ or tests/ outside tests/fixtures/. A file path must name an existing file. Valid with query or patterns.")
+                                    "Use one string, for example \"src/\" or \"*.lisp src/ tests/ !tests/fixtures/\". Separate filters with spaces. Paths are alternatives, as are extensions. Prefix exclusions with !. File paths must exist. Valid with query or patterns.")
                    "file-offset" (tool-integer-property
                                   "Pagination cursor from next-file-offset; default 0.")
                    "max-results" (tool-integer-property
