@@ -2308,11 +2308,13 @@ mv -Tf \"$temporary\" \"$AUTOLITH_INSTALL_ROOT/current\"
      source-root release-root :platform "x86_64-linux")
     (uiop:ensure-all-directories-exist (list fixture-bin data-home temporary))
     (release-script-tests--install-linux-host-tools fixture-bin)
+    (ensure-directories-exist inner-launcher)
+    (uiop:copy-file (merge-pathnames "bin/autolith" source-root) inner-launcher)
+    (uiop:copy-file (merge-pathnames "sbcl.version" source-root)
+                    (merge-pathnames "libexec/autolith/sbcl.version" release-root))
     (test-write-text
-     inner-launcher
-     "#!/bin/sh
-exit 0
-")
+     (merge-pathnames "libexec/sbcl-source/version.lisp-expr" release-root)
+     (format nil "~S~%" (uiop:read-file-line (merge-pathnames "sbcl.version" source-root))))
     (test-write-text
      runtime
      "#!/bin/sh
@@ -2321,6 +2323,9 @@ printf '%s\\n' \"$*\" >> \"$AUTOLITH_TEST_SBCL_LOG\"
 target=
 for argument in \"$@\"; do target=$argument; done
 case \" $* \" in
+  *' --version '*)
+    printf 'SBCL %s\\n' \"$(cat \"$(dirname \"$0\")/../../libexec/autolith/sbcl.version\")\"
+    ;;
   *'release-dependencies.lisp'*)
     printf '%s/.qlot/setup.lisp\\n' \"$target\"
     ;;
@@ -2392,12 +2397,19 @@ esac
                      (format nil "~A:x86_64-linux" tag))
             (= (build-count) 2))
        "the first glibc launch builds and marks both saved images")
+      (test-write-text log "")
       (test-assert
        (and (zerop (length (release-script-tests--run
                             (list (namestring launcher))
                             :environment (environment))))
-            (= (build-count) 2))
+            (zerop (build-count)))
        "a launch with valid images skips the build and progress display")
+      (let ((calls (uiop:read-file-lines log)))
+        (test-assert
+         (and (= 1 (count-if (lambda (line) (search "--autolith-internal-active-image-probe" line))
+                             calls))
+              (= 1 (count-if (lambda (line) (search "--dynamic-space-size" line)) calls)))
+         "a warm release launch probes the active image once and starts it once"))
       (release-script-tests--record
        (merge-pathnames "RELEASE" release-root)
        tag
@@ -2411,7 +2423,7 @@ esac
        (and (string= (string-trim '(#\Newline #\Return)
                                   (uiop:read-file-string marker))
                      (format nil "~A:x86_64-linux-musl" tag))
-            (= (build-count) 4))
+            (= (build-count) 2))
        "switching one tag from glibc to musl rebuilds both saved images")))
   nil)
 

@@ -46,6 +46,14 @@ recovery_core=${AUTOLITH_RECOVERY_CORE:-$data_root/recovery/autolith-recovery.co
 recovery_manifest=$(dirname -- "$recovery_core")/manifest.sexp
 active_core=${AUTOLITH_ACTIVE_CORE:-$data_root/active/autolith-active.core}
 
+# The bundled launcher passes its probe in a shell-local array.
+release_image_probed=false
+if [[ -n ${BASH_SOURCE[1]:-} && ${release_probe[0]:-} == "$source_root" &&
+      ${release_probe[1]:-} == "$active_core" && -n ${AUTOLITH_SBCL:-} &&
+      ${release_probe[2]:-} == "$AUTOLITH_SBCL" ]]; then
+  release_image_probed=true
+fi
+
 if [[ $client_requested == false && -t 0 ]]; then
   terminal_state=$(stty -g 2>/dev/null || true)
 fi
@@ -164,7 +172,7 @@ run_active()
   export AUTOLITH_SOURCE_ROOT="$source_root"
   if [[ "$from_source_requested" == true ]]; then
     run_active_source "$@"
-  elif autolith_active_image_valid "$source_root" "$active_core"; then
+  elif [[ $release_image_probed == true ]] || autolith_active_image_valid "$source_root" "$active_core"; then
     run_active_core "$@"
   elif [[ $client_requested == false && -t 0 && -t 2 ]]; then
     if offer_bootstrap; then
