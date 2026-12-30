@@ -103,15 +103,14 @@ may use provider token counts when available; the default is not a tokenizer."))
 (-> provider-context-request-create (model-provider conversation vector) list)
 (defun provider-context-request-create (provider conversation tools)
   "Start ordinary request-local evidence; ephemera require the unmeasured fallback."
-  (let ((tools (provider-request-tool-namespaces provider tools)))
-    (multiple-value-bind (components header) (provider-context--header-components provider tools)
-      ;; Preallocate mutable fields to preserve the shared evidence plist head.
-      (append components
-              (list :provider provider :conversation conversation
-                    :history     (and header (provider-context--history provider conversation))
-                    :soft-header header
-                    :eligible-p  (and header (null (conversation-ephemeral-input-entries conversation)) t)
-                    :encoder nil :projection nil :tools nil :wire nil :wire-characters 0)))))
+  (multiple-value-bind (components header) (provider-context--header-components provider tools)
+    ;; Preallocate mutable fields to preserve the shared evidence plist head.
+    (append components
+            (list :provider provider :conversation conversation
+                  :history     (and header (provider-context--history provider conversation))
+                  :soft-header header
+                  :eligible-p  (and header (null (conversation-ephemeral-input-entries conversation)) t)
+                  :encoder nil :projection nil :tools nil :wire nil :wire-characters 0))))
 
 (-> provider-context--wire-plan (model-provider hash-table) list)
 (defun provider-context--wire-plan (provider request)

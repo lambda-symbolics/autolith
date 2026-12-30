@@ -1049,7 +1049,7 @@
   test-codex-rendered-context-request
   test-codex-catalog-context-suffix
   test-provider-request
-  test-provider-request-tool-filtering
+  test-provider-web-search-offer
   test-provider-history-projection
   test-provider-reserved-web-schema
   test-provider-failed-tool-results

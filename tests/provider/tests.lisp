@@ -134,28 +134,6 @@
                      (json-get tool "type")))
         :test #'equal))
 
-(-> provider-tests--search-filter-schemas () vector)
-(defun provider-tests--search-filter-schemas ()
-  "Return one ordinary namespace and the local web namespace."
-  (json-array
-   (json-object
-    "type" "namespace"
-    "name" "resource"
-    "tools" (json-array
-             (json-object "name" "read"
-                          "description" "Read a resource."
-                          "parameters" (json-object "type" "object"))))
-   (json-object
-    "type" "namespace"
-    "name" "web"
-    "tools" (json-array
-             (json-object "name" "run"
-                          "description" "Search the web."
-                          "parameters" (json-object "type" "object"))
-             (json-object "name" "gist"
-                          "description" "Retrieve one page as Markdown."
-                          "parameters" (json-object "type" "object"))))))
-
 (-> test-provider-reserved-web-schema () null)
 (defun test-provider-reserved-web-schema ()
   "Test direct and forced web.run declarations across Codex models."
@@ -513,125 +491,33 @@ a Responses function-call output has."
                      "each failed attempt is priced exactly once"))))
   nil)
 
-(-> test-provider-request-tool-filtering () null)
-(defun test-provider-request-tool-filtering ()
-  "Test local web schemas are sent only when the request can execute them."
-  (let* ((base-configuration (test-configuration))
-         (root               (test-configuration-root base-configuration))
-         (disabled-configuration
-           (configuration-copy base-configuration :web-search-mode ':disabled))
-         (schemas            (provider-tests--search-filter-schemas)))
-    (unwind-protect
-         (progn
-           (let ((filtered
-                   (provider-request-tool-namespaces
-                    (provider-create base-configuration) schemas :hosted-web-search-p t)))
-             (test-assert
-              (= (length filtered) 2)
-              "hosted search suppresses only the provider-backed web.run tool")
-             (let ((entry (find-if
-                           (lambda (candidate)
-                             (json-string= (json-get candidate "name") "web"))
-                           (coerce filtered 'list))))
-               (test-assert
-                (and entry
-                     (= (length (json-get entry "tools")) 1)
-                     (json-string=
-                      (json-get (aref (json-get entry "tools") 0) "name")
-                      "gist"))
-                "hosted search keeps the independent web_extra.gist tool")))
-           (test-assert
-            (and (provider-hosted-web-search-tools-p
-                  (list (json-object "type" "web_search_preview")))
-                 (not (provider-hosted-web-search-tools-p
-                       (list (json-object "type" "code_interpreter")))))
-            "only actual hosted search declarations suppress local web tools")
-           (let* ((conversation
-                    (conversation-create disabled-configuration
-                                         :identifier "responses-search-filter"))
-                  (provider  (provider-create disabled-configuration))
-                  (request
-                    (progn
-                      (conversation-append-user-message conversation "inspect")
-                      (provider-request-object provider conversation schemas)))
-                  (tools (json-get request "tools")))
-             (test-assert
-              (and (= (length tools) 2)
-                   (equal (json-get (aref tools 0) "name") "read")
-                   (equal (json-get (aref tools 1) "name") "gist"))
-              "Responses keeps web_extra.gist but omits web.run when search is disabled"))
-           (let* ((conversation
-                    (conversation-create disabled-configuration
-                                         :identifier "chat-search-filter"))
-                  (provider
-                    (openai-compatible-provider-create
-                     disabled-configuration
-                     :name                "search-filter"
-                     :family              ':codex
-                     :headers             nil
-                     :reasoning-parameter nil))
-                  (request
-                    (progn
-                      (conversation-append-user-message conversation "inspect")
-                      (provider-request-object provider conversation schemas)))
-                  (tools (json-get request "tools")))
-             (test-assert
-              (and (= (length tools) 2)
-                   (string= (json-get
-                             (json-get (aref tools 0) "function")
-                             "description")
-                            "Read a resource.")
-                   (string= (json-get
-                             (json-get (aref tools 1) "function")
-                             "description")
-                            "Retrieve one page as Markdown."))
-              "Chat Completions keeps web_extra.gist but omits web.run when search is disabled"))
-           (let* ((configuration
-                    (configuration-copy
-                     (configuration-copy
-                      disabled-configuration :model "claude-haiku-4-5-20251001")
-                     :web-search-mode ':disabled))
-                  (conversation
-                    (conversation-create configuration
-                                         :identifier "anthropic-search-filter"))
-                  (provider (anthropic-provider-create configuration))
-                  (request
-                    (progn
-                      (conversation-append-user-message conversation "inspect")
-                      (provider-request-object provider conversation schemas)))
-                  (tools    (json-get request "tools")))
-             (test-assert
-              (and (= (length tools) 2)
-                   (string= (json-get (aref tools 0) "description")
-                            "Read a resource.")
-                   (string= (json-get (aref tools 1) "description")
-                            "Retrieve one page as Markdown."))
-              "Anthropic keeps web_extra.gist but omits web.run when search is disabled"))
-           (dolist (configuration (list base-configuration disabled-configuration))
-             (let* ((filtered
-                      (provider-request-tool-namespaces
-                       (grok-provider-create configuration) schemas))
-                    (web (find "web" filtered
-                               :key  (lambda (entry) (json-get entry "name"))
-                               :test #'equal)))
-               (test-assert
-                (and web
-                     (= (length (json-get web "tools")) 1)
-                     (json-string=
-                      (json-get (aref (json-get web "tools") 0) "name") "gist"))
-                "Grok advertises page retrieval with backend search enabled or disabled")))
-           (let ((search-only
-                   (json-array
-                    (json-object "type" "namespace" "name" "web"
-                                 "tools" (json-array (json-object "name" "run"))))))
-             (test-assert
-              (and (zerop (length (provider-request-tool-namespaces
-                                   (provider-create disabled-configuration) search-only)))
-                   (zerop (length (provider-request-tool-namespaces
-                                   (grok-provider-create base-configuration)
-                                   search-only))))
-              "filtering the sole search tool omits the empty namespace")))
-      (platform-delete-directory-tree *platform* root :validate t :if-does-not-exist ':ignore)))
+(-> test-provider-web-search-offer () null)
+(defun test-provider-web-search-offer ()
+  "Test that web.run is offered only if the provider can execute it."
+  (with-test-configuration (configuration)
+    (let ((registry (make-default-tool-registry :configuration configuration))
+          (disabled (configuration-copy configuration :web-search-mode ':disabled)))
+      (flet ((offered (provider)
+               "Return the names of the web tools that learn offers for PROVIDER."
+               (sort (loop for tool in (learn-tool-targets (make-learn-tool registry provider))
+                           when (uiop:string-prefix-p "web" (tool-namespace tool))
+                             collect (tool-canonical-name tool))
+                     #'string<)))
+        (unwind-protect
+             (loop for (provider expected) in
+                   (list (list (provider-create configuration) '("web.run" "web_extra.gist"))
+                         (list (provider-create disabled) '("web_extra.gist"))
+                         (list (grok-provider-create configuration) '("web_extra.gist"))
+                         (list (grok-provider-create disabled) '("web_extra.gist"))
+                         (list (anthropic-provider-create
+                                (configuration-copy configuration :model "claude-haiku-4-5-20251001"))
+                               '("web_extra.gist")))
+                   do (test-assert (equal (offered provider) expected)
+                                   (format nil "~A offers ~{~A~^ and ~}" (type-of provider) expected)))
+          (tool-registry-close-runtime-state registry))))
+    (test-assert (and (provider-hosted-web-search-tools-p (list (json-object "type" "web_search_preview")))
+                      (not (provider-hosted-web-search-tools-p (list (json-object "type" "code_interpreter")))))
+                 "only hosted search declarations count as hosted search"))
   nil)
 
 (-> test-provider-history-projection () null)
@@ -639,7 +525,10 @@ a Responses function-call output has."
   "Replay canonical history with direct tools or use and omit retired native searches."
   (with-test-configuration (configuration)
     (let* ((provider     (provider-create configuration))
-           (schemas      (vector (aref (provider-tests--search-filter-schemas) 0)))
+           (schemas      (vector (json-object
+                                  "type" "namespace" "name" "resource"
+                                  "tools" (vector (json-object "name" "read" "description" "Read a resource."
+                                                               "parameters" (json-object "type" "object"))))))
            (ordinary     (learn-tool-schemas (make-learn-tool (make-instance 'tool-registry) provider)))
            (conversation (conversation-create configuration :identifier "history-projection")))
       (conversation-append-provider-item

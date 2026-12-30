@@ -433,11 +433,9 @@ overridden. Model discovery uses only HEADERS."
             &key goal-context compaction-p)
   "Project product history and context into a Chat Completions request."
   (let* ((configuration   (provider-configuration provider))
-         (request-namespaces
-          (provider-request-tool-namespaces provider tool-namespaces))
          (delivery
           (unless compaction-p
-            (context-resolve-request configuration conversation request-namespaces
+            (context-resolve-request configuration conversation tool-namespaces
                                      :goal-context goal-context)))
          (durable-history
           (conversation-input-items-for-family conversation (provider-family provider)
@@ -479,7 +477,7 @@ overridden. Model discovery uses only HEADERS."
                      :cache-breakpoint-fields cache-fields
                      :durable-items
                      (if ephemeral-p durable-history (append shared items)))))))
-         (request         (provider-request-object provider projection request-namespaces)))
+         (request         (provider-request-object provider projection tool-namespaces)))
     (values request (and (not compaction-p) delivery))))
 
 

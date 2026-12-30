@@ -155,9 +155,8 @@
      (tool-namespaces vector) &key goal-context compaction-p)
   "Encode Autolith history, context and tools as a native Ollama request."
   (let* ((configuration (provider-configuration provider))
-         (namespaces    (provider-request-tool-namespaces provider tool-namespaces))
          (delivery      (unless compaction-p
-                          (context-resolve-request configuration conversation namespaces
+                          (context-resolve-request configuration conversation tool-namespaces
                                                    :goal-context goal-context)))
          (thinking      (ollama-cloud--wire-thinking configuration)))
     (multiple-value-bind (history durable)
@@ -180,7 +179,7 @@
                                                   :durable-items durable)
                                             (when thinking
                                               (list :think thinking))))
-            namespaces :compaction-p compaction-p)
+            tool-namespaces :compaction-p compaction-p)
            delivery))))))
 
 (defmethod provider-open-response-stream ((provider ollama-cloud-provider) (request hash-table)
