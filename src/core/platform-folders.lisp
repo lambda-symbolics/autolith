@@ -12,6 +12,20 @@
                            :message (format nil "~A failed (errno ~D)." operation (sb-alien:get-errno))))
   result)
 
+#+(or linux darwin openbsd)
+(defmethod platform-protect-folders :around ((platform posix-platform) directories)
+  "Close the private launcher if this process cannot install the mandatory policy."
+  (let ((installed-p nil))
+    (unwind-protect
+         (progn
+           #+(or darwin openbsd)
+           (setf *platform-workspace-launcher* (cl-exec-sandbox:prepare-workspace-launcher directories))
+           (call-next-method)
+           (setf installed-p t))
+      (when (and (not installed-p) *platform-workspace-launcher*)
+        (cl-exec-sandbox:close-workspace-launcher *platform-workspace-launcher*)
+        (setf *platform-workspace-launcher* nil))))
+  nil)
 
 ;;;; -- Linux Landlock --
 
@@ -29,33 +43,23 @@
      name)))
 
 #+linux
-(-> landlock--allow (integer string integer) null)
+(-> landlock--allow (integer integer integer) null)
 #+linux
-(defun landlock--allow (ruleset path rights)
-  "Grant RIGHTS beneath PATH in RULESET without following symbolic links."
-  ;; O_PATH with O_NOFOLLOW opens the link itself. Only grant the resolved target
-  ;; if it has an independent entry in an allowed branch.
-  (let ((descriptor (sb-posix:open path (logior #o10000000 sb-posix:o-nofollow))))
-    (unwind-protect
-         (let ((mode (sb-posix:stat-mode (sb-posix:fstat descriptor))))
-           (unless (sb-posix:s-islnk mode)
-             ;; struct landlock_path_beneath_attr is a packed u64 followed by an s32.
-             (sb-alien:with-alien ((rule (array sb-alien:unsigned-long-long 2)))
-               (setf (sb-alien:deref rule 0) (if (sb-posix:s-isdir mode)
-                                                 rights
-                                                 ;; Execute, write, read, truncate and ioctl.
-                                                 #xc007)
-                     (sb-alien:deref rule 1) descriptor)
-               (landlock--call 445 "landlock_add_rule" ruleset 1
-                               (sb-sys:sap-int (sb-alien:alien-sap rule)) 0))))
-      (sb-posix:close descriptor)))
+(defun landlock--allow (ruleset descriptor rights)
+  "Grant RIGHTS in RULESET to the object pinned by DESCRIPTOR."
+  ;; struct landlock_path_beneath_attr is a packed u64 followed by an s32.
+  (sb-alien:with-alien ((rule (array sb-alien:unsigned-long-long 2)))
+    (setf (sb-alien:deref rule 0) rights
+          (sb-alien:deref rule 1) descriptor)
+    (landlock--call 445 "landlock_add_rule" ruleset 1
+                    (sb-sys:sap-int (sb-alien:alien-sap rule)) 0))
   nil)
 
 #+linux
-(-> landlock--allow-siblings (integer list integer) null)
+(-> landlock--visit-siblings (list function) null)
 #+linux
-(defun landlock--allow-siblings (ruleset directories rights)
-  "Grant RIGHTS to sibling trees but never grant a recursive rule on an ancestor."
+(defun landlock--visit-siblings (directories function)
+  "Call FUNCTION on sibling trees but never on an ancestor of DIRECTORIES."
   (labels ((visit (parent branches)
              (let ((names (platform-list-directory *platform* (uiop:parse-native-namestring parent))))
                ;; A case-folded or missing component must never become an allowed sibling.
@@ -68,10 +72,36 @@
                                     when (string= name part) collect tail)))
                    (cond
                      ((null tails)
-                      (landlock--allow ruleset path rights))
+                      (funcall function path))
                      ((not (member nil tails))
                       (visit (concatenate 'string path "/") tails))))))))
     (visit "/" (loop for directory in directories collect (rest (pathname-directory directory)))))
+  nil)
+
+#+linux
+(-> landlock--prepare-rules (integer list integer) null)
+#+linux
+(defun landlock--prepare-rules (ruleset directories rights)
+  "Pin the same sibling objects for the world and each workspace command."
+  (let ((descriptors nil)
+        (rules       nil))
+    (unwind-protect
+         (flet ((allow (path)
+                  ;; O_PATH with O_NOFOLLOW opens the link itself. Only grant the resolved
+                  ;; target if it has an independent entry in an allowed branch.
+                  (let ((descriptor (sb-posix:open path (logior #o10000000 sb-posix:o-nofollow))))
+                    (push descriptor descriptors)
+                    (let ((mode (sb-posix:stat-mode (sb-posix:fstat descriptor))))
+                      (unless (sb-posix:s-islnk mode)
+                        ;; Files support execute, write, read, truncate and ioctl.
+                        (let ((grant (if (sb-posix:s-isdir mode) rights #xc007)))
+                          (landlock--allow ruleset descriptor grant)
+                          (push (cons descriptor grant) rules)))))))
+           (landlock--visit-siblings directories #'allow)
+           (setf *platform-workspace-launcher*
+                 (cl-exec-sandbox:prepare-workspace-launcher
+                  directories :landlock-rights rights :landlock-rules rules)))
+      (mapc #'sb-posix:close descriptors)))
   nil)
 
 #+linux
@@ -87,7 +117,7 @@
                                      (sb-sys:sap-int (sb-alien:alien-sap (sb-alien:addr rights))) 8 0)))
         (unwind-protect
              (progn
-               (landlock--allow-siblings ruleset directories rights)
+               (landlock--prepare-rules ruleset directories rights)
                ;; PR_SET_NO_NEW_PRIVS is propagated by LANDLOCK_RESTRICT_SELF_TSYNC.
                (posix--check-protection
                 (sb-alien:alien-funcall
@@ -122,6 +152,17 @@
       promises promises)
      "pledge"))
   nil)
+
+
+;;;; -- FreeBSD MAC --
+
+#+freebsd
+(defmethod platform-protect-folders ((platform posix-platform) directories)
+  "Apply a mandatory MAC policy to this process and its descendants."
+  (handler-case (cl-exec-sandbox:freebsd-protect-directories directories)
+    (cl-exec-sandbox:sandbox-error (condition)
+      (error 'platform-error :operation ':protect-folders
+                             :message   (princ-to-string condition)))))
 
 
 ;;;; -- macOS Seatbelt --

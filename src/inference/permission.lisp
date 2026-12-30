@@ -68,8 +68,10 @@ Use common sense and dont be stupid. Your task is to help the user, not fuck it 
 (defun application--command-sandbox-available-p ()
   "Return whether the workspace command sandbox can enforce network isolation."
   (handler-case
-      ;; Landlock forbids mount changes. Seatbelt and locked unveil cannot nest.
-      (and (null *protected-folder-targets*) (sandbox-supported-p ':network-isolated) t)
+      (and #+(or linux darwin openbsd)
+           (or (null *protected-folder-targets*) *platform-workspace-launcher*)
+           (sandbox-supported-p ':network-isolated)
+           t)
     (error ()
       nil)))
 

@@ -148,8 +148,8 @@
   :version "git-f0cacf3e525fc6093228d67b773d2f43c9379948"))
 ("cl-exec-sandbox" .
  (:class qlot/source/git:source-git
-  :initargs (:remote-url "https://github.com/lambda-symbolics/cl-exec-sandbox.git" :ref "2bc13fc72a00b10c87ef27abaeb7253cc9230124")
-  :version "git-2bc13fc72a00b10c87ef27abaeb7253cc9230124"))
+  :initargs (:remote-url "https://github.com/lambda-symbolics/cl-exec-sandbox.git" :ref "219faacbcd621d7fa5f369d98066ec7a35755f1f")
+  :version "git-219faacbcd621d7fa5f369d98066ec7a35755f1f"))
 ("cl-hashline" .
  (:class qlot/source/git:source-git
   :initargs (:remote-url "https://github.com/lambda-symbolics/cl-hashline.git" :ref "539f02e2eb333b97af0c8c7b9626683d06203bf4")

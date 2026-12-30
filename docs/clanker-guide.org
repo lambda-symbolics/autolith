@@ -1147,8 +1147,8 @@ all permission modes, including full access. The default is =nil=.
       '("~/private/" "/srv/restricted/"))
 #+end_src
 
-On Linux, macOS and OpenBSD, list existing directories by absolute path or
-start a string with =~/= for your home directory. Use a pathname made with
+On Linux, macOS, OpenBSD and FreeBSD, list existing directories by absolute
+path or start a string with =~/= for your home directory. Use a pathname made with
 =uiop:parse-native-namestring= for a literal name containing wildcard
 characters. Server startup fails for globs, missing directories, the filesystem
 root or a policy the OS cannot install. Restart the world server to change
@@ -1177,13 +1177,23 @@ workspace, data and temporary directories in accessible sibling trees.
 Some metadata, such as file sizes, can still be visible.
 
 macOS uses Seatbelt. OpenBSD uses locked =unveil= and explicit =pledge=
-exec promises. Programs that need their own =unveil= rules can fail. On
-all three systems, the separate workspace and network sandbox is unavailable
-while folder protection is active. Approved commands inherit folder protection
-without that additional isolation.
+exec promises. Programs that need their own =unveil= rules can fail.
+
+On FreeBSD, build and load =mac_exec_sandbox= from =helper/freebsd= in
+=cl-exec-sandbox= before you start the server. Use the exact source of your
+running kernel. Rebuild the module after each kernel update. Run Autolith
+as an ordinary user outside jails and chroots. The kernel applies the
+workspace rules in addition to the inherited folder restrictions.
+
+Full-access commands inherit the folder restrictions. In sandbox mode you
+can write to the workspace and temporary directories. Project metadata
+is read-only and network access is blocked. On Linux use Bubblewrap with
+=--bind-fd= and =--ro-bind-fd= support. On Linux, macOS and OpenBSD the
+world server starts a private launcher before it restricts itself. Each
+sandboxed command runs under both policies.
 
 Keep the directory layout stable. List alternate mount paths separately.
-Protection does not revoke already open files or cover hard links outside the
+Do not rely on protection for already open files, hard links outside the
 listed trees, previously indexed content or independent services.
 
 ** Settings

@@ -457,6 +457,9 @@ validate that URL is an http or https URL before asking."))
     (error ()
       nil)))
 
+(defvar *platform-workspace-launcher* nil
+  "The private workspace launcher for the mandatory policy of this process.")
+
 (defgeneric platform-protect-folders (platform directories)
   (:documentation
    "Deny access to canonical DIRECTORIES in this process and its descendants.
@@ -485,6 +488,7 @@ its descendants before returning."))
         (unwind-protect
              (funcall function
                       (workspace-write-sandbox-policy
+                       :launcher                 *platform-workspace-launcher*
                        :workspace-roots          (append writable-roots (list temporary))
                        :protected-metadata-names '(".agents" ".codex")
                        :write-tmpdir-p nil :write-slash-tmp-p nil)
@@ -492,7 +496,10 @@ its descendants before returning."))
                             collect (format nil "~A=~A" name (namestring temporary))))
           (platform-delete-directory-tree platform temporary
                                           :validate t :if-does-not-exist ':ignore)))
-      (funcall function (workspace-write-sandbox-policy :workspace-roots (list workspace)) nil)))
+      (funcall function
+               (workspace-write-sandbox-policy :launcher        *platform-workspace-launcher*
+                                               :workspace-roots (list workspace))
+               nil)))
 
 
 ;;;; -- Local Sockets --

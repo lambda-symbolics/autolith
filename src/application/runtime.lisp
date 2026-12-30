@@ -583,7 +583,7 @@ Supply both when rolling back an application registry swap under the extension l
         (let ((*tool-path-blacklist* (when (eq *protected-folder-policy* ':uninitialized)
                                       (copy-list *tool-path-blacklist*))))
           (user-init-load configuration)
-          #+(or linux darwin openbsd)
+          #+(or linux darwin openbsd freebsd)
           (tool-path-blacklist-activate)
           *tool-path-blacklist*))
   nil)
