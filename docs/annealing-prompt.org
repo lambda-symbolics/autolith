@@ -27,12 +27,13 @@ Consider every selected trace, since a successful review consumes the whole
 selection. Submit an empty =decisions= array only when no objects are due and
 none of the reviewed work yields a reusable procedure or rule.
 
-Cite selected trace IDs in =evidence= and explain how their outcomes support the
-decision. Include contradictory evidence that matters. For a definition,
-retirement or supported retention, cite a supporting trace or explain a recorded
-rule dependency change. Use passive retention if evidence is inconclusive. Use
-an empty =source= string for retirement and all retention decisions. Finish with
-one =annealing.submit= call by itself.
+Put only exact selected trace IDs in the =evidence= array. Each array element
+must be a trace ID without explanatory text. In =reason=, explain how the
+outcomes support the decision and include any contradictory evidence that
+matters. For a definition, retirement or supported retention, cite a supporting
+trace or explain a recorded rule dependency change in =reason=. Use passive
+retention if evidence is inconclusive. Use an empty =source= string for retirement
+and all retention decisions. Finish with one =annealing.submit= call by itself.
 
 * Compile a procedure
 
