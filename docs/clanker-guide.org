@@ -1195,8 +1195,8 @@ The module depends on the private name cache layout. The kernel applies
 workspace rules in addition to the inherited folder restrictions.
 
 On NetBSD, use =modload= with =exec_sandbox.kmod= from =helper/netbsd=.
-We tested directory traversal protection on FFS. The module also accepts
-GEFS, which we have only compile-tested. Start outside the protected trees
+We tested directory traversal protection on NetBSD 10.2 with FFS and on a
+custom NetBSD 11.0 kernel with GEFS. Start outside the protected trees
 with no open directory descriptors. Keep the working directory and file
 descriptors stable during initialization. Directory names and metadata may
 be visible. NetBSD has no workspace write or network sandbox.
