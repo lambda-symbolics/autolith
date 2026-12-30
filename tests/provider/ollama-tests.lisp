@@ -294,3 +294,66 @@
             (test-assert (notany #'chat-reasoning-item-p (conversation-input-items-for-family loaded ':openai))
                          "Ollama thinking is excluded from a foreign provider's history"))))))
   nil)
+
+(-> test-ollama-provider-stream-inactivity () null)
+(defun test-ollama-provider-stream-inactivity ()
+  "Test that a stalled NDJSON stream reconnects and that steady output renews the deadline."
+  (with-test-environment (("OLLAMA_API_KEY" "fixture-chat"))
+    (loop
+      for (line-delays expected-text expected-attempts) in '(((0.6 0.6 0.6) "first" 1)
+                                                             ((0 2)         "second" 2))
+      do (with-test-configuration (configuration)
+           (let* ((configuration                  (configuration-copy configuration :provider-validation-p nil))
+                  (*sse-inactivity-seconds*       1)
+                  (*bounded-retry-sleep-function* (constantly nil))
+                  (attempts                       0)
+                  (events                         nil)
+                  (conversation                   nil))
+             (labels ((response-source (text)
+                        "Return native lines that contain TEXT and a terminal event."
+                        (format nil "~{~A~%~}"
+                                (mapcar #'json-encode
+                                        (list (json-object "message" (json-object "role"    "assistant"
+                                                                                  "content" text)
+                                                           "done"    ':json-false)
+                                              (json-object "message" (json-object "role"    "assistant"
+                                                                                  "content" "")
+                                                           "done"    ':json-false)
+                                              (json-object "done" t "done_reason" "stop")))))
+
+                      (transport (url &key method headers content want-stream)
+                        "Return the delayed response first and an immediate response afterwards."
+                        (declare (ignore url method headers content want-stream))
+                        (incf attempts)
+                        (values (if (= attempts 1)
+                                    (make-instance 'test-delayed-sse-stream
+                                                   :source      (response-source "first")
+                                                   :line-delays line-delays)
+                                    (make-string-input-stream (response-source "second")))
+                                200 nil)))
+               (setf (config :model configuration) "fixture:cloud"
+                     (config :model-provider configuration) "ollama-cloud"
+                     conversation (conversation-create configuration))
+               (conversation-append-user-message conversation "Answer slowly.")
+               (let ((result (provider-stream-turn
+                              (make-instance 'ollama-cloud-provider
+                                             :configuration      configuration
+                                             :credential-manager (ollama-cloud-credential-manager-create
+                                                                  configuration)
+                                             :session-id         (make-identifier)
+                                             :http-function      #'transport)
+                              conversation
+                              :tool-namespaces #()
+                              :event-callback  (lambda (event) (push event events)))))
+                 (test-assert (and (= attempts expected-attempts)
+                                   (equal (provider-result-assistant-text result) expected-text))
+                              "only a stream without data for the whole limit reconnects")
+                 (test-assert (= (count-if (lambda (event)
+                                             (and (typep event 'provider-attempt-failed-event)
+                                                  (provider-attempt-failed-event-retryable-p event)
+                                                  (typep (provider-attempt-failed-event-condition event)
+                                                         'response-stream-error)))
+                                           events)
+                                 (1- expected-attempts))
+                              "a stalled stream is reported as a retryable stream failure")))))))
+  nil)

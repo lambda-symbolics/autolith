@@ -746,25 +746,32 @@ and codes follow the Codex reference at commit 6f51c65958."
 (setf *sse-read-line-function* #'sse-read-line-within-inactivity-deadline)
 (setf *stream-limit-error-class* 'response-stream-limit-error)
 
+(-> provider--stream-data-line-p (t) boolean)
+(defun provider--stream-data-line-p (line)
+  "Return T if LINE is an SSE data line or starts a native JSON object."
+  (and (stringp line)
+       (or (uiop:string-prefix-p "data:" line)
+           (uiop:string-prefix-p "{" line))))
+
 (-> provider--call-with-sse-inactivity-deadline (function) t)
 (defun provider--call-with-sse-inactivity-deadline (function)
-  "Call FUNCTION with an SSE inactivity deadline renewed by data lines."
+  "Call FUNCTION with a stream inactivity deadline renewed by data lines.
+The deadline covers every read that passes through the transport wrapper. SSE
+readers and the native Ollama reader both use that wrapper."
   (let ((seconds *sse-inactivity-seconds*))
     (if (and seconds (plusp seconds))
-        (let ((deadline (+ (get-internal-real-time)
-                           (* seconds internal-time-units-per-second))))
-          (labels ((read-line-with-deadline (stream)
+        (let ((deadline          (+ (get-internal-real-time)
+                                    (* seconds internal-time-units-per-second)))
+              (transport-wrapper *provider-transport-operation-wrapper*))
+          (labels ((read-with-deadline (read-function)
                      (handler-case
                          (let ((remaining (/ (- deadline (get-internal-real-time))
                                              internal-time-units-per-second)))
                            (unless (plusp remaining)
                              (error 'sb-sys:deadline-timeout :seconds seconds))
                            (let ((line (provider-call-with-response-deadline
-                                        remaining
-                                        (lambda () (sse-read-line-characters stream)))))
-                             (when (and (stringp line)
-                                        (>= (length line) 5)
-                                        (string= line "data:" :end1 5))
+                                        remaining read-function)))
+                             (when (provider--stream-data-line-p line)
                                (setf deadline (+ (get-internal-real-time)
                                                  (* seconds internal-time-units-per-second))))
                              line))
@@ -773,7 +780,13 @@ and codes follow the Codex reference at commit 6f51c65958."
                                 :message (format nil "The provider stream delivered no data for ~A second~:P."
                                                  seconds)
                                 :status nil :request-id nil :response nil)))))
-            (let ((*sse-read-line-function* #'read-line-with-deadline))
+            ;; The wrapper applies the deadline, so the line reader has none.
+            (let ((*sse-read-line-function* #'sse-read-line-characters)
+                  (*provider-transport-operation-wrapper*
+                    (lambda (operation &rest options)
+                      (apply transport-wrapper
+                             (lambda () (read-with-deadline operation))
+                             options))))
               (funcall function))))
         (funcall function))))
 
