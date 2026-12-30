@@ -115,7 +115,7 @@ bundled, then the configured extra skill roots in their given order."
 
 (-> skill--load-tool-visible-p (request-context) boolean)
 (defun skill--load-tool-visible-p (request)
-  "Return true if REQUEST offers skill.load through use."
+  "Return true if skill.load can be called through use in REQUEST."
   (and (find "use" (request-context-tool-namespaces request)
              :key (lambda (schema) (json-get schema "name")) :test #'equal)
        *request-context-tool-registry*

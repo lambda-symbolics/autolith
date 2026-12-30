@@ -327,7 +327,7 @@
     json-object)
 (defun agent-test-direct-call
     (&key call-id (namespace "test") (name "echo") (arguments "{}"))
-  "Return a call that contains the name of the tool directly, with optional CALL-ID and NAMESPACE."
+  "Return a call that directly contains the name of the tool. CALL-ID and NAMESPACE are optional."
   (let ((call (json-object
                "type" "function_call"
                "name" name
@@ -343,7 +343,7 @@
     json-object)
 (defun agent-test-call
     (&key call-id (namespace "test") (name "echo") (arguments "{}"))
-  "Return a scripted call of the tool NAMESPACE.NAME through use, with optional CALL-ID."
+  "Return a scripted call of the tool NAMESPACE.NAME through use. CALL-ID is optional."
   (agent-test-direct-call :call-id   call-id
                           :namespace nil
                           :name      "use"
@@ -1354,7 +1354,7 @@ REASONING-CONTEXT is the retention mode its response metadata reports."
 
 (-> test-agent-tool-retry-guidance () null)
 (defun test-agent-tool-retry-guidance ()
-  "Test that argument errors show the expected form and that changed failures inherit diagnoses."
+  "Test that argument errors contain the expected form and that changed failures inherit diagnoses."
   (let* ((configuration (test-configuration))
          (root          (test-configuration-root configuration)))
     (unwind-protect
@@ -1400,7 +1400,7 @@ REASONING-CONTEXT is the retention mode its response metadata reports."
                 (and (= (length outputs) 2)
                      (equalp (json-decode (subseq (first outputs) (position #\{ (first outputs))))
                              (json-object "value" "")))
-                "a missing required argument returns the expected form of the arguments")
+                "The error about a missing argument contains the expected form of the arguments.")
                (test-assert
                 (string= (second outputs) "echo: fixed")
                 "the corrected call executes on the following provider round")
