@@ -613,7 +613,7 @@ ARGUMENTS is a proper alternating key/value list. Preserve caller-owned data."))
   (multiple-value-bind (value present-p)
       (json-get-present arguments name)
     (when (and required (not present-p))
-      (error 'tool-error
+      (error 'tool-argument-error
              :message (format nil "Required tool argument ~S is missing." name)))
     value))
 
@@ -635,7 +635,7 @@ with MAXIMUM, and a note about it is recorded for the current resource tool resu
          (resource-tool-note "~A ~D was reduced to the limit of ~D." name (round value) maximum))
        (max minimum (min maximum (round value))))
       (t
-       (error 'tool-error
+       (error 'tool-argument-error
               :message (format nil "Tool argument ~S must be an integer." name))))))
 
 (-> tool-string-argument
@@ -799,11 +799,11 @@ The list has the format returned by RESOURCE-EDITED-LINES."))
   (resource-tool--ensure-capability resource context ':edit)
   (multiple-value-bind (create-new supplied-p) (gethash "create-new" arguments)
     (unless (or (not supplied-p) (json-true-p create-new) (json-false-p create-new))
-      (error 'tool-error :message "Resource edit create-new must be a Boolean."))
+      (error 'tool-argument-error :message "Resource edit create-new must be a Boolean."))
     (when (json-true-p create-new)
       (resource-tool--ensure-capability resource context ':create-new)
       (when (nth-value 1 (gethash "base-revision" arguments))
-        (error 'tool-error :message "Omit base-revision with create-new."))))
+        (error 'tool-argument-error :message "Omit base-revision with create-new."))))
   (call-next-method))
 
 (defmethod resource-tool-edit
@@ -921,21 +921,24 @@ so direct adapter calls never accumulate notes in the global value.")
         (setf (slot-value result 'content-blocks) (append blocks (list text))))))
   result)
 
+(defmethod tool-execute :around
+    ((tool resource-tool) (context tool-context) (arguments hash-table))
+  "Return argument corrections separately from failures to read or edit a resource."
+  (let ((*resource-tool-notes* nil))
+    (handler-case
+        (tool-result-append-notes (call-next-method) (reverse *resource-tool-notes*))
+      (tool-argument-error (condition)
+        (tool-mechanics (princ-to-string condition) :code (tool-failure-code condition))))))
+
 (defmethod tool-execute
     ((tool resource-read-tool) (context tool-context) (arguments hash-table))
-  "Resolve and dispatch one model-facing resource read, appending any adjustment notes."
-  (let ((*resource-tool-notes* nil))
-    (let ((result (resource-tool-read (resource-tool--resolve tool context arguments)
-                                      tool context arguments)))
-      (tool-result-append-notes result (reverse *resource-tool-notes*)))))
+  "Resolve and dispatch one model-facing resource read."
+  (resource-tool-read (resource-tool--resolve tool context arguments) tool context arguments))
 
 (defmethod tool-execute
     ((tool resource-edit-tool) (context tool-context) (arguments hash-table))
-  "Resolve and dispatch one model-facing resource edit, appending any adjustment notes."
-  (let ((*resource-tool-notes* nil))
-    (let ((result (resource-tool-edit (resource-tool--resolve tool context arguments)
-                                      tool context arguments)))
-      (tool-result-append-notes result (reverse *resource-tool-notes*)))))
+  "Resolve and dispatch one model-facing resource edit."
+  (resource-tool-edit (resource-tool--resolve tool context arguments) tool context arguments))
 
 (defmethod tool-call-edited-lines ((tool resource-edit-tool) (context tool-context) (arguments hash-table))
   "Return the lines that the edit replaces in the resource identified by ARGUMENTS."

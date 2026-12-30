@@ -538,10 +538,17 @@ The optional :REASON string of COMPLETION is shown below the notice."
 (-> application--tool-result-visible-p (list) boolean)
 (defun application--tool-result-visible-p (record)
   "Return true when tool RECORD has a visible standalone result."
-  (or (not (eq (getf (rest record) :status) ':ok))
-      (not (null (application--tool-execution-handoff (getf (rest record) :details)
-                                                      (getf (rest record) :status))))
-      (tool-layout (getf (rest record) :tool) ':compact-visible-p)))
+  (let* ((fields (rest record))
+         (name   (getf fields :tool))
+         (status (getf fields :status)))
+    (cond
+      ((eq status ':ok)
+       (or (not (null (application--tool-execution-handoff (getf fields :details) status)))
+           (tool-layout name ':compact-visible-p)))
+      ((and (eq status ':error) (member (tool-layout name ':layout) '(:resource-read :resource-edit)))
+       (non-empty-string-p (getf fields :output)))
+      (t
+       t))))
 
 (-> application--record-entry-semantics (list list) list)
 (defun application--record-entry-semantics (record entry)

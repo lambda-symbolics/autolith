@@ -902,6 +902,7 @@ knowledge of which store invariant a response broke."
                        ':durable))))
         (push (list :call           call
                     :tool           tool
+                    :learn-p        (not (null catalog))
                     :persistence    persistence
                     :blocked-p      blocked-p
                     :argument-error argument-error
@@ -1100,19 +1101,24 @@ knowledge of which store invariant a response broke."
 
 (-> agent--tool-retry-output (list tool-result) string)
 (defun agent--tool-retry-output (plan result)
-  "Return RESULT text with a changed prior failure diagnosis for the same PLAN."
-  (let* ((failures (getf plan :tool-failures))
+  "Return model-facing recovery instructions or a changed diagnosis for the same PLAN."
+  (let* ((tool     (getf plan :tool))
+         (failures (getf plan :tool-failures))
          (content  (tool-result-content result))
          (category (tool-result-category result))
          (signature
            (and failures
-                (getf plan :tool)
+                tool
                 (not (getf plan :argument-error))
                 (or (eq category ':failure)
                     (and (eq category ':success)
                          (plusp (hash-table-count failures))))
                 (agent--tool-call-signature (getf plan :call)))))
     (cond
+      ((and (eq category ':mechanics) (getf plan :learn-p) (typep tool 'resource-tool))
+       (format nil "~A~%Call learn with ~A to check the arguments."
+               content
+               (json-encode (json-object "namespace" (tool-namespace tool) "query" (tool-canonical-name tool)))))
       ((null signature)
        content)
       ((eq category ':success)

@@ -251,7 +251,7 @@ A read that starts with an overlong line fails before retaining its snapshot."
     (when (or selectors radius)
       (unless (and (vectorp selectors) (not (stringp selectors)) (plusp (length selectors))
                    (typep radius '(option (integer 0))))
-        (error 'tool-error :message "Pass a nonempty select array and an optional nonnegative context."))
+        (error 'tool-argument-error :message "Pass a nonempty select array and an optional nonnegative context."))
       (let* ((count    (length lines))
              (selected (make-array count :element-type 'bit :initial-element 0))
              (patterns nil)
@@ -268,7 +268,7 @@ A read that starts with an overlong line fails before retaining its snapshot."
                          (<= (aref item 0) (aref item 1)))
                     (fill selected 1 :start (min count (1- (aref item 0))) :end (min count (aref item 1))))
                    (t
-                    (error 'tool-error :message "Select positive line numbers, inclusive [first,last] ranges or nonempty strings."))))
+                    (error 'tool-argument-error :message "Select positive line numbers, inclusive [first,last] ranges or nonempty strings."))))
         (when patterns
           (loop with covered = 0
                 for line across lines
@@ -287,7 +287,7 @@ A read that starts with an overlong line fails before retaining its snapshot."
   (let* ((end   (tool-integer-argument arguments "end-line"))
          (count (tool-integer-argument arguments "line-count" :minimum 1 :maximum maximum)))
     (when (and end (< end start))
-      (error 'tool-error :message "The end line must be at or after the start line."))
+      (error 'tool-argument-error :message "The end line must be at or after the start line."))
     (values (if end
                 (min (or count maximum) (1+ (- end start)))
                 (or count default))
@@ -328,14 +328,14 @@ A read that starts with an overlong line fails before retaining its snapshot."
          (base-revision   (tool-argument arguments "base-revision" :required (not create-new)))
          (operation-array (tool-argument arguments "operations" :required t)))
     (unless (or create-new (non-empty-string-p base-revision))
-      (error 'tool-error :message "Resource edit base-revision must be a non-empty string."))
-    (unless (and (vectorp operation-array) (plusp (length operation-array)))
-      (error 'tool-error :message "Resource edit operations must be a non-empty JSON array."))
+      (error 'tool-argument-error :message "Resource edit base-revision must be a non-empty string."))
+    (unless (and (vectorp operation-array) (not (stringp operation-array)) (plusp (length operation-array)))
+      (error 'tool-argument-error :message "Resource edit operations must be a non-empty JSON array."))
     (when create-new
       (unless (and (= (length operation-array) 1)
                    (json-object-p (aref operation-array 0))
                    (equal (gethash "op" (aref operation-array 0)) "replace-empty"))
-        (error 'tool-error :message "Send one replace-empty operation with create-new.")))
+        (error 'tool-argument-error :message "Send one replace-empty operation with create-new.")))
     (handler-case
         (multiple-value-bind (observation normalized carried)
             (if create-new
@@ -445,11 +445,13 @@ A read that starts with an overlong line fails before retaining its snapshot."
                    "content" (json-object "type" "string")))
            t)))
 
-(-> text-resource--json-operation (json-object) list)
+(-> text-resource--json-operation (t) list)
 (defun text-resource--json-operation (operation)
   "Translate JSON operation fields into cl-hashline keyword data."
-  (unless (hash-table-p operation)
-    (error 'tool-error :message "Resource edit operations must be JSON objects."))
+  (unless (json-object-p operation)
+    (error 'tool-argument-error :message "Resource edit operations must be JSON objects."))
+  (unless (non-empty-string-p (gethash "op" operation))
+    (error 'tool-argument-error :message "Set the \"op\" field of each edit to the operation name."))
   (let ((fields '(("op" . :op) ("line" . :line)
                   ("start-line" . :start-line) ("end-line" . :end-line)
                   ("anchor" . :anchor) ("start-anchor" . :start-anchor)
@@ -458,10 +460,9 @@ A read that starts with an overlong line fails before retaining its snapshot."
     (maphash
      (lambda (key value)
        (let ((field (assoc key fields :test #'equal)))
-           (unless field
-             (error 'tool-error
-                    :message (format nil "Unsupported field ~S in ~S. Read docs/agent-reference/tools.org under the source root for operation signatures."
-                                     key (gethash "op" operation))))
+         (unless field
+           (error 'tool-argument-error
+                  :message (format nil "Unsupported field ~S in ~S." key (gethash "op" operation))))
          (when (eq (rest field) ':op)
            ;; Another resource's operation stays as written, for the refusal to quote.
            (setf value
@@ -483,9 +484,7 @@ A read that starts with an overlong line fails before retaining its snapshot."
                             :anchor-maximum-offset *workspace-file-resource-anchor-maximum-offset*
                             :include-coordinates-p t)
     (cl-hashline:invalid-operation (condition)
-      (error 'tool-error
-             :message (format nil "~A Read docs/agent-reference/tools.org under the source root for operation signatures."
-                              condition)))
+      (error 'tool-argument-error :message (princ-to-string condition)))
     (cl-hashline:hashline-error (condition)
       (error 'tool-error :message (princ-to-string condition)))))
 

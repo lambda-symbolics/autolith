@@ -302,14 +302,18 @@ Evaluation fields contain strings and restart pairs. Execution metadata is priva
 (-> application-transcript--tool-result (string list) (option list))
 (defun application-transcript--tool-result (scope record)
   "Return the visible result of a tool call in SCOPE from RECORD."
-  (let* ((fields (rest record))
-         (id     (getf fields :call-id))
-         (name   (getf fields :tool))
-         (status (conversation-tool-result-status (getf fields :category)))
-         (job    (getf (rest (application--tool-execution-handoff (getf fields :details) status)) :job)))
+  (let* ((fields   (rest record))
+         (id       (getf fields :call-id))
+         (name     (getf fields :tool))
+         (category (getf fields :category))
+         (status   (conversation-tool-result-status category))
+         (job      (getf (rest (application--tool-execution-handoff (getf fields :details) status)) :job))
+         ;; Keep the outcome for the call row. Only the model needs argument corrections.
+         (output   (unless (and (eq category ':mechanics) (member name '("resource.read" "resource.edit") :test #'equal))
+                     (getf fields :output))))
     (when (and (stringp id) (stringp name))
       (let ((data (application-transcript--text
-                   ':plain (or (getf fields :output) "")
+                   ':plain (or output "")
                    :call-id (application-transcript--call-id scope id) :name name :status status)))
         (if job
             (setf (getf data :job-id) (getf job :id))

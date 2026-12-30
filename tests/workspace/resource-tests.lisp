@@ -712,6 +712,12 @@
                       (revision (test-resource-field (tool-result-content result) "Revision: ")))
                  (test-assert (equal '(1 2 4 5 6) (mapcar #'first (getf details :lines)))
                               "the read merges ranges and overlapping context in source order")
+                 (dolist (operation (list (json-object "kind" "delete-lines")
+                                          (json-object "op" "delete-lines" "range" #(1 2))
+                                          (json-object "op" "delete-lines")))
+                   (let ((result (edit-resource first-context uri revision (list operation))))
+                     (test-assert (eq (tool-result-category result) ':mechanics)
+                                  "Malformed edits require an argument correction before execution.")))
                  (dolist (line '(3 8))
                    (test-assert
                     (not (tool-result-success-p
@@ -731,9 +737,9 @@
                                                  "delete-lines" "start-line" line "end-line" line))))
                   "one revision covers all returned ranges across reads"))
                (dolist (invalid '(#() #(0) #(#(3 1)) #("")))
-                 (test-assert (not (tool-result-success-p
-                                    (call first-context "resource" "read" "uri" uri "select" invalid)))
-                              "invalid line selectors fail before observing the file")))
+                 (let ((result (call first-context "resource" "read" "uri" uri "select" invalid)))
+                   (test-assert (eq (tool-result-category result) ':mechanics)
+                                "Invalid line selectors require an argument correction."))))
              (let ((path (merge-pathnames "visible.txt" workspace)))
                (test-write-text
                 path (format nil "one~%two~%three~%four~%five~%"))

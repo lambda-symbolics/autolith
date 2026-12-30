@@ -1010,6 +1010,14 @@ For each interaction, call SELECT with the offered choices and answer by label."
             (test-assert (and (search "No file exists at workspace:gone.lisp" text)
                               (not (search "resource.edit can create it" text)))
                          "A missing resource read shows its cause without the creation notice."))))
+      (dolist (tool '("resource.read" "resource.edit"))
+        (dolist (sample (application-tests--projected-tool-results
+                         server presenter :tool tool :category ':mechanics :output "argument correction"))
+          (let ((data (getf (first sample) :data)))
+            (test-assert (and (eq (getf data :status) ':error)
+                              (zerop (length (getf data :text)))
+                              (null (second sample)))
+                         "Clients receive the failed resource call status without the model's correction."))))
       (dolist (sample (application-tests--projected-tool-results
                        server presenter :tool "job.get" :category ':failure :output "lookup failed"
                        :details '(:job-get :job (:id "private job" :summary "private metadata"))))

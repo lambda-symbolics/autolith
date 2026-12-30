@@ -118,7 +118,7 @@ KNOWLEDGE-P enables proposition proofs and structured views in fact: resources."
      (list
       'resource-read-tool
       "resource" "read"
-      "Read a resource. See docs/agent-reference/tools.org under the source root."
+      "Read a resource."
       (tool-object-schema
        (json-object
         "uri" (tool-string-property
@@ -160,7 +160,7 @@ KNOWLEDGE-P enables proposition proofs and structured views in fact: resources."
      (make-instance 'resource-edit-tool
                     :namespace             "resource"
                     :name                  "edit"
-                    :description           "Edit a resource. Read docs/agent-reference/tools.org under the source root for operation signatures."
+                    :description           "Edit a resource. Specify the name of each operation in the op field."
                     :correction-metadata-p t
                     :resource-registry     resource-registry)))
   (default-tools--register

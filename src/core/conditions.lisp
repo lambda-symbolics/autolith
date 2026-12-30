@@ -532,6 +532,10 @@ treats it like any other refused item."))
     :documentation "The machine-readable failure discriminator, when one exists."))
   (:documentation "A tool call could not be validated or executed."))
 
+(define-condition tool-argument-error (tool-error)
+  ()
+  (:documentation "The caller must correct the arguments before the tool can perform the operation."))
+
 (define-condition tool-authority-denied (tool-error)
   ()
   (:documentation "A tool call was refused by the user or by policy."))
