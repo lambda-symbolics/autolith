@@ -19,21 +19,22 @@
 (defparameter *learn-tool-page-limit* 16000
   "The maximum number of characters per page. The web.run schema needs about 12,000.")
 
-(-> learn-tool--description (list (integer 0)) string)
-(defun learn-tool--description (targets procedure-count)
-  "List the names in TARGETS by namespace and summarize the procedure catalog."
+(-> learn-tool--description (list boolean) string)
+(defun learn-tool--description (targets procedures-p)
+  "List the names in TARGETS by namespace. Mention stored procedures if PROCEDURES-P is true."
   (let ((groups (make-hash-table :test #'equal)))
     (dolist (tool targets)
       (push (tool-name tool) (gethash (tool-namespace tool) groups)))
-    (when (plusp procedure-count)
-      (push (format nil "~D procedures" procedure-count) (gethash "procedure" groups)))
     (with-output-to-string (stream)
       (write-string "Look up descriptions and argument schemas. Call use directly if you know the arguments." stream)
       (dolist (namespace (sort (loop for key being the hash-keys of groups collect key) #'string<))
-          (format stream "~%~A: ~{~A~^ ~}" namespace (sort (gethash namespace groups) #'string<))))))
+          (format stream "~%~A: ~{~A~^ ~}" namespace (sort (gethash namespace groups) #'string<)))
+      ;; The number of procedures would change this text and invalidate the prompt cache.
+      (when procedures-p
+        (format stream "~%Look up procedure to list the stored procedures of this workspace.")))))
 
-(-> make-learn-tool (configuration tool-registry (option model-provider)) learn-tool)
-(defun make-learn-tool (configuration registry provider)
+(-> make-learn-tool (tool-registry (option model-provider)) learn-tool)
+(defun make-learn-tool (registry provider)
   "Capture the operations available to PROVIDER without expanding their schemas."
   (let* ((procedures-p (tool-registry-procedures-p registry))
          (targets
@@ -47,7 +48,7 @@
                    :name         "learn"
                    :targets      targets
                    :procedures-p procedures-p
-                   :description  (learn-tool--description targets (if procedures-p (procedure-tool-count configuration) 0))
+                   :description  (learn-tool--description targets procedures-p)
                    :parameters
                    (tool-object-schema
                     (json-object "namespace" (tool-string-property "The namespace to inspect.")

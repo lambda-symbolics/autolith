@@ -113,19 +113,6 @@ types. Their defaults are evaluated only by the existing procedure runner."
             unless (getf entry :retired-p)
               collect (procedure--tool entry)))))
 
-(-> procedure-tool-count (configuration) (integer 0))
-(defun procedure-tool-count (configuration)
-  "Return the active workspace procedure count without constructing tool objects."
-  (let ((count 0))
-    (when (knowledge-active-p configuration)
-      (let ((base      (knowledge-base-read configuration))
-            (workspace (knowledge--workspace configuration)))
-        (maphash (lambda (key entry)
-                   (when (and (equal (first key) workspace) (not (getf entry :retired-p)))
-                     (incf count)))
-                 (knowledge-base-procedures-table base))))
-    count))
-
 (-> procedure.run (&rest t &key (:id t) (:arguments t)) string)
 (defun procedure.run (&rest options &key id arguments)
   "Call a stored procedure with ID and its keyword ARGUMENTS object.

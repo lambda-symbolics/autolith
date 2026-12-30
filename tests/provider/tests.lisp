@@ -294,7 +294,7 @@ a Responses function-call output has."
                              (let ((*provider-tool-choice* choice))
                                (provider-request-object
                                 provider conversation
-                                (learn-tool-schemas (make-learn-tool configuration registry provider))))))
+                                (learn-tool-schemas (make-learn-tool registry provider))))))
                       (let ((automatic (encode ':auto))
                             (disabled  (encode ':none)))
                         (test-assert
@@ -640,7 +640,7 @@ a Responses function-call output has."
   (with-test-configuration (configuration)
     (let* ((provider     (provider-create configuration))
            (schemas      (vector (aref (provider-tests--search-filter-schemas) 0)))
-           (ordinary     (learn-tool-schemas (make-learn-tool configuration (make-instance 'tool-registry) provider)))
+           (ordinary     (learn-tool-schemas (make-learn-tool (make-instance 'tool-registry) provider)))
            (conversation (conversation-create configuration :identifier "history-projection")))
       (conversation-append-provider-item
        conversation (json-object "type" "tool_search_call" "call_id" "old-search" "status" "completed"

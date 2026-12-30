@@ -10,7 +10,8 @@
            (registry      (make-default-tool-registry :configuration configuration))
            (context       (make-instance 'tool-context
                                          :configuration configuration :worker nil :registry registry
-                                         :conversation (conversation-create configuration))))
+                                         :conversation (conversation-create configuration)))
+           (description   (tool-description (make-learn-tool registry nil))))
       (test-write-text (merge-pathnames "notes.txt" root) "quarterly notes")
       (procedure-define configuration "read-file"
                         "(lambda (&key name)
@@ -28,7 +29,7 @@
   \"Read the workspace file NAME.\"
   (procedure.run :id \"read-file\" :arguments (json-object \"name\" name)))"))
                      "a procedure is defined")
-        (let* ((catalog (make-learn-tool configuration registry nil))
+        (let* ((catalog (make-learn-tool registry nil))
                (learned (tool-execute catalog context (json-object "namespace" "procedure" "query" "note")))
                (tools   (json-get (json-decode (tool-result-content learned)) "tools"))
                (name    (json-get (aref tools 0) "name"))
@@ -37,6 +38,8 @@
                                                                             (json-object "name" "notes.txt"))))))
           (test-assert (and (= 1 (length tools)) (equal name "procedure.read-note"))
                        "the query finds the direct procedure name")
+          (test-assert (string= description (tool-description catalog))
+                       "a new procedure does not change the cached tool declarations")
           (let ((resolved (learn-tool-resolve catalog configuration direct)))
             (test-assert (search "quarterly notes"
                                  (tool-result-content
