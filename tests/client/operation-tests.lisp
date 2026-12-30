@@ -724,6 +724,7 @@ Test that aggregate counts include other scopes and exclude internal operation w
   "Test that setting rows contain the types and values and that fixed settings and invalid values are refused."
   (with-test-configuration (configuration root)
     (let ((application (make-instance 'application :configuration configuration
+                                                   :world-server  (test-world-server configuration)
                                                    :conversation  (conversation-create configuration)))
           (path        (namestring root)))
       (flet ((row (name)
@@ -746,10 +747,11 @@ Test that aggregate counts include other scopes and exclude internal operation w
         (test-assert (eq ':permission-denied (client-operation-tests--error-code
                                               (lambda () (change "working-directory" "/"))))
                      "A fixed setting is refused.")
-        (let ((model (config :model configuration)))
+        (let ((model (getf (row "model") :value)))
           (test-assert (and (test-caught-error 'setting-invalid (lambda () (change "model" "not-a-registered-model")))
-                            (equal model (config :model configuration)))
-                       "An unknown model is refused and the model is not changed.")))))
+                            (equal model (getf (row "model") :value))
+                            (null (getf (preferences-load-values configuration) :model)))
+                       "An unknown model is rejected before the default changes.")))))
   nil)
 
 (-> test-client-model-credentials () null)

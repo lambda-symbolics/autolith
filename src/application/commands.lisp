@@ -480,14 +480,9 @@ if notices are disabled."
 
 (-> application-set-reasoning-effort (application string) null)
 (defun application-set-reasoning-effort (application effort)
-  "Switch APPLICATION to reasoning EFFORT and save it as the global default.
-
-Save the current model and provider with EFFORT so future sessions use the same
-combination."
+  "Set EFFORT for APPLICATION and save the default reasoning effort."
   (let ((configuration (application-configuration application)))
     (setf (config :reasoning-effort configuration) effort)
-    (configuration-persist configuration :model-provider)
-    (configuration-persist configuration :model)
     (application--persist-model-selection application configuration)
     (application--install-configuration application configuration)))
 
@@ -634,19 +629,13 @@ combination."
     (configuration-copy configuration :model          identifier
                                       :model-provider (provider-registration-name registration))))
 
-(-> application--install-model-configuration (application configuration) null)
-(defun application--install-model-configuration (application configuration)
-  "Install CONFIGURATION and persist the selected model and provider."
-  (application--install-configuration application configuration)
-  (configuration-persist configuration :model-provider)
-  (configuration-persist configuration :model)
-  (application--persist-model-selection application configuration))
-
 (-> application-set-model (application string &key (:provider (option string))) null)
 (defun application-set-model (application model &key provider)
-  "Select MODEL from PROVIDER, preserving provider identity in durable state."
-  (application--install-model-configuration
-   application (application--model-configuration (application-configuration application) model :provider provider)))
+  "Select MODEL from PROVIDER for the current channel of APPLICATION."
+  (let ((configuration (application--model-configuration (application-configuration application)
+                                                         model :provider provider)))
+    (application--install-configuration application configuration)
+    (application--persist-model-selection application configuration)))
 
 
 ;;;; -- Private Replay Skips --
@@ -1272,20 +1261,29 @@ The heading of the :FULL-ACCESS mode is a warning. Other modes are successes."
 (defun application--setting-configuration (application name)
   "Return the configuration that owns the effective value of NAME."
   (let ((configuration (application-configuration application)))
-    (if (member name '(:telemetry-enabled-p :telemetry-diagnostics-p))
-        (telemetry-consent-configuration configuration)
-        configuration)))
+    (case name
+      ((:model :model-provider)
+       (if (slot-boundp application 'world-server)
+           (world-server-configuration (application-world-server application))
+           configuration))
+      ((:telemetry-enabled-p :telemetry-diagnostics-p)
+       (telemetry-consent-configuration configuration))
+      (t
+       configuration))))
 
 (-> application--setting-state (application setting) (values t (option keyword) list boolean))
 (defun application--setting-state (application setting)
-  "Return SETTING's effective value, source, options and adjustability."
+  "Return the value, source, options and adjustability of SETTING for APPLICATION."
   (let* ((name          (setting-name setting))
-         (configuration (application--setting-configuration application name)))
+         (configuration (application--setting-configuration application name))
+         (model-p       (eq name ':model)))
     (if (application--setting-do-not-track-p setting)
         (values nil ':environment (setting-options setting configuration) nil)
-        (values (configuration-setting-value configuration setting)
+        (values (if model-p
+                    (configuration-model-selection-id configuration)
+                    (configuration-setting-value configuration setting))
                 (configuration-setting-source configuration name)
-                (setting-options setting configuration)
+                (if model-p (provider-model-selections) (setting-options setting configuration))
                 (application--setting-adjustable-p setting)))))
 
 (-> application--setting-source-text ((option keyword) setting) string)
@@ -1315,14 +1313,18 @@ Settings with runtime consequences, such as provider reasoning summaries,
 use the same setters in the settings page and commands."
   (let* ((configuration (application--setting-configuration application name))
          (setting       (configuration-setting configuration name)))
-    (setting-validate setting value configuration)
+    ;; Validate a model against the selected provider rather than the previous one.
+    (unless (eq name ':model)
+      (setting-validate setting value configuration))
     (unless (application--setting-adjustable-p setting)
       (error 'configuration-error
              :message (format nil "~A is set at startup by the command line, the environment, or a default and cannot change in a running session."
                               (setting-label setting))))
     (case name
       (:model
-       (application-set-model application value))
+       (world-server-set-default-model (application-world-server application) :model value))
+      (:model-provider
+       (world-server-set-default-model (application-world-server application) :provider value))
       (:reasoning-effort
        (application-set-reasoning-effort application value))
       (:codex-fast-mode-p
@@ -1413,7 +1415,8 @@ The item of a setting contains the name, the value, the source and the documenta
   "Return a document of Lisp code that contains the getter of the setting NAME and the effective value of the setting."
   (let ((setting (configuration-setting (application-configuration application) name)))
     (document
-     (list (document-code (format nil "(config :~(~A~)) => ~A"
+     (list (document-code (format nil "(~A :~(~A~)) => ~A"
+                                  (if (member name '(:model :model-provider)) "settings" "config")
                                   name
                                   (application-lisp-render-value
                                    (application--setting-state application setting)
@@ -1428,14 +1431,16 @@ The item of a setting contains the name, the value, the source and the documenta
     (application-present-document application document))
   nil)
 
-(-> application-settings-command (application &optional t t) null)
+(-> application-settings-command (application &optional t t) t)
 (defun application-settings-command (application &optional name (value nil value-supplied-p))
-  "Browse settings, show one, or set one, depending on the arguments."
+  "List the settings of APPLICATION, show NAME or set NAME to VALUE.
+Return the value for a query about NAME and NIL otherwise."
   (when (and value-supplied-p (null name))
     (error 'configuration-error :message "Provide a setting name when changing a value."))
   (cond
     ((null name)
-     (application-present-document application (application-settings-document application)))
+     (application-present-document application (application-settings-document application))
+     nil)
     ((not value-supplied-p)
      (let* ((key     (application--setting-name name))
             (setting (configuration-setting (application-configuration application) key)))
@@ -1448,14 +1453,14 @@ The item of a setting contains the name, the value, the source and the documenta
                    (setting-label setting)
                    (setting-render-value setting value)
                    (application--setting-source-text source setting)
-                   (setting-documentation setting)))))))
+                   (setting-documentation setting))))
+         value)))
     (t
      (let ((key (application--setting-name name)))
        (application-apply-setting application key value)
        (when (eq key ':turn-timestamps-p)
          (application-clients-publish-state application))
-       (application--present-setting-value application key))))
-  nil)
+       (application--present-setting-value application key)))))
 
 (define-application-command application--builtin-settings-command
     (:name              "settings"
@@ -1467,10 +1472,16 @@ The item of a setting contains the name, the value, the source and the documenta
      :busy-behavior     :apply
      :terminal-behavior :exclusive-without-arguments)
     (application &optional name (value nil value-supplied-p))
-  (if value-supplied-p
-      (application-settings-command application name value)
-      (application-settings-command application name))
-  ':continue)
+  (values ':continue
+          (if value-supplied-p
+              (application-settings-command application name value)
+              (application-settings-command application name))))
+
+(-> (setf settings) (t t) t)
+(defun (setf settings) (value name)
+  "Set NAME to VALUE through the settings command and return VALUE."
+  (funcall 'settings name value)
+  value)
 
 
 ;;;; -- Built-in Interactive Commands --
@@ -1621,8 +1632,8 @@ The item of a setting contains the name, the value, the source and the documenta
      :help-topic        :models
      :help-order        2
      :argument          "[MODEL] [:provider PROVIDER]"
-     :description       "pick a registered provider model and reasoning effort"
-     :tip               "Select a provider/model ID, or use (model \"ID\" :provider \"NAME\"). The choice is saved for future sessions."
+     :description       "pick a model and reasoning effort for this channel"
+     :tip               "Use (model \"ID\" :provider \"NAME\") for this channel. Set the default for new channels with (settings :model \"NAME/ID\")."
      :busy-behavior     :apply-interactive
      :terminal-behavior :exclusive-without-arguments)
     (application model &key provider)

@@ -107,7 +107,7 @@
 (defclass world-server ()
                        ((configuration
                          :initarg       :configuration
-                         :reader        world-server-configuration
+                         :accessor      world-server-configuration
                          :type          configuration
                          :documentation "The bootstrapped configuration hosted applications derive from.")
                         (mcp-pool
@@ -281,6 +281,23 @@
             :accessor      world-endpoint-failure
             :documentation "The pending listener failure, protected by the server lock."))
   (:documentation "The listener and connection mux for one world."))
+
+(-> world-server-set-default-model (world-server &key (:model t) (:provider string)) null)
+(defun world-server-set-default-model (server &key (model nil model-p) (provider ""))
+  "Save MODEL and PROVIDER as the default for new channels on SERVER and on subsequent launches.
+If MODEL is omitted, change the provider of the current default."
+  (with-lock-held ((world-server-lock server))
+    (let* ((configuration (configuration-copy (world-server-configuration server)
+                                              :model-selection-override-p nil))
+           (selection     (configuration--overrides
+                           (list :model-provider provider :model (if model-p model (config :model configuration))) nil)))
+      ;; Validate the pair on a copy before saving it or using it for new channels.
+      (dolist (name '(:model-provider :model))
+        (configuration-set configuration (configuration-setting configuration name)
+                           (getf selection name) :source ':durable))
+      (configuration-persist configuration :model)
+      (setf (world-server-configuration server) configuration)))
+  nil)
 
 (defmethod management-repl-owner-configuration ((owner world-server))
   "The server configures the endpoint from its base configuration."

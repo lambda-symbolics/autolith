@@ -169,7 +169,8 @@
           (provider-authenticate-with-method provider method :stream output :open-browser-p nil)
           (let ((model (provider-authenticated-model configuration provider)))
             (when model
-              (application-set-model application model :provider name))
+              (application-set-model application model :provider name)
+              (world-server-set-default-model (application-world-server application) :model model :provider name))
             (list :status ':authenticated :provider name :model model)))
       (error ()
         (list :status ':failed)))))

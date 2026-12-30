@@ -1602,10 +1602,11 @@ until it returns a result or the user leaves the dialog. Remote dialogs take pri
       ':disconnected)))
 
 (-> channel-view-pick-model (channel-view &key (:provider (option string)) (:effort-p boolean)
-                                               (:only-if-unselected-p boolean)) keyword)
-(defun channel-view-pick-model (view &key provider effort-p only-if-unselected-p)
+                                               (:only-if-unselected-p boolean) (:default-p boolean)) keyword)
+(defun channel-view-pick-model (view &key provider effort-p only-if-unselected-p default-p)
   "Select and apply a model on VIEW, optionally restricted to PROVIDER.
 If ONLY-IF-UNSELECTED-P is true, return :RESULT without a picker if a model is set.
+If DEFAULT-P is true, also save the choice for new channels.
 If EFFORT-P is true, offer the supported efforts after applying the model.
 Return :RESULT, :CANCELLED or :DISCONNECTED. Cancelling effort keeps the selected model."
   (handler-case
@@ -1626,6 +1627,8 @@ Return :RESULT, :CANCELLED or :DISCONNECTED. Cancelling effort keeps the selecte
               (let ((choice (find id choices :test #'equal :key (lambda (item) (getf item :id)))))
                 (channel-subscription-call view ':invoke :operation "model"
                                            :arguments               (list (getf choice :model) ':provider (getf choice :provider))))
+              (when default-p
+                (channel-subscription-call view ':set-setting :name "model" :value id))
               (when (and effort-p (eq (channel-view-pick-effort view) ':disconnected))
                 (return-from channel-view-pick-model ':disconnected)))
             status)))

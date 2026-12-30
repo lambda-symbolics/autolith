@@ -272,9 +272,9 @@ For a delimiter check before loading edited Lisp, use:
 
 * First session
 
-On a fresh installation, choose a model during onboarding. You can also enter
-=(model)= before your first request. Until you choose a model, =no model=
-appears in the modeline.
+On a fresh installation, choose a default model during onboarding. To choose
+one for the current channel, enter =(model)= before your first request.
+Until you choose a model, =no model= appears in the modeline.
 
 1. *Connect a model provider.* To use ChatGPT, run =autolith auth chatgpt=
    and follow the prompts. If you use =nix run=, run
@@ -1247,8 +1247,8 @@ You can use the same command without the picker:
 
 Settings have four scopes:
 
-- *Durable.* Your model, reasoning effort, reasoning traces, timestamps and
-  saved permission mode belong to this scope. Changes are saved immediately
+- *Durable.* Your default model, reasoning effort, reasoning traces, timestamps
+  and saved permission mode belong to this scope. Changes are saved immediately
   in =preferences.sexp= under the configuration directory.
 - *Session.* Changes apply until you exit.
 - *Process.* Startup sets the configuration roots and management endpoint.
@@ -1288,10 +1288,11 @@ Enable the =json= format in the SearXNG search settings. The =web_extra.search=
 tool is registered only while an endpoint is configured. Set the value to
 =nil= or =""= to remove it. Changes through =(settings)= apply immediately.
 
-In Lisp, read settings with =(config :model)= or pass an explicit configuration
-with =(config :model configuration)=. Change the current value with
-=(setf (config :reasoning-traces-p) t)=. Use =configuration-copy= to make a
-separate configuration.
+In Lisp, use =(config :model)= to read the model ID for the current channel.
+Use =(settings :model)= to read the default for new channels. To read a value
+from a particular configuration, use =(config :model configuration)=.
+Change the current value of a setting with =(setf (config :reasoning-traces-p) t)=.
+Use =configuration-copy= to make a separate configuration.
 
 *Upgrading from preferences versions 1 through 7:* Run Autolith 0.53 once
 to write version 8 before you upgrade to 0.54 or later.
@@ -1773,19 +1774,32 @@ For a different wire protocol, use the Lisp extension point =register-provider=
 with a factory that returns a =model-provider=. Remove a registered provider with
 =(unregister-provider "NAME")=.
 
-Select a model with =(model "glm-5.3-flash" :provider "neuralwatt")= or
-=(model "neuralwatt/glm-5.3-flash")=. Use =(models :provider "neuralwatt")=
-to refresh and list one provider, or =(model nil :provider "neuralwatt")=
-to filter the interactive picker. The picker and listings show the provider
-with each model, including identical IDs offered by different providers.
+To change the model for the current channel, use =(model)= or enter a model ID:
 
-Bare model IDs use the existing registration precedence. Only a registered
-provider name introduces a provider prefix; catalog IDs containing slashes,
-such as =hf:zai-org/GLM-5.3-Flash=, are matched intact. If a catalog ID also
-looks like another provider's full ID, specify =:provider= to select its exact
-catalog ID. An explicit provider and a conflicting qualified prefix signal a
-selection error. The selected provider is saved with the model in preferences
-and conversation history, so reopening a session uses the same registration.
+#+begin_src lisp
+(model "neuralwatt/glm-5.3-flash")
+(model "glm-5.3-flash" :provider "neuralwatt")
+#+end_src
+
+When you resume the channel, you get the model and provider that you chose
+for that channel.
+
+To set the default for new channels, open =(settings)= and choose *Default model*.
+You can also use either of these forms:
+
+#+begin_src lisp
+(settings :model "neuralwatt/glm-5.3-flash")
+(setf (settings :model) "neuralwatt/glm-5.3-flash")
+#+end_src
+
+Use =(models :provider "neuralwatt")= to refresh and list the models of one
+provider. Use =(model nil :provider "neuralwatt")= to filter the picker.
+
+For bare IDs, the provider is selected in registration order. A prefix is
+only treated as a provider name if the provider is registered. You can use
+catalog IDs that contain slashes, such as =hf:zai-org/GLM-5.3-Flash=.
+If a catalog ID also looks like a qualified ID for another provider, use
+=:provider= to select the exact catalog ID in =(model ...)=.
 
 Select a model for one launch with =--model MODEL=. Use a provider-qualified
 ID, or pass =--provider PROVIDER= together with =--model= for an exact catalog
@@ -1797,12 +1811,11 @@ autolith --provider my-provider --model hf:custom/model
 autolith open --model my-provider/my-model
 #+end_src
 
-The launch selection takes precedence over environment variables, saved
-preferences, and a resumed conversation's model. It does not save a new default;
-use =(model ...)= to save a selection. Autolith loads executable initialization
-and the local provider catalog before validating the requested model, so providers
-registered in =init.lisp= are available. Startup does not fetch a remote catalog;
-use =autolith models= to list locally known IDs and =(models)= to refresh them.
+For that launch, your choice takes precedence over the model in the environment,
+the saved default and the model recorded in a resumed channel. The model is
+validated after initialization and after the local catalog is loaded. You can
+therefore select providers that you registered in =init.lisp=. Use
+=autolith models= to list locally known IDs and =(models)= to refresh them.
 
 *** Model catalogs and sign-in
 
@@ -1822,9 +1835,10 @@ on =localhost:1455= or =localhost:1457= by default. Use
 browser authorization URL is always printed for manual use. Grok and Nous
 Research use browser device flows.
 Use an API key for Anthropic, OpenCode, OpenRouter, Mistral, OpenAI API,
-Ollama Cloud and custom OpenAI-compatible providers. If you sign in with =(auth)= in an
-interactive terminal and no model is selected, you can choose a model from
-that provider.
+Ollama Cloud and custom OpenAI-compatible providers. If you have no model
+selected when you sign in with =(auth)= in an interactive terminal, you can
+choose a model from that provider. Your choice applies to the current channel
+and becomes the default for new channels.
 
 The direct Anthropic catalog includes =claude-fable-5-2=, =claude-opus-5-5=,
 =claude-sonnet-5-5= and =claude-haiku-5-5= with one-million-token context windows.

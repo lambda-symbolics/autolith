@@ -847,26 +847,29 @@
        (test-application-typed-setting-values application))))
   nil)
 
-(-> test-application--setting-value-document (configuration list keyword) null)
-(defun test-application--setting-value-document (configuration document name)
-  "Check that the feedback DOCUMENT contains an executable getter of NAME and its native value as Lisp code."
+(-> test-application--setting-value-document (application list keyword) null)
+(defun test-application--setting-value-document (application document name)
+  "Test that DOCUMENT contains a Lisp query for NAME and the value returned in APPLICATION."
   (let* ((blocks                  (getf document :blocks))
          (text                    (document-text document))
          (*read-eval*             nil)
          (*package*               (find-package '#:autolith))
-         (setinka:*configuration* configuration))
+         (setinka:*configuration* (application-configuration application)))
     (test-assert (and (= (length blocks) 1)
                       (eq (first (first blocks)) ':code)
                       (eq (getf (rest (first blocks)) :language) ':lisp))
                  "setting feedback is one block of Lisp code")
     (multiple-value-bind (query end)
         (read-from-string text nil nil :preserve-whitespace t)
-      (test-assert (equal query (list 'config name))
-                   "setting feedback names the real Lisp getter")
+      (test-assert (equal (rest query) (list name)) "The query is for the changed setting.")
       (test-assert
        (equal (read-from-string text nil nil :start (+ end 4))
-              (apply #'config (rest query)))
-       "the reported Lisp value is the getter's current native value")))
+              (ecase (first query)
+                (config
+                 (config name))
+                (settings
+                 (application-operation-call application "settings" name))))
+       "The reported value is the result of the query.")))
   nil)
 
 (-> test-application-settings-command () null)
@@ -917,10 +920,10 @@
             (application-cache-miss-notices-p application)
             "a named setting changes through the command")
            (test-application--setting-value-document
-             configuration (presented) ':cache-miss-notices-p)
+             application (presented) ':cache-miss-notices-p)
            (dolist (name '(:model :channel-idle-minutes :terminal-theme))
              (test-application--setting-value-document
-              configuration (application--setting-value-document application name) name))
+              application (application--setting-value-document application name) name))
            (test-assert
             (eq (configuration-setting-source configuration :cache-miss-notices-p) ':session)
             "an interactive change records the session source")

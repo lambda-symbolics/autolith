@@ -79,7 +79,8 @@
 (-> channel-view--offer-model (channel-view (option string) &key (:only-if-unselected-p boolean)) keyword)
 (defun channel-view--offer-model (view provider &key only-if-unselected-p)
   "Return a successful sign-in result even if the user declines to change models."
-  (let ((status (channel-view-pick-model view :provider provider :only-if-unselected-p only-if-unselected-p)))
+  (let ((status (channel-view-pick-model view :provider provider :default-p t
+                                              :only-if-unselected-p only-if-unselected-p)))
     (if (eq status ':cancelled) ':result status)))
 
 (-> channel-view--sign-in-result (channel-view list boolean) keyword)

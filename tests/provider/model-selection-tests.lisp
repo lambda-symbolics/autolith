@@ -131,7 +131,7 @@
 
 (-> test-provider-qualified-model-application () null)
 (defun test-provider-qualified-model-application ()
-  "Select through callable commands, list duplicate IDs, and reload durable selections."
+  "Test that the channel and the default can use the same model ID from different providers."
   (provider-selection-tests--with-providers
    (lambda ()
      (let* ((configuration (test-configuration))
@@ -139,15 +139,23 @@
             (conversation  (conversation-create configuration :identifier "qualified-model"))
             (registry      (make-default-tool-registry))
             (worker        (lisp-worker-create configuration))
+            (server        (test-world-server configuration))
             (application   (make-instance 'application :configuration configuration
-                                          :conversation conversation :provider (provider-create configuration)
-                                          :tool-registry registry :worker worker
-                                          :world-server               (test-world-server configuration))))
+                                                       :conversation  conversation
+                                                       :provider      (provider-create configuration)
+                                                       :tool-registry registry
+                                                       :worker        worker
+                                                       :world-server  server)))
        (unwind-protect
             (progn
               (application-operation-call application "model" "shared" :provider "selection-a")
               (test-assert (equal (config :model-provider (application-configuration application)) "selection-a")
                            "the callable keyword form selects its provider")
+              (application-operation-call application "settings" :model "selection-b/shared")
+              (test-assert (and (equal (application-operation-call application "settings" :model) "selection-b/shared")
+                                (equal (configuration-model-selection-id (application-configuration application))
+                                       "selection-a/shared"))
+                           "The default and the current channel have different providers.")
               (application-operation-call application "model" "selection-b/shared")
               (test-assert (and (equal (config :model (application-configuration application)) "shared")
                                 (equal (config :model-provider (application-configuration application)) "selection-b"))
@@ -174,12 +182,12 @@
               (application-set-model application "hf:zai-org/GLM-5.3-Flash" :provider "selection-a")
               (let* ((saved    (preferences-load-values configuration))
                      (loaded   (apply #'make-configuration saved))
-                     (restored (application--configuration-for-conversation configuration conversation)))
-                (test-assert (and (equal (config :model loaded) "hf:zai-org/GLM-5.3-Flash")
-                                  (equal (config :model-provider loaded) "selection-a"))
-                             "global preferences reload the exact model/provider pair")
-                (test-assert (equal (config :model-provider restored) "selection-a")
-                             "conversation selection restores its provider"))
+                     (restored (application--configuration-for-conversation
+                                (world-server-configuration server) conversation)))
+                (test-assert (equal (configuration-model-selection-id loaded) "selection-b/shared")
+                             "The default model and provider can be reloaded from the preferences.")
+                (test-assert (equal (configuration-model-selection-id restored) "selection-a/hf:zai-org/GLM-5.3-Flash")
+                             "The recorded model and provider take precedence over the new default."))
               (conversation-append-user-message conversation "hello")
               (let* ((loaded   (conversation-load (conversation-pathname conversation)))
                      (restored (application--configuration-for-conversation configuration loaded)))
@@ -215,14 +223,25 @@
                 (test-assert (and (equal (config :model restored) "deepseek/v4")
                                   (equal (config :model-provider restored) "selection-b"))
                              "configuration records retain explicit slash-ID collisions"))
-              (application--install-configuration
-               application (configuration-copy (application-configuration application)
-                                               :model "shared" :model-provider "selection-a"))
-              (application-set-reasoning-effort application "low")
+              (let* ((settings (application-client-dispatch application ':settings nil))
+                     (item     (find "model" (getf settings :items)
+                                     :key (lambda (item) (getf item :name)) :test #'equal))
+                     (choice   "selection-a/shared"))
+                (test-assert (and (equal (getf item :value) "selection-b/shared")
+                                  (equal (getf item :source) "durable")
+                                  (member choice (getf item :options) :test #'equal))
+                             "Both providers of the saved model are available in Settings.")
+                (let* ((fields  (list :name "model" :value choice :revision (getf item :revision)))
+                       (updated (application-client-dispatch application ':set-setting fields)))
+                  (test-assert (and (equal (getf updated :value) choice)
+                                    (equal (configuration-model-selection-id (world-server-configuration server)) choice)
+                                    (equal (conversation-model-provider conversation) "selection-b"))
+                               "A change in Settings applies to new channels.")))
+              (application-set-reasoning-effort application "high")
               (let ((saved (preferences-load-values configuration)))
                 (test-assert (and (equal (getf saved :model) "shared")
                                   (equal (getf saved :model-provider) "selection-a"))
-                             "effort selection persists the accompanying provider/model pair")))
+                             "The saved model and provider are independent of the effort in the channel.")))
          (ignore-errors (tool-registry-close-runtime-state registry))
          (platform-delete-directory-tree *platform* root :validate t :if-does-not-exist ':ignore)))))
   nil)

@@ -244,9 +244,9 @@ exist yet, and is only put in directory form."
   :default                      "")
 
 (define-setting :model (choice-setting)
-  :label               "Model"
+  :label               "Default model"
   :group               :model
-  :documentation       "The provider model identifier. NIL means that no model is selected."
+  :documentation       "Choose a model for new channels. Use (model) to change the current channel."
   :type                '(option non-empty-string)
   :scope               :durable
   :environment         "AUTOLITH_MODEL"

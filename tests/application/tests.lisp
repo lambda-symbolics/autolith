@@ -4014,7 +4014,7 @@ Pass the arguments in this form: {}" "Missing: uri.")
 
 (-> test-effort-switch () null)
 (defun test-effort-switch ()
-  "Test in-place model and reasoning-effort configuration switching."
+  "Test that model and effort changes are recorded for the channel and only the effort is saved globally."
   (let* ((base          (test-configuration))
          (configuration (configuration-copy base :web-search-mode ':live))
          (root          (test-configuration-root configuration)))
@@ -4050,10 +4050,7 @@ Pass the arguments in this form: {}" "Missing: uri.")
            (let ((preferences (preferences-load-values configuration)))
              (test-assert
               (string= (getf preferences :reasoning-effort) "low")
-              "switching effort saves the global effort default")
-             (test-assert
-              (string= (getf preferences :model) (config :model configuration))
-              "switching effort saves the accompanying model default"))
+              "switching effort saves the global effort default"))
            (let ((updated (application-configuration application)))
              (test-assert (equal (config :source-root updated)
                                  (config :source-root configuration))
@@ -4104,12 +4101,11 @@ Pass the arguments in this form: {}" "Missing: uri.")
                                 "gpt-5.6-terra")
                         "model switching updates the active conversation")
            (let ((preferences (preferences-load-values configuration)))
-             (test-assert
-              (string= (getf preferences :model) "gpt-5.6-terra")
-              "switching models saves the global model default")
-             (test-assert
-              (string= (getf preferences :reasoning-effort) "low")
-              "switching models preserves the global effort default"))
+             (test-assert (and (null (getf preferences :model))
+                               (null (getf preferences :model-provider))
+                               (equal (getf preferences :reasoning-effort) "low"))
+                          "Only the effort was saved in the preferences."))
+           (application-run-lisp-input application "(setf (settings :model) \"gpt-5.6-terra\")")
            (test-assert (eq (application-run-lisp-input application "(model \"gpt-5.6-luna\")") ':continue)
                         "The model command completes before the client selects an effort.")
            (test-assert (string= (config :model (application-configuration application)) "gpt-5.6-luna")
@@ -4130,11 +4126,9 @@ Pass the arguments in this form: {}" "Missing: uri.")
             "model commands persist both choices in the active conversation")
            (let ((preferences (preferences-load-values configuration)))
              (test-assert
-              (and (string= (getf preferences :model)
-                            "gpt-5.6-luna")
-                   (string= (getf preferences :reasoning-effort)
-                            "medium"))
-              "model commands persist both choices as global defaults"))
+              (and (equal (getf preferences :model) "gpt-5.6-terra")
+                   (equal (getf preferences :reasoning-effort) "medium"))
+              "The default model comes from Settings and the default effort comes from the effort command."))
            (test-assert (handler-case
                             (progn
                               (application-set-model application "gpt-4")
@@ -4160,7 +4154,7 @@ Pass the arguments in this form: {}" "Missing: uri.")
                 "resuming restores the conversation effort")))
            (let ((preferences (preferences-load-values configuration)))
              (test-assert
-              (string= (getf preferences :model) "gpt-5.6-luna")
+              (equal (getf preferences :model) "gpt-5.6-terra")
               "resuming does not replace the global model default")
              (test-assert
               (string= (getf preferences :reasoning-effort) "medium")

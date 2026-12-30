@@ -1283,12 +1283,15 @@ the version the client says it is, when it says one."
 
 (-> test-world-server-new-channel () null)
 (defun test-world-server-new-channel ()
-  "Open a fresh channel in the current workspace and send its identifier to the originating view."
+  "Test that a fresh channel opens in the same workspace with the default model."
   (world-server-tests--call
    (lambda (server configuration root)
      (let* ((workspace (world-tests--workspace root "new"))
             (first-id  (getf (world-server-open server (list :directory workspace)) :channel-id))
-            (first     (world-server--find-host server first-id)))
+            (first     (world-server--find-host server first-id))
+            (current   (world-host-application first)))
+       (application-operation-call current "settings" :model "gpt-5.6-terra")
+       (application-operation-call current "model" "gpt-5.6-luna")
        (world-server-tests--call-with-terminal-client
         configuration first-id
         (lambda (type-event await-exit view)
@@ -1302,6 +1305,10 @@ the version the client says it is, when it says one."
                                 (not (equal first-id second-id))
                                 (string= (world-host-workspace first) (world-host-workspace second)))
                            "the originating view receives the fresh channel in the same workspace")
+              (test-assert (and (equal (config :model (application-configuration current)) "gpt-5.6-luna")
+                                (equal (config :model (application-configuration (world-host-application second)))
+                                       "gpt-5.6-terra"))
+                           "The first channel has the selected model. The new channel has the saved default.")
               (test-assert (and (eq first (world-server--find-host server first-id))
                                 (world-host-live-p first))
                            "opening a new channel does not close the previous one"))))))))

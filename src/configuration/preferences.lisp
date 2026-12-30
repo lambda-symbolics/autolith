@@ -75,9 +75,11 @@ name; unknown keys survive rewrites so releases can share one file.")
   (preferences-load-values configuration))
 
 (defmethod store-write-value ((store preferences-store) configuration name &key value)
-  "Merge NAME and VALUE into CONFIGURATION's preferences file."
+  "Save NAME and VALUE in the preferences of CONFIGURATION. Save the provider and model together."
   (declare (ignore store))
-  (preferences-store configuration name value))
+  (if (eq name ':model)
+      (preferences--store-values configuration (list :model value :model-provider (config :model-provider configuration)))
+      (preferences-store configuration name value)))
 
 (defvar *preferences-store* (make-instance 'preferences-store)
   "The one preferences store of the process, shared by every configuration.")
@@ -98,7 +100,12 @@ return NIL. Reading never repairs or rewrites a corrupt file."
 
 (-> preferences-store (configuration keyword t) null)
 (defun preferences-store (configuration name value)
-  "Persist VALUE under NAME, merging into the freshly read preferences state."
+  "Save VALUE under NAME in the preferences of CONFIGURATION."
+  (preferences--store-values configuration (list name value)))
+
+(-> preferences--store-values (configuration list) null)
+(defun preferences--store-values (configuration values)
+  "Merge the property list VALUES into the preferences of CONFIGURATION in one transaction."
   (let ((pathname (configuration-preferences-path configuration))
         (recover  (lambda (condition)
                     (declare (ignore condition))
@@ -110,7 +117,8 @@ return NIL. Reading never repairs or rewrites a corrupt file."
            (preferences--store configuration :recover-read-error recover)
            (lambda (current)
              (let ((replacement (copy-list current)))
-               (setf (getf replacement name) value)
+               (loop for (name value) on values by (partial #'nthcdr 2)
+                     do (setf (getf replacement name) value))
                (values replacement nil t)))))
       ((or sexp-store:store-error file-error) (cause)
         (error 'preferences-error

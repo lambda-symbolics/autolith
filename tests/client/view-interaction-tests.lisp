@@ -108,7 +108,8 @@
              (view     (make-instance 'channel-view :connection (make-world-mux-connection)
                                                     :identifier "sign-in" :topics nil :read-only-p nil))
              (catalogs 0)
-             (invoked  nil))
+             (invoked  nil)
+             (saved    nil))
         (setf (terminal-interactive-p terminal) interactive-p
               (channel-view-ui view) ui
               (channel-view-interactions view) (channel-view-interactions-create ui #'error))
@@ -131,6 +132,8 @@
                           (list :model current :provider "other"
                                 :items '((:id "other-model" :provider "other" :selection-id "other/other-model")
                                          (:id "fixture-model" :provider "fixture" :selection-id "fixture/fixture-model"))))
+                         (:set-setting
+                          (setf saved fields))
                          (:invoke
                           (push fields invoked)))))
                (list 'channel-view--step
@@ -142,8 +145,9 @@
                         "Sign-in reports its outcome after any model picker interaction.")))
         (test-assert (and (null event)
                           (= catalogs catalog-count)
-                          (equal invoked (when selection (list (list :operation "model" :arguments selection)))))
-                     "Only an offered and accepted picker submits a model from the signed-in provider."))))
+                          (equal invoked (when selection (list (list :operation "model" :arguments selection))))
+                          (equal saved (when selection '(:name "model" :value "fixture/fixture-model"))))
+                     "If the user picks a model at sign-in, it becomes the current model and the default."))))
   nil)
 
 (-> test-channel-view-interaction-lifecycle () null)
