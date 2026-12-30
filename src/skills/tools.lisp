@@ -35,9 +35,6 @@
 (defun skill-augment-tool-registry (registry)
   "Register skill.load and the skill resource schemes in REGISTRY."
   (unless (tool-registry-find registry "skill" "load")
-    (tool-registry-describe-namespace
-     registry "skill"
-     "Read discovered Autolith skills.")
     (resource-registry-register (tool-registry-resource-registry registry)
                                 (make-instance 'skill-resolver :scheme "skill"))
     (resource-registry-register (tool-registry-resource-registry registry)

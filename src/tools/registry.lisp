@@ -204,20 +204,6 @@
   (tool-string-property
    "The Lisp value form for a restart such as USE-VALUE."))
 
-(-> tool-registry-describe-namespace (tool-registry string string) string)
-(defun tool-registry-describe-namespace (registry namespace description)
-  "Record NAMESPACE's model-visible DESCRIPTION in REGISTRY."
-  (setf (gethash namespace (tool-registry-namespace-descriptions registry))
-        description))
-
-(-> tool-namespace-description (tool-registry string) string)
-(defun tool-namespace-description (registry namespace)
-  "Return REGISTRY's model-visible description of NAMESPACE."
-  (or (gethash namespace (tool-registry-namespace-descriptions registry))
-      (if (uiop:string-prefix-p "mcp." namespace)
-          "Tools supplied by one configured external MCP server."
-          "Autolith operations.")))
-
 (defgeneric tool-provider-schema (tool)
   (:documentation "Return TOOL's namespaced function schema for the Responses API."))
 
@@ -1011,12 +997,6 @@ so direct adapter calls never accumulate notes in the global value.")
     :reader        tool-registry--callable-tools
     :type          hash-table
     :documentation "Lowercase canonical names of tools callable from local Lisp.")
-   (namespace-descriptions
-    :initform (make-hash-table :test #'equal)
-    :reader   tool-registry-namespace-descriptions
-    :type     hash-table
-    :documentation
-    "Model-visible namespace descriptions recorded at registration.")
    (runtime-bindings
     :initform (make-hash-table :test #'eq)
     :reader   tool-registry-runtime-bindings
@@ -1422,12 +1402,9 @@ Call ABANDON-FUNCTION on failure or cancellation, including cancellation before 
 (-> tool-registry-provider-schemas (tool-registry &key (:tools list)) vector)
 (defun tool-registry-provider-schemas (registry &key (tools (tool-registry-tools registry)))
   "Group TOOLS from REGISTRY into namespace declarations for direct calls."
-  (cl-llm-provider-api:provider-group-tool-schemas
-   tools
-   :namespace-function   #'tool-namespace
-   :schema-function      #'tool-provider-schema
-   :description-function (lambda (namespace)
-                           (tool-namespace-description registry namespace))))
+  (cl-llm-provider-api:provider-group-tool-schemas tools
+                                                   :namespace-function #'tool-namespace
+                                                   :schema-function    #'tool-provider-schema))
 
 (-> function-call-canonical-name (json-object) string)
 (defun function-call-canonical-name (call)

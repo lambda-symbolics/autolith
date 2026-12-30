@@ -823,10 +823,6 @@ poll a job whose completion will wake it."
   "Register one session-scoped task orchestrator and its task/job tools."
   (when (tool-registry-find registry "child" "spawn")
     (return-from task-augment-tool-registry registry))
-  (tool-registry-describe-namespace registry "child"
-                                    "Spawn and manage your child agents.")
-  (tool-registry-describe-namespace registry "job"
-                                    "Inspect, cancel, and recover jobs owned by this channel.")
   (let* ((orchestrator (task-orchestrator-create))
          (identifier-schema
           (tool-object-schema (json-object "id" (task-job-identifier-property)) '("id")))

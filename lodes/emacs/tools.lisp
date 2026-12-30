@@ -118,9 +118,6 @@
                                              :name        name
                                              :description description
                                              :parameters  parameters))))
-  (tool-registry-describe-namespace
-   registry "emacs"
-   "Actions in the person's running Emacs. Read and edit what they see and their live buffers through resource.read and resource.edit with emacs: URIs.")
   registry)
 
 (-> emacs-tool--authorized-p (tool-context string) boolean)

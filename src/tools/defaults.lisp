@@ -82,12 +82,6 @@
   "Register the default resource and image-inspection tools in REGISTRY.
 
 KNOWLEDGE-P enables proposition proofs and structured views in fact: resources."
-  (tool-registry-describe-namespace
-   registry "resource"
-   "Revision-gated observation and structured editing of model-addressable resources.")
-  (tool-registry-describe-namespace
-   registry "fs"
-   "Local image inspection.")
   (let ((resource-registry (tool-registry-resource-registry registry)))
     (resource-registry-register
      resource-registry
@@ -185,8 +179,6 @@ KNOWLEDGE-P enables proposition proofs and structured views in fact: resources."
 (-> default-tools--register-shell (tool-registry) tool-registry)
 (defun default-tools--register-shell (registry)
   "Register external commands and supported owner-local reusable shells."
-  (tool-registry-describe-namespace registry "shell"
-                                    "Authorized external commands, defaulting to the workspace directory.")
   (let* ((pool        (or (tool-registry-runtime-binding registry 'shell-session-pool)
                           (tool-registry-bind-runtime registry 'shell-session-pool
                                                       (make-instance 'shell-session-pool))))
@@ -259,9 +251,6 @@ KNOWLEDGE-P enables proposition proofs and structured views in fact: resources."
 (-> default-tools--register-search (tool-registry worker) tool-registry)
 (defun default-tools--register-search (registry worker)
   "Register indexed workspace search tools using WORKER in REGISTRY."
-  (tool-registry-describe-namespace
-   registry "search"
-   "Fast indexed workspace path and content discovery through fff.")
   (dolist
       (specification
        (list
@@ -360,9 +349,6 @@ KNOWLEDGE-P enables proposition proofs and structured views in fact: resources."
 (-> default-tools--register-procedure (tool-registry) tool-registry)
 (defun default-tools--register-procedure (registry)
   "Register procedure definition in REGISTRY."
-  (tool-registry-describe-namespace
-   registry "procedure"
-   "Lisp functions that are stored in the workspace and run in the active image.")
   (default-tools--register
    registry
    (list 'procedure-define-tool
@@ -380,9 +366,6 @@ KNOWLEDGE-P enables proposition proofs and structured views in fact: resources."
 (-> default-tools--register-diagnosis (tool-registry) tool-registry)
 (defun default-tools--register-diagnosis (registry)
   "Register the tool testing hypotheses with probes in REGISTRY."
-  (tool-registry-describe-namespace
-   registry "diagnosis"
-   "Use facts and probe calls to distinguish causes.")
   (let ((pattern-array
           (json-object "type" "array"
                        "items" (json-object "type" "array"
@@ -489,9 +472,6 @@ them."
 (-> default-tools--register-lisp (tool-registry) tool-registry)
 (defun default-tools--register-lisp (registry)
   "Register Lisp worker, scratchpad, and source-checking tools in REGISTRY."
-  (tool-registry-describe-namespace
-   registry "lisp"
-   "Use named Common Lisp workers. See docs/agent-reference/tools.org under the source root.")
   (let ((empty-schema (tool-object-schema (json-object) nil)))
     (dolist
         (specification
@@ -657,9 +637,6 @@ them."
 (-> default-tools--register-self (tool-registry) tool-registry)
 (defun default-tools--register-self (registry)
   "Register active-image inspection and mutation tools in REGISTRY."
-  (tool-registry-describe-namespace
-   registry "self"
-   "Inspect and change the active image. See docs/agent-reference/image-and-incidents.org under the source root.")
   (let ((empty-schema (tool-object-schema (json-object) nil)))
     (dolist
         (specification
