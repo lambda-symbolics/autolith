@@ -16,7 +16,7 @@ let
     inherit repo rev hash;
     name = "${repo}-${rev}-source";
   };
-  auiSource = fetchSource "aui" auiRevision "sha256-aaYX/tSo4mK8WqElikI1sEBfWvustXicumXaJju8Hsw=";
+  auiSource = fetchSource "aui" auiRevision "sha256-2M3bG0+kwWa8/wEWsTiaugMV5hqYDUQ7xuFzm2zsuxY=";
   lightfastSource = fetchSource "lightfast" lightfastRevision "sha256-JeVzmwI9N4TGDymUVUwv8tQKk97fLyHvRdRLybPeZpE=";
   bridge = pkgs.callPackage ./aui-bridge.nix {
     src = lightfastSource;
