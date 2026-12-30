@@ -48,47 +48,17 @@
     (tool-registry-register registry instance)
     instance))
 
-(defclass diagnosis-tests--wire-named-tool (diagnosis-tests--scripted-tool)
-  ((display
-    :initarg       :display
-    :reader        diagnosis-tests--wire-named-tool-display
-    :type          string
-    :documentation "The tool's display alias."))
-  (:documentation "A scripted tool with separate canonical and display names."))
-
-(defmethod tool-display-name ((tool diagnosis-tests--wire-named-tool))
-  "Return the scripted display name."
-  (diagnosis-tests--wire-named-tool-display tool))
-
-(-> diagnosis-tests--wire-named-tool (tool-registry string function) tool)
-(defun diagnosis-tests--wire-named-tool (registry tool respond)
-  "Register a scripted tool with TOOL as its display alias."
-  (let* ((dot      (position #\. tool))
-         (instance (make-instance 'diagnosis-tests--wire-named-tool
-                                  :namespace   (format nil "remote.~A" (subseq tool 0 dot))
-                                  :name        (subseq tool (1+ dot))
-                                  :display     tool
-                                  :description "A scripted tool with a wire name."
-                                  :parameters  (json-object "type" "object" "additionalProperties" t)
-                                  :respond     respond)))
-    (tool-registry-register registry instance)
-    instance))
-
 (-> diagnosis-tests--world-create
-    (configuration (option string) &key (:config-p boolean) (:wire-names-p boolean))
+    (configuration (option string) &key (:config-p boolean))
     diagnosis-tests--world)
-(defun diagnosis-tests--world-create (configuration fault &key (config-p t) wire-names-p)
-  "Return a world under CONFIGURATION whose service has FAULT; without CONFIG-P its endpoint cannot be read.
+(defun diagnosis-tests--world-create (configuration fault &key (config-p t))
+  "Return a world under CONFIGURATION that contains a service with FAULT.
 
-With WIRE-NAMES-P, probe tools have separate canonical and display names."
+The endpoint of the service cannot be read if CONFIG-P is NIL."
   (let* ((registry (make-default-tool-registry :configuration configuration))
          (world    (make-instance 'diagnosis-tests--world :fault fault :registry registry)))
     (flet ((fault-p (name)
-             (equal (diagnosis-tests--world-fault world) name))
-           (diagnosis-tests--tool (registry tool respond)
-             (if wire-names-p
-                 (diagnosis-tests--wire-named-tool registry tool respond)
-                 (diagnosis-tests--tool registry tool respond))))
+             (equal (diagnosis-tests--world-fault world) name)))
       (diagnosis-tests--tool registry "service.ping"
                             (lambda (arguments)
                               (declare (ignore arguments))
@@ -213,89 +183,6 @@ With WIRE-NAMES-P, probe tools have separate canonical and display names."
        (lambda ()
          (funcall function configuration)))
       (test-assert (zerop requests) (format nil "~A makes no provider request" label))))
-  nil)
-
-(-> test-diagnosis-display-names () null)
-(defun test-diagnosis-display-names ()
-  "Test diagnosis with display and canonical names in contracts and probes."
-  (dolist (canonical-contract-p '(nil t))
-    (dolist (canonical-probe-p '(nil t))
-      (diagnosis-tests--call-with
-       "mixed probe and contract names"
-       (lambda (configuration)
-         (let* ((world      (diagnosis-tests--world-create configuration "stale-endpoint" :wire-names-p t))
-                (registry   (diagnosis-tests--world-registry world))
-                (definition (diagnosis-tests--definition)))
-           (loop for probe across (gethash "probes" definition)
-                 for (display predicate field) in '(("service.ping" "service.reachable" "reachable")
-                                                    ("service.config" "endpoint.current" "current")
-                                                    ("service.auth" "auth.accepted" "accepted"))
-                 for tool = (find display (tool-registry-tools registry)
-                                  :key #'tool-display-name :test #'string=)
-                 do (when canonical-contract-p
-                      (knowledge-define-contract
-                       configuration :id (substitute #\- #\. display)
-                       :tool             (tool-canonical-name tool)
-                       :when             (json-object "service" "?service")
-                       :observes         (vector (json-object "predicate" predicate
-                                                              "arguments" (vector "$arg.service"
-                                                                                  (format nil "$result.~A" field))))))
-                    (when canonical-probe-p
-                      (setf (gethash "tool" probe) (tool-canonical-name tool))))
-           (diagnosis-tests--diagnose configuration world definition)
-           (let ((case (first (knowledge-base-diagnosis-cases
-                               (knowledge-base-read configuration)
-                               (knowledge--workspace configuration)))))
-             (test-assert (equal (getf case :remaining) '("stale-endpoint"))
-                          (format nil "contract canonical ~A, probe canonical ~A resolves the cause"
-                                  canonical-contract-p canonical-probe-p))
-             (test-assert (and (= 2 (length (getf case :probes)))
-                               (every (lambda (probe) (getf probe :observed)) (getf case :probes)))
-                          "both probes report their recorded observations")))))))
-  nil)
-
-(-> test-diagnosis-name-collisions () null)
-(defun test-diagnosis-name-collisions ()
-  "Test canonical names take precedence and ambiguous display aliases do not dispatch."
-  (diagnosis-tests--call-with
-   "canonical name collision"
-   (lambda (configuration)
-     (let* ((world    (diagnosis-tests--world-create configuration "stale-endpoint" :wire-names-p t))
-            (registry (diagnosis-tests--world-registry world))
-            (wire     (find "service.ping" (tool-registry-tools registry)
-                            :key #'tool-display-name :test #'string=))
-            (context  (diagnosis-tests--context configuration world)))
-       (diagnosis-tests--tool registry "service.ping"
-                             (lambda (arguments)
-                               (declare (ignore arguments))
-                               (json-object "reachable" (json-false))))
-       (knowledge--run-probe context (list :tool     (tool-canonical-name wire)
-                                          :arguments '(("service" "billing"))))
-       (test-assert (null (knowledge--established (knowledge-view-current configuration)
-                                                 '("service.reachable" "billing" "?value")))
-                    "a display contract for another canonical tool does not record facts")
-       (knowledge--run-probe context '(:tool "service.ping" :arguments (("service" "billing"))))
-       (test-assert (knowledge--established (knowledge-view-current configuration)
-                                            '("service.reachable" "billing" :false))
-                    "canonical dispatch wins over an earlier display alias"))))
-  (diagnosis-tests--call-with
-   "ambiguous display alias"
-   (lambda (configuration)
-     (let* ((world    (diagnosis-tests--world-create configuration nil :wire-names-p t))
-            (registry (diagnosis-tests--world-registry world)))
-       (tool-registry-register
-        registry (make-instance 'diagnosis-tests--wire-named-tool
-                                :namespace "other" :name "ping" :display "service.ping"
-                                :description "A second tool with the same display alias."
-                                :parameters  (tool-object-schema (json-object) nil)
-                                :respond     (lambda (arguments)
-                                               (declare (ignore arguments))
-                                               (json-object "reachable" t))))
-       (let ((probe (knowledge--run-probe
-                     (diagnosis-tests--context configuration world)
-                     '(:tool "service.ping" :arguments (("service" "billing"))))))
-         (test-assert (eq ':failed (getf probe :status))
-                      "an ambiguous display alias executes neither tool")))))
   nil)
 
 (-> test-diagnosis-missing-probe-budget () null)

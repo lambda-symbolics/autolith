@@ -12,9 +12,6 @@
 (defparameter *application-transcript-layout-columns* nil
   "Dynamic column count when replaying a resident transcript source.")
 
-(defvar *application-tool-presentation-label* nil
-  "The durable readable label bound only while rendering one conversation record.")
-
 (defvar *application-tool-call-invocation* nil
   "The local Lisp call repeating the tool call being rendered, or NIL.
 
@@ -165,11 +162,6 @@ successful results are visible. Other tools have the generic layout.")
 (defun tool-layout (canonical-name property)
   "Return PROPERTY of the layout for the tool CANONICAL-NAME, or NIL."
   (getf (rest (assoc canonical-name *tool-layouts* :test #'equal)) property))
-
-(-> application--tool-display-name (string) string)
-(defun application--tool-display-name (canonical-name)
-  "Return the recorded tool label, or CANONICAL-NAME if there is no label."
-  (or *application-tool-presentation-label* canonical-name))
 
 (defparameter *application-reasoning-preview-row-limit* 5
   "The maximum rows shown for one unfinished reasoning summary.")
@@ -432,16 +424,17 @@ successful results are visible. Other tools have the generic layout.")
   (when (and (non-empty-string-p (getf call :name)) (getf call :arguments))
     (application-operation-tool-call-form (getf call :name) (getf call :arguments))))
 
-(-> application--call-entry (transcript-presenter list (option string)) list)
-(defun application--call-entry (application call label)
-  "Present CALL under LABEL and retain its canonical name for clicks."
+(-> application--call-entry (transcript-presenter list) list)
+(defun application--call-entry (application call)
+  "Return the transcript entry of CALL.
+
+A click on the header inserts CALL into the composer as a Lisp form."
   (let ((name (getf call :name)))
     (if (equal name "web_search")
         (application--transcript-entry application :style ':tool
                                                   :header "▸ (web search)"
                                                   :detail (getf call :text))
-        (let ((*application-tool-presentation-label* label)
-              (*application-tool-call-invocation*    (application--tool-call-invocation call)))
+        (let ((*application-tool-call-invocation* (application--tool-call-invocation call)))
           (application-tool-call-entry (tool-layout name ':layout) application call)))))
 
 (-> application--operation-request-entry (transcript-presenter list t) list)
@@ -535,11 +528,10 @@ The optional :REASON string of COMPLETION is shown below the notice."
                         (format nil "yielded (~D jobs will wake AL soon)" jobs)))
           :timestamp (getf (rest record) :time)))))
     (:tool-call
-     (application--call-entry application (rest record) (getf (rest record) :label)))
+     (application--call-entry application (rest record)))
     (:tool-result
-     (let ((*application-tool-presentation-label* (getf (rest record) :tool-label)))
-       (when (application--tool-result-visible-p record)
-         (application-tool-result-entry (tool-layout (getf (rest record) :tool) ':layout) application record))))
+     (when (application--tool-result-visible-p record)
+       (application-tool-result-entry (tool-layout (getf (rest record) :tool) ':layout) application record)))
     (otherwise
      nil)))
 

@@ -1893,15 +1893,14 @@ longer named."
 (-> conversation-append-provider-item
     (conversation json-object
      &key (:persistence tool-conversation-persistence)
-          (:tool-label (option string))
           (:edited-lines list))
     json-object)
 (defun conversation-append-provider-item
-    (conversation item &key (persistence ':durable) tool-label edited-lines)
+    (conversation item &key (persistence ':durable) edited-lines)
   "Append one authoritative provider ITEM with the requested PERSISTENCE.
 
-TOOL-LABEL is the readable name of the called tool. EDITED-LINES is the list of
-the lines that the call replaces. Both are stored for display only.
+EDITED-LINES is the list of the lines that the call replaces. It is only stored
+for display.
 
 A durable call identifier names exactly one call.  Repeating it, even with the
 same name and arguments, would execute the call again and append a second
@@ -1911,7 +1910,7 @@ output for one identifier, so it fails instead of poisoning replay."
      (conversation--validate-provider-item conversation item)
      (conversation--append-ephemeral-input-item conversation item))
     (:durable
-     (let ((record (append (list :provider-item :wire-json (json-encode item) :tool-label tool-label)
+     (let ((record (append (list :provider-item :wire-json (json-encode item))
                            (when edited-lines
                              (list :edited-lines edited-lines)))))
        (with-recursive-lock-held ((conversation-append-lock conversation))
@@ -2020,7 +2019,6 @@ output for one identifier, so it fails instead of poisoning replay."
 (-> conversation-append-tool-result
     (conversation string
      &key (:tool-name string)
-          (:tool-label (option string))
           (:output string)
           (:details t)
           (:image-attachments list)
@@ -2033,7 +2031,7 @@ output for one identifier, so it fails instead of poisoning replay."
     json-object)
 (defun conversation-append-tool-result
     (conversation call-id
-     &key tool-name tool-label output details image-attachments content-blocks success-p
+     &key tool-name output details image-attachments content-blocks success-p
        (category (if success-p ':success ':failure))
        cpu-microseconds real-microseconds (persistence ':durable))
   "Append categorized tool OUTPUT, bounded metadata, optional content and timing."
@@ -2090,11 +2088,10 @@ output for one identifier, so it fails instead of poisoning replay."
                          (append
                            (list :tool-result
                                  :call-id call-id
-                                 :tool       tool-name
-                                 :tool-label tool-label
-                                 :category   category
-                                 :details    (conversation--bounded-tool-details details)
-                                 :output     output)
+                                 :tool     tool-name
+                                 :category category
+                                 :details  (conversation--bounded-tool-details details)
+                                 :output   output)
                           (when attachments
                             (list
                              :content-blocks

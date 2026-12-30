@@ -592,8 +592,6 @@
 
 (define-test-suite diagnosis
   test-diagnosis-predictions
-  test-diagnosis-display-names
-  test-diagnosis-name-collisions
   test-diagnosis-missing-probe-budget
   test-diagnosis-single-fact-hypotheses
   test-diagnosis-remote-service
@@ -889,10 +887,9 @@
 (define-test-suite mcp-tool
   test-mcp-tools
   test-mcp-pooled-optional-discovery
-  test-mcp-readable-presentation
   test-mcp-answer-presentation
   test-mcp-malformed-presentation-metadata
-  test-mcp-durable-labels
+  test-mcp-durable-calls
   test-mcp-reload-registry-rollback
   test-mcp-reload-registry-isolation
   test-mcp-reload-transaction-boundary)

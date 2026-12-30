@@ -230,9 +230,11 @@ use a separate viewport and share the live transcript presenter."
     (cond
       ((eq (getf record :kind) ':tool-result)
        ;; A merged schema row has no single call to update. Show failures separately.
-       (list :tool-result :tool name :tool-label (getf data :label)
+       (list ':tool-result
+             :tool    name
              :call-id (unless learn-p (getf data :call-id))
-             :status (getf data :status) :output (getf data :text)
+             :status  (getf data :status)
+             :output  (getf data :text)
              :details (terminal-channel-records--result-details data)))
       (learn-p
        (let* ((arguments (getf data :arguments))
