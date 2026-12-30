@@ -14,14 +14,14 @@ root=$(CDPATH= cd -P "$(dirname "$launcher")/.." && pwd)
 source "$root/script/launcher-cli.sh"
 autolith_select_runtime "$root"
 autolith_require_runtime "$root"
-autolith_launcher_parse source --autolith-daemon "$@"
-export AUTOLITH_SOURCE_ROOT="$root/"
+autolith_launcher_parse_tree "$root" --autolith-daemon "$@"
+export AUTOLITH_SOURCE_ROOT="$root"
 active_core=${AUTOLITH_ACTIVE_CORE:-$(autolith_data_root)/active/autolith-active.core}
 
 # Keep the shell as process group leader so the server can call setsid.
-if [[ $from_source_requested == false ]] && autolith_active_image_valid "$root/" "$active_core"; then
+if [[ $from_source_requested == false ]] && autolith_active_image_valid "$root" "$active_core"; then
   "$AUTOLITH_SBCL" --noinform --dynamic-space-size 4GB \
-    --core "$active_core" --end-runtime-options "$root/" "${remaining_arguments[@]}"
+    --core "$active_core" --end-runtime-options "$root" "${remaining_arguments[@]}"
 else
   "$AUTOLITH_SBCL" --dynamic-space-size 4GB \
     --script "$root/bin/autolith-active" "${remaining_arguments[@]}"

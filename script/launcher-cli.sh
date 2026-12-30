@@ -62,6 +62,17 @@ autolith_uninstall_help()
   printf '\nRemove the following without starting a session:\n- The %s installation\n- Managed runtimes\n- Built images\n- Caches\n\nUser data is kept:\n- Conversations\n- Memories\n- Agendas\n- Image commits\n- Settings\n- Credentials\n- Configuration\n\nUse --yes to skip the confirmation prompt.\n' "$(autolith_product_name)"
 }
 
+# The client and daemon can both start directly from a Nix store path.
+autolith_launcher_parse_tree()
+{
+  local source_root=$1
+  shift
+  case $source_root in
+    /nix/store/*) autolith_launcher_parse nix "$@" ;;
+    *) autolith_launcher_parse source "$@" ;;
+  esac
+}
+
 autolith_launcher_parse()
 {
   local installation_kind=$1
