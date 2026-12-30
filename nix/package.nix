@@ -37,7 +37,7 @@ let
   # - Servers, mail, Scalar and the Tk interfaces.
   # The binary cache has no such build, so skip the long Git test suite.
   gitMinimal = (pkgs.gitMinimal.override {
-    nlsSupport = false;
+    withGettext = false;
     doInstallCheck = false;
   }).overrideAttrs (old: {
     buildInputs = builtins.filter (input: (input.pname or "") != "curl") old.buildInputs;
