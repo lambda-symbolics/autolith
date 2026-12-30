@@ -1634,13 +1634,16 @@ Return :RESULT, :CANCELLED or :DISCONNECTED. Cancelling effort keeps the selecte
 
 (-> channel-view--present-notes (channel-view &key (:notice (option string)) (:client-version (option string))) null)
 (defun channel-view--present-notes (view &key notice client-version)
-  "Show NOTICE and any known client and server version mismatch below the transcript."
+  "Show NOTICE, server warnings and any version mismatch below the transcript."
   (let* ((ui      (channel-view-ui view))
          (hello   (world-mux-connection-hello (channel-subscription-connection view)))
          (version (getf hello :server-version)))
     (when notice
       (terminal-ui-append-finalized ui (list ':view-notice (make-identifier))
                                     (terminal-failure-line notice)))
+    (dolist (warning (getf hello :startup-warnings))
+      (terminal-ui-append-finalized ui (list ':view-notice (make-identifier))
+                                    (terminal-failure-line (format nil "Warning: ~A" warning))))
     (when (and (non-empty-string-p version) (non-empty-string-p client-version)
                (not (string= client-version version)))
       (terminal-ui-append-finalized

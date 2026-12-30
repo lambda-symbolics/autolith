@@ -79,9 +79,9 @@ research material, not as an Autolith dependency. Adapt only what is needed.
   never as a security sandbox.
 - Reject native tool paths covered by `*tool-path-blacklist*` before permission
   authorization, including in full-access sessions. Configure this process-wide
-  policy in trusted `init.lisp`. On Linux, macOS, OpenBSD, FreeBSD and NetBSD, enforce
-  it in the world server and its descendants before starting extensions. Fail startup
-  if the OS cannot enforce the configured policy. Authorize paths outside
+  policy in trusted `init.lisp`. On Linux, macOS, OpenBSD, FreeBSD and NetBSD,
+  request kernel enforcement before starting extensions. If it is unavailable,
+  warn clients and continue with native tool checks. Authorize paths outside
   the workspace and source roots through
   `workspace-tool-path` and the `TOOL -- PATH` command request. Use
   `workspace-tool-confined-path` only for paths already authorized or for the

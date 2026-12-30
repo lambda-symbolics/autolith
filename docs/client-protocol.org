@@ -84,6 +84,9 @@ The =:result= of the handshake contains:
 - =:capabilities=, =:methods= and =:interaction-types= for the negotiated
   capabilities, implemented methods and prompt kinds.
 - =:operation-scope=, =:operation-counter= and =:limits= for recovery and limits.
+- Optional =:startup-warnings=, a list of strings. Display these warnings on
+  connection if the server could not install folder protection or lacks a
+  workspace command sandbox.
 
 Verify that =:server-id= matches the identifier from the launcher.
 Check the returned capabilities before you subscribe. The three capabilities are:

@@ -529,8 +529,13 @@ A server runs while a process holds the lease of the world."
 
 (-> world-server-mux-identity (world-server) list)
 (defun world-server-mux-identity (server)
-  "Return the process and the identity of SERVER for the mux greeting."
-  (list :pid (current-process-id) :server-id (world-server-identity server)))
+  "Return the server identity and any protection warnings for the mux greeting."
+  (let ((warnings (remove nil (list *protected-folder-warning*
+                                    (unless (application--command-sandbox-available-p)
+                                      (application--command-sandbox-unavailable-message))))))
+    (append (list :pid (current-process-id) :server-id (world-server-identity server))
+            (when warnings
+              (list :startup-warnings warnings)))))
 
 (-> world-server-locator (world-server) list)
 (defun world-server-locator (server)

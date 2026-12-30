@@ -578,7 +578,7 @@ Supply both when rolling back an application registry swap under the extension l
 
 (-> application--load-protected-init (configuration) null)
 (defun application--load-protected-init (configuration)
-  "Publish the configured blacklist only after successful native activation."
+  "Publish the configured tool policy even if the kernel cannot enforce it."
   (setf *tool-path-blacklist*
         (let ((*tool-path-blacklist* (when (eq *protected-folder-policy* ':uninitialized)
                                       (copy-list *tool-path-blacklist*))))

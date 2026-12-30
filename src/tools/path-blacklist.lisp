@@ -3,17 +3,20 @@
 ;;;; -- Mandatory Tool Path Policy --
 
 (defparameter *tool-path-blacklist* nil
-  "Absolute directory pathnames or namestrings denied to the server and its children.
+  "Absolute directory pathnames or namestrings denied to native tools.
 
 Configure this process-wide policy in trusted init.lisp. A leading ~/ expands
 against the user's home directory. Full-access approval does not override it.
-The world server installs the native policy before starting extensions.")
+The server also requests kernel enforcement before starting extensions.")
 
 (defvar *protected-folder-policy* ':uninitialized
   "The folder configuration at server startup, or :UNINITIALIZED before startup.")
 
 (defvar *protected-folder-targets* nil
   "Configured roots with the canonical path and directory identity observed at startup.")
+
+(defvar *protected-folder-warning* nil
+  "The client warning if the server could not install the kernel policy.")
 
 (-> tool-path-blacklist--directory ((or pathname string)) pathname)
 (defun tool-path-blacklist--directory (entry)
@@ -168,18 +171,25 @@ For recursive requests, accept any prefix of a possible match."
 
 (-> tool-path-blacklist-activate () null)
 (defun tool-path-blacklist-activate ()
-  "Install the mandatory policy once. Require a fresh server for changes."
+  "Freeze the tool policy once and report unavailable kernel protection to clients."
   (cond
     ((eq *protected-folder-policy* ':uninitialized)
-     (let ((targets (tool-path-blacklist--native-targets)))
-       (when targets
-         (platform-protect-folders *platform* (remove-duplicates (mapcar #'second targets) :test #'equal)))
-       (setf *protected-folder-targets* targets
-             *protected-folder-policy* (mapcar (lambda (entry)
-                                                 (if (stringp entry)
-                                                     (copy-seq entry)
-                                                     entry))
-                                               *tool-path-blacklist*))))
+     (tool-path-blacklist--roots)
+     (setf *protected-folder-targets* nil
+           *protected-folder-warning* nil)
+     (handler-case
+         (let ((targets (tool-path-blacklist--native-targets)))
+           (when targets
+             (setf *protected-folder-targets* targets)
+             (platform-protect-folders *platform* (remove-duplicates (mapcar #'second targets) :test #'equal))))
+       ((or configuration-error platform-error file-error sb-posix:syscall-error cl-exec-sandbox:sandbox-error) ()
+         (setf *protected-folder-warning*
+               "The kernel could not protect all configured folders. Native tools enforce the blacklist, but commands, Lisp and extensions may access those folders. Check the configuration and OS support, then restart the world server.")))
+     (setf *protected-folder-policy* (mapcar (lambda (entry)
+                                               (if (stringp entry)
+                                                   (copy-seq entry)
+                                                   entry))
+                                             *tool-path-blacklist*)))
     ((not (equal *protected-folder-policy* *tool-path-blacklist*))
      (error 'configuration-error :message "Restart the world server to change protected folders.")))
   nil)

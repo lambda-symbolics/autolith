@@ -40,11 +40,6 @@
         (error 'configuration-error :message "Read-only opening requires an interactive terminal."))
       (when explicit-permission-mode
         (error 'configuration-error :message "--read-only cannot be combined with --permissions.")))
-    (when (and (string-equal (software-type) "Linux")
-               (not (application--command-sandbox-available-p)))
-      (format *error-output* "~&~A: ~A~%"
-              (product-name) (application--command-sandbox-unavailable-message))
-      (force-output *error-output*))
     (if (main--interactive-input-p)
         (main--run-world-client
          configuration
@@ -62,13 +57,16 @@
                                                                :permission-mode permission-mode
                                                                :immutable-p     immutable-p)))
           (unwind-protect
-               (world-client-run-script connection
-                                        :directory       (config :working-directory configuration)
-                                        :conversation-id conversation-id
-                                        :permission-mode permission-mode
-                                        :launch          (main--launch-options
-                                                          command :permission-mode explicit-permission-mode)
-                                        :latest-p        latest-p)
+               (progn
+                 (dolist (warning (getf (world-mux-connection-hello connection) :startup-warnings))
+                   (format *error-output* "~&~A: Warning: ~A~%" (product-name) (sanitize-text warning :single-line-p t)))
+                 (world-client-run-script connection
+                                          :directory       (config :working-directory configuration)
+                                          :conversation-id conversation-id
+                                          :permission-mode permission-mode
+                                          :launch          (main--launch-options
+                                                            command :permission-mode explicit-permission-mode)
+                                          :latest-p        latest-p))
             (world-mux-close connection)))))
   nil)
 

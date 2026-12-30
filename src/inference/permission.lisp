@@ -69,7 +69,7 @@ Use common sense and dont be stupid. Your task is to help the user, not fuck it 
   "Return whether the workspace command sandbox can enforce network isolation."
   (handler-case
       (and #+(or linux darwin openbsd)
-           (or (null *protected-folder-targets*) *platform-workspace-launcher*)
+           (or *protected-folder-warning* (null *protected-folder-targets*) *platform-workspace-launcher*)
            (sandbox-supported-p ':network-isolated)
            t)
     (error ()
@@ -78,7 +78,7 @@ Use common sense and dont be stupid. Your task is to help the user, not fuck it 
 (-> application--command-sandbox-unavailable-message () string)
 (defun application--command-sandbox-unavailable-message ()
   "Explain the effect of running without a command sandbox."
-  (when *protected-folder-targets*
+  (when (and *protected-folder-targets* (not *protected-folder-warning*))
     (return-from application--command-sandbox-unavailable-message
       "The workspace command sandbox is unavailable. Approved commands inherit the protected folder policy."))
   (format nil "The workspace command sandbox is unavailable. ~:[~;Install Bubblewrap (bwrap) for filesystem and network isolation. ~]Sandbox mode is disabled. Approved commands run with full user privileges."

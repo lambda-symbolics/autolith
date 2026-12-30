@@ -1148,16 +1148,16 @@ The default is =nil=.
       '("~/private/" "/srv/restricted/"))
 #+end_src
 
-On Linux, macOS, OpenBSD, FreeBSD and NetBSD, the kernel enforces the policy for
-the world server and its descendants, including Lisp workers, shell commands
-and local helpers. The server installs the policy after trusted initialization
-and before starting extensions. If the kernel cannot enforce the policy,
-startup fails.
+On Linux, macOS, OpenBSD, FreeBSD and NetBSD, the server requests kernel
+protection after trusted initialization and before starting extensions.
+If installation fails, the server starts and warns clients. Native tools
+still check paths, but commands, Lisp workers and extensions may have
+access to the listed folders. Fix the cause and restart the world server.
 
 On these systems, list existing directories by absolute path or start
 a string with =~/= for your home directory. For a literal name containing
 wildcard characters, use a pathname made with =uiop:parse-native-namestring=.
-Startup fails for globs, missing directories or the filesystem root.
+Globs, missing directories and the filesystem root prevent kernel protection.
 Restart the world server to change the list or pick up a new symbolic link
 target. Pristine startup skips =init.lisp=.
 
@@ -1201,12 +1201,12 @@ with no open directory descriptors. Keep the working directory and file
 descriptors stable during initialization. Directory names and metadata may
 be visible. NetBSD has no workspace write or network sandbox.
 
-Full-access commands inherit the folder restrictions. On systems with a
-command sandbox, you can write to the workspace and temporary directories in sandbox mode.
-is read-only and network access is blocked. On Linux use Bubblewrap with
+Full-access commands inherit installed kernel restrictions. In sandbox mode,
+commands can write to the workspace and temporary directories. The rest of
+the host is read-only and network access is blocked. On Linux use Bubblewrap with
 =--bind-fd= and =--ro-bind-fd= support. On Linux, macOS and OpenBSD the
 world server starts a private launcher before it restricts itself. Each
-sandboxed command runs under both policies.
+sandboxed command also inherits any installed folder restrictions.
 
 Keep the directory layout stable. List alternate mount paths separately.
 The policy covers access through the listed trees. Its scope excludes files

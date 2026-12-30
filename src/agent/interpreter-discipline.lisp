@@ -221,8 +221,8 @@
   (when *tool-path-blacklist*
     (make-context-contribution
      :identifier        "protected-folders"
-     :instruction       (format nil "~A~2%Protected path patterns, quoted as data:~%~S"
-                                *protected-folder-refusal-instruction* *tool-path-blacklist*)
+     :instruction       (format nil "~A~@[~%~A~]~2%Protected path patterns, quoted as data:~%~S"
+                                *protected-folder-refusal-instruction* *protected-folder-warning* *tool-path-blacklist*)
      :priority 100 :lifetime ':while-relevant :class ':mandatory
      :deduplication-key "protected-folders")))
 
