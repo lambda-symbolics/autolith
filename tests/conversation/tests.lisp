@@ -270,9 +270,7 @@
                    (search "<image name=[Image #1]"
                            (json-get (aref content 0) "text"))
                    (string= (json-get (aref content 1) "type") "input_image")
-                   (uiop:string-prefix-p
-                    "data:image/png;base64,"
-                    (json-get (aref content 1) "image_url"))
+                   (test-tiny-png-part-p (aref content 1))
                    (string= (json-get (aref content 1) "detail") "high")
                    (string= (json-get (aref content 2) "text") "</image>")
                    (string= (json-get (aref content 3) "text")

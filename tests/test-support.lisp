@@ -9,6 +9,12 @@
   "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/iZk9HQAAAABJRU5ErkJggg=="
   "A one-pixel PNG used to exercise durable image input.")
 
+(-> test-tiny-png-part-p (json-object) boolean)
+(defun test-tiny-png-part-p (part)
+  "Return true if PART contains the original PNG fixture byte for byte."
+  (equal (json-get part "image_url")
+         (concatenate 'string "data:image/png;base64," *test-conversation-tiny-png*)))
+
 (-> application-transcript--notice (list) list)
 (defun application-transcript--notice (spans)
   "Build a plain notice fixture with ranges and actions from SPANS."

@@ -1002,9 +1002,8 @@
                (test-assert
                 (and (tool-result-success-p result)
                      (= (length attachments) 1)
-                     (probe-file
-                      (image-attachment-pathname (first attachments))))
-                "fs.view-image validates and privately preserves a local image")
+                     (test-tiny-png-part-p (image-input-content-item (first attachments))))
+                "fs.view-image preserves the source PNG bytes in the prepared attachment")
                (test-assert
                 (search "1x1, image/png" (tool-result-content result))
                 "fs.view-image reports the prepared image metadata"))

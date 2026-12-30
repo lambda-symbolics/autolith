@@ -3633,7 +3633,7 @@
                       "after image"
                       (tool-result-content image-result))
                      (every (lambda (attachment)
-                              (probe-file (image-attachment-pathname attachment)))
+                              (test-tiny-png-part-p (image-input-content-item attachment)))
                             attachments)
                      (= (length blocks) 5)
                      (string= (first blocks) "before image")
@@ -3641,7 +3641,7 @@
                      (search "test://embedded-image" (third blocks))
                      (typep (fourth blocks) 'image-attachment)
                      (string= (fifth blocks) "after image"))
-                    "MCP images and embedded image resources preserve content ordering"))))
+                    "MCP images and embedded resources preserve PNG bytes and content order"))))
              (let ((resources
                      (tool-registry-find registry "mcp" "resources"))
                    (templates
