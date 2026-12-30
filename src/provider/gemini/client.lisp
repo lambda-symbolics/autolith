@@ -12,11 +12,9 @@
   "Project Autolith history and context through the shared GenerateContent encoder.
 Return the encoded request and its context delivery."
   (let* ((configuration (provider-configuration provider))
-         (effective-tools
-           (provider-request-tool-namespaces provider tool-namespaces))
          (delivery
            (unless compaction-p
-             (context-resolve-request configuration conversation effective-tools
+             (context-resolve-request configuration conversation tool-namespaces
                                       :goal-context goal-context
                                       :compaction-p compaction-p)))
          (projection
@@ -37,5 +35,5 @@ Return the encoded request and its context delivery."
                            (not (string= (config :reasoning-effort configuration) "none"))
                            :failed-output-p
                            (partial #'conversation-item-failed-p conversation)))))
-    (values (provider-request-object provider projection effective-tools)
+    (values (provider-request-object provider projection tool-namespaces)
             delivery)))

@@ -109,11 +109,9 @@ A cache write costs 1.25 times input for five minutes and twice input for one ho
 Return the encoded request and the context delivery for ordinary requests.
 Compaction requests use the durable history followed by compaction instructions."
   (let* ((configuration   (provider-configuration provider))
-         (request-namespaces
-           (provider-request-tool-namespaces provider tool-namespaces))
          (delivery
            (unless compaction-p
-             (context-resolve-request configuration conversation request-namespaces
+             (context-resolve-request configuration conversation tool-namespaces
                                       :goal-context goal-context)))
          (durable-items
            (conversation-input-items-for-family
@@ -146,7 +144,7 @@ Compaction requests use the durable history followed by compaction instructions.
                              :cache-ttl             (provider-prompt-cache-ttl configuration)
                              :failed-output-p       (partial #'conversation-item-failed-p
                                                              conversation))))))
-    (let* ((request (provider-request-object provider projection request-namespaces))
+    (let* ((request (provider-request-object provider projection tool-namespaces))
            (choice  (json-get request "tool_choice")))
       ;; Claude does not allow adaptive thinking with a forced named tool.
       (when (and (eq (provider-family provider) ':anthropic)

@@ -411,27 +411,6 @@ adjacent source items into one message. Do not move items in the sent request."
   "Return true when TOOLS contains a provider-hosted search declaration."
   (and (some #'provider-hosted-web-search-tool-p tools) t))
 
-(-> provider-request--map-web-run (vector function) vector)
-(defun provider-request--map-web-run (namespaces function)
-  "Apply FUNCTION to web.run declarations in NAMESPACES. Drop NIL results."
-  (coerce (loop for entry across namespaces
-                for projected =
-                   (if (and (json-object-p entry)
-                            (json-string= (json-get entry "type") "namespace")
-                            (json-string= (json-get entry "name") "web"))
-                       (let ((tools (loop for tool in (coerce (json-get entry "tools") 'list)
-                                          for result = (if (and (json-object-p tool)
-                                                                (json-string= (json-get tool "name") "run"))
-                                                           (funcall function tool) tool)
-                                          when result collect result)))
-                         (when tools
-                           (let ((copy (json-object-copy entry)))
-                             (setf (gethash "tools" copy) (coerce tools 'vector))
-                             copy)))
-                       entry)
-                when projected collect projected)
-          'vector))
-
 (defgeneric provider-request-hosted-tools (provider)
   (:documentation "Return the hosted tools for the current request to PROVIDER."))
 
@@ -481,22 +460,6 @@ adjacent source items into one message. Do not move items in the sent request."
   "Use the existing web.run declaration for PROVIDER."
   (declare (ignore provider))
   declaration)
-
-(-> provider-request--without-web-run-namespaces (vector) vector)
-(defun provider-request--without-web-run-namespaces (tool-namespaces)
-  "Return TOOL-NAMESPACES without web.run or a namespace emptied by removing that tool."
-  (provider-request--map-web-run tool-namespaces (constantly nil)))
-
-(-> provider-request-tool-namespaces
-    (model-provider vector &key (:hosted-web-search-p boolean))
-    vector)
-(defun provider-request-tool-namespaces
-    (provider tool-namespaces &key (hosted-web-search-p (provider-request-hosted-web-search-p provider)))
-  "Project web.run for PROVIDER or omit it when standalone search is unavailable."
-  (if (provider-standalone-web-search-endpoint provider :hosted-web-search-p hosted-web-search-p)
-      (provider-request--map-web-run
-       tool-namespaces (lambda (declaration) (provider-request-web-run-schema provider declaration)))
-      (provider-request--without-web-run-namespaces tool-namespaces)))
 
 (-> provider-system-prompt ((option model-provider) configuration) string)
 (defun provider-system-prompt (provider configuration)
@@ -588,16 +551,13 @@ provider placement policy. Compaction uses the compaction instructions instead."
          (web-run-p           (and (provider-standalone-web-search-endpoint
                                     provider :hosted-web-search-p hosted-web-search-p)
                                    t))
-         ;; The standalone search path is currently specialized only for Codex Responses.
-         (request-namespaces  (if web-run-p tool-namespaces
-                                  (provider-request--without-web-run-namespaces tool-namespaces)))
          (effective-namespaces
            (concatenate 'vector
-                         (provider-responses-request-namespaces provider request-namespaces)
+                         (provider-responses-request-namespaces provider tool-namespaces)
                          (coerce hosted-tools 'vector)))
          (delivery
            (unless compaction-p
-             (context-resolve-request configuration conversation request-namespaces
+             (context-resolve-request configuration conversation tool-namespaces
                                        :goal-context goal-context))))
     (multiple-value-bind (history durable)
         (with-recursive-lock-held ((conversation-append-lock conversation))
