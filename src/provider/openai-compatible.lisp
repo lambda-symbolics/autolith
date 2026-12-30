@@ -427,6 +427,16 @@ overridden. Model discovery uses only HEADERS."
         :stream-usage-p               stream-usage-p))
      :source                   source)))
 
+(defparameter *openai-compatible-compaction-choice* nil
+  "The tool choice for the current Chat Completions compaction turn.")
+
+(defmethod provider-stream-turn
+    ((provider openai-compatible-provider) (conversation conversation)
+     &key compaction-p &allow-other-keys)
+  "Use the same tool choice across transport retries after a rejection."
+  (let ((*openai-compatible-compaction-choice* (and compaction-p *provider-tool-choice*)))
+    (call-next-method)))
+
 (defmethod provider-request-object
            ((provider openai-compatible-provider) (conversation conversation)
             (tool-namespaces vector)
@@ -462,7 +472,8 @@ overridden. Model discovery uses only HEADERS."
                            (list goal-context context))
                :options
                (list :shared-items            shared
-                     :tool-choice             *provider-tool-choice*
+                     :tool-choice
+                     (or *openai-compatible-compaction-choice* *provider-tool-choice*)
                      :stream-usage-p
                      (openai-compatible-provider-stream-usage-p provider)
                      :reasoning-parameter
@@ -515,6 +526,40 @@ overridden. Model discovery uses only HEADERS."
      :accept       "text/event-stream"
      :content-type "application/json"
      :custom       custom)))
+
+(-> openai-compatible--tool-choice-rejected-p (provider-error) boolean)
+(defun openai-compatible--tool-choice-rejected-p (condition)
+  "Return true if CONDITION identifies a rejected tool choice."
+  (let ((message (cl-llm-provider-api:provider-api-error-message condition)))
+    (and (member (provider-error-status condition) '(400 422))
+         (or (search "tool_choice" message :test #'char-equal)
+             (search "forced tool choice" message :test #'char-equal))
+         t)))
+
+(defmethod provider-open-response-stream :around
+    ((provider openai-compatible-provider) (request hash-table) &key &allow-other-keys)
+  "Retry a rejected checkpoint request once with automatic tool selection."
+  (unless (and (equal *openai-compatible-compaction-choice* *continuation-submit-tool*)
+               (json-object-p (json-get request "tool_choice")))
+    (return-from provider-open-response-stream (call-next-method)))
+  (handler-case
+      (multiple-value-bind (stream status headers)
+          (handler-case (call-next-method)
+            (http-request-failed (condition)
+              (provider-signal-transport-failure provider condition)))
+        ;; Some transports return the error response instead of signaling it.
+        (unless (= status 200)
+          (let ((body (provider--error-body-text stream))
+                (safe (provider--sanitize-wire-value headers)))
+            (provider-note-response-headers provider safe)
+            (provider--signal-http-status-failure provider status :headers safe :raw-body body)))
+        (values stream status headers))
+    (provider-error (condition)
+      (unless (openai-compatible--tool-choice-rejected-p condition)
+        (error condition))
+      (setf *openai-compatible-compaction-choice* ':auto
+            (gethash "tool_choice" request)       "auto")
+      (call-next-method))))
 
 (defmethod provider-open-response-stream
     ((provider openai-compatible-provider-mixin)

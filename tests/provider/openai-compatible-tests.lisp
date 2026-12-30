@@ -776,6 +776,64 @@
       (platform-delete-directory-tree *platform* root :validate t :if-does-not-exist ':ignore)))
   nil)
 
+(-> openai-compatible-provider-tests--compaction-choice
+    (openai-compatible-provider conversation) null)
+(defun openai-compatible-provider-tests--compaction-choice (provider conversation)
+  "Test that a rejected forced checkpoint call is retried once with automatic tool selection."
+  (let* ((rejection             '(400 "tool_choice: type \"tool\" and \"any\" are not supported for this model"))
+         (tools                 (continuation-tool-namespaces))
+         (requests              nil)
+         (failures              (list rejection))
+         (*provider-tool-choice* *continuation-submit-tool*))
+    (flet ((post (url content &key headers)
+             "Record the request and return the next rejection or a valid submission."
+             (declare (ignore url headers))
+             (push (json-decode (utf8-octets-to-string content)) requests)
+             (when failures
+               (destructuring-bind (status message) (pop failures)
+                 (let ((body (json-encode (json-object "error" (json-object "message" message)))))
+                   (if (= status 422)
+                       (return-from post (values (make-string-input-stream body) status nil))
+                       (error 'http-request-failed :status status :body body
+                                                   :headers nil :uri nil :method ':post)))))
+             (let* ((arguments (json-get (agent-test-checkpoint-call) "arguments"))
+                    (function  (json-object "name" "submit" "arguments" arguments))
+                    (call      (json-object "index" 0 "id" "checkpoint" "function" function))
+                    (delta     (json-object "tool_calls" (vector call)))
+                    (choice    (json-object "index" 0 "delta" delta "finish_reason" "tool_calls"))
+                    (event     (json-object "id" "summary" "choices" (vector choice)))
+                    (data      (format nil "~Adata: [DONE]~2%" (test-sse-event-string event))))
+               (values (make-string-input-stream data) 200 nil)))
+
+           (send (compaction-p)
+             "Stream one request with the checkpoint tool."
+             (provider-stream-turn provider conversation :tool-namespaces tools
+                                                         :event-callback  #'identity
+                                                         :compaction-p    compaction-p)))
+      (test-call-with-function-replacements
+       (list (list 'provider-post-event-stream #'post))
+       (lambda ()
+         (test-assert (agent--compaction-submission (send t) nil nil)
+                      "The automatic retry returns a valid checkpoint.")
+         (destructuring-bind (retry first) requests
+           (test-assert (json-object-p (json-get first "tool_choice"))
+                        "The first request forces the checkpoint tool.")
+           (setf (gethash "tool_choice" first) "auto")
+           (test-assert (equalp first retry) "Only the tool choice changes on retry."))
+         (loop for (compaction-p errors) in
+               (list (list t (list '(422 "Forced tool choice is unsupported.") rejection))
+                     (list t '((400 "Invalid messages.")))
+                     (list nil (list rejection)))
+               do (setf failures errors
+                        requests nil)
+                  (test-assert (handler-case (progn (send compaction-p) nil)
+                                 (provider-error (condition)
+                                   (eql (provider-error-status condition) 400)))
+                               "The caller receives the final rejection.")
+                  (test-assert (= (length errors) (length requests))
+                               "Only a forced compaction can retry once.")))))
+    nil))
+
 (-> test-openai-compatible-provider () null)
 (defun test-openai-compatible-provider ()
   "Test registration, product projection, authentication and request policy."
@@ -994,6 +1052,7 @@
                                        "openai-compatible-compaction")))
              (conversation-append-user-message conversation "Compact this history.")
              (test-compaction-request provider conversation)
+             (openai-compatible-provider-tests--compaction-choice provider conversation)
              (multiple-value-bind (request delivery)
                  (provider-request-object provider conversation #() :compaction-p t)
                (let* ((messages       (json-get request "messages"))
