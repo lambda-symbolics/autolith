@@ -56,33 +56,49 @@
   nil)
 
 #+linux
-(-> landlock--visit-siblings (list function) null)
-#+linux
-(defun landlock--visit-siblings (directories function)
-  "Call FUNCTION on sibling trees but never on an ancestor of DIRECTORIES."
-  (labels ((visit (parent branches)
-             (let ((names (platform-list-directory *platform* (uiop:parse-native-namestring parent))))
-               ;; A case-folded or missing component must never become an allowed sibling.
-               (unless (every (lambda (parts) (member (first parts) names :test #'string=)) branches)
-                 (error 'platform-error :operation ':protect-folders
-                                        :message "A protected directory has no exact directory entry."))
-               (dolist (name names)
-                 (let ((path  (concatenate 'string parent name))
-                       (tails (loop for (part . tail) in branches
-                                    when (string= name part) collect tail)))
-                   (cond
-                     ((null tails)
-                      (funcall function path))
-                     ((not (member nil tails))
-                      (visit (concatenate 'string path "/") tails))))))))
-    (visit "/" (loop for directory in directories collect (rest (pathname-directory directory)))))
-  nil)
+(defvar *landlock-ancestor-names* nil
+  "The sibling names visible at installation under ancestors that Landlock cannot list.")
 
 #+linux
-(-> landlock--prepare-rules (integer list integer) null)
+(defmethod platform-list-directory ((platform posix-platform) pathname &key (limit most-positive-fixnum))
+  "Return the installed names for Landlock ancestors and enumerate other directories normally."
+  (let ((entry (assoc (uiop:native-namestring pathname) *landlock-ancestor-names* :test #'string=)))
+    (if entry
+        (let ((names (rest entry)))
+          (values (subseq names 0 (min limit (length names))) (> (length names) limit)))
+        (call-next-method))))
+
+#+linux
+(-> landlock--visit-siblings (list function) list)
+#+linux
+(defun landlock--visit-siblings (directories function)
+  "Call FUNCTION on allowed sibling trees and return the visible names at each ancestor."
+  (let ((ancestors nil))
+    (labels ((visit (parent branches)
+               (let ((names   (platform-list-directory *platform* (uiop:parse-native-namestring parent)))
+                     (visible nil))
+                 ;; A case-folded or missing component must never become an allowed sibling.
+                 (unless (every (lambda (parts) (member (first parts) names :test #'string=)) branches)
+                   (error 'platform-error :operation ':protect-folders
+                                          :message   "A protected directory has no exact directory entry."))
+                 (dolist (name names)
+                   (let ((path  (concatenate 'string parent name))
+                         (tails (loop for (part . tail) in branches
+                                      when (string= name part) collect tail)))
+                     (unless (member nil tails)
+                       (push name visible)
+                       (if tails
+                           (visit (concatenate 'string path "/") tails)
+                           (funcall function path)))))
+                 (push (cons parent (nreverse visible)) ancestors))))
+      (visit "/" (loop for directory in directories collect (rest (pathname-directory directory)))))
+    ancestors))
+
+#+linux
+(-> landlock--prepare-rules (integer list integer) list)
 #+linux
 (defun landlock--prepare-rules (ruleset directories rights)
-  "Pin the same sibling objects for the world and each workspace command."
+  "Pin the same sibling objects for the world and workspace commands. Return their ancestor listings."
   (let ((descriptors nil)
         (rules       nil))
     (unwind-protect
@@ -97,12 +113,11 @@
                         (let ((grant (if (sb-posix:s-isdir mode) rights #xc007)))
                           (landlock--allow ruleset descriptor grant)
                           (push (cons descriptor grant) rules)))))))
-           (landlock--visit-siblings directories #'allow)
-           (setf *platform-workspace-launcher*
-                 (cl-exec-sandbox:prepare-workspace-launcher
-                  directories :landlock-rights rights :landlock-rules rules)))
-      (mapc #'sb-posix:close descriptors)))
-  nil)
+             (prog1 (landlock--visit-siblings directories #'allow)
+               (setf *platform-workspace-launcher*
+                     (cl-exec-sandbox:prepare-workspace-launcher
+                      directories :landlock-rights rights :landlock-rules rules))))
+      (mapc #'sb-posix:close descriptors))))
 
 #+linux
 (defmethod platform-protect-folders ((platform posix-platform) directories)
@@ -116,8 +131,7 @@
       (let ((ruleset (landlock--call 444 "landlock_create_ruleset"
                                      (sb-sys:sap-int (sb-alien:alien-sap (sb-alien:addr rights))) 8 0)))
         (unwind-protect
-             (progn
-               (landlock--prepare-rules ruleset directories rights)
+             (let ((ancestors (landlock--prepare-rules ruleset directories rights)))
                ;; PR_SET_NO_NEW_PRIVS is propagated by LANDLOCK_RESTRICT_SELF_TSYNC.
                (posix--check-protection
                 (sb-alien:alien-funcall
@@ -125,7 +139,8 @@
                                                           sb-alien:long sb-alien:long sb-alien:long))
                  38 1 0 0 0)
                 "prctl(PR_SET_NO_NEW_PRIVS)")
-               (landlock--call 446 "landlock_restrict_self(TSYNC)" ruleset 8))
+               (landlock--call 446 "landlock_restrict_self(TSYNC)" ruleset 8)
+               (setf *landlock-ancestor-names* ancestors))
           (sb-posix:close ruleset)))))
   nil)
 

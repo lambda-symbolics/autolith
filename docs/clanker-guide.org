@@ -1165,17 +1165,19 @@ On other systems, protection applies only to native tool path arguments.
 
 On all systems, Autolith checks the requested and resolved paths before approval,
 including descendants that do not exist yet. It checks retained observations
-and prepared edits again before access or publication. Recursive parenthesis
-checks also reject trees containing protected roots. A native tool refusal
-has code =path-blacklisted=.
+and prepared edits again before access or publication. Native tools report
+unavailable paths as =not-found=. In =resource.read= directory listings,
+only visible entries count toward the limit.
 
 Autolith enforces the policy in native code. It omits the configuration and
 startup warnings from model instructions.
 
 Linux requires Landlock ABI 8 or later for thread synchronization. Landlock
-grants access to existing sibling trees. You cannot list an ancestor of a
-protected directory or create entries directly in that ancestor. Keep the
-workspace, data and temporary directories in accessible sibling trees.
+grants access to existing sibling trees. For ancestor directories,
+=resource.read= uses the sibling names recorded at startup and checks
+current metadata. Restart the world server to pick up new siblings.
+Commands cannot list those ancestors or create entries directly in them.
+Keep data and temporary directories in accessible sibling trees.
 Some metadata, such as file sizes, can still be visible.
 
 macOS uses Seatbelt. OpenBSD uses locked =unveil= and explicit =pledge=

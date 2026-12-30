@@ -8,9 +8,15 @@
   (handler-case
       (progn (funcall function) nil)
     (tool-path-blacklisted (condition)
-      (and (eq (tool-failure-code condition) ':path-blacklisted)
+      (and (eq (tool-failure-code condition) ':not-found)
            (pathnamep (tool-path-blacklisted-pathname condition))
            (pathnamep (tool-path-blacklisted-root condition))))))
+
+(-> path-blacklist-tests--missing-p (tool-result) boolean)
+(defun path-blacklist-tests--missing-p (result)
+  "Return true if RESULT reports an absent path without an authorization denial."
+  (and (not (tool-result-success-p result)) (not (tool-result-denied-p result))
+       (eq (tool-result-error-code result) ':not-found)))
 
 (-> test-tool-path-blacklist-resources () null)
 (defun test-tool-path-blacklist-resources ()
@@ -25,6 +31,8 @@
       (test-write-text (merge-pathnames "secret.txt" denied) "private content")
       (test-write-text (merge-pathnames "secret.txt" outside) "outside content")
       (test-write-text (merge-pathnames "private-neighbor/visible.txt" workspace) "visible content")
+      (test-fixture-make-symbolic-link *platform* (namestring denied)
+                                       (namestring (merge-pathnames "alias" workspace)))
       (unwind-protect
            (progn
             (dolist (permission '(:deny :sandboxed :full-access))
@@ -41,14 +49,22 @@
                      (revision              (test-resource-field (tool-result-content read) "Revision: "))
                      (*tool-path-blacklist* (list denied (concatenate 'string (uiop:native-namestring root) "out*"))))
                 (setf authorization-count 0)
-                (dolist (uri (list "workspace:private" "workspace:private/"
+                (let* ((*workspace-file-resource-maximum-directory-entries* 1)
+                       (listing (test-resource-call registry context :namespace "resource" :name "read"
+                                                    :arguments '("uri" "workspace:.")))
+                       (content (tool-result-content listing)))
+                  (test-assert (and (tool-result-success-p listing) (search "private-neighbor/" content)
+                                    (not (search "private/" content)) (not (search "alias" content))
+                                    (not (search "[directory listing truncated]" content)))
+                               "Only visible siblings count towards the listing limit."))
+                (dolist (uri (list "workspace:private" "workspace:private/" "workspace:alias"
                                   "workspace:private/secret.txt" "workspace:private/new.txt"
                                   "workspace:private/child/missing.txt"
                                   "workspace:private-neighbor/../private/secret.txt"
                                   (uiop:native-namestring (merge-pathnames "secret.txt" outside))))
                   (let ((result (test-resource-call registry context :namespace "resource" :name "read"
                                                     :arguments (list "uri" uri))))
-                    (test-assert (and (not (tool-result-success-p result)) (tool-result-denied-p result))
+                    (test-assert (path-blacklist-tests--missing-p result)
                                  (format nil "mandatory refusal for ~A with ~A" uri permission))))
                 (let ((edited
                         (test-resource-call registry context :namespace "resource" :name "edit"
@@ -57,7 +73,7 @@
                                                   "operations" (vector (json-object "op" "replace-lines"
                                                                                    "start-line" 1 "end-line" 1
                                                                                   "content" "changed"))))))
-                  (test-assert (tool-result-denied-p edited) "deny edits using an earlier allowed revision"))
+                  (test-assert (path-blacklist-tests--missing-p edited) "deny edits using an earlier allowed revision"))
                 (test-assert (zerop authorization-count) "blacklisting precedes permission prompts and full access")
                 (test-assert
                  (tool-result-success-p
@@ -79,6 +95,7 @@
               (test-assert (and (tool-result-success-p result)
                                 (search "outside content" (tool-result-content result)))
                            "a denied cwd does not forbid an approved absolute resource elsewhere")))
+        (test-fixture-remove-link *platform* (namestring (merge-pathnames "alias" workspace)))
         (tool-registry-close-runtime-state registry))
       (test-assert (string= "private content" (uiop:read-file-string (merge-pathnames "secret.txt" denied)))
                    "refused edits preserve the original bytes")))
@@ -110,11 +127,11 @@
                                ("resource" "read" "uri" "scratchpad:private/code.lisp")))
               (let ((result (test-resource-call registry context :namespace (first request)
                                                :name (second request) :arguments (rest (rest request)))))
-                (test-assert (tool-result-denied-p result)
+                (test-assert (path-blacklist-tests--missing-p result)
                              (format nil "deny ~A.~A before execution" (first request) (second request)))))
             (let ((*tool-path-blacklist* (list (lisp-scratchpad-root context))))
               (test-assert
-               (tool-result-denied-p
+               (path-blacklist-tests--missing-p
                 (test-resource-call registry context :namespace "resource" :name "read"
                                     :arguments '("uri" "scratchpad:.")))
                "deny a blacklisted scratchpad root as well as descendants")))
@@ -298,7 +315,7 @@
               "start a full-access shell in a currently allowed folder")
              (let ((*tool-path-blacklist* (list denied)))
                (test-assert
-                (tool-result-denied-p
+                (path-blacklist-tests--missing-p
                  (test-resource-call registry context :namespace "shell" :name "run"
                                      :arguments '("session" "blacklist-cwd" "command" ":")))
                 "deny the retained cwd after its folder is blacklisted")))

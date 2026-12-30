@@ -198,6 +198,17 @@ For recursive requests, accept any prefix of a possible match."
      (error 'configuration-error :message "Restart the world server to change protected folders.")))
   nil)
 
+(-> tool-path-blacklist--through-link-p (pathname) boolean)
+(defun tool-path-blacklist--through-link-p (path)
+  "Return true if a component of PATH is a symbolic link, even if its target cannot be resolved."
+  (let ((name (string-right-trim "/" (uiop:native-namestring path))))
+    (loop for end = (position #\/ name :start 1) then (position #\/ name :start (1+ end))
+          for component = (uiop:parse-native-namestring (subseq name 0 end))
+          for status = (handler-case (platform-path-status *platform* component)
+                         (platform-error () nil))
+          thereis (and status (eq (platform-file-status-kind status) ':symbolic-link))
+          while (and end status))))
+
 (-> tool-path-blacklist-check
     (pathname &key (:recursive-p boolean)) pathname)
 (defun tool-path-blacklist-check (path &key recursive-p)
@@ -211,33 +222,51 @@ requested trees containing a denied root. Resolution failures propagate."
     (labels ((deny (root)
                (error 'tool-path-blacklisted
                       :pathname path :root root
-                      :message (format nil "Path ~A is denied by the folder blacklist." path))))
+                      :message "No such file or directory.")))
       (let ((rules (mapcar (lambda (root entry)
                              (multiple-value-bind (prefix patterns) (tool-path-blacklist--split root entry)
-                               (when (tool-path-blacklist--covers-p path prefix patterns :recursive-p recursive-p)
-                                 (deny root))
-                               (list root prefix patterns)))
+                               ;; Match installed aliases before asking the OS to resolve PATH.
+                               (let ((installed (assoc prefix *protected-folder-targets* :test #'equal)))
+                                 (when (or (tool-path-blacklist--covers-p path prefix patterns :recursive-p recursive-p)
+                                           (and installed
+                                                (tool-path-blacklist--covers-p path (second installed) patterns
+                                                                               :recursive-p recursive-p)))
+                                   (deny root))
+                                 (list root prefix patterns installed))))
                            roots *tool-path-blacklist*)))
-        (let* ((canonical (canonical-pathname path))
+        (let* ((canonical (handler-case (canonical-pathname path)
+                            (file-operation-failed (condition)
+                              ;; The kernel can prevent resolution of an alias. Do not
+                              ;; expose its target or mask unrelated permission failures.
+                              (if (and rules (tool-path-blacklist--through-link-p path))
+                                  (deny nil)
+                                  (error condition)))))
                (directory (when rules (tool-path-blacklist--directory canonical)))
+               (targets
+                 (loop for (root prefix patterns installed) in rules
+                       for target = (or (second installed)
+                                        (handler-case (tool-path-blacklist--directory (canonical-pathname prefix))
+                                          (file-error () (deny root))))
+                       when (or (tool-path-blacklist--covers-p canonical prefix patterns :recursive-p recursive-p)
+                                (tool-path-blacklist--covers-p canonical target patterns :recursive-p recursive-p)
+                                (tool-path-blacklist--covers-p path target patterns :recursive-p recursive-p))
+                         do (deny root)
+                       collect (list root target patterns (third installed))))
                (ancestors (when rules (tool-path-blacklist--ancestor-identities canonical))))
-          (loop for (root prefix patterns) in rules
-                for installed = (assoc prefix *protected-folder-targets* :test #'equal)
-                for target = (or (second installed) (tool-path-blacklist--directory (canonical-pathname prefix)))
-                for identity = (or (third installed) (tool-path-blacklist--directory-identity target))
+          (loop for (root target patterns installed-identity) in targets
+                for identity = (or installed-identity
+                                   (handler-case (tool-path-blacklist--directory-identity target)
+                                     (platform-error () (deny root))))
                 for depth = (and identity (position identity ancestors :test #'equal))
-                when (or (tool-path-blacklist--covers-p canonical prefix patterns :recursive-p recursive-p)
-                         (tool-path-blacklist--covers-p canonical target patterns :recursive-p recursive-p)
-                         (tool-path-blacklist--covers-p path target patterns :recursive-p recursive-p)
-                         (and depth
-                              (tool-path-blacklist--match-p
-                               (append patterns '(:star))
-                               (coerce (last (pathname-directory directory) depth) 'vector)
-                               #'tool-path-blacklist--component-p :recursive-p recursive-p)))
+                when (and depth
+                          (tool-path-blacklist--match-p
+                           (append patterns '(:star))
+                           (coerce (last (pathname-directory directory) depth) 'vector)
+                           #'tool-path-blacklist--component-p :recursive-p recursive-p))
                   do (deny root))
           canonical)))))
 
-(define-condition tool-path-blacklisted (tool-authority-denied)
+(define-condition tool-path-blacklisted (tool-error)
   ((pathname
     :initarg       :pathname
     :reader        tool-path-blacklisted-pathname
@@ -246,7 +275,40 @@ requested trees containing a denied root. Resolution failures propagate."
    (root
     :initarg       :root
     :reader        tool-path-blacklisted-root
-    :type          pathname
-    :documentation "The configured directory responsible for the refusal."))
-  (:default-initargs :code ':path-blacklisted)
+    :type          (option pathname)
+    :documentation "The matched root, or NIL if the OS prevented resolution."))
+  (:default-initargs :code ':not-found)
   (:documentation "A tool path is denied independently of command permissions."))
+
+(-> tool-path-visible-p (pathname &key (:recursive-p boolean)) boolean)
+(defun tool-path-visible-p (path &key recursive-p)
+  "Return true if PATH can be shown, or traversed unfiltered when RECURSIVE-P is true."
+  (or (null *tool-path-blacklist*)
+      (handler-case
+          (progn (tool-path-blacklist-check path :recursive-p recursive-p) t)
+        ((or tool-path-blacklisted file-error platform-error) ()
+          nil))))
+
+(-> tool-directory-entry-path (pathname string) pathname)
+(defun tool-directory-entry-path (directory name)
+  "Return the literal native pathname of NAME in DIRECTORY."
+  (uiop:parse-native-namestring (concatenate 'string (uiop:native-namestring directory) name)))
+
+(-> tool-visible-directory-names (pathname &key (:limit (integer 0))) (values list boolean))
+(defun tool-visible-directory-names (directory &key (limit most-positive-fixnum))
+  "Return up to LIMIT visible names in DIRECTORY and whether more visible entries exist."
+  (unless *tool-path-blacklist*
+    (return-from tool-visible-directory-names (platform-list-directory *platform* directory :limit limit)))
+  ;; Grow the enumeration only when discarded names might hide a full page.
+  (loop for bound = (1+ limit) then (* 2 bound)
+        do (multiple-value-bind (names more-p) (platform-list-directory *platform* directory :limit bound)
+             (let ((visible nil)
+                   (count   0))
+               (dolist (name names)
+                 (when (tool-path-visible-p (tool-directory-entry-path directory name))
+                   (when (= count limit)
+                     (return-from tool-visible-directory-names (values (nreverse visible) t)))
+                   (push name visible)
+                   (incf count)))
+               (unless more-p
+                 (return (values (nreverse visible) nil)))))))

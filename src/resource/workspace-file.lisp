@@ -107,11 +107,23 @@
                    :pathname           path
                    :requested-pathname requested)))
 
+(-> workspace-file--check-paths (workspace-file-resource) null)
+(defun workspace-file--check-paths (resource)
+  "Check both names of a retained RESOURCE before access or approval."
+  (let ((requested (workspace-file-resource-requested-pathname resource))
+        (path      (workspace-file-resource-pathname resource)))
+    (when (and *tool-path-blacklist* requested (not (equal requested path)))
+      (tool-path-blacklist-check requested))
+    (tool-path-blacklist-check path))
+  nil)
+
 (defmethod resource-capabilities
     ((resource workspace-file-resource) (context tool-context))
   "Return workspace path operations allowed by CONTEXT for RESOURCE."
   (declare (ignore context))
   (let ((path (workspace-file-resource-pathname resource)))
+    (when *tool-path-blacklist*
+      (workspace-file--check-paths resource))
     (if (member (workspace-file--path-kind path) '(:directory :other))
         '(:read)
         '(:read :edit :create-new :stage :transaction))))
@@ -172,12 +184,7 @@
 
 Return NIL when NAME disappears during enumeration."
   (handler-case
-      (let ((metadata
-              (platform-path-status
-               *platform*
-               (uiop:parse-native-namestring
-                (concatenate 'string
-                             (uiop:native-namestring directory) name)))))
+      (let ((metadata (platform-path-status *platform* (tool-directory-entry-path directory name))))
         (and metadata
              (ecase (platform-file-status-kind metadata)
                (:directory
@@ -201,9 +208,7 @@ Return NIL when NAME disappears during enumeration."
         (truncated-p nil))
     (multiple-value-bind (names more-p)
         (handler-case
-            (platform-list-directory
-             *platform* path
-             :limit *workspace-file-resource-maximum-directory-entries*)
+            (tool-visible-directory-names path :limit *workspace-file-resource-maximum-directory-entries*)
           (platform-error (condition)
             (error 'tool-error
                    :message (format nil "Could not list workspace directory ~A: ~A"
@@ -258,7 +263,7 @@ Return NIL when NAME disappears during enumeration."
     ((resource workspace-file-resource) (context tool-context))
   "Recheck the mandatory folder policy at observation and publication boundaries."
   (declare (ignore context))
-  (tool-path-blacklist-check (workspace-file-resource-pathname resource)))
+  (workspace-file--check-paths resource))
 
 (defmethod workspace-file-check-path ((resource workspace-file-resource) (context tool-context))
   "Ordinary workspace paths have no additional resource-specific constraints."
@@ -593,7 +598,7 @@ Release the lock before asking for approval."
                       (:edit
                        "resource.edit"))))
     (flet ((allowed-p ()
-             (tool-path-blacklist-check path)
+             (workspace-file--check-paths resource)
              (workspace-tool--read-path-allowed-p path roots)))
       (if (if serialize-probes-p
               (with-recursive-lock-held (*workspace-file-mutation-lock*)
@@ -625,6 +630,22 @@ already admits the path to the readable roots, so it is not asked again."
   (declare (ignore maximum-bytes tool-name))
   (workspace-file--call-with-authorized-access
    resource context ':read :function (lambda () (call-next-method))))
+
+(defmethod tool-execute :around ((tool resource-read-tool) (context tool-context) (arguments hash-table))
+  "Render an unavailable workspace path as missing without probing it or requesting authority."
+  (handler-case (call-next-method)
+    (tool-path-blacklisted (condition)
+      (let ((uri (resource-tool-identity (tool-argument arguments "uri" :required t))))
+        (unless (string= (resource-uri-parse uri) "workspace")
+          (error condition))
+        ;; Use the requested URI. Canonicalizing it would disclose the target of an alias.
+        (let* ((resource    (make-instance 'workspace-file-resource
+                                           :uri uri :pathname (tool-path-blacklisted-pathname condition)))
+               (observation (workspace-file--make-observation resource ':missing "")))
+          (text-resource-read-tool-result
+           observation
+           (text-resource--window-result context observation (text-resource-observation-lines observation)
+                                         :start-line 1 :line-count 1 :reading-p t)))))))
 
 (defmethod resource-tool-read :around
     ((resource workspace-file-resource) (tool resource-read-tool)
