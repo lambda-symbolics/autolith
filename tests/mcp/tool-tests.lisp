@@ -3964,44 +3964,6 @@
        :if-does-not-exist ':ignore)))
   nil)
 
-(-> test-mcp-readable-presentation () null)
-(defun test-mcp-readable-presentation ()
-  "Exercise readable MCP identity at the transcript boundary without altering dispatch."
-  (with-test-configuration (configuration)
-    (multiple-value-bind (manager transport) (test-mcp--manager configuration)
-      (declare (ignore transport))
-      (unwind-protect
-           (let* ((registry    (let ((registry (make-instance 'tool-registry)))
-                                 (test-mcp--lease registry manager)
-                                 registry))
-                  (tool        (test-mcp--tool-with-raw-name registry "read/file"))
-                  (application (application-tests--presenter :columns 120))
-                  (call        (json-object "type" "function_call"
-                                            "namespace" (tool-namespace tool)
-                                            "name" (tool-name tool)
-                                            "call_id" "readable-mcp"
-                                            "arguments" "{}"))
-                  (wire-json   (json-encode call)))
-             (dolist (entry
-                      (list
-                       (conversation-record-entry
-                        application
-                        (list :tool-call :name (tool-canonical-name tool) :label (tool-display-name tool)
-                                         :arguments (json-object)))
-                       (conversation-record-entry
-                        application
-                        (list :tool-result :tool (tool-canonical-name tool) :tool-label (tool-display-name tool)
-                                           :status ':error :output "unavailable"))))
-               (let ((text (terminal--spans-text entry)))
-                 (test-assert (search "Test Server.read/file" text)
-                             "MCP calls and failures show the exact readable identity")
-                 (test-assert (not (search (tool-canonical-name tool) text))
-                              "MCP dispatch namespaces do not replace the displayed server label")))
-             (test-assert (string= wire-json (json-encode call))
-                          "display conversion does not mutate the provider call"))
-        (mcp-manager-close manager))))
-  nil)
-
 (-> test-mcp-answer-presentation () null)
 (defun test-mcp-answer-presentation ()
   "Test live and replayed MCP answers through projection and client presentation."
@@ -4063,9 +4025,9 @@
                      "malformed section metadata cannot prevent transcript replay"))))
   nil)
 
-(-> test-mcp-durable-labels () null)
-(defun test-mcp-durable-labels ()
-  "Replay an executed MCP round without its registry or live server."
+(-> test-mcp-durable-calls () null)
+(defun test-mcp-durable-calls ()
+  "Test that an executed MCP round is replayed without the registry and the server."
   (with-test-configuration (configuration)
     (multiple-value-bind (manager transport) (test-mcp--manager configuration)
       (declare (ignore transport))
@@ -4075,11 +4037,11 @@
                   (application  (application-tests--presenter :columns 160)))
              (test-mcp--lease registry manager)
              (let* ((tool      (test-mcp--tool-with-raw-name registry "read file"))
-                    (label     (tool-display-name tool))
+                    (name      (tool-canonical-name tool))
                     (call      (json-object "type" "function_call"
-                                            "call_id" "durable-label"
+                                            "call_id" "durable-call"
                                             "name" "use"
-                                            "arguments" (json-encode (json-object "name" (tool-canonical-name tool)
+                                            "arguments" (json-encode (json-object "name" name
                                                                                   "arguments" (json-object)))))
                     (provider  (make-instance
                                 'scripted-provider
@@ -4105,31 +4067,24 @@
                       (result-record (find ':tool-result records :key #'first)))
                  (test-assert (and call-record result-record)
                               "the actual agent round persists a call and correlated result")
-                 (dolist (record (list call-record result-record))
-                   (test-assert (equal label (getf (rest record) :tool-label))
-                               "readable identity survives loading the conversation"))
-                 (let ((text (terminal--spans-text (application-tests--client-entry application call-record))))
-                   (test-assert (search label text) "unregistered tool calls use the saved label")
-                   (test-assert (not (search (tool-canonical-name tool) text))
-                                "encoded identity is absent from replay presentation"))
+                 (test-assert (search name (terminal--spans-text
+                                            (application-tests--client-entry application call-record)))
+                              "The entry of the call contains the tool name.")
                  (test-assert (null (application-tests--client-entry application result-record))
                               "unregistered successful MCP results are hidden")
                  (let ((item (json-decode (getf (rest call-record) :wire-json))))
-                   (test-assert (and (equal (tool-canonical-name tool) (function-call-canonical-name item))
-                                     (equal "durable-label" (json-get item "call_id")))
+                   (test-assert (and (equal name (function-call-canonical-name item))
+                                     (equal "durable-call" (json-get item "call_id")))
                                 "the persisted call contains the MCP name and original call ID"))
-                 (test-assert (equal (tool-canonical-name tool) (getf (rest result-record) :tool))
+                 (test-assert (equal name (getf (rest result-record) :tool))
                               "result correlation retains the dispatch identity")
-                 (test-assert (every (lambda (item) (not (nth-value 1 (gethash "tool-label" item))))
-                                     (conversation-input-items loaded))
-                              "presentation sidecars are excluded from provider input")
                  (let* ((handoff (copy-tree result-record))
-                        (job     (list :id "saved-label-job" :state ':running)))
+                        (job     (list :id "saved-name-job" :state ':running)))
                    (setf (getf (rest handoff) :details)
                          (list :tool-execution :job job :handed-off-p t :handoff-reason ':grace-expired))
-                   (test-assert (search label (terminal--spans-text
-                                               (application-tests--client-entry application handoff)))
-                                "handoff headers use the saved tool label")))))
+                   (test-assert (search name (terminal--spans-text
+                                              (application-tests--client-entry application handoff)))
+                                "The header of the handoff contains the tool name.")))))
         (mcp-manager-close manager))))
   nil)
 

@@ -404,8 +404,6 @@ Evaluation fields contain strings and restart pairs. Execution metadata is priva
            (when-let ((notice (compaction-recovery-notice (getf fields :recovery))))
              (values ':compaction (application-transcript--text ':plain notice)))))
       (when kind
-        (when (and (member kind '(:tool-call :tool-result)) (non-empty-string-p (getf fields :tool-label)))
-          (setf (getf data :label) (getf fields :tool-label)))
         (application-transcript--record scope :order (list sequence 0) :kind kind
                                               :time (getf fields :time) :data data)))))
 

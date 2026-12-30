@@ -150,20 +150,6 @@
   (declare (ignore tool))
   t)
 
-(defgeneric tool-display-namespace (tool)
-  (:documentation "Return TOOL's namespace label for user interfaces."))
-
-(defmethod tool-display-namespace ((tool tool))
-  "Use the dispatch namespace for ordinary tools."
-  (tool-namespace tool))
-
-(defgeneric tool-display-name (tool)
-  (:documentation "Return TOOL's complete readable identity for user interfaces."))
-
-(defmethod tool-display-name ((tool tool))
-  "Use the dotted dispatch identity for ordinary tools."
-  (tool-canonical-name tool))
-
 (defgeneric tool-authorization-identity-fields (tool)
   (:documentation
    "Return ordered label and exact value pairs identifying TOOL for approval."))
@@ -1347,14 +1333,8 @@ group. An existing name keeps its presentation position."
 
 (-> tool-registry-resolve (tool-registry string) (option tool))
 (defun tool-registry-resolve (registry name)
-  "Resolve NAME as a canonical name or a unique display alias in REGISTRY.
-
-Canonical names take precedence. Return NIL for a missing or ambiguous alias."
-  (or (ordered-map-get (tool-registry-tool-map registry) name)
-      (let ((matches (remove-if-not
-                      (lambda (tool) (string= name (tool-display-name tool)))
-                      (tool-registry-tools registry))))
-        (and (null (rest matches)) (first matches)))))
+  "Return the tool that has the canonical name NAME in REGISTRY, or NIL."
+  (ordered-map-get (tool-registry-tool-map registry) name))
 
 (-> tool-context-execution-runtime (tool-context) t)
 (defun tool-context-execution-runtime (context)

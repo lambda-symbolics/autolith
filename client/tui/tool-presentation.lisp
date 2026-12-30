@@ -558,7 +558,7 @@ structural discriminator as a readable heading instead."
                                   (:detail (option string)))
     list)
 (defun application--generic-tool-call-entry
-    (application call &key (name (or *application-tool-presentation-label* (getf call :name)))
+    (application call &key (name (getf call :name))
                            (arguments (getf call :arguments))
                            detail)
   "Render CALL with the given NAME and decoded ARGUMENTS."
@@ -1225,7 +1225,7 @@ use the line numbers in OPERATION."
 (defun application--tool-result-entry
     (application record &key detail rows (success-p (application--tool-result-success-p record)))
   "Return RECORD's status header with optional DETAIL and styled ROWS."
-  (let* ((tool-name (application--tool-display-name (getf (rest record) :tool)))
+  (let* ((tool-name (getf (rest record) :tool))
          (timing    (application--tool-result-timing record))
          (complete-detail
            (cond
@@ -1415,7 +1415,7 @@ the call itself."
      (application--tool-entry
       application
       :style  (if (eq (getf job :state) ':failed) ':failure ':notice)
-      :header (format nil "↪ ~A" (application--tool-display-name tool-name))
+      :header (format nil "↪ ~A" tool-name)
       :detail (application--tool-execution-handoff-status handoff))
      (getf job :id))))
 

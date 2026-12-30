@@ -741,8 +741,6 @@ Record usage even if an item is refused. Mark successful ordinary responses for 
                (agent--append-provider-item
                 agent
                 item
-                :tool-label     (when (getf plan :tool)
-                                  (tool-display-name (getf plan :tool)))
                 :edited-lines   (agent--call-edited-lines agent plan)
                 :persistence    (if plan (getf plan :persistence) ':durable)
                 :request-number request-number)))
@@ -795,13 +793,12 @@ Record usage even if an item is refused. Mark successful ordinary responses for 
 
 (-> agent--append-provider-item
     (agent json-object
-     &key (:tool-label (option string))
-          (:edited-lines list)
+     &key (:edited-lines list)
           (:persistence tool-conversation-persistence)
           (:request-number (option integer)))
     json-object)
 (defun agent--append-provider-item
-    (agent item &key tool-label edited-lines (persistence ':durable) request-number)
+    (agent item &key edited-lines (persistence ':durable) request-number)
   "Append ITEM and report a refused item as an agent-loop-error.
 
 A transcript invariant the store refuses ends this turn.  Translating here keeps
@@ -811,7 +808,6 @@ knowledge of which store invariant a response broke."
     (handler-case
         (conversation-append-provider-item
          conversation item
-         :tool-label   tool-label
          :edited-lines edited-lines
          :persistence  persistence)
       (conversation-error (condition)
@@ -1007,8 +1003,6 @@ knowledge of which store invariant a response broke."
        (agent-conversation agent)
        call-id
        :tool-name   tool-name
-       :tool-label  (when (getf plan :tool)
-                      (tool-display-name (getf plan :tool)))
        :output      message
        :success-p   nil
        :persistence (getf plan :persistence))
@@ -1190,8 +1184,6 @@ worker results become explicit unknown outcomes so provider history stays valid.
          (agent-conversation agent)
          call-id
          :tool-name         tool-name
-         :tool-label        (when (getf plan :tool)
-                              (tool-display-name (getf plan :tool)))
          :output            output
          :details           (tool-result-details effective-result)
          :content-blocks    (tool-result-content-blocks effective-result)

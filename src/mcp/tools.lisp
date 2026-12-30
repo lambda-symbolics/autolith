@@ -969,16 +969,6 @@ Keep server instructions verbatim. Redact credentials or project the other field
   ()
   (:documentation "Show configured MCP server states without credentials."))
 
-(defmethod tool-display-namespace ((tool mcp-provider-tool))
-  "Label TOOL with the configured server name rather than its wire namespace."
-  (mcp-server-runtime-name (mcp-provider-tool-runtime tool)))
-
-(defmethod tool-display-name ((tool mcp-provider-tool))
-  "Show TOOL's configured server and exact advertised operation name."
-  (format nil "~A.~A"
-          (tool-display-namespace tool)
-          (mcp-tool-name (mcp-provider-tool-raw-tool tool))))
-
 (defmethod tool-authorization-identity-fields ((tool mcp-provider-tool))
   "Identify TOOL by its configured server and exact server-advertised name."
   (list

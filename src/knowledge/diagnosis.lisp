@@ -391,8 +391,9 @@ one hypothesis remains and names one, and :OPEN when several remain."
   (let* ((registry (tool-context-registry context))
          (tool     (tool-registry-resolve registry (getf probe :tool))))
     (when tool
-      (tool-contracts-for-call (tool-context-configuration context) tool
-                              (knowledge--probe-arguments probe) :registry registry))))
+      (knowledge-contracts-for-call (tool-context-configuration context)
+                                    (tool-canonical-name tool)
+                                    (knowledge--probe-arguments probe)))))
 
 (-> knowledge--probe-observations (tool-context list) list)
 (defun knowledge--probe-observations (context probe)
@@ -534,7 +535,7 @@ Skip unavailable tools and known observations."
                                           "arguments" arguments)
                              context)
                             (tool-failure
-                             (format nil "Tool ~A is unavailable or its display name is ambiguous."
+                             (format nil "Tool ~A is unavailable."
                                      (getf probe :tool)))))
          (configuration (tool-context-configuration context))
          (view          (knowledge-view-current configuration)))

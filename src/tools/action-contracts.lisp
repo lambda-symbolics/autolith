@@ -2,30 +2,14 @@
 
 ;;;; -- Contracted Tool Calls --
 
-(-> tool-contracts-for-call
-    (configuration tool json-object &key (:registry (option tool-registry))) list)
-(defun tool-contracts-for-call (configuration tool arguments &key registry)
-  "Return contract matches for TOOL's canonical name and unambiguous display alias.
-
-When REGISTRY is supplied, include display-name contracts only if the alias
-resolves to TOOL. Without a registry, match only the canonical name."
-  (let ((display   (tool-display-name tool))
-        (canonical (tool-canonical-name tool)))
-    (append (knowledge-contracts-for-call configuration canonical arguments)
-            (and registry
-                 (string/= display canonical)
-                 (eq tool (tool-registry-resolve registry display))
-                 (knowledge-contracts-for-call configuration display arguments)))))
-
-(-> tool-contract--check-call (configuration tool json-object &key (:registry (option tool-registry)))
-    (values list list))
-(defun tool-contract--check-call (configuration tool arguments &key registry)
+(-> tool-contract--check-call (configuration tool json-object) (values list list))
+(defun tool-contract--check-call (configuration tool arguments)
   "Return warnings and the checked contract matches for a call of TOOL with ARGUMENTS.
 
 The warnings describe unmet requirements if knowledge is active. If the contracts
 cannot be read or matched, the only warning describes this error."
   (handler-case
-      (when-let ((matches (tool-contracts-for-call configuration tool arguments :registry registry)))
+      (when-let ((matches (knowledge-contracts-for-call configuration (tool-canonical-name tool) arguments)))
         (multiple-value-bind (warnings checked) (knowledge-contract-check configuration matches)
           (values (and (knowledge-active-p configuration) warnings) checked)))
     (knowledge-error (condition)
@@ -37,14 +21,12 @@ cannot be read or matched, the only warning describes this error."
 (defun tool-execute-with-contracts (tool context arguments)
   "Execute TOOL with ARGUMENTS under CONTEXT and record the facts described by its contracts.
 
-Contracts are matched by the canonical name of TOOL and by the display name if
-it is unique in the registry of CONTEXT. The result contains a warning for all
-requirements that are not met and all facts that could not be recorded."
+Contracts are matched by the canonical name of TOOL. The result contains a warning
+for all requirements that are not met and all facts that could not be recorded."
   (let ((configuration (tool-context-configuration context)))
     (multiple-value-bind (warnings matches)
         (when (and configuration (knowledge-capture-p configuration))
-          (tool-contract--check-call configuration tool arguments
-                                     :registry (tool-context-registry context)))
+          (tool-contract--check-call configuration tool arguments))
       (let ((result (tool-execute tool context arguments)))
         (when (and matches
                    (tool-result-success-p result)
