@@ -78,9 +78,7 @@ shell.run calls return native handoff records. Get the job ID with
         (setf (gethash "additionalProperties" schema) (json-boolean allow-other-keys))
         (make-instance 'procedure-tool
                      :namespace             "procedure"
-                     :name                  (if (member identifier '("run" "define") :test #'string=)
-                                                (concatenate 'string "_" identifier)
-                                                identifier)
+                     :name                  (if (string= identifier "define") "_define" identifier)
                      :description           (if (non-empty-string-p (third form))
                                                 (third form)
                                                 (format nil "Run procedure ~A." identifier))
@@ -94,7 +92,7 @@ shell.run calls return native handoff records. Get the job ID with
   "Return active workspace procedures as direct tools, or only IDENTIFIER.
 
 Return NIL when knowledge is disabled. IDENTIFIER may be a stored ID or the
-escaped tool name _run or _define. Other tool names are the stored IDs.
+escaped tool name _define. Other tool names are the stored IDs.
 Keyword parameters are optional and accept JSON values without inferred Lisp
 types. Their defaults are evaluated only by the existing procedure runner."
   (when (knowledge-active-p configuration)
@@ -104,9 +102,7 @@ types. Their defaults are evaluated only by the existing procedure runner."
              (if identifier
                  (let ((entry (knowledge-base-procedure
                                base workspace
-                               (if (member identifier '("_run" "_define") :test #'string=)
-                                   (subseq identifier 1)
-                                   identifier))))
+                               (if (string= identifier "_define") "define" identifier))))
                    (when entry (list entry)))
                  (knowledge-base-procedures base workspace))))
       (loop for entry in entries
