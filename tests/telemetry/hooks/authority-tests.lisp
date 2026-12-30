@@ -120,8 +120,8 @@
                       (loop for action in '("discover" "inspect")
                             for result = (tool-registry-execute-call
                                           registry
-                                          (agent-test-call :call-id action :namespace "child" :name "worktree"
-                                                           :arguments (json-encode (json-object "action" action)))
+                                          (agent-test-direct-call :call-id action :namespace "child" :name "worktree"
+                                                                  :arguments (json-encode (json-object "action" action)))
                                           context)
                             do (telemetry-note-tool :tool "child.worktree" :outcome "error"
                                                     :error-code (tool-result-error-code result))))))))

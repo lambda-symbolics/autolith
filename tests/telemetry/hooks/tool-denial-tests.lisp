@@ -353,15 +353,13 @@
      (lambda (configuration)
        (let* ((restricted-p (second case))
               (uri          (third case))
+              (read         (json-encode (json-object "uri" uri)))
+              (edit         (json-encode (json-object "uri" uri "base-revision" "R-denied" "operations" #())))
               (calls
-                (append
-                 (list (agent-test-call :call-id "read" :namespace "resource" :name "read"
-                                        :arguments (json-encode (json-object "uri" uri))))
-                 (when restricted-p
-                   (list (agent-test-call :call-id "edit" :namespace "resource" :name "edit"
-                                          :arguments (json-encode
-                                                      (json-object "uri" uri "base-revision" "R-denied"
-                                                                   "operations" #()))))))))
+                (if restricted-p
+                    (list (agent-test-direct-call :call-id "read" :namespace "resource" :name "read" :arguments read)
+                          (agent-test-direct-call :call-id "edit" :namespace "resource" :name "edit" :arguments edit))
+                    (list (agent-test-call :call-id "read" :namespace "resource" :name "read" :arguments read)))))
          (multiple-value-bind (spans outputs)
              (test-telemetry-hooks--tool-attempts configuration calls :restricted-p restricted-p)
            (test-assert (= (length spans) (length calls))

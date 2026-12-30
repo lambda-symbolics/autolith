@@ -847,9 +847,9 @@
                    "Execute channel tool NAME with ARGUMENTS and return its result."
                    (tool-registry-execute-call
                     registry
-                    (agent-test-call :namespace "channel"
-                                     :name      name
-                                     :arguments (json-encode (apply #'json-object arguments)))
+                    (agent-test-direct-call :namespace "channel"
+                                            :name      name
+                                            :arguments (json-encode (apply #'json-object arguments)))
                     context)))
             (let ((destinations '(("@reviewer" . "explicit handle")
                                   ("reviewer" . "bare name")
@@ -916,8 +916,8 @@
                  "Send TEXT through the registered tool without a channel argument."
                  (tool-registry-execute-call
                   registry
-                  (agent-test-call :namespace "channel" :name "send"
-                                   :arguments (json-encode (json-object "text" text)))
+                  (agent-test-direct-call :namespace "channel" :name "send"
+                                          :arguments (json-encode (json-object "text" text)))
                   context)))
           (test-assert (and (not (conversation-persisted-p conversation))
                             (null (world-channel-find (world-load configuration) "o6E1D2R")))
@@ -2128,13 +2128,13 @@ A parent that writes @parent to its own child reaches nobody but the child."
             (test-assert
              (tool-result-success-p
               (tool-registry-execute-call registry
-                                          (agent-test-call :namespace "channel" :name
-                                                           "send" :arguments
-                                                           (json-encode
-                                                            (json-object "channel"
-                                                                         "b-root11"
-                                                                         "text"
-                                                                         "done here")))
+                                          (agent-test-direct-call :namespace "channel" :name
+                                                                  "send" :arguments
+                                                                  (json-encode
+                                                                   (json-object "channel"
+                                                                                "b-root11"
+                                                                                "text"
+                                                                                "done here")))
                                           context))
              "a child sends to its parent's channel through the channel tool")
             (let ((delivery

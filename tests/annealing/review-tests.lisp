@@ -156,14 +156,14 @@
       (annealing-tests--credit-turns configuration identifier *annealing-base-turns*)
       (let ((snapshot (annealing-snapshot configuration :force-p t :now now)))
         (labels ((submit (identifier source)
-                   (agent-test-call :call-id identifier :namespace "annealing"
-                                    :name "submit" :arguments source))
+                   (agent-test-direct-call :call-id identifier :namespace "annealing"
+                                           :name "submit" :arguments source))
 
                  (read-evidence (identifier arguments)
                    (agent-test-result
                     identifier
-                    (list (agent-test-call :call-id identifier :namespace "resource"
-                                           :name "read" :arguments (json-encode arguments)))
+                    (list (agent-test-direct-call :call-id identifier :namespace "resource"
+                                                  :name "read" :arguments (json-encode arguments)))
                     :usage (json-object "input_tokens" 15000 "output_tokens" 1)))
 
                  (review (scripted &optional (selection ""))
@@ -217,8 +217,8 @@
                    (rejected
                     (list (agent-test-result "mixed"
                                              (list (submit "repeated" arguments)
-                                                   (agent-test-call :call-id "wrong" :name "submit"
-                                                                    :arguments arguments)))
+                                                   (agent-test-direct-call :call-id "wrong" :name "submit"
+                                                                           :arguments arguments)))
                           (agent-test-result "multiple"
                                              (list (submit "repeated" arguments) (submit "second" arguments)))
                           (agent-test-result "schema"

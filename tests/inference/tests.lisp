@@ -372,9 +372,9 @@
   (let* ((configuration (test-configuration))
          (root          (test-configuration-root configuration))
          (budget        (rlm-budget-create :calls 4 :tokens 1000 :depth 1))
-         (call          (agent-test-call :call-id "twice" :arguments "{}"))
-         (repeated      (agent-test-call :call-id   "twice"
-                                         :arguments "{ }"))
+         (call          (agent-test-direct-call :call-id "twice" :arguments "{}"))
+         (repeated      (agent-test-direct-call :call-id   "twice"
+                                                :arguments "{ }"))
          (provider      (make-instance 'scripted-provider
                                        :results (list (agent-test-result
                                                        "repeated"
@@ -400,7 +400,7 @@
     (let* ((conversation (conversation-create configuration :identifier "refused-frame"))
            (budget       (rlm-budget-create :calls 2 :tokens 1000 :depth 1))
            (result       (agent-test-result
-                          "refused" (list (agent-test-call :call-id "string" :arguments "\"{}\""))))
+                          "refused" (list (agent-test-direct-call :call-id "string" :arguments "\"{}\""))))
            (provider     (make-instance 'scripted-provider :results (list result))))
       (test-assert
        (handler-case
@@ -809,10 +809,10 @@ CACHED-TOKENS, when supplied, reports that share as prompt-cache reads."
             :results
             (list (agent-test-result
                    "resp-1"
-                   (list (agent-test-call :call-id   "call-1"
-                                          :namespace "search"
-                                          :name      "content"
-                                          :arguments "{}")))
+                   (list (agent-test-direct-call :call-id   "call-1"
+                                                 :namespace "search"
+                                                 :name      "content"
+                                                 :arguments "{}")))
                   (rlm-inference-test-result "resp-2" "frame answer" 100))))
          (budget        (rlm-budget-create :calls 5 :tokens 1000 :depth 1)))
     (tool-registry-register source search-tool)
@@ -842,10 +842,10 @@ CACHED-TOKENS, when supplied, reports that share as prompt-cache reads."
             :results
             (list (agent-test-result
                    "reserved-1"
-                   (list (agent-test-call :call-id   "reserved-call"
-                                          :namespace "search"
-                                          :name      "content"
-                                          :arguments "{}")))
+                   (list (agent-test-direct-call :call-id   "reserved-call"
+                                                 :namespace "search"
+                                                 :name      "content"
+                                                 :arguments "{}")))
                   (rlm-inference-test-result
                    "reserved-2" "budgeted answer" 10))))
          (budget        (rlm-budget-create :calls 2 :tokens 1000 :depth 1)))
@@ -877,16 +877,16 @@ CACHED-TOKENS, when supplied, reports that share as prompt-cache reads."
             'rlm-inference-test-provider
             :results (list (agent-test-result
                             "mixed"
-                            (list (agent-test-call :call-id "mixed-submit" :namespace "frame"
-                                                   :name "submit" :arguments "{\"answer\":\"mixed\"}")
-                                  (agent-test-call :call-id "mixed-search" :namespace "search"
-                                                   :name "content")
-                                  (agent-test-call :call-id "mixed-unknown" :namespace "unknown"
-                                                   :name "tool")))
+                            (list (agent-test-direct-call :call-id "mixed-submit" :namespace "frame"
+                                                          :name "submit" :arguments "{\"answer\":\"mixed\"}")
+                                  (agent-test-direct-call :call-id "mixed-search" :namespace "search"
+                                                          :name "content")
+                                  (agent-test-direct-call :call-id "mixed-unknown" :namespace "unknown"
+                                                          :name "tool")))
                            (agent-test-result
                             "final"
-                            (list (agent-test-call :call-id "final-submit" :namespace "frame"
-                                                   :name "submit" :arguments "{\"answer\":\"final\"}"))))))
+                            (list (agent-test-direct-call :call-id "final-submit" :namespace "frame"
+                                                          :name "submit" :arguments "{\"answer\":\"final\"}"))))))
          (budget        (rlm-budget-create :calls 2 :tokens 1000 :depth 0)))
     (tool-registry-register registry search-tool)
     (test-assert
@@ -1040,7 +1040,7 @@ CACHED-TOKENS, when supplied, reports that share as prompt-cache reads."
               (rlm-inference-test-provider-results provider)
               (list (agent-test-result
                      "route-root"
-                     (list (agent-test-call
+                     (list (agent-test-direct-call
                             :call-id "route-eval" :namespace "env" :name "eval"
                             :arguments (json-encode
                                         (json-object "form"
@@ -2551,7 +2551,7 @@ A frame sends its shared views and its task as consecutive user messages."
             :root-results
             (list (agent-test-result
                    "root-1"
-                   (list (agent-test-call
+                   (list (agent-test-direct-call
                           :call-id   "eval-1"
                           :namespace "env"
                           :name      "eval"
@@ -2605,7 +2605,7 @@ A frame sends its shared views and its task as consecutive user messages."
    :root-results
    (list (agent-test-result
           "reuse-root"
-          (list (agent-test-call
+          (list (agent-test-direct-call
                  :call-id   "reuse-eval"
                  :namespace "env"
                  :name      "eval"
@@ -2708,7 +2708,7 @@ A frame sends its shared views and its task as consecutive user messages."
             :root-results
             (list (agent-test-result
                    "root-1"
-                   (list (agent-test-call
+                   (list (agent-test-direct-call
                           :call-id   "eval-1"
                           :namespace "env"
                           :name      "eval"
@@ -2765,7 +2765,7 @@ A frame sends its shared views and its task as consecutive user messages."
             :root-results
             (list (agent-test-result
                    "root-1"
-                   (list (agent-test-call
+                   (list (agent-test-direct-call
                           :call-id   "eval-1"
                           :namespace "env"
                           :name      "eval"
@@ -2814,7 +2814,7 @@ A frame sends its shared views and its task as consecutive user messages."
             :root-results
             (list (agent-test-result
                    "root-1"
-                   (list (agent-test-call
+                   (list (agent-test-direct-call
                           :call-id   "eval-1"
                           :namespace "env"
                           :name      "eval"
@@ -2987,7 +2987,7 @@ A frame sends its shared views and its task as consecutive user messages."
                 :root-results
                 (list (agent-test-result
                        "root-size"
-                       (list (agent-test-call
+                       (list (agent-test-direct-call
                               :call-id   "eval-size"
                               :namespace "env"
                               :name      "eval"
@@ -3079,9 +3079,9 @@ A frame sends its shared views and its task as consecutive user messages."
               :results
               (list (agent-test-result
                      "read"
-                     (list (agent-test-call :call-id   "evidence-call"
-                                            :namespace "search" :name "content"
-                                            :arguments "{}")))
+                     (list (agent-test-direct-call :call-id   "evidence-call"
+                                                   :namespace "search" :name "content"
+                                                   :arguments "{}")))
                     (rlm-inference-test-result "draft" "unvalidated draft" 10)))))
       (tool-registry-register source (rlm-frame-test-tool "search" "content"))
       (let* ((result

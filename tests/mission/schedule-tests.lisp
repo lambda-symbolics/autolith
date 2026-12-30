@@ -173,14 +173,14 @@
        (setf (slot-value context 'agent) other)
        (test-assert (not (tool-result-success-p
                           (tool-registry-execute-call registry
-                                                      (agent-test-call :namespace "mission-schedule" :name "add"
-                                                                       :arguments "{\"id\":\"denied\",\"content\":\"work\",\"event\":\"ci\"}") context)))
+                                                      (agent-test-direct-call :namespace "mission-schedule" :name "add"
+                                                                              :arguments "{\"id\":\"denied\",\"content\":\"work\",\"event\":\"ci\"}") context)))
                     "a non-owning agent cannot schedule the primary mission")
        (setf (slot-value context 'agent) (application-agent application))
        (test-assert (tool-result-success-p
                      (tool-registry-execute-call registry
-                                                (agent-test-call :namespace "mission-schedule" :name "add"
-                                                                 :arguments "{\"id\":\"ci\",\"content\":\"Inspect CI\",\"event\":\"ci\"}") context))
+                                                (agent-test-direct-call :namespace "mission-schedule" :name "add"
+                                                                        :arguments "{\"id\":\"ci\",\"content\":\"Inspect CI\",\"event\":\"ci\"}") context))
                     "the owning primary uses the normal tool registry")
        (let* ((wakeup (first (application-mission-schedule-event application "ci" "build-17")))
               (ticket (mission-schedule-tests--ticket wakeup))
