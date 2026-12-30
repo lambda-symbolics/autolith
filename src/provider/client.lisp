@@ -843,11 +843,15 @@ and codes follow the Codex reference at commit 6f51c65958."
     *)
 (defun provider--open-response-stream (provider request &key credentials conversation)
   "Open an authenticated product request through portable transport normalization."
-  (provider--call-with-transport-normalization
-   (lambda ()
-     (provider-open-response-stream provider request :credentials credentials
-                                    :conversation                 conversation))
-   :terminal-errors-p t))
+  ;; Normalize HTTP failures within the credential and encoded body scope of this request.
+  (handler-case
+      (provider--call-with-transport-normalization
+       (lambda ()
+         (provider-open-response-stream provider request :credentials credentials
+                                        :conversation                 conversation))
+       :terminal-errors-p t)
+    (http-request-failed (condition)
+      (provider-signal-transport-failure provider condition))))
 
 (define-condition provider-result-rejected (provider-retryable-error)
   ((result :initarg :result :reader provider-result-rejected-result
@@ -897,34 +901,32 @@ are request-scoped and included in transport and result redaction."))
                 (*provider-active-credential-redaction-marker*
                   (safe-redaction-marker *provider-credential-redaction-marker*
                                          *provider-active-credential-values*)))
-           (handler-case
-               (multiple-value-bind (request delivery)
-                   (provider-request-object adapter conversation tool-namespaces
-                                            :goal-context goal-context
-                                            :compaction-p compaction-p)
-                 (when (and delivery event-callback)
-                   (context-delivery-notify delivery event-callback))
-                (let ((result
-                        (cl-llm-provider-api:provider-execute-request
-                         adapter request :secrets *provider-active-credential-values*
-                         ;; Every Ollama line contains data. SSE keepalives do not.
-                         :call-with-deadline      (if (typep adapter 'cl-llm-provider-api:ollama-cloud-provider)
-                                                      #'funcall
-                                                      #'provider--call-with-sse-inactivity-deadline)
-                         :event-callback          event-callback
-                         :transport               (lambda (request)
-                                                    (provider--open-response-stream
-                                                     adapter request :credentials credentials
-                                                     :conversation                conversation))
-                         :completion              (lambda () (context-delivery-complete delivery)))))
-                  (provider--restore-call-namespaces (provider-result-tool-calls result) tool-namespaces)
-                  (when *provider-result-diagnostic-function*
-                    ;; Diagnostic capture cannot change paid request settlement.
-                    (handler-case (funcall *provider-result-diagnostic-function* result)
-                      (error () nil)))
-                  result))
-            (http-request-failed (condition)
-              (provider-signal-transport-failure adapter condition)))))
+           (multiple-value-bind (request delivery)
+               (provider-request-object adapter conversation tool-namespaces
+                                        :goal-context goal-context
+                                        :compaction-p compaction-p)
+             (when (and delivery event-callback)
+               (context-delivery-notify delivery event-callback))
+             (let ((result
+                     (cl-llm-provider-api:provider-execute-request
+                      adapter request
+                      :secrets            *provider-active-credential-values*
+                      ;; Every Ollama line contains data. SSE keepalives do not.
+                      :call-with-deadline (if (typep adapter 'cl-llm-provider-api:ollama-cloud-provider)
+                                              #'funcall
+                                              #'provider--call-with-sse-inactivity-deadline)
+                      :event-callback     event-callback
+                      :transport          (lambda (request)
+                                            (provider--open-response-stream
+                                             adapter request :credentials credentials
+                                             :conversation                conversation))
+                      :completion         (lambda () (context-delivery-complete delivery)))))
+               (provider--restore-call-namespaces (provider-result-tool-calls result) tool-namespaces)
+               (when *provider-result-diagnostic-function*
+                 ;; Diagnostic capture cannot change paid request settlement.
+                 (handler-case (funcall *provider-result-diagnostic-function* result)
+                   (error () nil)))
+               result))))
        :conversation conversation))))
 
 (define-condition provider--authentication-failure (authentication-error)

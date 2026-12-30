@@ -1134,6 +1134,7 @@
   opencode-provider-test--login
   opencode-provider-test--authentication-bootstrap
   opencode-provider-test--request-model
+  opencode-provider-test--rejected-request-size
   opencode-provider-test--session-header
   opencode-provider-test--discovery
   opencode-provider-test--builtin-registration

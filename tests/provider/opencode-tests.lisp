@@ -318,6 +318,52 @@
       (platform-delete-directory-tree *platform* root :validate t :if-does-not-exist ':ignore)))
   nil)
 
+(-> opencode-provider-test--rejected-request-size () null)
+(defun opencode-provider-test--rejected-request-size ()
+  "Test that a rejected OpenCode request includes the full POST size in bytes."
+  (with-test-environment (("OPENCODE_API_KEY" "fixture-opencode"))
+    (let* ((configuration (opencode-provider-test--configuration))
+           (root          (test-configuration-root configuration))
+           (conversation  (conversation-create configuration))
+           (provider      (opencode-provider-create configuration))
+           (source        (test-conversation--write-tiny-png (merge-pathnames "screen.png" root)))
+           (bytes         nil)
+           (response      nil))
+      (unwind-protect
+           (progn
+             (conversation-append-user-message
+              conversation (user-message-input-create :text "Inspect π" :image-pathnames (list source)))
+             (flet ((reject (url &key content &allow-other-keys)
+                      "Reject the final encoded request without contacting a server."
+                      (declare (ignore url))
+                      (setf bytes    (length content)
+                            response (make-string-input-stream "{\"message\":\"Rejected fixture-opencode\"}"))
+                      (error 'http-request-failed
+                             :status  413
+                             :body    response
+                             :headers '(("x-request-id" . "image-request"))
+                             :uri     nil
+                             :method  ':post)))
+               (test-call-with-function-replacements
+                (list (list 'dexador:request #'reject))
+                (lambda ()
+                  (let* ((failure (handler-case
+                                      (provider-stream-turn provider conversation
+                                                            :tool-namespaces #()
+                                                            :event-callback  #'identity)
+                                    (provider-error (condition) condition)))
+                         (message (cl-llm-provider-api:provider-api-error-message failure)))
+                    (test-assert (and (eql (provider-error-status failure) 413)
+                                      (not (typep failure 'provider-retryable-error))
+                                      (equal (provider-error-request-id failure) "image-request")
+                                      (not (open-stream-p response))
+                                      (search (format nil "~D bytes" bytes) message)
+                                      (not (search "fixture-opencode" message))
+                                      (not (search *test-conversation-tiny-png* message)))
+                                 "HTTP 413 reports the request size without exposing the payload or key"))))))
+        (platform-delete-directory-tree *platform* root :validate t :if-does-not-exist ':ignore))))
+  nil)
+
 (-> opencode-provider-test--session-header () null)
 (defun opencode-provider-test--session-header ()
   "Test that OpenCode transport sends its stable session caching header."
