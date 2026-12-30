@@ -228,6 +228,7 @@
                                           (:file "tools/diagnosis")
                                           (:file "tools/path-blacklist")
                                           (:file "tools/workspace")
+                                          (:file "tools/visible-tree")
                                           (:file "tools/lisp-paren-check")
                                           (:file "resource/text")
                                           (:file "resource/workspace-file")

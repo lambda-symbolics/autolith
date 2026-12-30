@@ -28,13 +28,42 @@
 (-> lisp-paren-check-tool--check (tool-context string) (values boolean string))
 (defun lisp-paren-check-tool--check (context requested)
   "Return the success flag and report for the authorized REQUESTED path."
-  (let* ((path  (tool-path-blacklist-check
-                 (workspace-tool-path context requested :tool-name "lisp.paren-check") :recursive-p t))
+  (let* ((path  (workspace-tool-path context requested :tool-name "lisp.paren-check"))
          (roots (workspace-tool-readable-roots context)))
-    (lisp-paren-check-path
-     path :readable-roots (if (workspace-tool--read-path-allowed-p path roots)
-                              roots
-                              (cons (lisp-paren-check-tool--root path) roots)))))
+    (unless (workspace-tool--read-path-allowed-p path roots)
+      (push (lisp-paren-check-tool--root path) roots))
+    ;; Parenchek follows links during discovery, including links out of the tree.
+    (if (and *tool-path-blacklist* (uiop:directory-pathname-p path) (platform-path-status *platform* path))
+        (lisp-paren-check-tool--tree path roots)
+        (lisp-paren-check-path path :readable-roots roots))))
+
+(-> lisp-paren-check-tool--tree (pathname list) (values boolean string))
+(defun lisp-paren-check-tool--tree (root roots)
+  "Check the visible sources under ROOT in a single run within the authorized ROOTS."
+  (let ((seen  (make-hash-table :test #'equal))
+        (files nil))
+    (flet ((collect-file (path status)
+             (let ((identity (platform-file-status-identity status)))
+               (when (and (parenchek:lisp-source-balance-language path) (not (gethash identity seen)))
+                 (tool-tree-check-path path root)
+                 (setf (gethash identity seen) t)
+                 (when (> (hash-table-count seen) parenchek:*lisp-paren-check-file-limit*)
+                   (error 'tool-error :message "Lisp source traversal exceeded its file limit."))
+                 (push path files)))))
+      (tool-map-visible-files root #'collect-file
+                              :entry-limit     parenchek:*lisp-paren-check-entry-limit*
+                              :directory-limit parenchek:*lisp-paren-check-directory-limit*
+                              :depth-limit     parenchek:*lisp-paren-check-depth-limit*))
+    (unless files
+      (return-from lisp-paren-check-tool--tree
+        (values nil (format nil "No recognized Common Lisp, Scheme, or Clojure files were found under ~A." root))))
+    ;; Parenchek has no enumeration hook. Use its batch checker to share the source
+    ;; and diagnostic budgets and revalidate each file against the original root.
+    (let ((run (parenchek::lisp-paren-check--check-files
+                (sort files #'string< :key #'namestring)
+                :canonical-root root :readable-roots (mapcar #'workspace-tool--canonical-path roots))))
+      (values (parenchek:lisp-paren-check-run-success-p run)
+              (parenchek::lisp-paren-check--result-content root root run)))))
 
 (-> lisp-paren-check-tool--file-count (string) (option (integer 0)))
 (defun lisp-paren-check-tool--file-count (report)

@@ -115,13 +115,13 @@
                                                  (lambda (command directory)
                                                    (declare (ignore command directory))
                                                    (error "A blacklisted path reached command authorization.")))))
-      (ensure-directories-exist denied)
+      (test-write-text (merge-pathnames "code.lisp" denied) "(")
+      (test-write-text (merge-pathnames "visible.lisp" root) "(values)")
       (push (merge-pathnames "private/" (lisp-scratchpad-root context)) *tool-path-blacklist*)
       (unwind-protect
            (progn
             (dolist (request '(("fs" "view-image" "path" "private/image.png")
                                ("lisp" "paren-check" "path" "private/code.lisp")
-                               ("lisp" "paren-check" "path" ".")
                                ("lisp" "load-system" "asd" "private/system.asd" "system" "private")
                                ("shell" "run" "directory" "private/" "command" "unused")
                                ("resource" "read" "uri" "scratchpad:private/code.lisp")))
@@ -129,6 +129,11 @@
                                                :name (second request) :arguments (rest (rest request)))))
                 (test-assert (path-blacklist-tests--missing-p result)
                              (format nil "deny ~A.~A before execution" (first request) (second request)))))
+            (let ((result (test-resource-call registry context :namespace "lisp" :name "paren-check"
+                                              :arguments '("path" "."))))
+              (test-assert (and (tool-result-success-p result)
+                                (eql 1 (lisp-paren-check-tool--file-count (tool-result-content result))))
+                           "Check only the visible source under the requested directory."))
             (let ((*tool-path-blacklist* (list (lisp-scratchpad-root context))))
               (test-assert
                (path-blacklist-tests--missing-p
