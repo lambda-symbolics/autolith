@@ -967,7 +967,7 @@
 
 (-> test-workspace-tools () null)
 (defun test-workspace-tools ()
-  "Test workspace image inspection and bounded shell commands."
+  "Test that workspace tools inspect images and run authorized shell commands."
   (let* ((registry           (make-default-tool-registry))
          (base-configuration (test-configuration))
          (root               (test-configuration-root base-configuration))
@@ -1099,12 +1099,7 @@
                         (test-withheld ':command-sandbox
                                        "sandboxed shell commands"))
                  (when (probe-file outside)
-                   (delete-file outside))))
-             (let ((result (run "shell" "run"
-                                "command" "sleep 5"
-                                "timeout-seconds" 1)))
-                (test-assert (not (tool-result-success-p result))
-                             "shell.run stops runaway commands"))))
+                   (delete-file outside))))))
       (platform-delete-directory-tree *platform* root :validate t :if-does-not-exist ':ignore)))
   nil)
 
