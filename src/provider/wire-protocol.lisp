@@ -551,10 +551,7 @@ provider placement policy. Compaction uses the compaction instructions instead."
          (web-run-p           (and (provider-standalone-web-search-endpoint
                                     provider :hosted-web-search-p hosted-web-search-p)
                                    t))
-         (effective-namespaces
-           (concatenate 'vector
-                         (provider-responses-request-namespaces provider tool-namespaces)
-                         (coerce hosted-tools 'vector)))
+         (effective-tools     (concatenate 'vector tool-namespaces hosted-tools))
          (delivery
            (unless compaction-p
              (context-resolve-request configuration conversation tool-namespaces
@@ -599,6 +596,6 @@ provider placement policy. Compaction uses the compaction instructions instead."
                         (provider-responses-request-fields provider conversation
                                                            :compaction-p compaction-p)))))
           (values
-           (provider-request-object provider projection effective-namespaces
+           (provider-request-object provider projection effective-tools
                                     :compaction-p compaction-p)
            (and (not compaction-p) delivery)))))))
