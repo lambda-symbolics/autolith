@@ -811,84 +811,6 @@ Keep server instructions verbatim. Redact credentials or project the other field
            runtime function :snapshot snapshot
            :missing-condition         missing-condition)))))
 
-(-> mcp-tools--portable-pattern (string) (option string))
-(defun mcp-tools--portable-pattern (pattern)
-  "Convert Unicode escapes in PATTERN to literal characters or hexadecimal escapes.
-
-Return NIL if the pattern contains an escape that cannot be converted safely."
-  (let ((length          (length pattern))
-        (named-construct (or (search "(?<" pattern) (search "\\k<" pattern))))
-    (with-output-to-string (output)
-      (loop with index = 0
-            for character = (and (< index length) (char pattern index))
-            while character
-            do (cond
-                 ((or (char/= character #\\) (= (1+ index) length))
-                  (write-char character output)
-                  (incf index))
-                 ((char/= (char pattern (1+ index)) #\u)
-                  (write-string pattern output :start index :end (+ index 2))
-                  (incf index 2))
-                 (t
-                  (let* ((start  (+ index 2))
-                         (braced (and (< start length) (char= (char pattern start) #\{)))
-                         (end    (if braced
-                                     (position #\} pattern :start (incf start)
-                                                            :end  (min length (+ start 7)))
-                                     (+ start 4))))
-                    (unless (and (not named-construct) end (< start end) (<= end length)
-                                 (loop for offset from start below end
-                                       always (digit-char-p (char pattern offset) 16)))
-                      (return-from mcp-tools--portable-pattern nil))
-                    (let ((code (parse-integer pattern :start start :end end :radix 16)))
-                      (unless (and (<= code #x10ffff) (not (<= #xd800 code #xdfff)))
-                        (return-from mcp-tools--portable-pattern nil))
-                      (if (<= code #x7f)
-                          (format output "\\x~2,'0X" code)
-                          (write-char (or (code-char code)
-                                          (return-from mcp-tools--portable-pattern nil))
-                                      output)))
-                    (setf index (if braced (1+ end) end)))))))))
-
-(-> mcp-tools--project-provider-schema (json-object) (option json-object))
-(defun mcp-tools--project-provider-schema (schema)
-  "Convert regex keywords in a detached SCHEMA. Return NIL if a conversion is unsafe."
-  (labels ((portable (pattern)
-             (or (mcp-tools--portable-pattern pattern)
-                 (return-from mcp-tools--project-provider-schema nil)))
-
-           (walk (value)
-             (when (hash-table-p value)
-               (maphash
-                (lambda (key child)
-                  (cond
-                    ((and (equal key "pattern") (stringp child))
-                     (setf (gethash key value) (portable child)))
-                    ((and (equal key "patternProperties") (hash-table-p child))
-                     (let ((patterns (json-object)))
-                       (maphash (lambda (pattern subschema)
-                                  (let ((converted (portable pattern)))
-                                    (when (nth-value 1 (gethash converted patterns))
-                                      (return-from mcp-tools--project-provider-schema nil))
-                                    (walk subschema)
-                                    (setf (gethash converted patterns) subschema)))
-                                child)
-                       (setf (gethash key value) patterns)))
-                    ((and (hash-table-p child)
-                          (member key '("properties" "$defs" "definitions" "dependentSchemas" "dependencies")
-                                  :test #'equal))
-                     (maphash (lambda (name subschema) (declare (ignore name)) (walk subschema)) child))
-                    ((and (vectorp child) (not (stringp child))
-                          (member key '("allOf" "anyOf" "oneOf" "items" "prefixItems") :test #'equal))
-                     (map nil #'walk child))
-                    ((member key '("items" "additionalItems" "additionalProperties" "contains" "contentSchema"
-                                   "propertyNames" "unevaluatedItems" "unevaluatedProperties" "not" "if" "then" "else")
-                             :test #'equal)
-                     (walk child))))
-                value))))
-    (walk schema)
-    schema))
-
 (-> mcp-tools--provider-schema
     (mcp-server-runtime t)
     (values json-object (integer 0)))
@@ -1894,8 +1816,7 @@ Return NIL if the pattern contains an escape that cannot be converted safely."
       (let ((configuration (mcp-server-runtime-configuration runtime)))
           (loop for raw-tool in raw-tools
                 for schema = (unless (mcp-tool-task-required-p raw-tool)
-                               (mcp-tools--project-provider-schema
-                                (mcp-tools--provider-schema runtime (mcp-tool-input-schema raw-tool))))
+                               (mcp-tools--provider-schema runtime (mcp-tool-input-schema raw-tool)))
                 when schema
                   collect
                   (let ((raw-name (mcp-tool-name raw-tool)))
