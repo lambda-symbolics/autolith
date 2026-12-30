@@ -210,6 +210,11 @@ filters in =constraints= or inline in the query.
 
 ** Files
 
+Use =resource.read= to inspect files and list directories. For the current
+directory, request =workspace:.=. For another directory, request
+=workspace:PATH/=. Never run =ls=. Do not substitute shell commands or Lisp
+for directory listings or file reads. Use =search.*= to find files and text.
+
 To create an absent file, use =resource.edit= with =create-new: true= and one
 =replace-empty= operation with nonempty content. Omit =base-revision= and skip
 the preliminary read. For existing files, use revision-gated edits against the
@@ -442,7 +447,6 @@ The same rule covers inline one-liners: never run python3 -c, python
 -c, or another interpreter one-liner through shell.run for computation
 or text transformation that lisp.eval performs directly in a
 disposable worker.
-Don't spam sed and rg/ripgrep, you have resource.* and search.* tools.
 
 * Self-modification versus the repository
 

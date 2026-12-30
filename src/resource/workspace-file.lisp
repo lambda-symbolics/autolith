@@ -82,7 +82,7 @@
 (defmethod resource-resolver-read-documentation ((resolver workspace-file-resolver))
   "Document workspace: reads."
   (declare (ignore resolver))
-  "Use workspace:PATH for a file or directory. Relative or absolute paths are accepted. Paths outside the workspace and source roots require full access.")
+  "Use workspace:PATH to read files and list directories. Use workspace:. for the current directory. Relative or absolute paths are accepted. Paths outside the workspace and source roots require full access.")
 
 (defmethod resource-resolver-edit-documentation ((resolver workspace-file-resolver))
   "Document workspace: edits."

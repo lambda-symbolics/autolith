@@ -182,7 +182,7 @@ KNOWLEDGE-P enables proposition proofs and structured views in fact: resources."
   (let* ((pool        (or (tool-registry-runtime-binding registry 'shell-session-pool)
                           (tool-registry-bind-runtime registry 'shell-session-pool
                                                       (make-instance 'shell-session-pool))))
-         (description "Run one authorized POSIX shell command, synchronously or as an inspectable job. Retain private raw output and return exit/status metadata, a bounded head/tail preview, and shell-log: references for later ranges or search. Supply session to reuse one shell process. Omit it for a one-shot command.")
+         (description "Run one authorized POSIX shell command, synchronously or as an inspectable job. Never run ls. Use resource.read to list directories and read files. Retain private raw output and return exit/status metadata, a bounded head/tail preview, and shell-log: references for later ranges or search. Supply session to reuse one shell process. Omit it for a one-shot command.")
          (properties
            (json-object
             "command" (tool-string-property "The shell command line to execute.")
