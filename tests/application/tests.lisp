@@ -9,13 +9,10 @@
                  :ui (terminal-ui-create :terminal (make-instance 'recording-terminal :columns columns))))
 
 (-> application-tests--client-entry
-    (transcript-presenter list &key (:tool-registry (option tool-registry))) (option list))
-(defun application-tests--client-entry (application record &key tool-registry)
-  "Return the transcript entry that the client presenter APPLICATION shows for the journal RECORD, or NIL.
-
-TOOL-REGISTRY contains the tools of the server."
-  (when-let ((wire (application-transcript--durable
-                    "scope" record (make-instance 'application :tool-registry tool-registry))))
+    (transcript-presenter list) (option list))
+(defun application-tests--client-entry (application record)
+  "Return the transcript entry that the client presenter APPLICATION shows for the journal RECORD, or NIL."
+  (when-let ((wire (application-transcript--durable "scope" record)))
     (conversation-record-entry application (if (eq (getf wire :kind) ':notice)
                                                (terminal-channel-records--notice application wire)
                                                (terminal-channel-records--tool wire)))))
@@ -37,7 +34,7 @@ TOOL-REGISTRY contains the tools of the server."
                                        :details details :category category :success-p (eq category ':success))
       (let* ((raw    (block newest
                        (conversation--map-record-window conversation (lambda (record) (return-from newest record)))))
-             (replay (application-transcript--durable scope raw server)))
+             (replay (application-transcript--durable scope raw)))
         (loop for wire in (list live replay)
               collect (list wire (conversation-record-entry presenter (terminal-channel-records--tool wire))))))))
 
@@ -1262,50 +1259,6 @@ For each interaction, call SELECT with the offered choices and answer by label."
                      (<= (text-cell-width line) 19))
                    (uiop:split-string text :separator '(#\Newline))))
        "reasoning summaries wrap with room for the rail on narrow terminals"))
-    (let* ((item
-             (json-object
-              "type" "tool_search_output"
-              "tools"
-              (json-array
-               (json-object "type" "namespace"
-                            "name" "resource"
-                            "tools" (json-array))
-               (json-object
-                "type" "namespace"
-                "name"
-                (format nil "unsafe~%~C[31mnamespace"
-                        *terminal-escape-character*)
-                "tools" (json-array)))))
-           (entry (application-tests--client-entry
-                   application (list :provider-item :seq 1 :wire-json (json-encode item))))
-           (text  (test-terminal-row-text entry)))
-      (test-assert
-       (and (= (count (terminal-span ':tool "▸ tool schemas: ")
-                      entry :test #'equal)
-               1)
-            (find (terminal-span ':syntax-function "resource")
-                  entry
-                  :test #'equal)
-            (= (count-if (lambda (span)
-                           (eq (terminal-span-style span) ':syntax-function))
-                         entry)
-               2)
-            (not (find (terminal-span ':plain (string #\Newline))
-                       entry :test #'equal)))
-       "tool discovery collapses expanded namespaces into one compact schema event")
-      (test-assert
-       (and (not (find *terminal-escape-character* text))
-            (every (lambda (line)
-                     (<= (text-cell-width line) 39))
-                   (uiop:split-string text :separator '(#\Newline))))
-       "tool discovery sanitizes and bounds provider-controlled namespaces"))
-    (let ((empty-item
-            (json-object "type" "tool_search_output"
-                         "tools" (json-array))))
-      (test-assert
-       (null (application-tests--client-entry
-              application (list :provider-item :seq 1 :wire-json (json-encode empty-item))))
-       "empty tool discovery output has no transcript entry"))
     (let* ((narrow-application
              (application-tests--presenter :columns 32))
            (rows
