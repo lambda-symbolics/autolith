@@ -48,7 +48,6 @@ autolith_select_runtime "$source_root" || exit 1
 recovery_core=${AUTOLITH_RECOVERY_CORE:-$data_root/recovery/autolith-recovery.core}
 recovery_manifest=$(dirname -- "$recovery_core")/manifest.sexp
 active_core=${AUTOLITH_ACTIVE_CORE:-$data_root/active/autolith-active.core}
-active_manifest=$(dirname -- "$active_core")/manifest.sexp
 
 if [[ $client_requested == false && -t 0 ]]; then
   terminal_state=$(stty -g 2>/dev/null || true)
@@ -97,22 +96,6 @@ run_recovery()
   fi
 }
 
-active_image_valid()
-{
-  local manifest_version=2
-  local nix_source_root=${AUTOLITH_NIX_SOURCE_ROOT:-}
-
-  if [[ $autolith_installation_kind == nix && ${AUTOLITH_INSTALLATION_KIND:-} == nix &&
-        ${nix_source_root%/} == "$source_root" ]]; then
-    manifest_version='(2|3)'
-  fi
-  [[ -n ${AUTOLITH_SBCL:-} && -f "$active_core" && -f "$active_manifest" ]] &&
-     grep -Eq "^\(:SBCL-GENERATIONS-IMAGE-MANIFEST :VERSION $manifest_version([[:space:]]|$)" "$active_manifest" &&
-     "$AUTOLITH_SBCL" --noinform --core "$active_core" \
-       --end-runtime-options "$source_root" \
-       --autolith-internal-active-image-probe >/dev/null 2>&1
-}
-
 # The hosted channels share this heap. Leave room for SBCL to copy surviving
 # objects before releasing the old pages. Pristine recovery keeps its default.
 active_heap_size=4GB
@@ -143,7 +126,7 @@ bootstrap_active_image()
     return 64
   fi
   autolith_select_runtime "$source_root"
-  if ! active_image_valid; then
+  if ! autolith_active_image_valid "$source_root" "$active_core"; then
     printf '%sAutolith bootstrap completed without a usable fast startup image.%s\n' \
       "$launcher_failure" "$launcher_reset" >&2
     printf 'Run autolith --pristine to start a pristine session.\n' >&2
@@ -184,7 +167,7 @@ run_active()
   export AUTOLITH_SOURCE_ROOT="$source_root"
   if [[ "$from_source_requested" == true ]]; then
     run_active_source "$@"
-  elif active_image_valid; then
+  elif autolith_active_image_valid "$source_root" "$active_core"; then
     run_active_core "$@"
   elif [[ $client_requested == false && -t 0 && -t 2 ]]; then
     if offer_bootstrap; then

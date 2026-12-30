@@ -100,7 +100,7 @@ autolith_launcher_parse()
         from_source_requested=true
         remaining_arguments+=("$argument")
         ;;
-      --permissions|--site-config-root|--model|--provider|--id|--input|--output|\
+      --permissions|--world-startup|--site-config-root|--model|--provider|--id|--input|--output|\
       --prompt|--events|\
       --workspace|--token|--days|--examples)
         take_value=true
@@ -212,6 +212,25 @@ autolith_data_root()
   local name
   name=$(autolith_directory_name) || return 1
   printf '%s/%s\n' "$(autolith_xdg_directory "${XDG_DATA_HOME:-}" "$HOME/.local/share")" "$name"
+}
+
+# Both entry points must probe the image against the same source tree.
+autolith_active_image_valid()
+{
+  local source_root=$1 active_core=$2
+  local active_manifest manifest_version=2
+  local nix_source_root=${AUTOLITH_NIX_SOURCE_ROOT:-}
+
+  active_manifest=$(dirname -- "$active_core")/manifest.sexp
+  if [[ $autolith_installation_kind == nix && ${AUTOLITH_INSTALLATION_KIND:-} == nix &&
+        ${nix_source_root%/} == "$source_root" ]]; then
+    manifest_version='(2|3)'
+  fi
+  [[ -n ${AUTOLITH_SBCL:-} && -f "$active_core" && -f "$active_manifest" ]] &&
+     grep -Eq "^\(:SBCL-GENERATIONS-IMAGE-MANIFEST :VERSION $manifest_version([[:space:]]|$)" "$active_manifest" &&
+     "$AUTOLITH_SBCL" --noinform --core "$active_core" \
+       --end-runtime-options "$source_root" \
+       --autolith-internal-active-image-probe >/dev/null 2>&1
 }
 
 # Print the SHA-256 of a file.
