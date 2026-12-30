@@ -80,8 +80,8 @@
   :version "git-bed37df7c1dc56185572f24adef4819f57b74920"))
 ("cl-jpeg" .
  (:class qlot/source/git:source-git
-  :initargs (:remote-url "https://github.com/lambda-symbolics/cl-jpeg.git" :ref "c34f3f796f94b40eafc4b8084c8d03bfe8a4c28d")
-  :version "git-c34f3f796f94b40eafc4b8084c8d03bfe8a4c28d"))
+  :initargs (:remote-url "https://github.com/lambda-symbolics/cl-jpeg.git" :ref "b4b0df9fe74ad0dddffc8f452636e14f8f73dcea")
+  :version "git-b4b0df9fe74ad0dddffc8f452636e14f8f73dcea"))
 ("clinedi" .
  (:class qlot/source/git:source-git
   :initargs (:remote-url "https://github.com/lambda-symbolics/clinedi.git" :ref "7386b55a40612f3275a67ab89632b4e45f5873de")
@@ -112,8 +112,8 @@
   :version "git-32647f3334ac034a8f0ea81de596e6f5bd565d8e"))
 ("cl-llm-provider-api" .
  (:class qlot/source/git:source-git
-  :initargs (:remote-url "https://github.com/lambda-symbolics/cl-llm-provider-api.git" :ref "276205da58bac8ce1f6123f449bf63d5fb57c0a1")
-  :version "git-276205da58bac8ce1f6123f449bf63d5fb57c0a1"))
+  :initargs (:remote-url "https://github.com/lambda-symbolics/cl-llm-provider-api.git" :ref "c2eb5eea58c03b5d5d71d1af527606d77ae819b2")
+  :version "git-c2eb5eea58c03b5d5d71d1af527606d77ae819b2"))
 ("cl-lsp" .
  (:class qlot/source/git:source-git
   :initargs (:remote-url "https://github.com/lambda-symbolics/cl-lsp.git" :ref "dfdff7967bb33f1d05b289f4e6d800534a61cbb9")
