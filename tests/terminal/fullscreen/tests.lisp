@@ -961,7 +961,7 @@
                                  (loop repeat 12 append '("alpha" "beta" "gamma" "delta"))))
            (presentation (fullscreen-test/markdown-presentation
                           application (concatenate 'string source
-                                                   (format nil "~%~%[local-file](docs/a+b%20c.md#part)"))
+                                                   (format nil "~%~%[**local-file**](docs/a+b%20c.md#part)"))
                           1)))
       (with-terminal-ui (active ui)
         (setf (terminal-ui-completion-root active) (config :working-directory configuration))

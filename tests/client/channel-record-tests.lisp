@@ -830,7 +830,7 @@
   (dolist (pieces (list (list "Alphabet and ordinary words " (make-string 120 :initial-element #\x)
                               "  " (make-string 65 :initial-element #\Space) "More words")
                         (list "Alphabet and early words " (make-string 120 :initial-element #\a)
-                              " **late" " bold** and [link" "](https://example.test/)")
+                              " **late" " bold** and [**link" "**]" "(https://example.test/)")
                         (list "# Heading" (format nil "~%~%a **bold") (format nil " phrase**~%") "@reader")
                        (list (format nil "```lisp~%(+ 1") (format nil " 2)~%```~%") "tail")
                        (list "wide 猫" (format nil "~Ctab~Cline" #\Tab #\Return) (format nil "~%next~C" (code-char 27)))

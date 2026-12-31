@@ -4,7 +4,7 @@
 
 (-> test-hyperlinked-rendering () null)
 (defun test-hyperlinked-rendering ()
-  "Test OSC 8 wrapping of URLs in styled output and its absence elsewhere."
+  "Test that styled links preserve label formatting and use the explicit destination."
   (let* ((styled         (make-instance 'recording-terminal :columns 40 :styled-p t))
          (plain-terminal (make-instance 'recording-terminal :columns 40))
          (spans          (list (terminal-span ':plain "go to https://example.com/x now")))
@@ -27,8 +27,34 @@
   (let ((styled (make-instance 'recording-terminal :columns 24 :styled-p t))
         (plain  (make-instance 'recording-terminal :columns 24))
         (target "https://target.test/path?q=1"))
+    (let* ((source (format nil "[**Autolith 0.85.0 released**](~A) at `cac1dc15e`." target))
+           (rows   (termdown:markdown-render-line (terminal-markdown-renderer 24) source)))
+      (test-assert (equal (mapcar #'terminal/spans-text rows)
+                          '("  Autolith 0.85.0" "  released at cac1dc15e."))
+                   "the label wraps without its markers before the inline commit hash")
+      (dolist (theme *terminal-themes*)
+        (let* ((*terminal-style-table* (terminal-theme-style-table theme))
+               (strong                 (rest (assoc ':link-strong *terminal-style-table*)))
+               (emphasis               (rest (assoc ':link-emphasis *terminal-style-table*))))
+          (test-assert (and (cl-colorist:style-bold-p strong) (cl-colorist:style-underline-p strong)
+                            (cl-colorist:style-italic-p emphasis) (cl-colorist:style-underline-p emphasis))
+                       "both kinds of emphasis retain the link underline")
+          (multiple-value-bind (text display regions)
+              (terminal-ui/stream-output styled rows)
+            (test-assert (equal (loop for (start end) in regions collect (subseq text start end))
+                                '("Autolith 0.85.0" "released"))
+                         "only the release label is clickable on both lines")
+            (loop for (start end action) in regions
+                  for piece = (subseq text start end)
+                  do (test-assert (and (equal action (list ':open-url target))
+                                       (search (concatenate 'string (terminal-style-sequence ':link-strong) piece)
+                                               display))
+                                  "each part of the wrapped link is bold and opens the release"))))))
     (dolist (source '("[documentation](https://target.test/path?q=1)"
                       "# [https://label.test/long-link-text](https://target.test/path?q=1)"
+                      "[**https://label.test**](https://target.test/path?q=1)"
+                      "[*https://label.test*](https://target.test/path?q=1)"
+                      "[`https://label.test`](https://target.test/path?q=1)"
                       "**[documentation](https://target.test/path?q=1)**"
                       "1. **[https://label.test/long-link-text](https://target.test/path?q=1)**"
                       "1. *[documentation](https://target.test/path?q=1)*"))

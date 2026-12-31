@@ -16,6 +16,10 @@
       :context-12 :context-13 :context-14 :context-red)
     "The context count styles run from gray through yellow and orange to red.")
 
+  (defparameter *terminal-link-style-names*
+    '(:link :link-strong :link-emphasis :link-code)
+    "These styles identify link labels that already have a destination.")
+
   (defparameter *terminal-style-names*
     `(:plain :brand :brand-gradient-1 :brand-gradient-2 :brand-gradient-3
       :brand-gradient-4 :brand-gradient-5 :brand-gradient-6 :recovery-gradient-1
@@ -23,7 +27,7 @@
       :recovery-gradient-6 :lambda-logo-1 :lambda-logo-2 :lambda-logo-3 :lambda-logo-4
       :lambda-logo-5 :lambda-logo-6 :user :tool :success :failure :notice :dim
       :annotation :hint :selected :surface :surface-code :surface-diff-add
-      :surface-diff-remove :strong :emphasis :code :code-copy :link :lisp-prompt
+      :surface-diff-remove :strong :emphasis :code :code-copy ,@*terminal-link-style-names* :lisp-prompt
       :plan-active :timestamp-time :mermaid-box :mermaid-edge :mermaid-arrow
       :mermaid-label :agent-spinner :agent-name :child-name :agent-tool :command-spinner
       :command-id :command-tool :status-plain :status-dim :status-accent :legend-plain

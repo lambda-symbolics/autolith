@@ -135,6 +135,9 @@ use the neutral bright black because basic terminals cannot tint a row."
       (:syntax-heading (:foreground :magenta :bold t))
       (:heading-emphasis (:foreground :magenta :bold t :italic t))
       (:link (:foreground :cyan :underline t))
+      (:link-strong (:foreground :cyan :underline t :bold t))
+      (:link-emphasis (:foreground :cyan :underline t :italic t))
+      (:link-code (:foreground :cyan :underline t))
       (:syntax-link (:foreground :cyan :underline t))))
    (list
     (cons ':child-name (make-style :foreground (indexed-color 78 :fallback ':green)))
@@ -243,6 +246,9 @@ quiet text uses soft blue."
         (:syntax-heading (:foreground ,accent :bold t))
         (:heading-emphasis (:foreground ,accent :bold t :italic t))
         (:link (:foreground ,secondary :underline t))
+        (:link-strong (:foreground ,secondary :underline t :bold t))
+        (:link-emphasis (:foreground ,secondary :underline t :italic t))
+        (:link-code (:foreground ,secondary :underline t))
         (:syntax-link (:foreground ,secondary :underline t))))
      (list (cons ':annealing-notice
                  (make-style :foreground (indexed-color 32 :fallback ':bright-blue) :bold t)))
