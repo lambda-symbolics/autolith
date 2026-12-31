@@ -30,6 +30,7 @@ style_brand=
 style_dim=
 style_good=
 style_bar=
+style_notice=
 style_failure=
 style_code=
 style_reset=
@@ -38,6 +39,7 @@ if [ -t 1 ] && [ -z "${NO_COLOR:-}" ]; then
   style_dim=$(printf '\033[2m')
   style_good=$(printf '\033[32m')
   style_bar=$(printf '\033[35m')
+  style_notice=$(printf '\033[33m')
   style_failure=$(printf '\033[31;1m')
   style_code=$(printf '\033[36m')
   style_reset=$(printf '\033[0m')
@@ -62,6 +64,11 @@ say_section()
 say_note()
 {
   printf '%s│%s %s\n' "$style_dim" "$style_reset" "$1"
+}
+
+say_field()
+{
+  printf '%s│ %-7s%s  %s%s%s\n' "$style_dim" "$1" "$style_reset" "$style_code" "$2" "$style_reset"
 }
 
 say_done()
@@ -310,17 +317,19 @@ fetch_sandbox_module()
   umask 077
   module_work=$(mktemp -d "${TMPDIR:-/tmp}/autolith-module.XXXXXX") || exit 1
   trap 'rm -rf -- "$module_work"' EXIT
-  module_url=https://github.com/lambda-symbolics/autolith/releases/download/$requested_tag
-  module_asset=autolith-$requested_tag-amd64-$module_kernel-${module_target##*/}
+  module_url=$module_releases/download/$requested_tag
+  module_asset=autolith-$requested_tag-amd64-$module_kernel-$module_name
+  say_note "Downloading ${style_code}$module_name${style_reset} and its checksum..."
   for file in "$module_asset.sha256" "$module_asset"; do
     curl --disable --fail --location --show-error --silent --proto '=https' --tlsv1.2 \
       --output "$module_work/$file" "$module_url/$file" || exit 1
   done
   check_sha256 "$module_work/$module_asset.sha256" "$module_work/$module_asset" || {
-    printf 'The sandbox module has the wrong SHA-256 identity.\n' >&2
+    say_note "${style_failure}The module failed SHA-256 verification.${style_reset}" >&2
     exit 1
   }
-  say_note "Verified $module_asset. Authorize installation with $module_admin."
+  say_note "${style_good}Verified the SHA-256 checksum.${style_reset}"
+  say_note "Authorize installation with ${style_code}$module_admin${style_reset}."
   install_sandbox_module "$check_expected" < "$module_work/$module_asset"
 )
 
@@ -367,20 +376,32 @@ offer_sandbox_module()
   elif command -v su >/dev/null 2>&1; then
     module_admin=su
   else
-    say_note 'Install sudo, doas or su to set up the sandbox module.'
+    say_note "${style_notice}Install sudo, doas or su to set up the sandbox module.${style_reset}"
     return 0
   fi
+  module_releases=https://github.com/lambda-symbolics/autolith/releases
+  module_name=${module_target##*/}
   say_section 'Autolith sandbox'
   say_note 'Folder protection and command isolation require a kernel module.'
-  say_note "Install $module_target from GitHub release $requested_tag with $module_admin."
-  say_note 'You cannot unload it until reboot.'
-  printf 'Install and load the sandbox module? [y/N] '
-  IFS= read -r answer < /dev/tty || return 0
-  case $answer in [yY]|[yY][eE][sS]) ;; *) return 0 ;; esac
+  say_field Release "$module_releases/tag/$requested_tag"
+  say_field Module "$module_target"
+  say_note "${style_notice}You must reboot to unload this module.${style_reset}"
+  printf '%sInstall and load the module with %s?%s %s[y/N]%s ' \
+    "$style_brand" "$module_admin" "$style_reset" "$style_code" "$style_reset"
+  IFS= read -r answer < /dev/tty || { printf '\n'; return 0; }
+  case $answer in
+    [yY]|[yY][eE][sS]) ;;
+    *)
+      say_note "Run ${style_code}autolith update${style_reset} to install the module later."
+      return 0
+      ;;
+  esac
   if fetch_sandbox_module; then
-    say_done 'Loaded the sandbox module. Restart any running Autolith server.'
+    say_done "Loaded $module_name."
+    say_note 'Restart any running Autolith server.'
   else
-    printf 'Sandbox module setup failed. Run autolith update to retry.\n' >&2
+    printf '%sSandbox module setup failed.%s Run %sautolith update%s to retry.\n' \
+      "$style_failure" "$style_reset" "$style_code" "$style_reset" >&2
   fi
 }
 
