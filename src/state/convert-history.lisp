@@ -138,39 +138,112 @@ Files that are damaged or have an unsupported format are left unchanged."
       (:papercut
        (not (typep (getf fields :issue-kind) 'papercut-issue-kind))))))
 
-(-> convert-history/log (pathname) null)
-(defun convert-history/log (path)
-  "Convert complete records at PATH and verify the temporary log before publication."
+(-> convert-history/stale-selection-p (list) boolean)
+(defun convert-history/stale-selection-p (record)
+  "Return true if the out-of-sequence RECORD is a complete model selection."
+  (let ((fields (rest record)))
+    (and (eq (first record) ':configuration)
+         (sexp-store:record-shape-p record)
+         (typep (getf fields :time) 'timestamp)
+         (non-empty-string-p (getf fields :model))
+         (non-empty-string-p (getf fields :reasoning-effort))
+         (or (null (getf fields :model-provider)) (non-empty-string-p (getf fields :model-provider))))))
+
+(-> convert-history/segment-changes (pathname) list)
+(defun convert-history/segment-changes (identity)
+  "Return the segments to convert and the positions of stale selections in each.
+Check the entire sequence before changing any segment of IDENTITY."
+  (handler-case
+      (loop with expected = 1
+            for (path next) on (conversation-storage-pathnames identity)
+            for start = (conversation-chunk-start-sequence path)
+            for limit = (and next (conversation-chunk-start-sequence next))
+            for header = nil
+            for index = 0
+            for legacy-p = nil
+            for stale = nil
+            do (unless (= start expected)
+                 (return nil))
+               (log-map
+                (lambda (record)
+                  (cond
+                    ((zerop index)
+                     (conversation/from-header identity path record)
+                     (setf header record))
+                    (t
+                     (when (= index 1)
+                       (conversation/validate-segment-first-record path header record))
+                     (let ((sequence (conversation/window-sequence path record)))
+                       (cond
+                         ((and (= sequence expected) (not (eql expected limit)))
+                          (incf expected)
+                          (when (convert-history/legacy-p record)
+                            (setf legacy-p t)))
+                         ;; A stale writer can append to a sealed chunk at the checkpoint sequence.
+                         ((and (<= start sequence expected) (convert-history/stale-selection-p record))
+                          (push (list :index index :record record) stale))
+                         (t
+                          (return-from convert-history/segment-changes nil))))))
+                  (incf index))
+                path)
+               (when (or (< index 2) (and stale (plist-key-present-p (rest header) :stale-configurations)))
+                 (return nil))
+            when (or legacy-p stale)
+              collect (list path (nreverse stale)))
+    ;; Unrelated damage must not prevent startup or authorize a partial repair.
+    ((or conversation-invariant-error store-error) ()
+      nil)))
+
+(-> convert-history/log (pathname list) null)
+(defun convert-history/log (path stale)
+  "Convert complete records at PATH. Preserve STALE selections in the segment header."
   (let ((modified (file-write-date path))
-        (count    0))
-    ;; Most segments already use the current format. Stop the scan at the first change.
-    (when (block scan
-            (log-map (lambda (record)
-                       (when (convert-history/legacy-p record)
-                         (return-from scan t)))
-                     path)
-            nil)
-      (log-write-streaming
-       path
-       (lambda (emit)
-         (log-map (lambda (record)
-                    (incf count)
-                    (funcall emit (if (convert-history/legacy-p record)
-                                      (convert-history/record record)
-                                      record)))
-                  path))
-       :prepare-function
-       (lambda (temporary)
-         (multiple-value-bind (position partial-p)
-             (log-map (lambda (record)
-                        (unless (convert-history/legacy-p record)
-                          (decf count)))
-                      temporary)
-           (declare (ignore position))
-           (unless (and (not partial-p) (zerop count))
-             (error 'configuration-error :message (format nil "Could not verify converted records for ~A." path))))
-         ;; Workspace resumption depends on the modification time of the active segment.
-         (ls-compat.posix:set-file-times temporary modified)))))
+        (count    0)
+        (index    0)
+        (pending  stale))
+    (log-write-streaming
+     path
+     (lambda (emit)
+       (log-map (lambda (record)
+                  (when (and stale (zerop index))
+                    (setf (getf (rest record) :stale-configurations) stale))
+                  (cond
+                    ((and pending (= index (getf (first pending) :index))
+                          (equal record (getf (first pending) :record)))
+                     (pop pending))
+                    (t
+                     (incf count)
+                     (funcall emit (if (convert-history/legacy-p record)
+                                       (convert-history/record record)
+                                       record))))
+                  (incf index))
+                path))
+     :prepare-function
+     (lambda (temporary)
+       (multiple-value-bind (position partial-p)
+           (log-map (lambda (record)
+                      (unless (convert-history/legacy-p record)
+                        (decf count)))
+                    temporary)
+         (declare (ignore position))
+         (unless (and (not partial-p) (zerop count) (null pending)
+                      (or (null stale)
+                          (equal stale (getf (rest (sexp-store:log-first temporary)) :stale-configurations))))
+           (error 'configuration-error :message (format nil "Could not verify converted records for ~A." path))))
+       ;; Workspace resumption depends on the modification time of the active segment.
+       (ls-compat.posix:set-file-times temporary modified))))
+  nil)
+
+(-> convert-history/reports (pathname) null)
+(defun convert-history/reports (path)
+  "Rewrite the reports at PATH only if an older record needs conversion."
+  (when (block scan
+          (log-map (lambda (record)
+                     (when (convert-history/legacy-p record)
+                       (return-from scan t)))
+                   path)
+          nil)
+    (convert-history/log path nil))
   nil)
 
 (-> convert-history/task-groups (configuration list) null)
@@ -200,13 +273,27 @@ Files that are damaged or have an unsupported format are left unchanged."
                   (rename-file execution target)))))))))
   nil)
 
+(-> convert-history/segments (configuration &optional list) null)
+(defun convert-history/segments
+    (configuration &optional (primary (conversation-storage-identities (configuration-conversation-root configuration))))
+  "Check each conversation under its source lock. Rewrite only the affected segments."
+  (dolist (identity (append primary
+                            (conversation-storage-identities (configuration-inference-root configuration))
+                            (conversation-task-pathnames (config :data-root configuration))))
+    (call-with-file-lock
+     (conversation-picker-source-lock-pathname identity)
+     (lambda ()
+       (loop for (path stale) in (convert-history/segment-changes identity)
+             do (convert-history/log path stale)))))
+  nil)
+
 (-> convert-history (configuration) null)
 (defun convert-history (configuration)
   "Convert older segments, reports and outstanding input for CONFIGURATION."
   (let ((reports (configuration-papercut-path configuration)))
     (when (probe-file reports)
       (call-with-file-lock (readable-state-lock-pathname reports "papercuts.lock")
-                           (lambda () (convert-history/log reports)))
+                           (lambda () (convert-history/reports reports)))
       (sexp-store:store-read (papercut/store configuration))))
   (dolist (directory '("pending-inputs/" "recovery-input-vault/"))
     (let ((root (merge-pathnames directory (config :state-root configuration))))
@@ -214,10 +301,5 @@ Files that are damaged or have an unsupported format are left unchanged."
         (mapc #'convert-history/snapshot (uiop:directory-files root "*.sexp")))))
   (let ((primary (conversation-storage-identities (configuration-conversation-root configuration))))
     (convert-history/task-groups configuration primary)
-    (dolist (identity (append primary
-                              (conversation-storage-identities (configuration-inference-root configuration))
-                              (conversation-task-pathnames (config :data-root configuration))))
-      (dolist (path (conversation-storage-pathnames identity))
-        (call-with-file-lock (conversation-picker-source-lock-pathname identity)
-                             (lambda () (convert-history/log path))))))
+    (convert-history/segments configuration primary))
   nil)

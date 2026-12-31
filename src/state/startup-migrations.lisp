@@ -10,13 +10,17 @@ Defer private image conversion until the first normal startup."
          (root      (namestring (config :data-root configuration)))
          (completed (when (probe-file path) (snapshot-read path)))
          (state-p   (equal root (getf completed :data-root)))
+         (history-p (and state-p (getf completed :history)))
          (image-p   (and state-p (getf completed :image))))
-    (unless state-p
-      (convert-history configuration)
-      (convert-world configuration)
-      (convert-worktrees configuration)
-      (snapshot-write path (list :data-root root)))
+    (unless history-p
+      (if state-p
+          (convert-history/segments configuration)
+          (progn
+            (convert-history configuration)
+            (convert-world configuration)
+            (convert-worktrees configuration)))
+      (snapshot-write path (list :data-root root :history t :image image-p)))
     (unless (or pristine-p image-p)
       (convert-image configuration)
-      (snapshot-write path (list :data-root root :image t)))
-    (or (not state-p) (not (or pristine-p image-p)))))
+      (snapshot-write path (list :data-root root :history t :image t)))
+    (or (not history-p) (not (or pristine-p image-p)))))
