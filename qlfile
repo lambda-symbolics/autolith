@@ -21,7 +21,7 @@ git dexador https://github.com/fukamachi/dexador.git :ref bed37df7c1dc56185572f2
 git cl-jpeg https://github.com/lambda-symbolics/cl-jpeg.git :ref b4b0df9fe74ad0dddffc8f452636e14f8f73dcea
 git clinedi https://github.com/lambda-symbolics/clinedi.git :ref 7b9e61c8014709c6a50d4f26d0c0989e2cbc38d6
 git clermaid https://github.com/lambda-symbolics/clermaid.git :ref 8d106b0123dd6a6b04dc2a035880a762db126ec2
-git cl-jobpond https://github.com/lambda-symbolics/cl-jobpond.git :ref 6766f3ca1d35ef54d9abae14373e217f8329df1c
+git cl-jobpond https://github.com/lambda-symbolics/cl-jobpond.git :ref 8210ab29ce679de61fd4a9e2e34cd8c92f77a946
 git clinker-transcript https://github.com/lambda-symbolics/clinker-transcript.git :ref 17da56c365bf911087f462ddfab40b18a49ce192
 git clockfree https://github.com/lambda-symbolics/clockfree.git :ref 17d3f804a599baa483a3c17f94ab91c1c4de89b2
 git cl-rfc8252 https://github.com/lambda-symbolics/cl-rfc8252.git :ref 50066ec1997720e44185069c31900b65812922bd
