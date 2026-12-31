@@ -740,6 +740,7 @@
                 #:autolith-debug/tests
                 #:autolith-lsp/tests
                 #:autolith-structural/tests
+                #:autolith-systemone/tests
                 #:autolith-emacs/tests)
   :perform     (asdf:test-op (operation component)
                  (declare (ignore operation component))

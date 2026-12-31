@@ -263,11 +263,11 @@ exist yet, and is only put in directory form."
 (define-setting :classifier-model (string-setting)
   :label                          "Classifier model"
   :group                          :model
-  :documentation                  "The model for automatic command classification. An empty value uses the main model."
+  :documentation                  "The provider model or lode:SYSTEM/MODEL for automatic classification. An empty value uses the main model."
   :scope                          :durable
   :environment                    "AUTOLITH_CLASSIFIER_MODEL"
   :deferrable-p                   t
-  :validator                      'configuration/purpose-model-problem
+  :validator                      'configuration/classifier-model-problem
   :default                        "")
 
 (define-setting :annealing-model (string-setting)

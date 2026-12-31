@@ -1271,6 +1271,8 @@
    #:workspace-tool-path
    ;; Lodes and world initializers
    #:declare-lode
+   #:lode-classify-command
+   #:lode-registration-source
    #:world-ready-register-initializer
    #:world-ready-unregister-initializer
    ;; Shipped lodes

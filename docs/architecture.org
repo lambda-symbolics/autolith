@@ -456,6 +456,15 @@ values retain source access state before ordered moves remove their source paths
   conversation receipts for bounded outstanding-job context. Compaction records
   contain reference snapshots; later request contributions re-read job authority.
 
+** Permission classifiers
+
+Automatic permissions use a bounded inference frame by default. For a
+=classifier-model= of =lode:SYSTEM/MODEL=, the host calls =lode-classify-command=
+only for an active installation of =SYSTEM=. The cache key includes the model
+and the installation. The =autolith-systemone= lode specializes this generic
+function on its registration source. Its decision models use Ollama or
+OpenRouter without registration as chat providers.
+
 ** Native language servers
 
 The =autolith-lsp= lode contains the native language server integration.

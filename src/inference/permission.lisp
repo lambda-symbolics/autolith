@@ -95,6 +95,85 @@ Use common sense and dont be stupid. Your task is to help the user, not fuck it 
     (t
      nil)))
 
+(defgeneric lode-classify-command (source command directory &key model configuration user-instructions guidance)
+  (:documentation
+   "Classify COMMAND in DIRECTORY with MODEL from the active lode identified by SOURCE.
+Specialize SOURCE on the identity from LODE-REGISTRATION-SOURCE. Apply GUIDANCE
+and USER-INSTRUCTIONS to the proposed operation. Return \"full\" or \"deny\" and a
+short reason. An error denies the operation."))
+
+(defmethod lode-classify-command ((source registration-source) command directory
+                                  &key model configuration user-instructions guidance)
+  "Deny the command if the selected lode has no permission classifier."
+  (declare (ignore source command directory model configuration user-instructions guidance))
+  (values "deny" "the selected lode does not provide a permission classifier"))
+
+(-> permissions/classifier-installation (string) (option lode-installation))
+(defun permissions/classifier-installation (system)
+  "Return the published installation of SYSTEM or NIL if it is inactive."
+  (with-extension-registry-transaction
+    (lode-installation-for (lode-registration-source system))))
+
+(-> permissions/classifier-identity (configuration) list)
+(defun permissions/classifier-identity (configuration)
+  "Distinguish cached decisions across model changes and lode activations."
+  (let* ((selection (config :classifier-model configuration))
+         (system    (configuration/classifier-lode-route selection)))
+    (cond
+      (system
+       (list (copy-seq selection) (permissions/classifier-installation system)))
+      ((non-empty-string-p selection)
+       (list (copy-seq selection)))
+      (t
+       (list (copy-seq (config :model-provider configuration))
+             (copy-seq (config :model configuration)))))))
+
+(-> permissions/frame-choice
+    (string pathname &key (:provider (option model-provider)) (:configuration configuration)
+                      (:user-instructions string))
+    (values t t))
+(defun permissions/frame-choice (command directory &key provider configuration user-instructions)
+  "Return the decision and reason for COMMAND from a bounded inference frame."
+  (multiple-value-bind (model model-provider effort)
+      (rlm/purpose-model-route configuration ':classifier-model :effort "low")
+    (let* ((value (infer *permissions-model-decision-guidance*
+                         :context        (list (list ':label "current user instructions" ':content user-instructions)
+                                               (list ':label "command" ':content command)
+                                               (list ':label "working directory" ':content (namestring directory)))
+                         :contract       *permissions-model-decision-contract*
+                         :budget         (rlm-budget-create :calls  *permissions-model-call-budget*
+                                                            :tokens *permissions-model-token-budget*
+                                                            :depth  0)
+                         :model          model
+                         :model-provider model-provider
+                         :effort         effort
+                         :provider       provider
+                         :configuration  configuration))
+           (pairs (rest value)))
+      (values (second (assoc "decision" pairs :test #'string=))
+              (second (assoc "reason" pairs :test #'string=))))))
+
+(-> permissions/classifier-choice
+    (string pathname &key (:provider (option model-provider)) (:configuration configuration)
+                      (:user-instructions string))
+    (values t t))
+(defun permissions/classifier-choice (command directory &key provider configuration user-instructions)
+  "Return the decision and reason from the selected classifier."
+  (multiple-value-bind (system model)
+      (configuration/classifier-lode-route (config :classifier-model configuration))
+    (if system
+        (if-let ((installation (permissions/classifier-installation system)))
+          (lode-classify-command (lode-installation-source installation) command directory
+                                 :model             model
+                                 :configuration     configuration
+                                 :user-instructions user-instructions
+                                 :guidance          *permissions-model-decision-guidance*)
+          (values "deny" "the selected permission classifier lode is inactive"))
+        (permissions/frame-choice command directory
+                                  :provider          provider
+                                  :configuration     configuration
+                                  :user-instructions user-instructions))))
+
 (-> permissions-model-classify-command
     (string pathname
      &key (:provider model-provider)
@@ -104,50 +183,25 @@ Use common sense and dont be stupid. Your task is to help the user, not fuck it 
 (defun permissions-model-classify-command
     (command directory
      &key provider configuration user-instructions)
-  "Classify COMMAND in DIRECTORY with one bounded inference frame.
+  "Classify COMMAND in DIRECTORY with the configured model or lode.
 
 Return :FULL-ACCESS or :DENY and a reason.
 USER-INSTRUCTIONS supplies the current user's authorization-relevant request.
 Every failure, malformed answer, or exhausted budget denies."
   (handler-case
-      (let* ((*telemetry-request-role* ':permission-classifier)
-             (value
-                 (multiple-value-bind (model model-provider effort)
-                     (rlm/purpose-model-route
-                      (or configuration (nth-value 1 (rlm/environment))) ':classifier-model :effort "low")
-                   (infer *permissions-model-decision-guidance*
-                          :context
-                          (list (list ':label "current user instructions"
-                                      ':content
-                                      (if (non-empty-string-p user-instructions)
-                                          user-instructions
-                                          "unavailable; do not infer user approval"))
-                                (list ':label "command"
-                                      ':content command)
-                                (list ':label "working directory"
-                                      ':content (namestring directory)))
-                          :contract       *permissions-model-decision-contract*
-                          :budget         (rlm-budget-create
-                                           :calls  *permissions-model-call-budget*
-                                           :tokens *permissions-model-token-budget*
-                                           :depth  0)
-                          :model          model
-                          :model-provider model-provider
-                          :effort         effort
-                          :provider       provider
-                          :configuration  configuration)))
-             (pairs                    (rest value))
-             (decision                 (permissions/model-decision-keyword
-                                        (second (assoc "decision" pairs :test #'string=))))
-             (reason                   (second (assoc "reason" pairs :test #'string=))))
-        (cond
-          (decision
-           (values decision
-                   (if (non-empty-string-p reason)
-                       reason
-                       "the model gave no reason")))
-          (t
-           (values ':deny "the model returned an unknown decision"))))
+      (let ((*telemetry-request-role* ':permission-classifier))
+        (multiple-value-bind (choice reason)
+            (permissions/classifier-choice
+             command directory
+             :provider          provider
+             :configuration     (or configuration (nth-value 1 (rlm/environment)))
+             :user-instructions (if (non-empty-string-p user-instructions)
+                                    user-instructions
+                                    "unavailable; do not infer user approval"))
+          (let ((decision (permissions/model-decision-keyword choice)))
+            (if decision
+                (values decision (if (non-empty-string-p reason) reason "the model gave no reason"))
+                (values ':deny "the model returned an unknown decision")))))
     (error (condition)
       (values
        ':deny

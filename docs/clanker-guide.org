@@ -1311,6 +1311,37 @@ Use a model ID from =(models)=. Use =provider/model= to select a specific
 provider. Set either value to =""= to use the main model and provider.
 If you select another provider, the request for that task goes to that provider.
 
+For automatic permissions, you can use a System One decision model instead
+of a chat model. Add the lode declaration to =init.lisp= with the absolute
+path to your Autolith checkout:
+
+#+BEGIN_SRC lisp
+(declare-lode :system "autolith-systemone"
+              :source '(:file "/path/to/autolith/"))
+#+END_SRC
+
+Restart Autolith and run =(lode.install :system "autolith-systemone")=.
+Choose one service:
+
+- For [[https://docs.ollama.com/capabilities/decision][Ollama]], start the server on =127.0.0.1:11434= and pull a decision model
+  with =ollama pull d3:2b=. Then run:
+  #+BEGIN_SRC lisp
+  (settings :classifier-model "lode:autolith-systemone/ollama/d3:2b")
+  #+END_SRC
+- For [[https://openrouter.ai/docs/guides/features/decisions][OpenRouter Decisions]], use your saved OpenRouter key or set
+  =OPENROUTER_API_KEY=. Then run:
+  #+BEGIN_SRC lisp
+  (settings :classifier-model "lode:autolith-systemone/openrouter/~typesafe/jev-latest")
+  #+END_SRC
+
+In =(permissions :auto)= mode, each classification request includes the
+current user instructions, proposed operation, working directory and
+permission policy. With OpenRouter, you send this data to a remote service
+even if your chat model runs locally. Full access requires a =full= choice
+with a probability of at least 0.8. If the lode is inactive or the request
+fails, the operation is denied. Use =(settings :classifier-model "")= to
+return to the main model.
+
 To use SearXNG search, set =(settings :searxng-endpoint "http://localhost:8080/search")=.
 You can also set =AUTOLITH_SEARXNG_ENDPOINT= at startup. Use the root URL or
 =/search= URL of your instance, including any reverse-proxy path prefix.

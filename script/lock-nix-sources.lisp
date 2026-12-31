@@ -24,6 +24,7 @@
 
 (defparameter *lock-nix-sources-package-roots*
   '("autolith" "autolith/tui" "autolith/acp"
+    "autolith-systemone"
     "autolith-structural" "autolith-debug" "autolith-lsp" "autolith-emacs")
   "The Autolith systems that the Nix package builds.")
 

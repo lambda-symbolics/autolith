@@ -297,6 +297,27 @@ Return NIL if MODEL is NIL or empty."
       (model-selection-error (condition)
         (autolith-error-message condition)))))
 
+(-> configuration/classifier-lode-route (string) (values (option string) (option string)))
+(defun configuration/classifier-lode-route (selection)
+  "Return the system and model in lode:SYSTEM/MODEL, or two NIL values for a provider."
+  (let ((prefix "lode:"))
+    (if (uiop:string-prefix-p prefix selection)
+        (let ((slash (position #\/ selection :start (length prefix))))
+          (values (subseq selection (length prefix) slash)
+                  (when slash (subseq selection (1+ slash)))))
+        (values nil nil))))
+
+(-> configuration/classifier-model-problem (string t) (option string))
+(defun configuration/classifier-model-problem (selection configuration)
+  "Return the validation problem for a provider model or a lode classifier."
+  ;; Deferred validation discards invalid saved choices. Keep an inactive lode
+  ;; selected so a failed activation cannot send commands to the main provider.
+  (multiple-value-bind (system model) (configuration/classifier-lode-route selection)
+    (if system
+        (unless (and (non-empty-string-p system) (non-empty-string-p model))
+          "Use lode:SYSTEM/MODEL to select a permission classifier.")
+        (configuration/purpose-model-problem selection configuration))))
+
 (-> configuration/reasoning-effort-problem (string t) (option string))
 (defun configuration/reasoning-effort-problem (effort configuration)
   "Return why CONFIGURATION's model/provider does not support EFFORT."

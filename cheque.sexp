@@ -7,4 +7,5 @@
                               "lodes/debug/autolith-debug.asd"
                               "lodes/lsp/autolith-lsp.asd"
                               "lodes/structural/autolith-structural.asd"
+                              "lodes/systemone/autolith-systemone.asd"
                               "lodes/emacs/autolith-emacs.asd"))

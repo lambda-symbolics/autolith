@@ -1884,10 +1884,11 @@ user messages."
     (when status
       (return-from application/model-command-permission
         (values ':deny "the complete user instructions are unavailable")))
-    (let* ((cache  (application/command-classification-cache application user-instructions))
-           (key    (list (copy-seq *permissions-model-decision-guidance*)
-                         (copy-seq command) (namestring directory)))
-           (cached (gethash key cache)))
+    (let* ((cache      (application/command-classification-cache application user-instructions))
+           (classifier (permissions/classifier-identity (application-configuration application)))
+           (key        (list (copy-seq *permissions-model-decision-guidance*) classifier
+                             (copy-seq command) (namestring directory)))
+           (cached     (gethash key cache)))
       (if cached
           (let ((decision
                   (application/automatic-command-decision (first cached))))
@@ -1904,6 +1905,9 @@ user messages."
                         :configuration     (application-configuration application)
                         :user-instructions user-instructions)))
                 (application-client-call-with-judgment application #'classify))
+            (unless (equal classifier (permissions/classifier-identity (application-configuration application)))
+              (return-from application/model-command-permission
+                (values ':deny "the permission classifier changed during the request")))
             (let* ((decision
                      (application/automatic-command-decision inferred-decision))
                    (reason
