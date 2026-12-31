@@ -49,6 +49,7 @@
          (opened      (handler-case
                           (world-mux-call connection ':open
                                           :fields (list :directory cwd :channel identifier :new-p (null identifier)
+                                                        :launch          (unless identifier (acp-service-launch service))
                                                         :permission-mode (acp-service-permission-mode service)
                                                          :mcp-servers    (map 'list #'acp-json->native mcp-servers)))
                         (world-mux-request-error (condition)
@@ -274,9 +275,9 @@
       (agentcomms:channel-close channel)))
   nil)
 
-(-> acp-run (list &key (:permission-mode keyword) (:remote-endpoint (or null acp-endpoint))) null)
-(defun acp-run (endpoint &key (permission-mode ':ask) remote-endpoint)
-  "Serve editors over standard I/O or REMOTE-ENDPOINT. Connect to the world at ENDPOINT."
+(-> acp-run (list &key (:launch list) (:permission-mode keyword) (:remote-endpoint (or null acp-endpoint))) null)
+(defun acp-run (endpoint &key launch (permission-mode ':ask) remote-endpoint)
+  "Serve editors over standard I/O or REMOTE-ENDPOINT. Use LAUNCH for new channels at ENDPOINT."
   (let* ((channel           (unless remote-endpoint (agentcomms:acp-standard-io-channel)))
          (*standard-output* *error-output*)
          (*trace-output*    *error-output*)
@@ -289,6 +290,7 @@
                   (acp-service-serve (make-instance 'acp-service
                                                     :connection     (world-mux-connect endpoint :capabilities
                                                                                        '(:approvals))
+                                                   :launch          launch
                                                    :permission-mode permission-mode)
                                      client-channel)))
            (if remote-endpoint

@@ -13,6 +13,8 @@
 (defclass acp-service (agentcomms:acp-agent)
   ((connection :initarg :connection :reader acp-service-connection
                :documentation "The world connection for all sessions of this editor.")
+   (launch :initarg :launch :initform nil :reader acp-service-launch :type list
+           :documentation "The model options for new channels on this endpoint.")
    (permission-mode
     :initarg       :permission-mode
     :initform      ':ask

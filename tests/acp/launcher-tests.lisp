@@ -74,29 +74,36 @@
 
 (-> test-acp-launcher-source-stdio-roundtrip () null)
 (defun test-acp-launcher-source-stdio-roundtrip ()
-  "Initialize through the real source launcher and require a clean protocol response."
+  "Test that a real ACP launch selects the requested provider and model on an existing server."
   (test-call-with-temporary-root
    (lambda (root)
      (acp-launcher-tests/call-with-roots
       root
       (lambda ()
-        (world-server-tests/call-with-server
-         (main/world-configuration)
-         (lambda (server)
-           (declare (ignore server))
-           (let ((result
-                   (acp-launcher-tests/initialize
-                    (namestring (asdf:system-relative-pathname :autolith "bin/autolith"))
-                    :arguments '("--from-source" "acp")
-                    :directory root)))
-             (test-assert
-              (equal "autolith" (agentcomms:json-get
-                                 (agentcomms:json-get result "agentInfo") "name"))
-              "the source launcher emits JSON-RPC without preceding diagnostics")
-             (test-assert
-              (agentcomms:acp-capability-enabled-p
-               (agentcomms:json-get result "agentCapabilities") "loadSession")
-              "the subprocess advertises durable session loading")))))
+         (provider-selection-tests/with-providers
+          (lambda ()
+            (world-server-tests/call-with-server
+             (main/world-configuration)
+             (lambda (server)
+               (let ((result (acp-launcher-tests/initialize
+                              (namestring (asdf:system-relative-pathname :autolith "bin/autolith"))
+                              :arguments     '("--from-source" "acp" "--provider" "selection-a" "--model" "deepseek/v4")
+                              :directory     root
+                              :new-session-p t)))
+                 (test-assert
+                  (equal "autolith" (agentcomms:json-get
+                                     (agentcomms:json-get result "agentInfo") "name"))
+                  "The source launcher emits JSON-RPC without preceding diagnostics.")
+                 (test-assert
+                  (agentcomms:acp-capability-enabled-p
+                   (agentcomms:json-get result "agentCapabilities") "loadSession")
+                  "The subprocess advertises durable session loading.")
+                 (test-assert
+                  (loop for host in (world-server/hosts server)
+                        for configuration = (application-configuration (world-host-application host))
+                        thereis (and (equal (config :model configuration) "deepseek/v4")
+                                     (equal (config :model-provider configuration) "selection-a")))
+                  "The channel uses the exact model ID from the requested provider.")))))))
       ;; Measure the protocol exchange without rebuilding all dependencies.
       :reuse-cache-p t)))
   nil)

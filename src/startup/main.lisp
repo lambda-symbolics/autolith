@@ -427,9 +427,9 @@ server loads every layer itself when it creates an application."
   (and (not (or pristine-p server-p))
        (not (null (configuration-site-init-path configuration)))))
 
-(-> main/model-arguments (clingon:command) list)
-(defun main/model-arguments (command)
-  "Return transient model overrides, leaving provider validation to user init."
+(-> main/model-options (clingon:command) list)
+(defun main/model-options (command)
+  "Return the explicit model and provider for a channel launch after checking their syntax."
   (let ((model    (getopt* command ':model))
         (provider (getopt* command ':provider)))
     (when (and provider (not model))
@@ -442,8 +442,14 @@ server loads every layer itself when it creates an application."
         (error 'configuration-error
                :message (format nil "~A requires a nonempty value." (first entry)))))
     (when model
-      (list :model model :model-provider (or provider "")
-            :model-selection-override-p t))))
+      (list* :model model (when provider (list :provider provider))))))
+
+(-> main/model-arguments (clingon:command) list)
+(defun main/model-arguments (command)
+  "Return transient model overrides, leaving provider validation to user init."
+  (when-let ((options (main/model-options command)))
+    (list :model (getf options :model) :model-provider (getf options :provider "")
+          :model-selection-override-p t)))
 
 (-> main/launch-options (clingon:command &key (:permission-mode (option keyword))) list)
 (defun main/launch-options (command &key permission-mode)
@@ -452,10 +458,7 @@ server loads every layer itself when it creates an application."
 Only options given on the command line appear, PERMISSION-MODE among them
 when --permissions was, so a channel the server already serves can tell a
 request it conflicts with from one that says nothing."
-  (append (when-let ((model (getopt* command ':model)))
-            (list :model model))
-          (when-let ((provider (getopt* command ':provider)))
-            (list :provider provider))
+  (append (main/model-options command)
           (when (and permission-mode (getopt* command ':permissions))
             (list :permission-mode permission-mode))
           (when (getopt* command ':immutable)

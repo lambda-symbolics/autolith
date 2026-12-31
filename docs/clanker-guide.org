@@ -2740,6 +2740,9 @@ File and process operations use the native Autolith tools.
 =autolith acp --pristine= starts the world server from the pristine image if no
 server is running.
 
+- *Model.* Use =autolith acp --model MODEL= to choose a model for new sessions.
+  Add =--provider PROVIDER= to select a specific provider. When you load a
+  session, you use the model of that channel.
 - *Approvals.* In =ask= mode, the editor receives the channel's choices. The
   first answer from the editor or terminal counts. Select =auto=, =sandboxed=,
   or =full-access= in the editor, or use =--permissions auto|sandbox|full= at

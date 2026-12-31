@@ -53,9 +53,11 @@ secure: traffic is unencrypted, so put a TLS proxy in front."
    :handler
    (lambda (command)
      (let* ((remote-endpoint (main/acp-endpoint command))
+            (launch          (main/model-options command))
             (configuration   (main/world-configuration))
             (permission-mode (or (getopt* command ':permissions) ':ask)))
        (acp-run (world-startup-ensure-locator configuration :permission-mode permission-mode)
+                :launch          launch
                 :permission-mode permission-mode
                 :remote-endpoint remote-endpoint)))))
 
