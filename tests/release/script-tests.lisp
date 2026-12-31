@@ -158,7 +158,7 @@ can assert on the exact failure message through the second return value."
             (format nil "AUTOLITH_TEST_PTY_ANSWER=~A" answer)
             "/usr/bin/expect"
             "-c"
-            "set timeout 30; spawn -noecho /bin/sh -c \"$env(AUTOLITH_TEST_PTY_COMMAND)\"; expect -exact {[Y/n]}; send -- \"$env(AUTOLITH_TEST_PTY_ANSWER)\\r\"; expect eof; catch wait result; exit [lindex $result 3]")
+            "set timeout 30; spawn -noecho /bin/sh -c \"$env(AUTOLITH_TEST_PTY_COMMAND)\"; expect -re {\\[(Y/n|y/N)\\]} {send -- \"$env(AUTOLITH_TEST_PTY_ANSWER)\\r\"; expect eof} eof {}; catch wait result; exit [lindex $result 3]")
       (list "env" "SHELL=/bin/sh" "script" "-q" "-e" "-c" command "/dev/null")))
 
 (-> release-script-tests/chmod (string pathname) null)
@@ -2544,6 +2544,8 @@ printf '\"2.6.7\"\\n' > \"$2/sbcl-2.6.7/version.lisp-expr\""))
 case ${1:-} in
   -s) printf '~A\\n' ;;
   -m) printf '~A\\n' ;;
+  -r) printf '%s\\n' \"$AUTOLITH_TEST_KERNEL\" ;;
+  -v) printf 'NetBSD %s (%s) #0\\n' \"$AUTOLITH_TEST_KERNEL\" \"${AUTOLITH_TEST_IDENT:-GENERIC}\" ;;
   *) exit 64 ;;
 esac
 "
@@ -2891,83 +2893,165 @@ esac
           (release-script-tests/chmod "755" helper)))))
   nil)
 
+(-> release-script-tests/bsd-module-tools (pathname) null)
+(defun release-script-tests/bsd-module-tools (commands)
+  "Provide a private PATH with simulated BSD probes, authorization and loaders."
+  ;; Never fall through to a real authorization command, even when testing su.
+  (dolist (name '("awk" "bash" "basename" "cat" "chmod" "cp" "dirname" "find" "git"
+                  "grep" "gzip" "ln" "mkdir" "mktemp" "mv" "openssl" "readlink" "rm"
+                  "rmdir" "sed" "sleep" "sort" "tail" "tar" "tr" "wc"))
+    (test-fixture-make-symbolic-link
+     *platform* (namestring (release-archive/command-pathname name))
+     (namestring (merge-pathnames name commands))))
+  (flet ((tool (name body)
+           (let ((file (merge-pathnames name commands)))
+             (test-write-text file (format nil "#!/bin/sh~%set -eu~%~A~%" body))
+             (test-fixture-set-file-mode *platform* file #o755))))
+    (tool "id" "echo 1000")
+    (tool "sysctl" "case $2 in
+  kern.ident) echo \"${AUTOLITH_TEST_IDENT:-GENERIC}\" ;;
+  security.jail.jailed) echo 0 ;;
+esac")
+    (tool "kldstat" "[ \"$*\" = '-q -m mac_exec_sandbox' ] || exit 64
+[ -f \"$AUTOLITH_TEST_RELEASE_FIXTURE/loaded\" ]")
+    (tool "modstat" "[ \"$*\" = '-n exec_sandbox' ]
+echo 'NAME CLASS SOURCE'
+if [ -f \"$AUTOLITH_TEST_RELEASE_FIXTURE/loaded\" ]; then echo 'exec_sandbox misc filesys'; fi")
+    (tool "stat" "echo 0:755")
+    (tool "sha256" (format nil "~A \"$2\" | awk '{print $1}'"
+                           (if (release-archive/command-pathname "sha256sum")
+                               (release-script-tests/host-tool "sha256sum")
+                               (format nil "~A -a 256" (release-script-tests/host-tool "shasum")))))
+    (dolist (name '("sudo" "doas" "su"))
+      (tool name "echo \"${0##*/}\" >> \"$AUTOLITH_TEST_RELEASE_FIXTURE/authorization\"
+if [ \"${0##*/}\" = su ]; then
+  [ \"$1 $2\" = 'root -c' ]
+  command=$3
+  shift 4
+  exec /bin/sh -c \"$command\" sh simulate-root \"$@\"
+fi
+exec simulate-root \"$@\""))
+    ;; Exercise the privileged program with the fixture PATH and destination.
+    (tool "simulate-root" "[ \"$1 $2\" = '/usr/bin/env -i' ]
+shift 3
+cd -P \"$AUTOLITH_TEST_RELEASE_FIXTURE\"
+if [ -f tamper ]; then exec < /dev/null; fi
+exec /bin/sh -eu -c \"$4\" sh \"$PWD$6\" \"${7##*/}\" \"$8\"")
+    (dolist (name '("kldload" "modload"))
+      (tool name "[ -f \"$1\" ]
+printf '%s %s\\n' \"${0##*/}\" \"${1#$PWD}\" >> loaded")))
+  nil)
+
+(-> release-script-tests/bsd-module
+    (&key (:os string) (:commands pathname) (:fixtures pathname) (:environment list)
+          (:installer pathname) (:launcher pathname) (:release-root pathname))
+    null)
+(defun release-script-tests/bsd-module
+    (&key os commands fixtures environment installer launcher release-root)
+  "Test that installation and update authorize only a matching, verified module."
+  (let* ((freebsd-p (string= os "FreeBSD"))
+         (kernel    (if freebsd-p "15.2-RELEASE" "10.2"))
+         (target    (if freebsd-p
+                        "/boot/modules/mac_exec_sandbox.ko"
+                        "/stand/amd64/10.2/modules/exec_sandbox/exec_sandbox.kmod"))
+         (installed (merge-pathnames (subseq target 1) fixtures))
+         (loaded    (merge-pathnames "loaded" fixtures))
+         (auth      (merge-pathnames "authorization" fixtures))
+         (tamper    (merge-pathnames "tamper" fixtures))
+         (tag       (if freebsd-p "v0.11.0" "v0.12.0"))
+         (asset     (merge-pathnames
+                     (format nil "autolith-~A-amd64-~(~A~)-~A-GENERIC-~A"
+                             tag os kernel (file-namestring installed)) fixtures))
+         (checksum  (pathname (format nil "~A.sha256" asset)))
+         (install   (format nil "cat ~A | /bin/sh" (uiop:escape-shell-token (namestring installer))))
+         (update    (format nil "~A update" (uiop:escape-shell-token (namestring launcher)))))
+    (release-script-tests/bsd-module-tools commands)
+    (test-write-text asset "verified module")
+    (release-script-tests/write-checksum asset checksum)
+    (flet ((interact (command answer &rest options)
+             (let* ((settings (append environment options
+                                      (list (format nil "PATH=~A" commands)
+                                            (format nil "AUTOLITH_TEST_KERNEL=~A" kernel))))
+                    (invocation (format nil "env ~{~A~^ ~} /bin/sh -c ~A"
+                                        (mapcar #'uiop:escape-shell-token settings)
+                                        (uiop:escape-shell-token command))))
+               (with-input-from-string (input (format nil "~A~%" answer))
+                 (uiop:run-program (release-script-tests/pty-command invocation answer)
+                                   :input input :output ':string :error-output ':output)))))
+      (interact install "")
+      (interact update "y" "AUTOLITH_TEST_IDENT=CUSTOM")
+      (test-assert (not (probe-file auth)) "Declining or using a custom kernel skips authorization.")
+      (unless freebsd-p
+        (delete-file (merge-pathnames "sudo" commands))
+        (let ((*release-script-tests-version* (subseq tag 1)))
+          (release-script-tests/write-release-archive
+           release-root fixtures :tag tag :platform "x86_64-netbsd" :record-platform "x86_64-netbsd"))
+        (test-write-text tamper "")
+        (interact update "yes" (format nil "AUTOLITH_TEST_LATEST_TAG=~A" tag))
+        (test-assert (and (equal (uiop:read-file-lines auth) '("doas"))
+                          (not (probe-file installed)) (not (probe-file loaded)))
+                     "A change after authorization prevents module publication and loading.")
+        (delete-file tamper)
+        (delete-file auth)
+        (test-write-text asset "wrong module")
+        (interact update "y")
+        (test-assert (not (probe-file auth)) "A failed module checksum prevents authorization.")
+        (test-write-text asset "verified module")
+        (delete-file (merge-pathnames "doas" commands)))
+      (interact (if freebsd-p install update) "y")
+      (interact update "y")
+      (test-assert (and (equal (uiop:read-file-lines auth) (list (if freebsd-p "sudo" "su")))
+                        (string= (uiop:read-file-string installed) "verified module")
+                        (equal (uiop:read-file-lines loaded)
+                               (list (format nil "~A ~A" (if freebsd-p "kldload" "modload") target))))
+                   "The verified module loads once and a later update skips the loaded module.")
+      (delete-file loaded)
+      (test-write-text installed "other module")
+      (interact update "y")
+      (test-assert (and (not (probe-file loaded))
+                        (string= (uiop:read-file-string installed) "other module"))
+                   "An update neither overwrites nor loads a conflicting module.")))
+  nil)
+
 (-> release-script-tests/installer-bsd (pathname pathname) null)
 (defun release-script-tests/installer-bsd (source-root root)
-  "Exercise FreeBSD, NetBSD, and OpenBSD amd64 installer publication."
+  "Test that the BSD installers publish the selected release and offer supported modules."
   (let* ((tag          (format nil "v~A" *release-script-tests-version*))
          (release-root (merge-pathnames "bsd-release/" root))
          (installer    (merge-pathnames "script/install" source-root)))
     (release-script-tests/make-release source-root release-root)
-    (dolist (spec '(("FreeBSD" "amd64" "x86_64-freebsd")
-                    ("NetBSD" "amd64" "x86_64-netbsd")
-                    ("OpenBSD" "amd64" "x86_64-openbsd")))
-      (destructuring-bind (os architecture platform) spec
-        (let* ((release-name (format nil "autolith-~A-~A" tag platform))
-               (fixture-root
-                 (merge-pathnames (format nil "fixture-~A/" platform) root))
-               (fixture-source
-                 (merge-pathnames (format nil "fixture-~A-source/" platform)
-                                  root))
-               (fixture-bin
-                 (merge-pathnames (format nil "fixture-~A-bin/" platform) root))
-               (fixture-release
-                 (merge-pathnames (format nil "~A/" release-name)
-                                  fixture-source))
-               (archive
-                 (merge-pathnames (format nil "~A.tar.gz" release-name)
-                                  fixture-root))
-               (checksum
-                 (merge-pathnames (format nil "~A.tar.gz.sha256" release-name)
-                                  fixture-root))
-               (install-root
-                 (merge-pathnames (format nil "~A-installation/" platform)
-                                  root))
-               (bin-directory
-                 (merge-pathnames (format nil "~A-bin/" platform) root))
-               (curl         (merge-pathnames "curl" fixture-bin)))
-          (uiop:ensure-all-directories-exist
-           (list fixture-root fixture-source fixture-bin fixture-release))
-          (release-script-tests/write-uname fixture-bin os architecture)
-          (release-script-tests/run
-           (list "cp" "-a" (format nil "~A." (namestring release-root))
-                 (namestring fixture-release))
-           :output nil)
-          (release-script-tests/record (merge-pathnames "RELEASE" fixture-release) tag :platform platform)
-          (release-script-tests/chmod "a-w" fixture-release)
-          (release-script-tests/run
-           (list "tar" "-czf" (namestring archive)
-                 "-C" (namestring fixture-source) release-name)
-           :output nil)
-          (release-script-tests/write-checksum archive checksum)
-          (test-write-text
-           curl (release-script-tests/fixture-curl))
-          (release-script-tests/chmod "755" curl)
-          (release-script-tests/run
-           (list (namestring installer) "--version" tag)
-           :environment
-           (list
-            (format nil "PATH=~A:~A"
-                    (string-right-trim "/" (namestring fixture-bin))
-                    (or (uiop:getenv "PATH") ""))
-            (format nil "AUTOLITH_TEST_RELEASE_FIXTURE=~A"
-                    (namestring fixture-root))
-            "AUTOLITH_RELEASE_BASE_URL=https://example.invalid"
-            (format nil "AUTOLITH_INSTALL_ROOT=~A"
-                    (string-right-trim "/" (namestring install-root)))
-            (format nil "AUTOLITH_BIN_DIR=~A"
-                    (string-right-trim "/" (namestring bin-directory))))
-           :output nil)
-          (test-assert
-           (probe-file
-             (merge-pathnames
-              (format nil "releases/~A-~A/bin/autolith" tag platform)
-              install-root))
-           (format nil "the ~A installer publishes the requested release" os))
-          (test-assert
-           (string= (release-script-tests/readlink
-                     (merge-pathnames "current" install-root))
-                    (format nil "releases/~A-~A" tag platform))
-           (format nil "the ~A installer selects the requested version" os))))))
+    (dolist (os '("FreeBSD" "NetBSD" "OpenBSD"))
+      (let* ((platform     (format nil "x86_64-~(~A~)" os))
+             (fixtures     (merge-pathnames (format nil "fixture-~A/" platform) root))
+             (commands     (merge-pathnames (format nil "fixture-~A-bin/" platform) root))
+             (installation (merge-pathnames (format nil "~A-installation/" platform) root))
+             (bin          (merge-pathnames (format nil "~A-bin/" platform) root))
+             (launcher     (merge-pathnames "autolith" bin))
+             (curl         (merge-pathnames "curl" commands))
+             (environment  (list (format nil "AUTOLITH_TEST_RELEASE_FIXTURE=~A" fixtures)
+                                 "AUTOLITH_RELEASE_BASE_URL=https://example.invalid"
+                                 (format nil "AUTOLITH_INSTALL_ROOT=~A"
+                                         (string-right-trim "/" (namestring installation)))
+                                 (format nil "AUTOLITH_BIN_DIR=~A"
+                                         (string-right-trim "/" (namestring bin))))))
+        (release-script-tests/write-uname commands os "amd64")
+        (release-script-tests/write-release-archive
+         release-root fixtures :tag tag :platform platform :record-platform platform)
+        (test-write-text curl (release-script-tests/fixture-curl))
+        (test-fixture-set-file-mode *platform* curl #o755)
+        (release-script-tests/run
+         (list (namestring installer) "--version" tag)
+         :environment (cons (format nil "PATH=~A:~A" commands (uiop:getenv "PATH")) environment)
+         :output nil)
+        (test-assert (probe-file launcher) (format nil "The ~A installer publishes the command." os))
+        (test-assert
+         (string= (release-script-tests/readlink (merge-pathnames "current" installation))
+                  (format nil "releases/~A-~A" tag platform))
+         (format nil "The ~A installer selects the requested version." os))
+        (unless (string= os "OpenBSD")
+          (release-script-tests/bsd-module :os os :commands commands :fixtures fixtures
+                                           :environment environment :installer installer
+                                           :launcher launcher :release-root release-root)))))
   nil)
 
 (-> release-script-tests/portable-copy (pathname) null)

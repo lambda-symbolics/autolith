@@ -23,6 +23,7 @@ command_temporary=
 aui_update_launcher=
 publish_command_p=true
 musl_requested_p=false
+module_only_p=false
 
 # The Autolith palette on a terminal, unless NO_COLOR asks for plain text.
 style_brand=
@@ -230,9 +231,9 @@ check_sha256()
 {
   check_checksum=$1
   check_file=$2
-  # Require one digest for this archive; downloaded metadata cannot select files.
-  check_expected=$(awk -v archive="$check_file" '
-    NF != 2 || ($2 != archive && $2 != "*" archive) ||
+  # Require one digest for this file. Downloaded metadata cannot select files.
+  check_expected=$(awk -v file="${check_file##*/}" '
+    NF != 2 || ($2 != file && $2 != "*" file) ||
       length($1) != 64 || $1 ~ /[^0-9a-fA-F]/ { invalid = 1 }
     { digest = tolower($1); records++ }
     END {
@@ -250,6 +251,137 @@ check_sha256()
     return 1
   fi
   [ "$check_expected" = "${check_actual%% *}" ]
+}
+
+# Pass only the module bytes on stdin. The administrator never opens a path in
+# the download directory. The loader and destination come from the kernel match.
+install_sandbox_module()
+{
+  set -- /usr/bin/env -i PATH=/bin:/sbin:/usr/bin:/usr/sbin /bin/sh -eu -c '
+    umask 022
+    target=$1
+    loader=$2
+    expected=$3
+
+    # Require root ownership and exclude group and other writers.
+    trusted() {
+      [ ! -L "$1" ] || return 1
+      case $(stat -f "%u:%Lp" "$1") in
+        0:?[0145][0145]) return 0 ;;
+        *) return 1 ;;
+      esac
+    }
+
+    prepare_directory() {
+      [ -n "$1" ] || return 0
+      prepare_directory "${1%/*}"
+      [ -d "$1" ] || mkdir "$1"
+      trusted "$1"
+    }
+
+    directory=${target%/*}
+    prepare_directory "$directory"
+    if [ -e "$target" ] || [ -L "$target" ]; then
+      [ -f "$target" ] && trusted "$target" &&
+        [ "$(sha256 -q "$target")" = "$expected" ] || {
+          printf "Cannot use the existing file at %s.\n" "$target" >&2
+          exit 1
+        }
+    else
+      staged=$(mktemp "$directory/.autolith.XXXXXX")
+      cleanup() { rm -f -- "$staged"; }
+      trap cleanup EXIT
+      cat > "$staged"
+      [ "$(sha256 -q "$staged")" = "$expected" ]
+      chmod 644 "$staged"
+      ln "$staged" "$target"
+    fi
+    "$loader" "$target"
+  ' sh "$module_target" "$module_loader" "$1"
+  case $module_admin in
+    sudo|doas) "$module_admin" "$@" ;;
+    # BSD su takes shell arguments after the login name.
+    su) su root -c 'exec "$@"' sh "$@" ;;
+  esac
+}
+
+fetch_sandbox_module()
+(
+  umask 077
+  module_work=$(mktemp -d "${TMPDIR:-/tmp}/autolith-module.XXXXXX") || exit 1
+  trap 'rm -rf -- "$module_work"' EXIT
+  module_url=https://github.com/lambda-symbolics/autolith/releases/download/$requested_tag
+  module_asset=autolith-$requested_tag-amd64-$module_kernel-${module_target##*/}
+  for file in "$module_asset.sha256" "$module_asset"; do
+    curl --disable --fail --location --show-error --silent --proto '=https' --tlsv1.2 \
+      --output "$module_work/$file" "$module_url/$file" || exit 1
+  done
+  check_sha256 "$module_work/$module_asset.sha256" "$module_work/$module_asset" || {
+    printf 'The sandbox module has the wrong SHA-256 identity.\n' >&2
+    exit 1
+  }
+  say_note "Verified $module_asset. Authorize installation with $module_admin."
+  install_sandbox_module "$check_expected" < "$module_work/$module_asset"
+)
+
+select_sandbox_module()
+{
+  case $os-$(uname -r) in
+    FreeBSD-15.2-RELEASE)
+      [ "$(sysctl -n kern.ident)" = GENERIC ] || return 1
+      [ "$(sysctl -n security.jail.jailed)" = 0 ] || return 1
+      if kldstat -q -m mac_exec_sandbox; then
+        return 1
+      else
+        [ "$?" -eq 1 ] || return 1
+      fi
+      module_kernel=freebsd-15.2-RELEASE-GENERIC
+      module_target=/boot/modules/mac_exec_sandbox.ko
+      module_loader=/sbin/kldload
+      ;;
+    NetBSD-10.2)
+      case $(uname -v) in 'NetBSD 10.2 (GENERIC) '*) ;; *) return 1 ;; esac
+      # modstat also succeeds when it prints only the header.
+      modules=$(modstat -n exec_sandbox) || return 1
+      if printf '%s\n' "$modules" | grep -Eq '^[[:space:]]*exec_sandbox[[:space:]]'; then
+        return 1
+      fi
+      module_kernel=netbsd-10.2-GENERIC
+      module_target=/stand/amd64/10.2/modules/exec_sandbox/exec_sandbox.kmod
+      module_loader=/sbin/modload
+      ;;
+    *) return 1 ;;
+  esac
+}
+
+offer_sandbox_module()
+{
+  case $os in FreeBSD|NetBSD) ;; *) return 0 ;; esac
+  [ -t 1 ] && [ -t 2 ] && ( : < /dev/tty ) 2>/dev/null || return 0
+  [ "$arch" = amd64 ] && [ "$(id -u)" -ne 0 ] || return 0
+  PATH=$PATH:/sbin select_sandbox_module || return 0
+  if command -v sudo >/dev/null 2>&1; then
+    module_admin=sudo
+  elif command -v doas >/dev/null 2>&1; then
+    module_admin=doas
+  elif command -v su >/dev/null 2>&1; then
+    module_admin=su
+  else
+    say_note 'Install sudo, doas or su to set up the sandbox module.'
+    return 0
+  fi
+  say_section 'Autolith sandbox'
+  say_note 'Folder protection and command isolation require a kernel module.'
+  say_note "Install $module_target from GitHub release $requested_tag with $module_admin."
+  say_note 'You cannot unload it until reboot.'
+  printf 'Install and load the sandbox module? [y/N] '
+  IFS= read -r answer < /dev/tty || return 0
+  case $answer in [yY]|[yY][eE][sS]) ;; *) return 0 ;; esac
+  if fetch_sandbox_module; then
+    say_done 'Loaded the sandbox module. Restart any running Autolith server.'
+  else
+    printf 'Sandbox module setup failed. Run autolith update to retry.\n' >&2
+  fi
 }
 
 aui_launcher_directory()
@@ -347,6 +479,10 @@ while [ "$#" -gt 0 ]; do
       musl_requested_p=true
       shift
       ;;
+    --sandbox-module-only)
+      module_only_p=true
+      shift
+      ;;
     --without-command-link)
       publish_command_p=false
       shift
@@ -374,6 +510,11 @@ platform=
 detected_libc=
 os=$(uname -s)
 arch=$(uname -m)
+if [ "$module_only_p" = true ]; then
+  release_tag_valid_p "$requested_tag" || fail "the installed release tag is malformed."
+  offer_sandbox_module
+  exit 0
+fi
 case $os in
   Linux)
     case $arch in
@@ -546,6 +687,7 @@ else
 fi
 
 prune_releases || printf 'Autolith could not prune old releases.\n' >&2
+offer_sandbox_module
 
 if [ "$publish_command_p" = true ]; then
   case :${PATH:-}: in

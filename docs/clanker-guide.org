@@ -56,6 +56,8 @@ such as AUI's =Try again= after stopping the server in Terminal.
 Make sure that =~/.local/bin= is on your =PATH= if you use the default command
 location. Install OpenSSL before running the script. On Linux, also install
 Bubblewrap (=bwrap=) for filesystem and network isolation.
+On supported FreeBSD and NetBSD kernels, you can install and load the
+sandbox module during installation or with =autolith update=.
 
 The SHA-256 of the release archive is verified before extraction on all
 platforms. See [[file:release-service.org][Release service]] for how archives are published.
@@ -1205,22 +1207,40 @@ Some metadata, such as file sizes, can still be visible.
 macOS uses Seatbelt. OpenBSD uses locked =unveil= and explicit =pledge=
 exec promises. Programs that need their own =unveil= rules can fail.
 
-On FreeBSD and NetBSD, load the module before starting the server for
-folder protection or command isolation. Without the module, the server
+On FreeBSD and NetBSD, load the sandbox module before starting the server
+for folder protection or command isolation. Without the module, the server
 starts and warns clients that sandbox mode is unavailable.
 
-Run as an ordinary user outside jails and chroots. Release assets include
-separate modules and SHA-256 checksums for amd64 GENERIC kernels on
-FreeBSD 15.2-RELEASE and NetBSD 10.2. Verify the
-checksum and kernel match. For custom or updated kernels, build from the
-pinned =cl-exec-sandbox= revision against your exact kernel sources.
-Neither module supports unloading before reboot.
+Run the shell installer or =autolith update= as an ordinary user in a
+terminal outside jails and chroots. On amd64 GENERIC kernels for FreeBSD
+15.2-RELEASE and NetBSD 10.2, you get a prompt if the module is not loaded.
+Press Enter to decline. You can try again with =autolith update= even if
+you already have the latest release.
 
-On FreeBSD, use =kldload= with =mac_exec_sandbox.ko= from =helper/freebsd=.
-The module depends on the private name cache layout. The kernel applies
-workspace rules in addition to the inherited folder restrictions.
+If you accept, the installer downloads the module and its SHA-256 checksum
+from the matching GitHub release. After verification, authorize installation
+and loading with =sudo=, or =doas= if =sudo= is unavailable. If neither
+is installed, use =su= with the root password. The installer checks the
+copy as root and will only reuse an existing module file if it matches.
+Restart any running Autolith server to apply folder protection.
 
-On NetBSD, use =modload= with =exec_sandbox.kmod= from =helper/netbsd=.
+You cannot unload either module until reboot. After a reboot, run
+=autolith update= or load the module as root before starting the server:
+
+- FreeBSD: =/sbin/kldload /boot/modules/mac_exec_sandbox.ko=
+- NetBSD: =/sbin/modload /stand/amd64/10.2/modules/exec_sandbox/exec_sandbox.kmod=
+
+If the NetBSD security level prevents loading an installed module, add
+=exec_sandbox= to =/etc/modules.conf= as root and reboot. See
+=modules.conf(5)= for the boot configuration.
+
+For manual installation, verify the release checksum and kernel match.
+For custom or updated kernels, build from the pinned =cl-exec-sandbox=
+revision against your exact kernel sources. Use =helper/freebsd= for
+=mac_exec_sandbox.ko= or =helper/netbsd= for =exec_sandbox.kmod=.
+The FreeBSD module depends on the private name cache layout. The kernel
+applies workspace rules in addition to the inherited folder restrictions.
+
 We tested directory traversal protection on NetBSD 10.2 with FFS and on a
 custom NetBSD 11.0 kernel with GEFS. Start outside the protected trees
 with no open directory descriptors. Keep the working directory and file

@@ -182,6 +182,9 @@ release_update()
     fail "the requested release tag is malformed."
   if ! semantic_version_newer_p "${requested_tag#v}" "$release_version"; then
     say_done "Autolith $release_version is already the newest release."
+    if [[ $os == FreeBSD || $os == NetBSD ]]; then
+      "$source_root/script/install" --sandbox-module-only --version "$release_tag"
+    fi
     return 0
   fi
   install_arguments=(--without-command-link --reconcile-aui-from "$invoked_launcher"
