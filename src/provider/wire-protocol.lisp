@@ -295,11 +295,17 @@ establish shared history growth, never the provider's token boundary."
 (-> provider-history-items
     (model-provider conversation &key (:include-ephemeral-p boolean)) list)
 (defun provider-history-items (provider conversation &key (include-ephemeral-p t))
-  "Select compatible history using the encoder's model, including for a detached request."
-  (conversation-input-items-for-family
-   conversation (provider-family provider) :include-ephemeral-p include-ephemeral-p
-   :model                                                       (when (typep provider 'responses-api-provider)
-                                                                  (config :model (provider-configuration provider)))))
+  "Select the history that the model and wire protocol of PROVIDER support."
+  (let* ((responses-p (typep provider 'responses-api-provider))
+         (items       (conversation-input-items-for-family
+                       conversation (provider-family provider)
+                       :include-ephemeral-p include-ephemeral-p
+                       :model               (when responses-p
+                                              (config :model (provider-configuration provider))))))
+    ;; A family can include both Chat and Responses models.
+    (if responses-p
+        (remove-if #'clinker-transcript:chat-reasoning-item-p items)
+        items)))
 
 (-> provider-cache-prefix/volatile-history (model-provider conversation) list)
 (defun provider-cache-prefix/volatile-history (provider conversation)

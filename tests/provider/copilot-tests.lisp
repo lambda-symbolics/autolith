@@ -131,6 +131,33 @@
                                                           "finish_reason" "stop"))))
                    (format nil "data: [DONE]~%~%"))))))
 
+(-> copilot-test/compacted-history (configuration) null)
+(defun copilot-test/compacted-history (configuration)
+  "Test that Chat and Responses encode the same retained history in their own formats."
+  (let* ((selected     (configuration-copy configuration :model "copilot/chat-test" :reasoning-effort "none"))
+         (chat         (provider-create selected))
+         (responses    (provider-create (configuration-copy selected :model "copilot/gpt-test")))
+         (conversation (conversation-create selected)))
+    (conversation-append-user-message conversation "Start.")
+    (let ((capture (conversation-compaction-capture conversation)))
+      (conversation-append-user-message conversation "Continue.")
+      (conversation-append-provider-item
+       conversation (json-object "type" "reasoning_content" "content" "Check the file."))
+      (conversation-append-provider-item
+       conversation (json-object "type" "message" "role" "assistant" "content" "I will read it."))
+      (conversation-append-summary conversation (make-continuation :intent "Read the file.") :compaction capture))
+    (dolist (history (list conversation (conversation-load (conversation-pathname conversation))))
+      (let ((messages (json-get (provider-request-object chat history #()) "messages")))
+        (test-assert (find "Check the file." messages :test #'equal
+                           :key (lambda (item) (json-get item "reasoning_content")))
+                     "Chat includes the retained reasoning on an assistant message."))
+      (dolist (compact-p '(nil t))
+        (let ((input (json-get (provider-request-object responses history #() :compaction-p compact-p) "input")))
+          (test-assert (and (find "assistant" input :test #'equal :key (lambda (item) (json-get item "role")))
+                            (not (find "reasoning_content" input :test #'equal :key (lambda (item) (json-get item "type")))))
+                       "Responses includes the answer without a standalone Chat reasoning item.")))))
+  nil)
+
 (-> copilot-test/discovery-and-transport () null)
 (defun copilot-test/discovery-and-transport ()
   "Discover three wire routes, preserve namespaces, and send correct bearer and initiator headers."
@@ -161,6 +188,7 @@
                   (test-assert (equal (mapcar #'provider-model-name (provider-registration-models (provider-registration-find "copilot")))
                                       '("copilot/auto" "copilot/chat-test" "copilot/claude-test" "copilot/gpt-test"))
                                "Auto is available alongside eligible namespaced picker models")
+                 (copilot-test/compacted-history configuration)
                   (dolist (spec '(("chat-test" copilot-chat-provider "/chat/completions")
                                   ("claude-test" copilot-messages-provider "/v1/messages")
                                   ("gpt-test" copilot-responses-provider "/responses")))
